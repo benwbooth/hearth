@@ -531,6 +531,7 @@ def cmd_run(argv):
     except Exception as e:  # never keep an app from starting
         log(f"run {app}: {e!r}; starting it unchanged")
         cmd, env = argv, dict(os.environ)
+    env.pop("HEARTH_LAUNCH_HANDED_OVER", None)  # (not for the app's own launches)
     try:
         os.execvpe(cmd[0], cmd, env)
     except OSError as e:
@@ -770,7 +771,29 @@ def cmd_detect(argv):
     return 0
 
 
+# A newer hearth than the system's: the one hearth's dev loop builds from
+# the checkout (devloop's result link), which runs the shell too. The
+# system's copy, which desktop entries and terminal commands call by a
+# stable path, hands over to it, so script and rule changes apply without
+# a rebuild.
+DEV_BUILD = os.path.expanduser("~/.local/state/devloop/hearth/result")
+
+
+def hand_over(tool):
+    if os.environ.get("HEARTH_LAUNCH_HANDED_OVER"):
+        return
+    dev = os.path.join(DEV_BUILD, "bin", tool)
+    try:
+        mine = os.path.realpath(sys.argv[0])
+        if os.path.exists(dev) and os.path.realpath(os.path.join(DEV_BUILD, "share", "hearth", "helpers", tool)) != mine:
+            os.environ["HEARTH_LAUNCH_HANDED_OVER"] = "1"
+            os.execv(dev, [dev] + sys.argv[1:])
+    except OSError:
+        pass
+
+
 def main():
+    hand_over("hearth-launch")
     if len(sys.argv) < 2:
         print(__doc__)
         return 2

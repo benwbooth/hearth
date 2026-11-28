@@ -97,6 +97,8 @@ in
       "/etc/profiles/per-user/%u/share/applications"
       "/run/current-system/sw/share/applications"
       "/var/lib/flatpak/exports/share/applications"
+      # A new hearth from the dev loop (new rules, a new hearth-launch).
+      "%h/.local/state/devloop/hearth/result"
     ];
   };
 
