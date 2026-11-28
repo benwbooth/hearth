@@ -69,6 +69,23 @@ ORIGINALS = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser(
 IN_PLACE = "in-place"
 
 
+def _std_path():
+    """The session's program folders, after whatever PATH says: a user
+    service (the sync) runs with a minimal PATH, and entries name programs
+    by bare name (Exec=code)."""
+    user = os.environ.get("USER") or os.path.basename(os.path.expanduser("~"))
+    extra = [os.path.expanduser("~/.local/bin"), os.path.expanduser("~/.nix-profile/bin"),
+             f"/etc/profiles/per-user/{user}/bin", "/run/current-system/sw/bin",
+             os.path.join(DATA_HOME, "flatpak", "exports", "bin"), "/var/lib/flatpak/exports/bin",
+             "/usr/local/bin", "/usr/bin", "/bin"]
+    have = (os.environ.get("PATH") or "").split(":")
+    return ":".join([p for p in have if p] + [p for p in extra if p not in have])
+
+
+def which(name):
+    return shutil.which(name, path=_std_path())
+
+
 def log(*a):
     print("hearth-launch:", *a, file=sys.stderr)
 
@@ -387,7 +404,7 @@ def parse_command(argv):
         return ("flatpak", argv[i] if i < len(argv) else None, i + 1)
     if prog == "appimage-run" and len(argv) > 1:
         return ("appimage", argv[1], 2)
-    path = argv[0] if "/" in argv[0] else shutil.which(argv[0])
+    path = argv[0] if "/" in argv[0] else which(argv[0])
     if path and path.lower().endswith(".appimage"):
         return ("appimage", path, 1)
     return ("native", path, 1)
