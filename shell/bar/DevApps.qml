@@ -263,19 +263,16 @@ Indicator {
             const q = pane.query.trim().toLowerCase();
             if (!q) return root.projects;
             const words = q.split(/\s+/);
-            return root.projects.filter(p => {
-                const hay = [
-                    p.name,
-                    p.dir,
-                    p.running.length > 0 ? "running" : "stopped",
-                    p.paused ? "paused" : "",
-                    p.building ? "building" : "",
-                    p.failed ? "failed" : "",
-                    p.image ? "deploy" : "",
-                    ...p.variants.map(v => v.id + " " + v.name + " " + (v.comment || "") + " " + v.kind),
-                ].join(" ").toLowerCase();
-                return words.every(w => hay.includes(w));
-            });
+            return root.projects
+                .filter(p => {
+                    const name = (p.name || "").toLowerCase();
+                    return words.every(w => name.includes(w));
+                })
+                .sort((a, b) => {
+                    const as = (a.name || "").toLowerCase().startsWith(q) ? 0 : 1;
+                    const bs = (b.name || "").toLowerCase().startsWith(q) ? 0 : 1;
+                    return (as - bs) || a.name.localeCompare(b.name);
+                });
         }
         onQueryChanged: {
             sel = pane.query.trim().length > 0 && filteredProjects.length > 0 ? 0 : -1;
