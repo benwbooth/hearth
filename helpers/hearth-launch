@@ -303,7 +303,24 @@ def toolkit_of_program(path, depth=0, name=None):
             return toolkit_of_appimage(path)
         if os.path.basename(path) in ("electron", ".electron-wrapped"):
             return "electron"
-        return toolkit_of_dir(os.path.dirname(path))
+        tk = toolkit_of_dir(os.path.dirname(path))
+        if tk:
+            return tk
+        # nixpkgs' makeBinaryWrapper: a small compiled wrapper with its
+        # program's store path inside (Mailspring's bin/mailspring).
+        try:
+            if os.path.getsize(path) < 2 * 1024 * 1024:
+                with open(path, "rb") as f:
+                    blob = f.read()
+                for raw in re.findall(rb"/nix/store/[a-z0-9]{32}-[\x21-\x7e]+", blob):
+                    t = raw.decode("ascii", "replace")
+                    if t != path and os.path.isfile(t) and os.access(t, os.X_OK):
+                        tk = toolkit_of_program(t, depth + 1, name)
+                        if tk:
+                            return tk
+        except OSError:
+            pass
+        return None
     if head[:2] == b"#!":
         try:
             with open(path, "rb") as f:
