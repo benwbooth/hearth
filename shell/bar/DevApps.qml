@@ -257,12 +257,141 @@ Indicator {
         id: pane
         spacing: 6
 
-        Label {
+        property string query: ""
+        property int sel: -1
+        readonly property var filteredProjects: {
+            const q = pane.query.trim().toLowerCase();
+            if (!q) return root.projects;
+            const words = q.split(/\s+/);
+            return root.projects.filter(p => {
+                const hay = [
+                    p.name,
+                    p.dir,
+                    p.running.length > 0 ? "running" : "stopped",
+                    p.paused ? "paused" : "",
+                    p.building ? "building" : "",
+                    p.failed ? "failed" : "",
+                    p.image ? "deploy" : "",
+                    ...p.variants.map(v => v.id + " " + v.name + " " + (v.comment || "") + " " + v.kind),
+                ].join(" ").toLowerCase();
+                return words.every(w => hay.includes(w));
+            });
+        }
+        onQueryChanged: {
+            sel = pane.query.trim().length > 0 && filteredProjects.length > 0 ? 0 : -1;
+            flick.contentY = 0;
+        }
+        onFilteredProjectsChanged: {
+            if (sel >= filteredProjects.length) sel = filteredProjects.length - 1;
+        }
+        function moveSel(delta) {
+            const n = filteredProjects.length;
+            if (!n) { sel = -1; return; }
+            if (sel < 0) sel = delta > 0 ? 0 : n - 1;
+            else sel = (sel + delta + n) % n;
+            const item = rep.itemAt(sel);
+            if (!item) return;
+            if (item.y < flick.contentY) flick.contentY = item.y;
+            else if (item.y + item.height > flick.contentY + flick.height)
+                flick.contentY = item.y + item.height - flick.height;
+        }
+        function launchSel() {
+            const list = filteredProjects;
+            if (!list.length) return;
+            const p = list[sel >= 0 && sel < list.length ? sel : 0];
+            root.act(["start", p.main.id]);
+            root.popup.close();
+        }
+
+        Component.onCompleted: focusSoon.start()
+        Timer { id: focusSoon; interval: 160; onTriggered: search.forceActiveFocus() }
+
+        RowLayout {
             Layout.fillWidth: true
             Layout.leftMargin: 4
-            text: "Dev apps"
-            font.pointSize: Theme.fontSize + 6
+            Layout.rightMargin: 4
+            Label {
+                Layout.fillWidth: true
+                text: "Dev apps"
+                font.pointSize: Theme.fontSize + 6
+            }
+            Label {
+                visible: pane.query.trim() !== ""
+                text: pane.filteredProjects.length + " / " + root.projects.length
+                font.pointSize: Theme.smallFontSize
+                color: Theme.fgDim
+            }
         }
+
+        // Search filter box (matches Hearth Clipboard popup style).
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 32
+            radius: Theme.radius
+            color: Theme.dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)
+            border.color: search.activeFocus ? Theme.accent : "transparent"
+
+            Icon {
+                x: 9
+                anchors.verticalCenter: parent.verticalCenter
+                implicitSize: 16
+                name: "search"
+            }
+            TextInput {
+                id: search
+                x: 32
+                width: parent.width - (clearBtn.visible ? 62 : 40)
+                anchors.verticalCenter: parent.verticalCenter
+                color: Theme.fg
+                font.family: Theme.fontFamily
+                font.pointSize: Theme.fontSize
+                renderType: Text.NativeRendering
+                selectByMouse: true
+                clip: true
+                focus: true
+                onTextChanged: pane.query = text
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_Down) pane.moveSel(1);
+                    else if (event.key === Qt.Key_Up) pane.moveSel(-1);
+                    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) pane.launchSel();
+                    else if (event.key === Qt.Key_Escape) {
+                        if (search.text !== "") search.text = "";
+                        else root.popup.close();
+                    } else return;
+                    event.accepted = true;
+                }
+                Label {
+                    visible: search.text === ""
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Filter dev apps…"
+                    color: Theme.fgDim
+                }
+            }
+            MouseArea {
+                id: clearBtn
+                visible: search.text !== ""
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                width: 22
+                height: 22
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: { search.text = ""; search.forceActiveFocus(); }
+                Rectangle {
+                    anchors.fill: parent
+                    radius: width / 2
+                    color: clearBtn.containsMouse ? Theme.hover : "transparent"
+                }
+                Label {
+                    anchors.centerIn: parent
+                    text: "✕"
+                    font.pointSize: Theme.smallFontSize
+                    color: Theme.fgDim
+                }
+            }
+        }
+
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 1
@@ -276,8 +405,8 @@ Indicator {
             // Grow with the project list up to a comfortable popup height, then scroll.
             readonly property real screenH: root.QsWindow.window && root.QsWindow.window.screen
                 ? root.QsWindow.window.screen.height : 1080
-            readonly property real maxH: Math.max(260, Math.min(620, Math.round(screenH * 0.65) - 100))
-            Layout.preferredHeight: Math.min(list.implicitHeight, maxH)
+            readonly property real maxH: Math.max(260, Math.min(620, Math.round(screenH * 0.65) - 140))
+            Layout.preferredHeight: Math.min(Math.max(52, list.implicitHeight), maxH)
             Layout.maximumHeight: maxH
 
             Flickable {
@@ -293,13 +422,28 @@ Indicator {
                     width: flick.width
                     spacing: 0
 
+                    Label {
+                        visible: pane.filteredProjects.length === 0
+                        Layout.fillWidth: true
+                        Layout.topMargin: 14
+                        Layout.bottomMargin: 14
+                        horizontalAlignment: Text.AlignHCenter
+                        color: Theme.fgDim
+                        text: pane.query.trim() !== ""
+                            ? ("No dev apps match \"" + pane.query.trim() + "\"")
+                            : "No dev apps configured"
+                    }
+
                     Repeater {
-                        model: root.projects
+                        id: rep
+                        model: pane.filteredProjects
                         delegate: MouseArea {
                             id: row
                             required property var modelData
+                            required property int index
                             readonly property var p: modelData
                             readonly property var st: root.status(p)
+                            readonly property bool selected: pane.sel === index
                             Layout.fillWidth: true
                             implicitHeight: rowLayout.implicitHeight + 12
                             hoverEnabled: true
@@ -308,7 +452,11 @@ Indicator {
                             Rectangle {
                                 anchors.fill: parent
                                 radius: Theme.radius
-                                color: row.pressed ? Theme.pressed : row.containsMouse ? Theme.hover : "transparent"
+                                color: row.pressed ? Theme.pressed
+                                     : (row.containsMouse || row.selected) ? Theme.hover
+                                     : "transparent"
+                                border.width: row.selected ? 1 : 0
+                                border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.55)
                             }
 
                             RowLayout {
