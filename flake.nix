@@ -139,7 +139,7 @@
         mkdir -p $out/share/hearth $out/bin
         # arbor/: the arbor config devloop installs live into
         # ~/.config/hearth/arbor/ with each new hearth (no nixos-rebuild).
-        cp -r shell helpers hypr vicinae arbor menus $out/share/hearth/
+        cp -r shell helpers hypr vicinae arbor menus launch $out/share/hearth/
         # Built-in user pictures (avatars/CREDITS.md), for Settings > Users &
         # Accounts and the login screen: $out/share/hearth/avatars.
         cp -r avatars $out/share/hearth/
@@ -149,6 +149,13 @@
         cp applications/*.desktop $out/share/applications/
         chmod +x $out/share/hearth/helpers/*
         patchShebangs $out/share/hearth/helpers
+        # hearth-launch: apps started with their launch rules (launch/,
+        # README "Launch rules"), on a stable path for the desktop entries
+        # it writes: hearth's Python (the rules are YAML), libdbusmenu for
+        # Electron's native menu bar, unsquashfs to look inside AppImages.
+        makeWrapper $out/share/hearth/helpers/hearth-launch $out/bin/hearth-launch \
+          --set-default HEARTH_LIBDBUSMENU ${pkgs.libdbusmenu}/lib \
+          --prefix PATH : ${lib.makeBinPath [ python pkgs.squashfsTools ]}
         # Apps launched from the dock inherit the bar's working directory;
         # start in $HOME so a bar run from a since-deleted directory doesn't
         # hand every app a dangling cwd.

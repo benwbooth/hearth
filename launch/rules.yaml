@@ -1,0 +1,72 @@
+# hearth-launch rules: what an app needs at launch for the Hearth desktop
+# (its global menu, Wayland, the keyring...), by toolkit or by app, whatever
+# installed it (Nix, Flatpak, AppImage). helpers/hearth-launch applies them
+# when the app starts from its desktop entry (hearth's dock, launcher and
+# Spotlight, xdg-open, file managers): `hearth-launch sync` gives each
+# matching app an entry in ~/.local/share/applications that starts it
+# through `hearth-launch run`.
+#
+# A rule:
+#   id:      a name (a later rule with the same id replaces it: the user's
+#            ~/.config/hearth/launch/*.yaml come after these)
+#   match:   toolkit: [electron | chromium]   (detected: see hearth-launch)
+#            app: [desktop ids or Flatpak ids, without .desktop]
+#            exe: [executable names]
+#   env:     VAR: value      set unless the environment has it already
+#   force:   VAR: value      set always
+#   unset:   [VAR]
+#   prefix:  VAR: value      prepended with ":" (not for Flatpaks: the
+#                            value names a host path)
+#   args:    [--flag]        after the program (for a Flatpak, after its id);
+#                            a later rule's --switch=value replaces an
+#                            earlier one's
+#   off:     true            the app gets nothing (a user override)
+# Values may use {libdbusmenu}: libdbusmenu-glib's lib folder.
+schema: hearth-launch/1
+rules:
+  # Electron and Chromium-based apps (Electron apps, Chrome, Brave, Vivaldi,
+  # Edge...). From the per-app Nix wrappers (nix/apps/electron.nix), so a
+  # Flatpak or AppImage of them gets the same:
+  # - Wayland: Electron picks X11 unless told: Electron's environment hint
+  #   and Chromium's own --ozone-platform-hint (apps that pick X11
+  #   themselves need --ozone-platform=wayland: ChatGPT, below).
+  # - The keyring: Chromium picks its password store by desktop name
+  #   ("arbor:KDE" -> KWallet, which Hearth doesn't run), falling back to an
+  #   unencrypted store that loses every cookie it can't decrypt; oo7 is the
+  #   Secret Service.
+  # - No Wayland colour management: under HDR Chromium tags its windows with
+  #   its own SDR luminance and they came out dim.
+  # - The global menu: the accessibility tree (menus drawn in the page, ☰s,
+  #   read over AT-SPI) is built only with this flag or a screen reader, and
+  #   libdbusmenu, which Electron loads at run time to export its native
+  #   menu bar (26 apps with full menus in the menu survey, 2026-11-26).
+  - id: chromium-family
+    match: { toolkit: [electron, chromium] }
+    env:
+      ELECTRON_OZONE_PLATFORM_HINT: auto
+    prefix:
+      LD_LIBRARY_PATH: "{libdbusmenu}"
+    args:
+      - --ozone-platform-hint=auto
+      - --password-store=gnome-libsecret
+      - --disable-features=WaylandWpColorManagerV1
+      - --force-renderer-accessibility=basic
+
+  # The ChatGPT/Codex app chooses X11 itself, ignoring the hint; under
+  # XWayland its title bar couldn't move the window (xwayland-satellite
+  # dropped its _NET_WM_MOVERESIZE with button 0).
+  - id: chatgpt
+    match: { app: [chatgpt, ChatGPT, com.openai.chatgpt], exe: [ChatGPT, chatgpt] }
+    args: [--ozone-platform=wayland]
+
+  # Spotify (CEF) adds --ozone-platform=x11 itself whenever DISPLAY is set,
+  # over any flag; as an X11 window it can't fit the side area. Its menus
+  # are read off its ⋯ over AT-SPI, which CEF builds fully only with
+  # "complete".
+  - id: spotify
+    match: { app: [spotify, com.spotify.Client], exe: [spotify] }
+    unset: [DISPLAY]
+    args:
+      - --enable-features=UseOzonePlatform
+      - --ozone-platform=wayland
+      - --force-renderer-accessibility=complete

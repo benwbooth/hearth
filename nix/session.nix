@@ -70,6 +70,33 @@ in
     });
   '';
 
+  # Launch rules (README "Launch rules"): apps a rule applies to (Electron
+  # and Chromium apps for their global menu, Wayland and the keyring; app
+  # fixes) start through hearth-launch, from desktop entries it keeps in
+  # ~/.local/share/applications, whatever installed them. Synced at login
+  # and whenever an application folder changes (an install, an update, a
+  # rebuild); a sync that changes nothing writes nothing.
+  systemd.user.services.hearth-launch-sync = {
+    description = "hearth-launch: desktop entries starting apps with their launch rules";
+    wantedBy = [ "default.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${hearth}/bin/hearth-launch sync";
+    };
+  };
+  systemd.user.paths.hearth-launch-sync = {
+    description = "hearth-launch: watch the application folders";
+    wantedBy = [ "default.target" ];
+    pathConfig.PathChanged = [
+      "%h/.local/share/applications"
+      "%h/.local/share/flatpak/exports/share/applications"
+      "%h/.nix-profile/share/applications"
+      "/etc/profiles/per-user/%u/share/applications"
+      "/run/current-system/sw/share/applications"
+      "/var/lib/flatpak/exports/share/applications"
+    ];
+  };
+
   systemd.user.services.hearth-ready = {
     description = "Wait until hearth's tray, notifications and global menu are up";
     partOf = [ "graphical-session.target" ];

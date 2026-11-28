@@ -1,0 +1,702 @@
+#!/usr/bin/env python3
+"""hearth-launch: start apps with what they need on the Hearth desktop,
+however they were installed (Nix, Flatpak, AppImage).
+
+    hearth-launch run --app DESKTOP-ID -- COMMAND [ARGS...]
+    hearth-launch sync [--dry-run]
+    hearth-launch detect DESKTOP-ID|COMMAND...
+
+The rules (launch/rules.yaml, then ~/.config/hearth/launch/*.yaml) say what
+an app gets, by toolkit (Electron, Chromium) or by app: environment
+variables and command-line flags (its global menu over AT-SPI or dbusmenu,
+Wayland, the keyring...). They used to live in per-app Nix wrappers, which
+a Flatpak or an AppImage of the same app never went through.
+
+`sync` gives every app a rule applies to an entry in
+~/.local/share/applications (which comes before the system's, Flatpak's and
+Nix's application folders) that is the app's own entry with each Exec=
+starting it through `hearth-launch run`. An entry already there (the user's
+own, Brave's web apps, an AppImage integrator's) is rewritten in place, its
+original kept in ~/.local/state/hearth/launch/originals and put back when
+no rule applies any more; if the app rewrites it, the new one is the
+original. So everything that starts apps from
+their desktop entries applies the rules: hearth's dock, launcher and
+Spotlight, xdg-open, file managers, the portal's "open with", autostart.
+Entries are hearth's only when they say X-Hearth-Launch-Source=: a user's
+own file of the same name is never touched. It writes only what changed, so
+it can run whenever an application folder changes (hearth-launch-sync.path).
+
+`run` applies the matching rules and execs the command; on any error it
+execs the command unchanged: it never keeps an app from starting.
+
+Toolkits are detected without running anything (`detect` shows what):
+- a Flatpak by its installed files (on the host, under
+  {~/.local/share,/var/lib}/flatpak/app/ID/current/active/files);
+- an AppImage by its squashfs listing (unsquashfs -l at the ELF's end);
+- anything else by following the command through wrapper scripts to its
+  binary, and the files next to it.
+Electron: resources/app.asar or default_app.asar beside the binary (or an
+"electron" binary). Chromium-based (Chrome, Brave, CEF): chrome_100_percent.pak
+or resources.pak with icudtl.dat beside it. Results are cached in
+~/.cache/hearth/launch-detect.json by path and modification time.
+"""
+import glob
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+RULE_DIRS = [
+    os.path.normpath(os.path.join(HERE, "..", "launch")),
+    os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "hearth", "launch"),
+]
+DATA_HOME = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+OUT_DIR = os.path.join(DATA_HOME, "applications")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "hearth", "launch-detect.json")
+MARK = "X-Hearth-Launch-Source"
+HASH = "X-Hearth-Launch-Hash"
+STABLE_BIN = "/run/current-system/sw/bin/hearth-launch"
+# The user's own entries (~/.local/share/applications: their own, Brave's
+# web apps, AppImage integrators') are rewritten in place, their originals
+# kept here, put back when no rule applies any more.
+ORIGINALS = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                         "hearth", "launch", "originals")
+IN_PLACE = "in-place"
+
+
+def log(*a):
+    print("hearth-launch:", *a, file=sys.stderr)
+
+
+# ------------------------------------------------------------------ rules
+
+def load_rules():
+    import yaml  # (the helpers' Python has it: hearth's flake)
+    by_id, order = {}, []
+    for d in RULE_DIRS:
+        for f in sorted(glob.glob(os.path.join(d, "*.yaml"))):
+            try:
+                with open(f) as fh:
+                    doc = yaml.safe_load(fh) or {}
+            except (OSError, yaml.YAMLError) as e:
+                log(f"{f}: {e}")
+                continue
+            if doc.get("schema") != "hearth-launch/1":
+                log(f"{f}: not a hearth-launch/1 file")
+                continue
+            for r in doc.get("rules") or []:
+                if not isinstance(r, dict) or not r.get("id"):
+                    continue
+                if r["id"] not in by_id:
+                    order.append(r["id"])
+                by_id[r["id"]] = r
+    return [by_id[i] for i in order]
+
+
+def _norm(s):
+    s = os.path.basename(str(s))
+    s = s.removesuffix(".desktop")
+    if s.startswith(".") and s.endswith("-wrapped"):
+        s = s[1:-len("-wrapped")]
+    return s.lower()
+
+
+def matching(rules, app_ids, exe, toolkit):
+    ids = {_norm(a) for a in app_ids if a}
+    out = []
+    for r in rules:
+        m = r.get("match") or {}
+        hit = (toolkit and toolkit in (m.get("toolkit") or [])) \
+            or bool(ids & {_norm(a) for a in m.get("app") or []}) \
+            or (exe and _norm(exe) in {_norm(e) for e in m.get("exe") or []})
+        if hit:
+            out.append(r)
+    if any(r.get("off") for r in out):
+        return []
+    return out
+
+
+def placeholders(v):
+    lib = os.environ.get("HEARTH_LIBDBUSMENU", "")
+    return str(v).replace("{libdbusmenu}", lib)
+
+
+def merge_args(rules):
+    """The rules' flags in order; a later --switch=value replaces an earlier
+    one of the same switch."""
+    args, pos = [], {}
+    for r in rules:
+        for a in r.get("args") or []:
+            a = placeholders(a)
+            key = a.split("=", 1)[0] if a.startswith("--") else a
+            if key in pos:
+                args[pos[key]] = a
+            else:
+                pos[key] = len(args)
+                args.append(a)
+    return args
+
+
+# ------------------------------------------------------------- detection
+
+def _cache_load():
+    try:
+        with open(CACHE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _cache_save(c):
+    try:
+        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+        tmp = CACHE + f".{os.getpid()}"
+        with open(tmp, "w") as f:
+            json.dump(c, f)
+        os.replace(tmp, CACHE)
+    except OSError:
+        pass
+
+
+def _stamp(path):
+    try:
+        st = os.stat(path)
+        return f"{st.st_mtime_ns}:{st.st_size}"
+    except OSError:
+        return ""
+
+
+def toolkit_of_dir(d):
+    """Electron / Chromium by the files an app ships beside its binary."""
+    try:
+        names = set(os.listdir(d))
+    except OSError:
+        return None
+    res = os.path.join(d, "resources")
+    if os.path.isfile(os.path.join(res, "app.asar")) or os.path.isfile(os.path.join(res, "default_app.asar")) \
+            or os.path.isdir(os.path.join(res, "app.asar.unpacked")):
+        return "electron"
+    if "chrome_100_percent.pak" in names or ("resources.pak" in names and "icudtl.dat" in names):
+        return "chromium"
+    return None
+
+
+def _script_targets(path):
+    """Programs a wrapper script runs: absolute paths after exec (makeWrapper's
+    `exec -a "$0" "/nix/store/..."`, nixpkgs' Electron app wrappers)."""
+    try:
+        with open(path, "rb") as f:
+            text = f.read(256 * 1024).decode("utf-8", "replace")
+    except OSError:
+        return []
+    found = []
+    for line in text.splitlines():
+        if not re.search(r"\bexec\b", line):
+            continue
+        for p in re.findall(r"(/[^\s'\"]+)", line):
+            if os.path.isfile(p) and os.access(p, os.X_OK):
+                found.append(p)
+    return found
+
+
+def _relative_targets(path, text):
+    """Programs a script runs by a name relative to its own folder
+    (`"$HERE/brave"`, `"$(dirname "$(readlink -f "$0")")/ChatGPT"`)."""
+    here = os.path.dirname(path)
+    out = []
+    for name in re.findall(r'[)}"\w]/([A-Za-z0-9._+-]+)"?\s+"?\$[@*]', text):
+        p = os.path.join(here, name)
+        if os.path.isfile(p) and os.access(p, os.X_OK) and p != path:
+            out.append(p)
+    return out
+
+
+STORE_ROOT = re.compile(r"(/nix/store/[a-z0-9]{32}-[^/\s'\"]+)")
+
+
+def toolkit_of_packages(path, text, name):
+    """Last resort for a launcher whose binary can't be followed (an FHS or
+    bubblewrap script, a shell launcher computing its path): the Nix
+    packages it names, those sharing a word with the program first, searched
+    a few levels deep for Electron's or Chromium's files."""
+    roots = []
+    found = [STORE_ROOT.match(path).group(1) if STORE_ROOT.match(path) else None] + STORE_ROOT.findall(text)
+    # And one level on: scripts it names (an FHS env's init script names the
+    # app's package).
+    for p in re.findall(r"(/nix/store/[a-z0-9]{32}-[^\s'\"]+)", text)[:200]:
+        try:
+            if os.path.isfile(p) and os.path.getsize(p) < 512 * 1024:
+                with open(p, "rb") as f:
+                    head = f.read(2)
+                    if head == b"#!":
+                        found += STORE_ROOT.findall(f.read().decode("utf-8", "replace"))
+        except OSError:
+            continue
+    for r in found:
+        if r and r not in roots and os.path.isdir(r):
+            roots.append(r)
+    words = {w for w in re.split(r"[^a-z0-9]+", name.lower()) if len(w) > 2}
+    roots.sort(key=lambda r: not (words & set(re.split(r"[^a-z0-9]+", r[44:].lower()))))
+    for r in roots[:40]:
+        for dirpath, dirnames, filenames in os.walk(r):
+            if dirpath[len(r):].count(os.sep) >= 5:
+                dirnames[:] = []
+                continue
+            if "chrome_100_percent.pak" in filenames or "resources.pak" in filenames or "resources" in dirnames:
+                tk = toolkit_of_dir(dirpath)
+                if not tk:
+                    continue
+                # Only the program's own: an Electron app's files in a folder
+                # named like it (Heroic's opt/heroic, run by a shared
+                # Electron), Chromium's beside an executable named like it
+                # (VS Code's lib/vscode/code), never a Chromium a Qt app
+                # embeds in a subfolder (Zoom's cef/).
+                if tk == "electron" and words & set(re.split(r"[^a-z0-9]+", dirpath[len(r):].lower())):
+                    return tk
+                if any(words & set(re.split(r"[^a-z0-9]+", f.lower())) and os.path.isfile(os.path.join(dirpath, f))
+                       and os.access(os.path.join(dirpath, f), os.X_OK) for f in filenames):
+                    return tk
+    return None
+
+
+def toolkit_of_program(path, depth=0, name=None):
+    """Follow a program through wrapper scripts to its binary."""
+    if not path or depth > 6:
+        return None
+    path = os.path.realpath(path)
+    name = name or os.path.basename(path)
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4)
+    except OSError:
+        return None
+    if head == b"\x7fELF":
+        if path.lower().endswith(".appimage"):
+            return toolkit_of_appimage(path)
+        if os.path.basename(path) in ("electron", ".electron-wrapped"):
+            return "electron"
+        return toolkit_of_dir(os.path.dirname(path))
+    if head[:2] == b"#!":
+        try:
+            with open(path, "rb") as f:
+                text = f.read(256 * 1024).decode("utf-8", "replace")
+        except OSError:
+            text = ""
+        targets = _script_targets(path) + _relative_targets(path, text)
+        for t in targets:
+            # nixpkgs' Electron apps: exec /nix/store/...-electron-35.2.0/bin/electron
+            # (or -electron-unwrapped-...) with the app's asar.
+            pkg = os.path.basename(os.path.dirname(os.path.dirname(t)))
+            if os.path.basename(t) in ("electron", ".electron-wrapped") \
+                    or re.search(r"-electron(-unwrapped)?(-bin)?-\d", pkg):
+                return "electron"
+        for t in targets:
+            tk = toolkit_of_program(t, depth + 1, name)
+            if tk:
+                return tk
+        if depth == 0:
+            return toolkit_of_packages(path, text, name)
+    return None
+
+
+def _elf_end(path):
+    """Where an AppImage's squashfs starts: the end of its ELF part."""
+    import struct
+    with open(path, "rb") as f:
+        h = f.read(64)
+    if h[:4] != b"\x7fELF" or h[4] != 2:
+        return None
+    endian = "<" if h[5] == 1 else ">"
+    shoff, = struct.unpack(endian + "Q", h[0x28:0x30])
+    shentsize, shnum = struct.unpack(endian + "HH", h[0x3A:0x3E])
+    return shoff + shentsize * shnum
+
+
+def toolkit_of_appimage(path):
+    """An AppImage's toolkit from its squashfs listing (never by running it:
+    binfmt would launch it)."""
+    us = shutil.which("unsquashfs")
+    if not us:
+        return None
+    try:
+        off = _elf_end(path)
+        r = subprocess.run([us, "-o", str(off), "-l", "-d", "", path], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired, TypeError):
+        return None
+    names = r.stdout
+    if re.search(r"/resources/(app|default_app)\.asar$", names, re.M):
+        return "electron"
+    if re.search(r"/chrome_100_percent\.pak$", names, re.M):
+        return "chromium"
+    return None
+
+
+def flatpak_files(app_id):
+    for root in (os.path.join(DATA_HOME, "flatpak", "app"), "/var/lib/flatpak/app"):
+        d = os.path.join(root, app_id, "current", "active", "files")
+        if os.path.isdir(d):
+            return d
+    return None
+
+
+def toolkit_of_flatpak(app_id):
+    d = flatpak_files(app_id)
+    if not d:
+        return None
+    # Its metadata names a base app first (org.electronjs.Electron2.BaseApp,
+    # org.chromium.Chromium.BaseApp).
+    try:
+        with open(os.path.join(os.path.dirname(d), "metadata")) as f:
+            meta = f.read()
+        if re.search(r"^base=org\.electronjs\.Electron2\.BaseApp", meta, re.M):
+            return "electron"
+        if re.search(r"^base=org\.chromium\.Chromium\.BaseApp", meta, re.M):
+            return "chromium"
+    except OSError:
+        pass
+    # Else what it ships: an Electron app bundling its own copy.
+    for dirpath, dirnames, filenames in os.walk(d):
+        if dirpath[len(d):].count(os.sep) > 4:
+            dirnames[:] = []
+            continue
+        tk = toolkit_of_dir(dirpath) if ("resources.pak" in filenames or "chrome_100_percent.pak" in filenames
+                                         or "resources" in dirnames) else None
+        if tk:
+            return tk
+    return None
+
+
+def parse_command(argv):
+    """(kind, app id or program path, index where the app's own arguments
+    start). kind: flatpak | appimage | native."""
+    if not argv:
+        return ("native", None, 1)
+    prog = os.path.basename(argv[0])
+    if prog == "flatpak" and "run" in argv:
+        i = argv.index("run") + 1
+        while i < len(argv) and argv[i].startswith("-"):
+            if argv[i] in ("--branch", "--arch", "--command", "--runtime", "--runtime-version", "--cwd") \
+                    and "=" not in argv[i]:
+                i += 1  # its value as the next word
+            i += 1
+        return ("flatpak", argv[i] if i < len(argv) else None, i + 1)
+    if prog == "appimage-run" and len(argv) > 1:
+        return ("appimage", argv[1], 2)
+    path = argv[0] if "/" in argv[0] else shutil.which(argv[0])
+    if path and path.lower().endswith(".appimage"):
+        return ("appimage", path, 1)
+    return ("native", path, 1)
+
+
+def detect(argv, cache=None):
+    """(kind, target, toolkit) for a command, cached by target and its mtime."""
+    kind, target, _ = parse_command(argv)
+    if not target:
+        return (kind, target, None)
+    own = cache is None
+    cache = _cache_load() if own else cache
+    if kind == "flatpak":
+        d = flatpak_files(target)
+        key, stamp = f"flatpak:{target}", _stamp(os.path.dirname(d)) if d else ""
+    else:
+        key, stamp = f"{kind}:{target}", _stamp(target)
+    hit = cache.get(key)
+    if hit and hit.get("stamp") == stamp:
+        return (kind, target, hit.get("toolkit"))
+    if kind == "flatpak":
+        tk = toolkit_of_flatpak(target)
+    elif kind == "appimage":
+        tk = toolkit_of_appimage(target)
+    else:
+        tk = toolkit_of_program(target)
+    cache[key] = {"stamp": stamp, "toolkit": tk}
+    if own:
+        _cache_save(cache)
+    return (kind, target, tk)
+
+
+# -------------------------------------------------------------------- run
+
+def plan(argv, app, rules=None, cache=None):
+    """The command and environment the rules make of `argv`."""
+    rules = load_rules() if rules is None else rules
+    kind, target, toolkit = detect(argv, cache)
+    exe = os.path.basename(target) if target and kind != "flatpak" else None
+    ids = [app, target if kind == "flatpak" else None]
+    hit = matching(rules, ids, exe, toolkit)
+    env = dict(os.environ)
+    cmd = list(argv)
+    if not hit:
+        return cmd, env, hit, (kind, target, toolkit)
+    args = merge_args(hit)
+    _, _, start = parse_command(argv)
+    if kind == "flatpak":
+        # flatpak run [--env=...] ID [flags] [args]: the environment as
+        # flatpak's own options (the sandbox gets them), flags after the id.
+        opts = []
+        for r in hit:
+            for k, v in (r.get("env") or {}).items():
+                opts.append(f"--env={k}={placeholders(v)}")
+            for k, v in (r.get("force") or {}).items():
+                opts.append(f"--env={k}={placeholders(v)}")
+            for k in r.get("unset") or []:
+                opts.append(f"--unset-env={k}")
+        run_at = cmd.index("run") + 1
+        cmd = cmd[:run_at] + opts + cmd[run_at:start] + args + cmd[start:]
+        return cmd, env, hit, (kind, target, toolkit)
+    for r in hit:
+        for k, v in (r.get("env") or {}).items():
+            env.setdefault(k, placeholders(v))
+        for k, v in (r.get("force") or {}).items():
+            env[k] = placeholders(v)
+        for k in r.get("unset") or []:
+            env.pop(k, None)
+        for k, v in (r.get("prefix") or {}).items():
+            v = placeholders(v)
+            if v:
+                env[k] = v + (":" + env[k] if env.get(k) else "")
+    cmd = cmd[:start] + args + cmd[start:]
+    return cmd, env, hit, (kind, target, toolkit)
+
+
+def cmd_run(argv):
+    app = None
+    if argv[:1] == ["--app"] and len(argv) > 1:
+        app, argv = argv[1], argv[2:]
+    if argv[:1] == ["--"]:
+        argv = argv[1:]
+    if not argv:
+        log("run: no command")
+        return 2
+    try:
+        cmd, env, _, _ = plan(argv, app)
+    except Exception as e:  # never keep an app from starting
+        log(f"run {app}: {e!r}; starting it unchanged")
+        cmd, env = argv, dict(os.environ)
+    try:
+        os.execvpe(cmd[0], cmd, env)
+    except OSError as e:
+        if cmd is not argv:
+            try:
+                os.execvp(argv[0], argv)
+            except OSError:
+                pass
+        log(f"{argv[0]}: {e}")
+        return 127
+
+
+# ------------------------------------------------------------------- sync
+
+def app_dirs():
+    """The application folders after the user's, in precedence order: the
+    session's XDG_DATA_DIRS, then NixOS's and Flatpak's standard ones (a
+    user service may not have the session's whole list)."""
+    out = []
+    user = os.environ.get("USER") or os.path.basename(os.path.expanduser("~"))
+    std = [os.path.join(DATA_HOME, "flatpak", "exports", "share"), "/var/lib/flatpak/exports/share",
+           os.path.expanduser("~/.nix-profile/share"), f"/etc/profiles/per-user/{user}/share",
+           "/run/current-system/sw/share", "/usr/local/share", "/usr/share"]
+    for d in (os.environ.get("XDG_DATA_DIRS") or "").split(":") + std:
+        p = os.path.join(d, "applications")
+        if d and os.path.isdir(p) and os.path.realpath(p) != os.path.realpath(OUT_DIR) and p not in out:
+            out.append(p)
+    return out
+
+
+def desktop_files():
+    """desktop id -> file, the first folder's winning (the spec's order)."""
+    found = {}
+    for d in app_dirs():
+        for f in glob.glob(os.path.join(d, "**", "*.desktop"), recursive=True):
+            rel = os.path.relpath(f, d)
+            found.setdefault(rel, f)
+    return found
+
+
+def exec_lines(text):
+    return re.findall(r"^Exec=(.*)$", text, re.M)
+
+
+def unescape_exec(value):
+    """An Exec value as words (the spec's quoting is shell-like; field codes
+    like %U are left as they are)."""
+    try:
+        return shlex.split(value.replace("\\\\", "\\"))
+    except ValueError:
+        return value.split()
+
+
+def exec_quote(word):
+    """A word for an Exec= value: as is, or in double quotes with the
+    spec's escapes (it allows no single quotes)."""
+    if re.fullmatch(r"[A-Za-z0-9_./:@+=,-]+", word):
+        return word
+    quoted = '"' + re.sub(r'(["`$\\])', r"\\\1", word) + '"'
+    # (The string escapes come first: each backslash written twice.)
+    return quoted.replace("\\", "\\\\")
+
+
+def rewrite(text, app, source, launcher):
+    """The entry with each Exec= started through hearth-launch."""
+    def sub(m):
+        v = m.group(1)
+        return f"Exec={exec_quote(launcher)} run --app {exec_quote(app)} -- {v}"
+    out = re.sub(r"^Exec=(.*)$", sub, text, flags=re.M)
+    digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+    marks = f"{MARK}={source}\n{HASH}={digest}\n"
+    # In the [Desktop Entry] group, right after its header.
+    out = re.sub(r"^\[Desktop Entry\]\s*$", lambda m: m.group(0) + "\n" + marks.rstrip("\n"), out, count=1, flags=re.M)
+    return out, digest
+
+
+def entry_mark(path):
+    """X-Hearth-Launch-Source of an entry in our folder, or None."""
+    try:
+        with open(path, errors="replace") as f:
+            m = re.search(rf"^{MARK}=(.*)$", f.read(), re.M)
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def ours(path):
+    try:
+        with open(path, errors="replace") as f:
+            return re.search(rf"^{MARK}=(.*)$", f.read(), re.M) is not None
+    except OSError:
+        return False
+
+
+def cmd_sync(argv):
+    dry = "--dry-run" in argv
+    rules = load_rules()
+    cache = _cache_load()
+    launcher = STABLE_BIN if os.path.exists(STABLE_BIN) else os.path.realpath(sys.argv[0])
+    wanted = {}
+    # Candidates: the user's own entries (their text, or for one already
+    # rewritten in place its kept original), then the application folders'
+    # entries no user entry hides.
+    candidates = {}
+    for f in glob.glob(os.path.join(OUT_DIR, "**", "*.desktop"), recursive=True):
+        rel = os.path.relpath(f, OUT_DIR)
+        mark = entry_mark(f)
+        if mark is None:
+            candidates[rel] = (f, True)
+        elif mark == IN_PLACE and os.path.exists(os.path.join(ORIGINALS, rel)):
+            candidates[rel] = (os.path.join(ORIGINALS, rel), True)
+    for rel, f in desktop_files().items():
+        candidates.setdefault(rel, (f, False))
+    for rel, (f, in_place) in sorted(candidates.items()):
+        try:
+            with open(f, errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        if MARK in text or "[Desktop Entry]" not in text:
+            continue
+        execs = exec_lines(text)
+        if not execs:
+            continue
+        app = rel[:-len(".desktop")].replace(os.sep, "-")
+        argv0 = unescape_exec(execs[0])
+        try:
+            _, _, hit, _ = plan([a for a in argv0 if not re.fullmatch(r"%[a-zA-Z]", a)], app, rules, cache)
+        except Exception as e:
+            log(f"{rel}: {e!r}")
+            continue
+        if hit:
+            wanted[rel] = (f, text, app, [r["id"] for r in hit], in_place)
+    _cache_save(cache)
+
+    changed = removed = 0
+    for rel, (src, text, app, ids, in_place) in wanted.items():
+        dst = os.path.join(OUT_DIR, rel)
+        new, _ = rewrite(text, app, IN_PLACE if in_place else src, launcher)
+        try:
+            with open(dst, errors="replace") as fh:
+                if fh.read() == new:
+                    continue
+        except OSError:
+            pass
+        changed += 1
+        print(f"{'would write' if dry else 'write'} {rel} ({', '.join(ids)}{', in place' if in_place else ''})")
+        if dry:
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if in_place and entry_mark(dst) is None:
+            # Keep the original (the user's file, or the app's new version
+            # of it) before rewriting it.
+            keep = os.path.join(ORIGINALS, rel)
+            os.makedirs(os.path.dirname(keep), exist_ok=True)
+            shutil.copy2(dst, keep)
+        tmp = dst + ".hearth-tmp"
+        with open(tmp, "w") as fh:
+            fh.write(new)
+        if os.path.exists(dst):
+            shutil.copymode(dst, tmp)
+        os.replace(tmp, dst)
+    # Ours no longer wanted (the app went away, no rule applies any more):
+    # removed, or for one rewritten in place, its original put back.
+    for f in glob.glob(os.path.join(OUT_DIR, "**", "*.desktop"), recursive=True):
+        rel = os.path.relpath(f, OUT_DIR)
+        mark = entry_mark(f)
+        if rel in wanted or mark is None:
+            continue
+        removed += 1
+        keep = os.path.join(ORIGINALS, rel)
+        if mark == IN_PLACE and os.path.exists(keep):
+            print(f"{'would restore' if dry else 'restore'} {rel}")
+            if not dry:
+                shutil.copy2(keep, f)
+                os.remove(keep)
+        else:
+            print(f"{'would remove' if dry else 'remove'} {rel}")
+            if not dry:
+                os.remove(f)
+    print(f"{len(wanted)} apps through hearth-launch; {changed} written, {removed} removed")
+    return 0
+
+
+def cmd_detect(argv):
+    rules = load_rules()
+    for a in argv:
+        files = desktop_files()
+        rel = a if a.endswith(".desktop") else a + ".desktop"
+        if rel in files:
+            with open(files[rel], errors="replace") as fh:
+                ex = exec_lines(fh.read())
+            words = [w for w in unescape_exec(ex[0]) if not re.fullmatch(r"%[a-zA-Z]", w)] if ex else []
+            app = rel[:-len(".desktop")]
+        else:
+            words, app = shlex.split(a), None
+        cmd, env, hit, (kind, target, tk) = plan(words, app, rules)
+        changed_env = {k: env[k] for k in env if os.environ.get(k) != env[k]}
+        gone = [k for k in os.environ if k not in env]
+        print(json.dumps({"app": app, "kind": kind, "target": target, "toolkit": tk,
+                          "rules": [r["id"] for r in hit], "command": cmd,
+                          "env": changed_env, "unset": gone}, indent=1))
+    return 0
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__)
+        return 2
+    sub, rest = sys.argv[1], sys.argv[2:]
+    if sub == "run":
+        return cmd_run(rest)
+    if sub == "sync":
+        return cmd_sync(rest)
+    if sub == "detect":
+        return cmd_detect(rest)
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -431,6 +431,37 @@ docstring), so a second copy with `HEARTH_APPMENU_REGISTRAR=0` can watch and
 click any menu on the bus; `hearth-ipc call appmenu dump` prints what the
 menu bar has. Never run the registrar on the live bus from a test session.
 
+Reading an app's own menu (a ☰, an in-page Electron menu, a drawer, a
+self-drawn menu bar) means opening it in the app. That happens only while
+the user is in the global menu (its bar under the pointer, or one of its
+menus open: `hearth-ipc call appmenu engage true` in tests), and inside
+arbor's ProbeWindow, which shows the window frozen as it was while the app
+keeps running underneath, so the read is never seen.
+
+## Launch rules
+
+What an app needs to start right on this desktop (its global menu, Wayland,
+the keyring) lives in `launch/rules.yaml`, by toolkit first, by app only
+where an app needs more: every Electron and Chromium-based app gets the
+accessibility flag and libdbusmenu (its menus), Wayland and the Secret
+Service, whether Nix, a Flatpak or an AppImage installed it, and an app
+nobody wrote a rule for is covered by its toolkit's. Your own rules go in
+`~/.config/hearth/launch/*.yaml` (same `id` replaces a rule; `off: true`
+turns an app off).
+
+`helpers/hearth-launch` applies them. `hearth-launch sync` (a user service,
+at login and whenever an application folder changes) gives each app a rule
+applies to a desktop entry in `~/.local/share/applications` that starts it
+through `hearth-launch run`, so the dock, Spotlight, xdg-open, file
+managers and autostart all apply the rules; entries already there (yours,
+Brave's web apps) are rewritten in place, their originals kept in
+`~/.local/state/hearth/launch/originals` and put back when no rule applies.
+`hearth-launch detect APP` shows what an app would get. Toolkits are
+detected from files (a Flatpak's installed files, an AppImage's listing,
+the files beside a binary found through its wrapper scripts), never by
+running anything. Apps started from a terminal or by D-Bus activation don't
+go through it.
+
 ## Look
 
 hearth follows macOS 26 Tahoe ("Liquid Glass"). The numbers below are the spec;
