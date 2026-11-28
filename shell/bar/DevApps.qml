@@ -269,48 +269,54 @@ Indicator {
             color: Theme.border
         }
 
-        Flickable {
-            id: flick
+        Item {
+            id: listHost
             Layout.fillWidth: true
             Layout.preferredWidth: 540
-            // Tall enough for every project; past 85% of the screen it scrolls.
-            readonly property real maxH: (root.QsWindow.window && root.QsWindow.window.screen
-                ? root.QsWindow.window.screen.height : 1600) * 0.85 - 80
+            // Grow with the project list up to a comfortable popup height, then scroll.
+            readonly property real screenH: root.QsWindow.window && root.QsWindow.window.screen
+                ? root.QsWindow.window.screen.height : 1080
+            readonly property real maxH: Math.max(260, Math.min(620, Math.round(screenH * 0.65) - 100))
             Layout.preferredHeight: Math.min(list.implicitHeight, maxH)
-            contentHeight: list.implicitHeight
-            contentWidth: width
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
+            Layout.maximumHeight: maxH
 
-            ColumnLayout {
-                id: list
-                width: flick.width
-                spacing: 0
+            Flickable {
+                id: flick
+                anchors.fill: parent
+                contentHeight: list.implicitHeight
+                contentWidth: width
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
 
-                Repeater {
-                    model: root.projects
-                    delegate: MouseArea {
-                        id: row
-                        required property var modelData
-                        readonly property var p: modelData
-                        readonly property var st: root.status(p)
-                        Layout.fillWidth: true
-                        implicitHeight: rowLayout.implicitHeight + 12
-                        hoverEnabled: true
-                        onClicked: { root.act(["start", p.main.id]); root.popup.close(); }
+                ColumnLayout {
+                    id: list
+                    width: flick.width
+                    spacing: 0
 
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: Theme.radius
-                            color: row.pressed ? Theme.pressed : row.containsMouse ? Theme.hover : "transparent"
-                        }
+                    Repeater {
+                        model: root.projects
+                        delegate: MouseArea {
+                            id: row
+                            required property var modelData
+                            readonly property var p: modelData
+                            readonly property var st: root.status(p)
+                            Layout.fillWidth: true
+                            implicitHeight: rowLayout.implicitHeight + 12
+                            hoverEnabled: true
+                            onClicked: { root.act(["start", p.main.id]); root.popup.close(); }
 
-                        RowLayout {
-                            id: rowLayout
-                            anchors.fill: parent
-                            anchors.leftMargin: 6
-                            anchors.rightMargin: 4
-                            spacing: 8
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: Theme.radius
+                                color: row.pressed ? Theme.pressed : row.containsMouse ? Theme.hover : "transparent"
+                            }
+
+                            RowLayout {
+                                id: rowLayout
+                                anchors.fill: parent
+                                anchors.leftMargin: 6
+                                anchors.rightMargin: flick.contentHeight > flick.height + 1 ? 12 : 4
+                                spacing: 8
 
                             Item {
                                 Layout.preferredWidth: 32
@@ -411,19 +417,21 @@ Indicator {
                                 tooltip: "Stop " + row.p.name
                                 onClicked: row.p.running.forEach(a => root.act(["stop", a.id]))
                             }
-                            BarButton {
-                                implicitHeight: 36
-                                implicitWidth: 32
-                                iconSize: 16
-                                icon: "view-list-text"
-                                tooltip: "Log"
-                                tooltipSub: "Builds, runs and deploys, as they happen"
-                                onClicked: { root.act(["logs-window"].concat(root.logArgs(row.p))); root.popup.close(); }
+                                BarButton {
+                                    implicitHeight: 36
+                                    implicitWidth: 32
+                                    iconSize: 16
+                                    icon: "view-list-text"
+                                    tooltip: "Log"
+                                    tooltipSub: "Builds, runs and deploys, as they happen"
+                                    onClicked: { root.act(["logs-window"].concat(root.logArgs(row.p))); root.popup.close(); }
+                                }
                             }
                         }
                     }
                 }
             }
+            ScrollAssist { flickable: flick }
         }
     }
 }
