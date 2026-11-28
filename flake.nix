@@ -156,6 +156,12 @@
         makeWrapper $out/share/hearth/helpers/hearth-launch $out/bin/hearth-launch \
           --set-default HEARTH_LIBDBUSMENU ${pkgs.libdbusmenu}/lib \
           --prefix PATH : ${lib.makeBinPath [ python pkgs.squashfsTools ]}
+        # hearth-open: xdg-open and open through GIO (default apps, desktop
+        # entries and so launch rules); xdg-utils' xdg-open as its fallback.
+        makeWrapper $out/share/hearth/helpers/hearth-open $out/bin/hearth-open \
+          --set-default HEARTH_GIO ${pkgs.glib.bin}/bin/gio \
+          --set-default HEARTH_XDG_OPEN ${pkgs.xdg-utils}/bin/xdg-open \
+          --prefix PATH : ${lib.makeBinPath [ pkgs.coreutils pkgs.gnused ]}
         # Apps launched from the dock inherit the bar's working directory;
         # start in $HOME so a bar run from a since-deleted directory doesn't
         # hand every app a dangling cwd.

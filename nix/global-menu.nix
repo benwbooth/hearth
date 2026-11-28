@@ -23,9 +23,9 @@
 # - arbor/config.kdl (hearth's session config): GTK_MODULES (appmenu-gtk-
 #   module, for plain GtkMenuBars; gail and atk-bridge, GTK 2 apps on
 #   AT-SPI) and JAVA_TOOL_OPTIONS (the Java bridge).
-# - Electron apps whose menus aren't exported need
-#   `hearth.lib.globalMenu.electronFlags` in their wrappers: Electron only
-#   builds its accessibility tree with it (or with a screen reader).
+# - Electron and Chromium-based apps get their accessibility flag and
+#   libdbusmenu at launch (launch/rules.yaml, hearth-launch): Electron only
+#   builds its accessibility tree with the flag (or with a screen reader).
 self:
 { config, lib, options, pkgs, ... }:
 let

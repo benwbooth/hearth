@@ -67,6 +67,11 @@ STABLE_BIN = "/run/current-system/sw/bin/hearth-launch"
 ORIGINALS = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
                          "hearth", "launch", "originals")
 IN_PLACE = "in-place"
+# Commands for terminal launches (`code .`, `brave`): one per covered app,
+# starting the real program through `hearth-launch run`; the session puts
+# this folder first on PATH (nix/session.nix). Ours entirely: sync rewrites it.
+SHIM_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                        "hearth", "launch", "bin")
 
 
 def _std_path():
@@ -78,8 +83,9 @@ def _std_path():
              f"/etc/profiles/per-user/{user}/bin", "/run/current-system/sw/bin",
              os.path.join(DATA_HOME, "flatpak", "exports", "bin"), "/var/lib/flatpak/exports/bin",
              "/usr/local/bin", "/usr/bin", "/bin"]
-    have = (os.environ.get("PATH") or "").split(":")
-    return ":".join([p for p in have if p] + [p for p in extra if p not in have])
+    have = [p for p in (os.environ.get("PATH") or "").split(":")
+            if p and os.path.realpath(p) != os.path.realpath(SHIM_DIR)]
+    return ":".join(have + [p for p in extra if p not in have])
 
 
 def which(name):
@@ -490,6 +496,12 @@ def cmd_run(argv):
     if not argv:
         log("run: no command")
         return 2
+    # The real program, never our own command for it (SHIM_DIR is first on
+    # PATH): the rules would apply twice.
+    if "/" not in argv[0]:
+        real = which(argv[0])
+        if real:
+            argv = [real] + argv[1:]
     try:
         cmd, env, _, _ = plan(argv, app)
     except Exception as e:  # never keep an app from starting
@@ -657,6 +669,40 @@ def cmd_sync(argv):
         if os.path.exists(dst):
             shutil.copymode(dst, tmp)
         os.replace(tmp, dst)
+    # Terminal commands: one per program a covered entry starts by name or
+    # path (not Flatpaks: their commands are flatpak's).
+    shims = {}
+    # (The app's main entry first: code before code-url-handler.)
+    for rel, (src, text, app, ids, in_place) in sorted(wanted.items(), key=lambda kv: (len(kv[1][2]), kv[0])):
+        words = unescape_exec(exec_lines(text)[0])
+        if not words or os.path.basename(words[0]) in ("flatpak", "appimage-run", "env"):
+            continue
+        name = os.path.basename(words[0])
+        real = words[0] if "/" in words[0] else which(words[0])
+        if real and name not in shims:
+            shims[name] = (real, app)
+    if not dry:
+        os.makedirs(SHIM_DIR, exist_ok=True)
+    for name, (real, app) in shims.items():
+        body = (f"#!/bin/sh\n# hearth-launch sync: {name} with its launch rules (desktop entry {app}).\n"
+                f"exec {shlex.quote(launcher)} run --app {shlex.quote(app)} -- {shlex.quote(real)} \"$@\"\n")
+        path = os.path.join(SHIM_DIR, name)
+        try:
+            with open(path) as fh:
+                if fh.read() == body:
+                    continue
+        except OSError:
+            pass
+        if not dry:
+            with open(path + ".tmp", "w") as fh:
+                fh.write(body)
+            os.chmod(path + ".tmp", 0o755)
+            os.replace(path + ".tmp", path)
+    for f in glob.glob(os.path.join(SHIM_DIR, "*")):
+        if os.path.basename(f) not in shims and not dry:
+            os.remove(f)
+    print(f"{len(shims)} commands in {SHIM_DIR}")
+
     # Ours no longer wanted (the app went away, no rule applies any more):
     # removed, or for one rewritten in place, its original put back.
     for f in glob.glob(os.path.join(OUT_DIR, "**", "*.desktop"), recursive=True):

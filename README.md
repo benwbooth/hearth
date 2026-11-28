@@ -459,8 +459,16 @@ Brave's web apps) are rewritten in place, their originals kept in
 `hearth-launch detect APP` shows what an app would get. Toolkits are
 detected from files (a Flatpak's installed files, an AppImage's listing,
 the files beside a binary found through its wrapper scripts), never by
-running anything. Apps started from a terminal or by D-Bus activation don't
-go through it.
+running anything. For terminal launches (`code .`, `brave`), sync also
+writes a command per covered program into
+`~/.local/state/hearth/launch/bin`, which the session puts first on PATH;
+only D-Bus-activated starts don't go through it. Electron and Chromium
+apps need no Nix module of their own any more: install them as they come.
+
+`xdg-open` (and `open`, the same) is `hearth-open`: it opens through GIO,
+so the default apps (`mimeapps.list`) and the desktop entries decide, and
+what opens gets its launch rules. xdg-utils' own chose by the desktop's
+name, and arbor's "arbor:KDE" sent it looking for KDE's tools.
 
 ## Look
 

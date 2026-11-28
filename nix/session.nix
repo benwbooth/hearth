@@ -84,6 +84,9 @@ in
       ExecStart = "${hearth}/bin/hearth-launch sync";
     };
   };
+  # Its commands for terminal launches (`code .`, `brave`): first on PATH,
+  # so they start the apps with their rules too.
+  environment.sessionVariables.PATH = [ "$HOME/.local/state/hearth/launch/bin" ];
   systemd.user.paths.hearth-launch-sync = {
     description = "hearth-launch: watch the application folders";
     wantedBy = [ "default.target" ];
@@ -127,6 +130,13 @@ in
   # (satty) and the launcher (vicinae).
   environment.systemPackages = [
     hearth
+    # xdg-open, and `open` for short, through hearth-open (GIO: default
+    # apps and desktop entries, so launch rules too), ahead of xdg-utils'.
+    (lib.hiPrio (pkgs.runCommand "hearth-open-commands" { } ''
+      mkdir -p $out/bin
+      ln -s ${hearth}/bin/hearth-open $out/bin/xdg-open
+      ln -s ${hearth}/bin/hearth-open $out/bin/open
+    ''))
     pkgs.swaybg pkgs.wlsunset pkgs.swayidle
     pkgs.xwayland-satellite
     pkgs.satty

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# hearth-open: xdg-open (and `open`, the same) for the Hearth desktop.
+#
+#   xdg-open FILE|URL...   each with its default app
+#
+# xdg-utils' xdg-open chooses by the desktop's name, and arbor says
+# "arbor:KDE" (for KDE apps' sake), so it went looking for KDE's tools.
+# This opens through GIO instead: the default apps (mimeapps.list) and the
+# desktop entries, hearth-launch's among them, so what opens gets its launch
+# rules (launch/rules.yaml) like a launch from the dock. If GIO can't open
+# something, xdg-utils' xdg-open gets a go.
+set -u
+
+GIO=${HEARTH_GIO:-gio}
+FALLBACK=${HEARTH_XDG_OPEN:-}
+
+case "${1:-}" in
+  ""|-h|--help|--manual) sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'; [ -n "${1:-}" ]; exit $? ;;
+  --version) echo "hearth-open 1"; exit 0 ;;
+esac
+
+status=0
+for a in "$@"; do
+  if ! "$GIO" open "$a" 2>/dev/null; then
+    if [ -n "$FALLBACK" ] && [ -x "$FALLBACK" ]; then
+      "$FALLBACK" "$a" || status=$?
+    else
+      echo "xdg-open: can't open $a" >&2
+      status=4
+    fi
+  fi
+done
+exit $status
