@@ -26,18 +26,33 @@ Scope {
 
     PanelWindow {
         id: win
-        readonly property var targetScreen: Quickshell.screens.find(s => s.name === Launchpad.screenName) || Compositor.focusedScreen
+        readonly property var targetScreen: Quickshell.screens.find(s => !!s.name && s.name === Launchpad.screenName) || Compositor.focusedScreen
         screen: targetScreen
-        // A surface lost while a monitor was away (put on Qt's placeholder
-        // screen, or dropped with its output) comes back on the next open:
-        // the window is made again on a real screen.
+        // A layer surface cannot map while the last output is absent. Qt
+        // then closes the backing window, even though Launchpad.open stays
+        // true. Recover on screen/compositor changes too, rather than waiting
+        // for another openChanged (which also kept the Dock out indefinitely).
+        // Hiding a Quickshell PanelWindow destroys its backing window; defer
+        // recreating it until screen changes and close callbacks have settled.
+        function remap() {
+            visible = false;
+            remapTimer.restart();
+        }
+        onTargetScreenChanged: remap()
+        onClosed: remapTimer.restart()
+        Timer {
+            id: remapTimer
+            interval: 0
+            onTriggered: win.visible = !!win.targetScreen
+        }
+        Connections {
+            target: Compositor
+            function onCompositorStarted() { win.remap(); }
+        }
         Connections {
             target: Launchpad
             function onOpenChanged() {
-                if (Launchpad.open && !win.backingWindowVisible) {
-                    win.visible = false;
-                    Qt.callLater(() => { win.visible = true; });
-                }
+                if (Launchpad.open && !win.backingWindowVisible) win.remap();
             }
         }
         // Never unmapped: closed, it's a 1x1 surface that takes no input and
@@ -45,7 +60,7 @@ Scope {
         // so every icon was rasterised again on each open (seconds of blank
         // icons); this way they're loaded once and opening is instant.
         readonly property bool shown: Launchpad.open || stage.opacity > 0.01
-        visible: true
+        visible: !!targetScreen
         anchors { top: true; left: true; bottom: shown; right: shown }
         implicitWidth: shown ? 0 : 1
         implicitHeight: shown ? 0 : 1
