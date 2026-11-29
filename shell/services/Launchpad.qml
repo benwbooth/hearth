@@ -56,6 +56,35 @@ Singleton {
     // low load. Checked at most every 300 ms, against a signature.
     property var apps: []
     property string appsSig: ""
+    // Entries currently watched for in-place metadata changes (see below).
+    property var watchedEntries: []
+    function scheduleRebuild() { if (!appsTimer.running) appsTimer.start() }
+    function watchEntries(list) {
+        const w = watchedEntries
+        if (w.length === list.length && w.every((e, i) => e === list[i])) return
+        for (const e of w) {
+            try {
+                e.iconChanged.disconnect(scheduleRebuild)
+                e.nameChanged.disconnect(scheduleRebuild)
+                e.noDisplayChanged.disconnect(scheduleRebuild)
+                e.categoriesChanged.disconnect(scheduleRebuild)
+            } catch (err) {}
+        }
+        for (const e of list) {
+            try {
+                e.iconChanged.connect(scheduleRebuild)
+                e.nameChanged.connect(scheduleRebuild)
+                e.noDisplayChanged.connect(scheduleRebuild)
+                e.categoriesChanged.connect(scheduleRebuild)
+            } catch (err) {}
+        }
+        watchedEntries = list
+    }
+    // Quickshell watches the applications directories (inotify) and, on a
+    // .desktop change, updates its entries in place without reordering the
+    // model — so valuesChanged may not fire for an edit. Each kept entry's
+    // metadata signals are watched too, and schedule the same debounced
+    // rebuild, so renames, icon swaps and hides show up on their own.
     function rebuildApps() {
         const seen = new Set();
         const keep = [];
@@ -67,6 +96,7 @@ Singleton {
             sig.push(e.id + "\u0001" + e.name + "\u0001" + (e.icon || "") + "\u0001" + (e.categories || []).join(";"));
         }
         const s = sig.sort().join("\u0002");
+        watchEntries(keep);
         if (s === appsSig) {
             // Same apps, but Quickshell made new objects for them (the old
             // ones are deleted): point each entry at its new object, in
@@ -82,7 +112,7 @@ Singleton {
     }
     Connections {
         target: DesktopEntries.applications
-        function onValuesChanged() { if (!appsTimer.running) appsTimer.start(); }
+        function onValuesChanged() { scheduleRebuild() }
     }
     Timer { id: appsTimer; interval: 300; onTriggered: root.rebuildApps() }
     Component.onCompleted: rebuildApps()
