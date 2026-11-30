@@ -17,6 +17,8 @@ mod printers;
 mod rclone;
 mod tray_pids;
 mod user;
+mod clipboard;
+mod session;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
@@ -36,7 +38,11 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-tray-pids", tray_pids::main),
     ("hearth-user", user::main),
     ("hearth-ai", hearth_ai::main),
+    ("hearth-clipboard", clipboard::main),
+    ("hearth-session", session::main),
 ];
+
+const ALIASES: &[(&str, &str)] = &[];
 
 fn main() {
     let mut args: Vec<String> = std::env::args().collect();
@@ -51,7 +57,8 @@ fn main() {
         args.remove(0);
         name = args[0].clone();
     }
-    let Some((_, run)) = HELPERS.iter().find(|(n, _)| *n == name) else {
+    let real = ALIASES.iter().find(|(a, _)| *a == name).map(|(_, n)| *n).unwrap_or(&name);
+    let Some((_, run)) = HELPERS.iter().find(|(n, _)| *n == real) else {
         eprintln!("hearth-helpers: no helper named {name:?}");
         std::process::exit(127);
     };
