@@ -4,12 +4,14 @@
 //! shell, systemd units and D-Bus .service files call them as before.
 //! `hearth-helpers NAME ARGS...` runs one by name too.
 
+mod printers;
 mod tray_pids;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
 /// Every helper by its installed name.
 pub const HELPERS: &[(&str, Main)] = &[
+    ("hearth-printers", printers::main),
     ("hearth-tray-pids", tray_pids::main),
 ];
 
