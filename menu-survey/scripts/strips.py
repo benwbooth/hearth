@@ -2,7 +2,10 @@
 """Contact sheets of no-tree windows' top strips (data/shots/top/*.png, saved
 by ocr-top.py) for a person to say which show a menu bar or a menu button.
 
-    strips.py OUTDIR [PER_SHEET]
+    strips.py OUTDIR [PER_SHEET] [ATTRS_FILE]
+
+ATTRS_FILE: only these apps (one attr per line), e.g. the todo ones not in
+data/looked.tsv yet.
 
 Writes OUTDIR/sheet-NN.png (strips stacked, each cut to 1100 px wide, a black
 rule between) and prints which app is which strip, top to bottom. The
@@ -22,6 +25,9 @@ per = int(sys.argv[2]) if len(sys.argv) > 2 else 8
 W = 1100
 os.makedirs(out, exist_ok=True)
 files = sorted(glob.glob(os.path.join(ROOT, "data", "shots", "top", "*.png")))
+if len(sys.argv) > 3:
+    only = {l.strip().replace("/", "_") for l in open(sys.argv[3]) if l.strip()}
+    files = [f for f in files if os.path.basename(f)[:-4] in only]
 for n in range(0, len(files), per):
     rows, names = [], []
     for f in files[n:n + per]:
