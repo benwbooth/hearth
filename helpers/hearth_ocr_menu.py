@@ -443,9 +443,10 @@ def menu_bar(rows, k=1.0, top=70):
                     or any(c.isdigit() for c in t[1:]):
                 break
             titles.append((t, ((g[0]["x0"] + g[-1]["x1"]) / 2, (min(d["y0"] for d in g) + max(d["y1"] for d in g)) / 2)))
-        if len(titles) < 3:
-            continue
-        if not {t.lower() for t, _ in titles} & STD_TITLES:
+        std = [t for t, _ in titles if t.lower() in STD_TITLES]
+        # Three titles, one of them standard; or two standard ones alone
+        # (MSBuild Log Viewer's "File Help").
+        if not ((len(titles) >= 3 and std) or (len(titles) == 2 and len(std) == 2)):
             continue
         return titles
     return []
