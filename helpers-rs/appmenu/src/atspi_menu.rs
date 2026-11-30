@@ -1534,6 +1534,9 @@ impl AtspiMenu {
     }
 
     fn open(&mut self, nid: i64, timers: &mut Timers) {
+        if hearth_common::env("HEARTH_OCR_DEBUG").is_some() {
+            err(format!("open {nid}: path {:?}, kind {:?}, busy {}, alive {}", self.paths.get(&nid), self.kind, self.busy, self.alive));
+        }
         let Some(path) = self.paths.get(&nid).cloned() else { return };
         if !self.alive || self.kind.is_none() {
             return;
@@ -2371,10 +2374,23 @@ impl AtspiMenu {
         let Some((before, _)) = ses.rows(None) else { return };
         let Some((x, y)) = self.ocrbar.as_ref().map(|b| b.titles[i as usize].1) else { return };
         if !self.ocr_click_at(x, y) {
+            if hearth_common::env("HEARTH_OCR_DEBUG").is_some() {
+                err(format!("ocr: click on title {i} at ({x}, {y}) failed"));
+            }
             return;
         }
         sleep(0.6);
-        let (found, size) = ses.read_popup(&before);
+        // Below the title (its row's lower half; the title's highlight
+        // isn't part of the menu).
+        let (mut found, mut size) = ses.read_popup_below(&before, Some(y + 10.0));
+        if found.is_empty() {
+            // Not drawn yet (a slow app, a busy machine): once more.
+            sleep(1.0);
+            (found, size) = ses.read_popup_below(&before, Some(y + 10.0));
+        }
+        if hearth_common::env("HEARTH_OCR_DEBUG").is_some() {
+            err(format!("ocr: title {i} at ({x}, {y}): {found:?}"));
+        }
         let k = match (size, ocr::window_size(self.window)) {
             (Some((w, _)), Some((ww, _))) if ww != 0.0 => w as f64 / ww,
             _ => 1.0,

@@ -664,6 +664,14 @@ fn worker_send(obj: &J) -> bool {
             let stdout = child.stdout.take().unwrap();
             w.stdin = child.stdin.take();
             w.child = Some(child);
+            // A new worker starts not engaged: tell it where the user is
+            // now (an "engaged" sent before it existed was dropped, and
+            // its reads that wait for the user never ran).
+            if ENGAGED_NOW.with(|e| e.get()) {
+                if let Some(s) = w.stdin.as_mut() {
+                    let _ = writeln!(s, "{}", json!({"cmd": "engaged", "on": true})).and_then(|_| s.flush());
+                }
+            }
             let tx = rt::sender();
             std::thread::spawn(move || {
                 for line in std::io::BufReader::new(stdout).lines() {
@@ -681,6 +689,11 @@ fn worker_send(obj: &J) -> bool {
         }
         ok
     })
+}
+
+thread_local! {
+    /// The shell's last "engaged" (a worker started later gets it).
+    static ENGAGED_NOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn worker_alive() -> bool {
@@ -955,6 +968,7 @@ fn handle(line: &str) {
             "engaged" => {
                 // The user is in the global menu (shell AppMenu.engaged): the
                 // accessibility reader may open the app's menus to read them now.
+                ENGAGED_NOW.with(|e| e.set(crate::util::truthy(c.get("on"))));
                 if worker_alive() {
                     worker_send(&json!({"cmd": "engaged", "on": crate::util::truthy(c.get("on"))}));
                 }

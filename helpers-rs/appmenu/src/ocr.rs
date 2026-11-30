@@ -606,6 +606,32 @@ pub fn changed_box(a: Option<&Grey>, b: &Grey) -> Option<(usize, usize, usize, u
     Some((x0.saturating_sub(pad), y0.saturating_sub(pad), (x1 + pad).min(w), (y1 + pad).min(h)))
 }
 
+/// The bounds of every pixel that changed (by more than changed_box's
+/// step) between two grey captures of the same size; None if none did.
+pub fn changed_bounds(a: Option<&Grey>, b: &Grey) -> Option<(usize, usize, usize, usize)> {
+    let (pad, step) = (2usize, 24i32);
+    let a = a?;
+    if a.w != b.w || a.h != b.h {
+        return None;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+    for y in 0..a.h {
+        let (p, q) = (&a.rows[y], &b.rows[y]);
+        if p == q {
+            continue;
+        }
+        for x in 0..a.w {
+            if (p[x] as i32 - q[x] as i32).abs() > step {
+                x0 = x0.min(x);
+                x1 = x1.max(x + 1);
+                y0 = y0.min(y);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    (x1 > x0 && y1 > y0).then(|| (x0.saturating_sub(pad), y0.saturating_sub(pad), (x1 + pad).min(a.w), (y1 + pad).min(a.h)))
+}
+
 const STD_TITLES: &[&str] = &["file", "edit", "view", "help", "tools", "go", "window", "windows", "options",
     "settings", "insert", "format", "bookmarks", "history", "search", "project", "preferences"];
 
@@ -833,14 +859,42 @@ impl Session {
     /// capture's size. Read twice: the second time cropped to the text
     /// column, so its icons can't swallow a word ("About").
     pub fn read_popup(&mut self, before: &[Row]) -> (Vec<Found>, Option<(usize, usize)>) {
+        self.read_popup_below(before, None)
+    }
+
+    /// read_popup, only below `top` (logical pixels): the drawn bar's
+    /// title that opened the menu, highlighted in the changed area, kept
+    /// tesseract from reading the menu under it at all (NBTExplorer's
+    /// boxed "Help" over "About F1").
+    pub fn read_popup_below(&mut self, before: &[Row], top: Option<f64>) -> (Vec<Found>, Option<(usize, usize)>) {
         let Some(p) = self.shot() else { return (vec![], None) };
         let r = (|| -> anyhow::Result<(Vec<Found>, Option<(usize, usize)>)> {
             let g = read_png(&p)?;
             let (w, h) = (g.w, g.h);
             // Only where the window changed (the menu drawn over the page:
             // DOSBox-X's console text beside it would join its lines).
-            let mut bx = changed_box(self.before_px.as_ref(), &g);
+            let k = match window_size(self.window) {
+                Some((ww, _)) if ww != 0.0 => w as f64 / ww,
+                _ => 1.0,
+            };
+            let top_px = top.map(|t| ((t * k) as usize).min(h));
+            let below = |b: (usize, usize, usize, usize)| match top_px {
+                Some(t) if b.3 > t + 4 => (b.0, b.1.max(t), b.2, b.3),
+                _ => b,
+            };
+            let mut bx = changed_box(self.before_px.as_ref(), &g).map(below);
             let mut rows = menu_rows(before, ocr_rows_of(&p, &g, bx)?);
+            if rows.is_empty() {
+                // A menu the colour of the page under it (NBTExplorer's
+                // white menu on its white window): only its icon strip
+                // changed as a block. Everything that changed, then.
+                if let Some(b) = changed_bounds(self.before_px.as_ref(), &g).map(below) {
+                    if Some(b) != bx {
+                        bx = Some(b);
+                        rows = menu_rows(before, ocr_rows_of(&p, &g, bx)?);
+                    }
+                }
+            }
             let col = text_column(&rows);
             if let (false, Some(col)) = (rows.is_empty(), col) {
                 let right = match bx {
