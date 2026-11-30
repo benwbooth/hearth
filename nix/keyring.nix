@@ -21,7 +21,7 @@ self:
 #   org.gnome.keyring.SystemPrompter), with "unlock automatically" to
 #   remember it.
 # - SSH_ASKPASS / SUDO_ASKPASS: hearth's own password dialog
-#   (helpers/hearth-askpass). sudo -A: "Administrator password" naming the
+#   (hearth-askpass, helpers-rs). sudo -A: "Administrator password" naming the
 #   command, never remembered. ssh: host passwords, `ssh -i` keys, host
 #   keys and `ssh-add -c` confirmations; "SSH key passphrase" is answered
 #   from the keyring when saved there, and "Remember in my keyring" saves
