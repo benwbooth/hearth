@@ -716,6 +716,10 @@ def attempt(attr, argv, variant, extra_env, extra_args, wait_win=50, wait_menu=1
     cleanup()
     sync_modules()
     app_services(argv)
+    # hearth opens an app's menus to read them only while the user is in
+    # the global menu (hearth b2d4d2e): the probe measures as a user would
+    # find them there. Engaged for every attempt (a restarted hearth forgets).
+    rig("ipc", "call", "appmenu", "engage", "true", timeout=10)
     before = {w["id"] for w in windows()}
     # The arbor session has X11 too (xwayland-satellite): VLC 3 and other
     # X11-only apps need DISPLAY even when they run "natively".
