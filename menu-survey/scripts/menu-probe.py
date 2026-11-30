@@ -950,9 +950,14 @@ def attempt_windows(attr, before, win, wait_menu, escaped=False):
         # A start screen / welcome dialog in front: Escape once, look again.
         # To each of the app's other windows (a modal "check for updates?"
         # in front of the measured one: Natron), else to whatever has focus.
+        # The main window: the first one the app opened (a dialog or a
+        # promo window comes after it: TeamSpeak 3's "Introducing the next
+        # generation", a nickname prompt), else the one measured.
+        mine = sorted((w for w in windows() if w["id"] not in before and w.get("app_id") != "org.quickshell"),
+                      key=lambda w: w["id"])
+        main_id = mine[0]["id"] if len(mine) >= 2 else None
         main = (best.get("window") or {}).get("title")
-        others = [w for w in windows() if w["id"] not in before and w.get("app_id") != "org.quickshell"
-                  and w.get("title") != main]
+        others = [w for w in mine if (w["id"] != main_id if main_id is not None else w.get("title") != main)]
         wt = tool("wtype")
         for w in others:
             rig("run", "arbor", "msg", "action", "send-keys", "--id", str(w["id"]), "--keys", "Escape")
@@ -960,6 +965,22 @@ def attempt_windows(attr, before, win, wait_menu, escaped=False):
             if not others:
                 rig("run", f"{wt}/bin/wtype", "-k", "Escape")
             time.sleep(2)
+            # Still there (a promo page Escape doesn't close): closed, as a
+            # user would, while the main window stays.
+            # A chain of them (TeamSpeak 3: a promo, then an account prompt,
+            # then a nickname prompt, each as the last one closes): every
+            # new one too, a few rounds.
+            for _ in range(4):
+                now = [w for w in windows() if w["id"] not in before and w.get("app_id") != "org.quickshell"]
+                left = [w["id"] for w in now if w["id"] != main_id]
+                if main_id is None or not left or main_id not in {w["id"] for w in now}:
+                    break
+                for wid in left:
+                    rig("run", "arbor", "msg", "action", "close-window", "--id", str(wid))
+                time.sleep(3)
+            if main_id is not None:
+                rig("run", "arbor", "msg", "action", "focus-window", "--id", str(main_id))
+                time.sleep(1)
             if [w for w in windows() if w["id"] not in before and w.get("app_id") != "org.quickshell"]:
                 again = attempt_windows(attr, before, win, wait_menu, escaped="esc")
                 if again and again["n_items"] > best["n_items"]:
