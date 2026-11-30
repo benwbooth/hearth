@@ -248,6 +248,22 @@
         export HEARTH_RESTARTER=1
         child=
         recent=()
+        # Why the shell (re)starts, for its "Hearth restarted" notification
+        # (popups/RestartNotice.qml reads and removes restart-reason): an
+        # update (devloop writes "update" before swapping builds), a crash
+        # (the last launcher never stopped cleanly: "running" is left from
+        # this same arbor session), or nothing at login.
+        rdir="\''${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/hearth"
+        mkdir -p "\$rdir"
+        sess="\''${ARBOR_SOCKET:-\''${WAYLAND_DISPLAY:-}}"
+        if [ -e "\$rdir/running" ]; then
+          if [ "\$(cat "\$rdir/running")" = "\$sess" ]; then
+            [ -e "\$rdir/restart-reason" ] || printf 'crash\\nIt stopped unexpectedly and was started again.\\n' >"\$rdir/restart-reason"
+          else
+            rm -f "\$rdir/restart-reason"
+          fi
+        fi
+        printf '%s\\n' "\$sess" >"\$rdir/running"
         # Asked to stop: TERM the shell, KILL it if it hasn't gone in 4 s.
         # devloop KILLs this wrapper after 5 s, which would orphan a
         # lingering shell; one still holding the session lock then refused
@@ -272,6 +288,7 @@
             kill -KILL -- "-\$child" 2>/dev/null
             wait "\$child"
           fi
+          rm -f "\$rdir/running"
           exit 143
         }
         trap stop TERM INT HUP
@@ -286,7 +303,11 @@
           recent=("\''${keep[@]}" "\$now")
           (( \''${#recent[@]} > 5 )) && { echo "hearth: the shell keeps ending; giving up" >&2; exit "\$rc"; }
           if [ "\$rc" = 75 ]; then echo "hearth: the shell asked to be restarted (exit 75); starting it again" >&2
-          else echo "hearth: arbor restarted (exit \$rc); starting the shell again" >&2; fi
+          else echo "hearth: arbor restarted (exit \$rc); starting the shell again" >&2
+            # 75 follows arbor's own restart (it says so itself); 255 is the
+            # shell losing its display connection: a crash.
+            printf 'crash\\nIt lost its connection to the display (exit %s) and was started again.\\n' "\$rc" >"\$rdir/restart-reason"
+          fi
           sleep 0.3
         done
         EOF
