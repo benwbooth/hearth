@@ -384,7 +384,11 @@ def rebuild():
     out = []
     for r in rows:
         o = old.get(r["attr"])
-        if o and o.get("status") not in AUTO:
+        # "done" by a measured general route is machine-made too: a later
+        # measurement that finds less (a bar of "…" menus counted as full
+        # before 2026-11-30) takes it back. Done by hand or by a module stays.
+        machine_done = bool(o) and o.get("status") == "done" and (o.get("solution") or "").startswith("general:")
+        if o and o.get("status") not in AUTO and not machine_done:
             # Hand-set (done by a module, blocked, none-needed...): keep it,
             # refresh only the measured facts.
             for k in ("solution", "status", "gap", "checked", "notes"):
