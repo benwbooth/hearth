@@ -5,3 +5,6 @@
 
 pub mod electron;
 pub mod util;
+pub mod atspi;
+pub mod atspi_menu;
+pub mod ocr;

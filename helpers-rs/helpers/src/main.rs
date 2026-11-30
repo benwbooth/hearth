@@ -11,6 +11,7 @@ type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 /// Every helper by its installed name.
 pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-tray-pids", tray_pids::main),
+    ("hearth-atspi-menu", hearth_appmenu::atspi_menu::main),
 ];
 
 fn main() {
