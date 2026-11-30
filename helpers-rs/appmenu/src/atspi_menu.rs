@@ -474,6 +474,7 @@ pub struct AtspiMenu {
 enum Timer {
     Find(usize),
     TryOcr(usize, bool),
+    Open(i64),
 }
 
 impl AtspiMenu {
@@ -1532,9 +1533,15 @@ impl AtspiMenu {
         }
     }
 
-    fn open(&mut self, nid: i64) {
+    fn open(&mut self, nid: i64, timers: &mut Timers) {
         let Some(path) = self.paths.get(&nid).cloned() else { return };
-        if self.busy || self.kind.is_none() {
+        if !self.alive || self.kind.is_none() {
+            return;
+        }
+        if self.busy {
+            // Another read is on: this one after it, never dropped (the
+            // menu bar would show the "…" placeholder for good).
+            timers.add(0.3, self.serial, Timer::Open(nid));
             return;
         }
         if self.kind == Some(Kind::OcrBar) {
@@ -2545,7 +2552,8 @@ fn handle(st: &mut State, line: &str) {
         }
         "open" if st.current.is_some() => {
             if let Some(id) = crate::util::as_int(c.get("id")) {
-                st.current.as_mut().unwrap().open(id);
+                let State { current, timers, .. } = &mut *st;
+                current.as_mut().unwrap().open(id, timers);
             } else {
                 err("'id'");
             }
@@ -2607,6 +2615,7 @@ pub fn main(_args: Vec<String>) -> anyhow::Result<i32> {
                     match t {
                         Timer::Find(a) => cur.find(a, timers),
                         Timer::TryOcr(a, u) => cur.try_ocr_bar(a, u, timers),
+                        Timer::Open(nid) => cur.open(nid, timers),
                     }
                 }
             });
