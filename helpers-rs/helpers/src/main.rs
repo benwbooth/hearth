@@ -36,6 +36,8 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-tray-pids", tray_pids::main),
     ("hearth-user", user::main),
     ("hearth-ai", hearth_ai::main),
+    ("hearth-appmenu", hearth_appmenu::appmenu::main),
+    ("hearth-atspi-menu", hearth_appmenu::atspi_menu::main),
 ];
 
 fn main() {
