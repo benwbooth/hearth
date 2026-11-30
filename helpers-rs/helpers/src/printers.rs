@@ -415,13 +415,6 @@ fn cmd_options(name: &str) -> i32 {
 
 // --- actions ---
 
-fn which(prog: &str) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default()
-        .into_iter().map(|d| d.join(prog))
-        .find(|p| p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false))
-}
-
 /// CUPS's DataDir (the test page lives there).
 fn datadir() -> String {
     if let Ok(t) = std::fs::read_to_string("/etc/cups/cups-files.conf") {
@@ -431,7 +424,7 @@ fn datadir() -> String {
             }
         }
     }
-    if let Some(lp) = which("lp") {
+    if let Some(lp) = hearth_common::which("lp") {
         let real = std::fs::canonicalize(&lp).unwrap_or(lp);
         let dir = real.parent().map(|p| p.to_path_buf()).unwrap_or_default();
         return dir.join("..").join("share").join("cups").to_string_lossy().into_owned();

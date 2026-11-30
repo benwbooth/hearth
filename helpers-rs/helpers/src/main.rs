@@ -5,6 +5,7 @@
 //! `hearth-helpers NAME ARGS...` runs one by name too.
 
 mod printers;
+mod rclone;
 mod tray_pids;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
@@ -12,6 +13,7 @@ type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 /// Every helper by its installed name.
 pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-printers", printers::main),
+    ("hearth-rclone", rclone::main),
     ("hearth-tray-pids", tray_pids::main),
 ];
 

@@ -58,6 +58,14 @@ pub fn env_flag(name: &str) -> bool {
     matches!(env(name).map(|s| s.to_ascii_lowercase()).as_deref(), Some("1" | "true" | "yes"))
 }
 
+/// `shutil.which`: the first executable file named `prog` on $PATH.
+pub fn which(prog: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(prog))
+        .find(|p| p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false))
+}
+
 pub mod bus {
     //! The session and system bus through zbus's blocking API. Every call
     //! times out (25 s, dbus-python's default, unless given): an app that
@@ -223,6 +231,28 @@ pub mod py {
         let b = std::fs::read(path)?;
         let s = String::from_utf8_lossy(&b);
         Ok(if s.contains('\r') { s.replace("\r\n", "\n").replace('\r', "\n") } else { s.into_owned() })
+    }
+
+    /// Python's truth of a JSON value (`if v:`).
+    pub fn truthy(v: &serde_json::Value) -> bool {
+        use serde_json::Value as V;
+        match v {
+            V::Null => false, V::Bool(b) => *b,
+            V::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
+            V::String(s) => !s.is_empty(), V::Array(a) => !a.is_empty(), V::Object(o) => !o.is_empty(),
+        }
+    }
+
+    /// `str(v)` of a JSON value: strings as they are, True/False/None.
+    pub fn str(v: &serde_json::Value) -> String {
+        use serde_json::Value as V;
+        match v {
+            V::Null => "None".into(), V::Bool(true) => "True".into(), V::Bool(false) => "False".into(),
+            V::String(s) => s.clone(),
+            V::Number(n) if n.is_f64() => float(n.as_f64().unwrap()),
+            V::Number(n) => n.to_string(),
+            other => dumps(other),
+        }
     }
 
     /// `json.dumps(v)`: ", " and ": " between items, non-ASCII as \uXXXX.
