@@ -11,6 +11,10 @@ mod file_chooser;
 mod fprint_watch;
 mod greeter_info;
 mod sysinfo;
+mod askpass;
+mod color_scheme;
+mod printers;
+mod rclone;
 mod tray_pids;
 mod user;
 
@@ -25,6 +29,10 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-fprint-watch", fprint_watch::main),
     ("hearth-greeter-info", greeter_info::main),
     ("hearth-sysinfo", sysinfo::main),
+    ("hearth-askpass", askpass::main),
+    ("hearth-color-scheme", color_scheme::main),
+    ("hearth-printers", printers::main),
+    ("hearth-rclone", rclone::main),
     ("hearth-tray-pids", tray_pids::main),
     ("hearth-user", user::main),
     ("hearth-ai", hearth_ai::main),

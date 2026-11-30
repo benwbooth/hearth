@@ -12,7 +12,7 @@ import "../.."
 // printers, takes an IP address or host name, and falls back to a driver
 // list for old printers. Each printer's page has a test page and its main
 // defaults (paper size, two-sided, colour).
-// All CUPS work runs in helpers/hearth-printers (never on the UI thread).
+// All CUPS work runs in hearth-printers (helpers-rs) (never on the UI thread).
 ColumnLayout {
     id: pane
     spacing: 14
