@@ -2435,17 +2435,32 @@ fn json_map(v: Value) -> Map<String, Value> {
     match v { Value::Object(m) => m, _ => Map::new() }
 }
 
+/// Titles that open something. Enpass keeps a hidden Qt menu bar of empty
+/// shells (File… Help, each a childless "menu bar" with no action): shown,
+/// every title opened onto the "…" placeholder.
 fn has_titles(mb: &Acc) -> bool {
     (|| -> Result<bool> {
         let n = mb.child_count()?;
         for i in 0..n.min(30) {
-            let c = mb.child(i)?.ok_or_else(|| anyhow!("no child"))?;
-            if is_title(&c.name()?) {
+            let Some(c) = mb.child(i)? else { continue };
+            if is_title(&c.name()?) && openable(&c) {
                 return Ok(true);
             }
         }
         Ok(false)
     })().unwrap_or(false)
+}
+
+/// A menu, a menu item, something with children or with an action.
+/// Unknown (an error asking): openable, as before.
+fn openable(o: &Acc) -> bool {
+    (|| -> Result<bool> {
+        let r = o.role()?;
+        if r == R::MENU || r == R::MENU_ITEM || o.child_count()? > 0 {
+            return Ok(true);
+        }
+        Ok(o.n_actions().unwrap_or(0) > 0)
+    })().unwrap_or(true)
 }
 
 /// A container whose children are mostly titled menus, one of them a
