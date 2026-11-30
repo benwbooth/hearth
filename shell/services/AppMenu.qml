@@ -143,7 +143,8 @@ Singleton {
     // twice, in two sections.
     readonly property var topLevel: tree
         ? tree.children.filter((i, n, all) => i.visible && i.type !== "separator" && i.label !== ""
-                               && all.findIndex(j => j.visible && j.type !== "separator" && j.label === i.label) === n)
+                               && all.findIndex(j => j.visible && j.type !== "separator" && j.label === i.label) === n
+                               && !root.dead(i))
         : []
     // A GTK app's GNOME 3 style app menu (helper: root child id -2); the
     // menu bar shows it at the top of the bold app-name menu.
@@ -186,7 +187,66 @@ Singleton {
         const extra = extraMenus && extraMenus.key === wanted ? (extraMenus.menus || []) : [];
         return extra.some(m => !!find(id, m));
     }
-    function open(id) { if (live(id)) send({ cmd: "open", id: id }); }
+    function open(id) {
+        if (live(id)) send({ cmd: "open", id: id });
+        const labels = labelPath(id, root.tree, []);
+        if (labels && labels.length && root.win) {
+            const k = root.win.appId + "\n" + labels.join("\n");
+            const w = Object.assign({}, root.opening);
+            if (!w[k]) w[k] = { app: root.win.appId, labels: labels, tries: 0, at: Date.now() };
+            root.opening = w;
+            openCheck.start();
+        }
+    }
+    // Never a menu that opens onto nothing: a (sub)menu still empty, or
+    // holding only the reader's "…" placeholder, a few seconds after it
+    // opened (the read found no items, or the open was lost) is asked once
+    // more, then left out of the bar and of its parent menu for that app.
+    // Only while it is empty: a later read that fills it shows it again.
+    property var opening: ({})     // app\nlabels -> { app, labels, tries, at }
+    property var deadMenus: ({})   // app\nlabels -> true
+    function nodeAt(labels) {
+        let node = root.tree;
+        for (const l of labels)
+            node = node ? ((node.children || []).find(i => String(i.label || "") === l && i.visible !== false) || null) : null;
+        return node;
+    }
+    function hollow(node) {
+        const kids = (node.children || []).filter(c => c.type !== "separator" && c.visible !== false);
+        return kids.length === 0 || (kids.length === 1 && kids[0].label === "\u2026" && kids[0].enabled === false);
+    }
+    // `node` (a submenu) is one that opened onto nothing; `labels` its
+    // label path (a top-level menu's is its own label).
+    function dead(node, labels) {
+        if (!root.win || !node || !(node.submenu || (node.children || []).length)) return false;
+        const l = labels || labelPath(node.id, root.tree, []);
+        return !!l && !!root.deadMenus[root.win.appId + "\n" + l.join("\n")] && hollow(node);
+    }
+    Timer {
+        id: openCheck
+        interval: 1000
+        repeat: true
+        onTriggered: {
+            const now = Date.now(), w = Object.assign({}, root.opening), d = Object.assign({}, root.deadMenus);
+            let changed = false;
+            for (const k in w) {
+                const o = w[k];
+                if (now - o.at < 6000) continue;
+                const node = root.win && root.win.appId === o.app ? root.nodeAt(o.labels) : null;
+                if (node && root.hollow(node) && o.tries === 0) {
+                    // Once more (the reader was busy with another read).
+                    o.tries = 1; o.at = now;
+                    if (root.live(node.id)) root.send({ cmd: "open", id: node.id });
+                    continue;
+                }
+                if (node && root.hollow(node)) { d[k] = true; changed = true; }
+                delete w[k];
+            }
+            root.opening = w;
+            if (changed) root.deadMenus = d;
+            if (!Object.keys(w).length) stop();
+        }
+    }
     function close(id) { if (live(id)) send({ cmd: "close", id: id }); }
     property var pendingClick: null   // { key, labels }
     function click(id) {

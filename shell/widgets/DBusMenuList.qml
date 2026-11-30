@@ -58,7 +58,8 @@ Item {
     // last "Quit…" item (with a separator), else at the end.
     property var extraItems: []
     readonly property var items: {
-        const base = node ? (node.children || []).filter(i => i.visible) : [];
+        // (Never a submenu that opened onto nothing: AppMenu.dead.)
+        const base = node ? (node.children || []).filter(i => i.visible && (root.qsMenu || !AppMenu.dead(i))) : [];
         if (!extraItems.length) return base;
         let at = base.length;
         for (let i = base.length - 1; i >= 0; i--)

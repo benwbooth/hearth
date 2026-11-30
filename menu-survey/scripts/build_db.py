@@ -34,6 +34,17 @@ def outcome(r):
     if r.get("result") != "menus":
         return "none" if r.get("result") == "fallback" else r.get("result") or "none"
     tops = [m for m in r.get("menus", []) if not m.endswith(":0")]
+    if "read_menus" in r:
+        # A one-item menu not read (only the reader's "…" placeholder)
+        # opens onto nothing: it doesn't count (a bar of such titles from
+        # screen reading isn't a menu bar that works).
+        read = set(r.get("read_menus") or [])
+
+        def works(m):
+            label, _, n = m.rpartition(":")
+            return label in read or not n.isdigit() or int(n) >= 2
+        real = [m for m in tops if works(m)]
+        return "full" if real else ("burger" if tops else "none")
     # One menu that opened with its items (a ☰ read in the menu bar: the
     # app's whole menu) is full too; "burger" is a ☰ still unread (its one
     # placeholder item).
