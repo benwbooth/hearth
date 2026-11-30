@@ -5,6 +5,7 @@
 //! `hearth-helpers NAME ARGS...` runs one by name too.
 
 mod badges;
+mod bt_agent;
 mod calendar;
 mod file_chooser;
 mod fprint_watch;
@@ -18,6 +19,7 @@ type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 /// Every helper by its installed name.
 pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-badges", badges::main),
+    ("hearth-bt-agent", bt_agent::main),
     ("hearth-calendar", calendar::main),
     ("hearth-file-chooser", file_chooser::main),
     ("hearth-fprint-watch", fprint_watch::main),
