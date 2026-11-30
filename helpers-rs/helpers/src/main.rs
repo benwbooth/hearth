@@ -27,6 +27,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-sysinfo", sysinfo::main),
     ("hearth-tray-pids", tray_pids::main),
     ("hearth-user", user::main),
+    ("hearth-ai", hearth_ai::main),
 ];
 
 fn main() {
