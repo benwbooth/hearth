@@ -58,6 +58,10 @@ Scope {
         let m;
         while ((m = re.exec(text)))
             out.push({ label: m[1], note: (m[2] || m[3] || "").replace(/\$\{[^}]*\}/g, "").replace(/\s+/g, " ").trim() });
+        // Rows written on one line: `SwitchRow { label: "…"; note: "…"; key: … }`.
+        const inline = /(?:SwitchRow|SliderRow|SettingsRow|Row_)\s*\{[^\n]*?label:\s*"([^"\n]+)"(?:\s*;\s*note:\s*"([^"\n]*)")?/g;
+        while ((m = inline.exec(text)))
+            if (!out.some(r => r.label === m[1])) out.push({ label: m[1], note: (m[2] || "").trim() });
         return out;
     }
     function indexFile(file, text) {

@@ -210,9 +210,13 @@ Row {
         // into blobs as silhouettes: only their symbolic/panel icons go
         // monochrome.
         monochrome: Settings.menubar.monochromeIcons !== false && /symbolic|panel|tray|indicator|-mono/i.test(String(modelData.icon))
-        // Everything else: white or grey pictures (an update checker, Claude)
-        // still follow the bar's text colour; colourful icons keep theirs.
-        adaptive: Settings.menubar.monochromeIcons !== false && !monochrome
+        // Everything else goes monochrome too (shaders/trayicon.frag: a logo's
+        // marks in the text colour, its tile dropped), except the apps in
+        // Settings > Menu Bar > "Show in colour" (treetop's graphs by default).
+        readonly property string colorKey: String(modelData.title || modelData.id || "").toLowerCase()
+        readonly property bool keepColor: (Settings.menubar.colorTrayApps || ["treetop"]).indexOf(colorKey) >= 0
+        adaptive: Settings.menubar.monochromeIcons !== false && !monochrome && !keepColor
+        toneOnly: 1
         exactMono: true
         tooltip: modelData.tooltipTitle || modelData.title || modelData.id
         tooltipSub: modelData.tooltipDescription

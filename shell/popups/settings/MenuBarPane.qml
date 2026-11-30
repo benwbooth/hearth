@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Services.SystemTray
 import "../../widgets"
 import "../../services"
 import "../.."
@@ -42,7 +43,30 @@ ColumnLayout {
             }
         }
         SettingsDivider {}
-        SwitchRow { label: "Monochrome icons"; note: "Menu bar icons in the text colour, like macOS's symbols. Apps' full-colour tray pictures keep their colours."; key: "monochromeIcons" }
+        SwitchRow { label: "Monochrome icons"; note: "Menu bar icons in the text colour, like macOS's symbols, apps' tray icons too (except those shown in colour below)."; key: "monochromeIcons" }
+        // One row per app with a tray icon: keep it in colour.
+        Repeater {
+            model: pane.mb.monochromeIcons !== false ? SystemTray.items.values : []
+            delegate: Column {
+                id: trayRow
+                required property var modelData
+                readonly property string key: String(modelData.title || modelData.id || "").toLowerCase()
+                readonly property var list: pane.mb.colorTrayApps || ["treetop"]
+                width: parent ? parent.width : 400
+                SettingsDivider {}
+                SettingsRow {
+                    label: "Show " + (trayRow.modelData.title || trayRow.modelData.tooltipTitle
+                                      || String(trayRow.modelData.id).replace(/_status_icon_\d+$/, "")) + " in colour"
+                    note: "Its menu bar icon keeps its own colours instead of the text colour."
+                    Toggle {
+                        checked: trayRow.list.indexOf(trayRow.key) >= 0
+                        onToggled: c => pane.setMb("colorTrayApps",
+                            c ? trayRow.list.filter(k => k !== trayRow.key).concat([trayRow.key])
+                              : trayRow.list.filter(k => k !== trayRow.key))
+                    }
+                }
+            }
+        }
         SettingsDivider {}
         SwitchRow { label: "Automatically hide and show the menu bar"; note: "Hidden until you move the pointer to the top edge."; key: "autohide" }
         SettingsDivider {}

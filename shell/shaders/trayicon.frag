@@ -18,6 +18,10 @@
 // tile): the visible part, the marks on a tile, is zoomed to fill the slot,
 // at most 1.6 times. BarButton renders these icons at twice the device
 // size so the zoom stays sharp.
+// With toneOnly (BarButton `toneOnly`, Settings > Menu Bar: app icons not
+// kept in colour) colours count by their brightness like greys, so a
+// coloured logo goes monochrome the same way: Spotify's green disc is the
+// tile and its dark waves the marks.
 // Compile: scripts/build-shaders.sh (qsb).
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -25,6 +29,7 @@ layout(std140, binding = 0) uniform buf {
     mat4 qt_Matrix;
     float qt_Opacity;
     vec4 target;        // the menu bar's text colour
+    float toneOnly;     // 1: colours count as tones too (the whole icon monochrome)
 };
 layout(binding = 1) uniform sampler2D source;
 
@@ -53,7 +58,7 @@ void main() {
             if (s.a > 0.5) {
                 opaque += 1.0;
                 vec3 sr = s.rgb / s.a;
-                if (saturation(sr) < 0.2) {
+                if (saturation(sr) < 0.2 || toneOnly > 0.5) {
                     float l = lum(sr);
                     int k = min(7, int(l * 8.0));
                     cnt[k] += 1.0;
@@ -75,7 +80,7 @@ void main() {
             vec4 s = texture(source, at);
             if (s.a > 0.5) {
                 vec3 sr = s.rgb / s.a;
-                if (saturation(sr) < 0.2 && abs(lum(sr) - mainTone) > 0.2) {
+                if ((saturation(sr) < 0.2 || toneOnly > 0.5) && abs(lum(sr) - mainTone) > 0.2) {
                     marks += 1.0;
                     markBox = vec4(min(markBox.xy, at), max(markBox.zw, at));
                 }
@@ -99,7 +104,7 @@ void main() {
     vec3 rgb = c.rgb / c.a;                       // straight colour
 
     // 0 = keep (coloured), 1 = monochrome (grey).
-    float w = 1.0 - smoothstep(0.12, 0.3, saturation(rgb));
+    float w = max(1.0 - smoothstep(0.12, 0.3, saturation(rgb)), toneOnly);
     float d = abs(lum(rgb) - mainTone);
     // Ink near the main tone, cut out where it contrasts; on a tile, the
     // marks are the ink and the tile itself is cut away.

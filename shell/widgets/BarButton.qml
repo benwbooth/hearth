@@ -87,6 +87,9 @@ MouseArea {
     property bool monochrome: Settings.menubar.monochromeIcons !== false
     // Recolour only the colourless parts (app tray icons; see below).
     property bool adaptive: false
+    // With `adaptive`: colours count as tones too, so a coloured tray
+    // picture goes monochrome (shaders/trayicon.frag); 0 keeps its colours.
+    property real toneOnly: 0
     // Monochrome at the icon's own coverage (shaders/monoicon.frag): apps'
     // tray icons, whose thin gaps and inner detail the bolder default
     // (every edge pixel full strength) filled in. hearth's own status icons
@@ -165,6 +168,7 @@ MouseArea {
                 ShaderEffect {
                     fragmentShader: "../shaders/trayicon.frag.qsb"
                     readonly property color target: Theme.barFg
+                    readonly property real toneOnly: root.toneOnly
                 }
             }
             Item {
