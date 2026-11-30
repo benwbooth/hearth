@@ -66,6 +66,15 @@ Singleton {
             minimizeIntoApp: false,
             showLaunchpad: true         // a Launchpad icon at the start of the Dock
         },
+        // Docking (arbor; services/Docking.qml, Settings > Docking): windows
+        // side by side in a tree, under a zoomable camera. Opt-in.
+        docking: {
+            enabled: false,             // drags onto window/screen edges dock; off: everything floats
+            pinchAnywhere: false,       // touchpad pinch zooms the camera over windows too (no Super)
+            keys: true,                 // the Ctrl+Alt camera keys (Ctrl+Alt+Space, arrows, 1-9...)
+            fileManager: "grove",       // Ctrl+Alt+N opens this, docked beside the focused window
+            tutorialDone: false         // the docking tutorial was finished once
+        },
         // Launchpad (popups/LaunchpadWindow.qml): every installed app.
         launchpad: {
             sort: "kind",               // "kind" (sections like Internet, Games...) | "name" (A to Z) | "used" | "custom"
@@ -196,6 +205,7 @@ Singleton {
     readonly property var menubar: { void root.data; return Object.assign({}, defaults.menubar, data.menubar || {}); }
     readonly property var dock: { void root.data; return Object.assign({}, defaults.dock, data.dock || {}); }
     readonly property var launchpad: { void root.data; return Object.assign({}, defaults.launchpad, data.launchpad || {}); }
+    readonly property var docking: { void root.data; return Object.assign({}, defaults.docking, data.docking || {}); }
     readonly property var notifications: { void root.data; return Object.assign({}, defaults.notifications, data.notifications || {}); }
     readonly property var sound: { void root.data; return Object.assign({}, defaults.sound, data.sound || {}); }
     readonly property var hotCorners: { void root.data; return Object.assign({}, defaults.hotCorners, data.hotCorners || {}); }

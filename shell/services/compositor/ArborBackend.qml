@@ -16,6 +16,14 @@ Scope {
     property var wsList: []        // [niri Workspace JSON]
     property bool streaming: false
     property bool overviewOpen: false  // arbor's overview (Mission Control)
+    // arbor's docking state of the focused workspace (Request "Docking"):
+    // { enabled, docked, floating, zoomed, showing_all, can_go_back,
+    // can_go_forward, saved_views: [n], desktop_hidden }, or null from an
+    // arbor without it.
+    property var docking: null
+    function refreshDocking() {
+        root.request("Docking", r => { if (r.Ok && r.Ok.Docking) root.docking = r.Ok.Docking; });
+    }
     // A compositor began sending this stream (first connect, reconnect, or a
     // swap carried over by the proxy): state it keeps only in memory, like
     // the zones, has to be sent again.
@@ -130,6 +138,7 @@ Scope {
             // compositor, also one that took over this connection through
             // arbor's proxy after a swap (the stream never disconnects then).
             root.compositorStarted();
+            root.refreshDocking();
             break;
         }
         case "WindowOpenedOrChanged": {
@@ -189,6 +198,9 @@ Scope {
             break;
         case "ZoneDragChanged":
             root.zoneDrag(d.drag || null);
+            break;
+        case "DockingChanged":
+            root.docking = d.state;
             break;
         case "WorkspaceUrgencyChanged":
             root.wsList = root.wsList.map(w => w.id === d.id ? Object.assign({}, w, { is_urgent: d.urgent }) : w);

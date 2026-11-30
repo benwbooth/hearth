@@ -89,6 +89,7 @@ BarButton {
             MenuItem { text: "Keyboard Shortcuts…"; shortcut: "Super+/"; onTriggered: root.guide("shortcuts") }
             MenuItem { text: "Trackpad Gestures…"; onTriggered: root.guide("gestures") }
             MenuItem { text: "How windows work…"; onTriggered: root.guide("windows") }
+            MenuItem { visible: Compositor.isArbor; text: "Docking Tutorial…"; onTriggered: Docking.tutorialRequested() }
             MenuItem { text: "Getting Started"; onTriggered: root.guide("welcome") }
         }
     }
