@@ -906,9 +906,9 @@ def attempt_windows(attr, before, win, wait_menu, escaped=False):
                    n_windows=len(cands))
         if best is None or cur["n_items"] > best["n_items"]:
             best = cur
-        if cur["result"] == "menus":
+        if real_menus(cur):
             break
-    if best["result"] != "menus" and escaped == "esc":
+    if not real_menus(best) and escaped == "esc":
         # Still nothing: a separate first-run window (Vesktop Setup, DBeaver's
         # Product Configuration, a welcome or what's-new window) that a user
         # would close once; close it if the app has another window.
@@ -946,11 +946,19 @@ def attempt_windows(attr, before, win, wait_menu, escaped=False):
                 if again and again["n_items"] > best["n_items"]:
                     again["first_run_pressed"] = pressed
                     best = again
-    if best["result"] != "menus" and not escaped:
+    if not real_menus(best) and not escaped:
         # A start screen / welcome dialog in front: Escape once, look again.
+        # To each of the app's other windows (a modal "check for updates?"
+        # in front of the measured one: Natron), else to whatever has focus.
+        main = (best.get("window") or {}).get("title")
+        others = [w for w in windows() if w["id"] not in before and w.get("app_id") != "org.quickshell"
+                  and w.get("title") != main]
         wt = tool("wtype")
-        if wt:
-            rig("run", f"{wt}/bin/wtype", "-k", "Escape")
+        for w in others:
+            rig("run", "arbor", "msg", "action", "send-keys", "--id", str(w["id"]), "--keys", "Escape")
+        if wt or others:
+            if not others:
+                rig("run", f"{wt}/bin/wtype", "-k", "Escape")
             time.sleep(2)
             if [w for w in windows() if w["id"] not in before and w.get("app_id") != "org.quickshell"]:
                 again = attempt_windows(attr, before, win, wait_menu, escaped="esc")
@@ -986,8 +994,21 @@ def tray_items(root_pid):
     return found
 
 
+def real_menus(r):
+    """Menus that open onto items: not the reader's unread "…" (a one-item
+    menu not in read_menus), which a bar of titles behind a modal dialog
+    shows (Natron's "check for updates?")."""
+    read = set(r.get("read_menus") or [])
+    res = []
+    for m in r.get("menus", []) if r.get("result") == "menus" else []:
+        label, _, n = m.rpartition(":")
+        if n.isdigit() and (int(n) >= 2 or (int(n) == 1 and label in read)):
+            res.append(m)
+    return res
+
+
 def full_menus(r):
-    return r.get("result") == "menus" and len([m for m in r.get("menus", []) if not m.endswith(":0")]) >= 2
+    return len(real_menus(r)) >= 2
 
 
 def open_placeholders(menus, dump, win_id=None):
