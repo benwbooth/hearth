@@ -18,6 +18,7 @@ mod rclone;
 mod tray_pids;
 mod user;
 mod clipboard;
+mod indexer;
 mod open;
 mod session;
 
@@ -40,6 +41,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-user", user::main),
     ("hearth-ai", hearth_ai::main),
     ("hearth-clipboard", clipboard::main),
+    ("hearth-indexer", indexer::main),
     ("hearth-open", open::main),
     ("hearth-session", session::main),
 ];
