@@ -140,6 +140,56 @@ pub fn which(cmd: &str) -> Option<PathBuf> {
         .find(|p| ok(p))
 }
 
+/// The link this helper was started through (`share/hearth/helpers/NAME`,
+/// a link to the one `hearth-helpers` binary), for helpers that find
+/// hearth's files beside them (the Python and bash helpers used their own
+/// path: `realpath(__file__)`, `readlink -f "$0"`). Follows argv[0] (looked
+/// up on PATH when it has no slash) through links and makeWrapper scripts
+/// (`exec -a "$0" "/nix/store/...-hearth/share/hearth/helpers/NAME"`) to the
+/// last link before the binary. None when started as the binary itself.
+pub fn self_link() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let argv0 = PathBuf::from(std::env::args_os().next()?);
+    let same = |p: &std::path::Path| p.canonicalize().map(|c| c == exe).unwrap_or(false);
+    let mut p = if argv0.as_os_str().as_encoded_bytes().contains(&b'/') {
+        argv0
+    } else {
+        let path = std::env::var_os("PATH")?;
+        std::env::split_paths(&path).filter(|d| !d.as_os_str().is_empty())
+            .map(|d| d.join(&argv0)).find(|p| same(p))?
+    };
+    if p.is_relative() { p = std::env::current_dir().ok()?.join(p); }
+    for _ in 0..40 {
+        let meta = std::fs::symlink_metadata(&p).ok()?;
+        if meta.file_type().is_symlink() {
+            let t = std::fs::read_link(&p).ok()?;
+            let t = if t.is_relative() { p.parent()?.join(t) } else { t };
+            let t_is_link = std::fs::symlink_metadata(&t).map(|m| m.file_type().is_symlink()).unwrap_or(false);
+            if !t_is_link && same(&t) { return Some(p); }
+            p = t;
+            continue;
+        }
+        if same(&p) { return None; }
+        // A wrapper script: the program it execs that is this binary.
+        if meta.len() > 256 * 1024 { return None; }
+        let text = std::fs::read(&p).ok()?;
+        if !text.starts_with(b"#!") { return None; }
+        let text = String::from_utf8_lossy(&text);
+        let next = text.lines().filter(|l| l.contains("exec"))
+            .flat_map(|l| l.split(|c: char| c.is_whitespace() || c == '"' || c == '\'').map(str::to_owned).collect::<Vec<_>>())
+            .filter(|w| w.starts_with('/'))
+            .map(PathBuf::from)
+            .find(|w| same(w))?;
+        p = next;
+    }
+    None
+}
+
+/// The folder of `self_link()`, links resolved (`.../share/hearth/helpers`).
+pub fn helpers_dir() -> Option<PathBuf> {
+    self_link()?.parent()?.canonicalize().ok()
+}
+
 /// How a `run_timeout` ended without output.
 #[derive(Debug)]
 pub enum RunError {
@@ -378,6 +428,44 @@ pub mod py {
         s
     }
 
+    /// `json.dumps(v, indent=n)`: one item per line, "," and ": " between,
+    /// non-ASCII as \uXXXX, empty containers as `[]` / `{}`.
+    pub fn dumps_indent(v: &serde_json::Value, n: usize) -> String {
+        let mut s = String::new();
+        write_indent(v, &mut s, n, 0);
+        s
+    }
+
+    fn write_indent(v: &serde_json::Value, s: &mut String, n: usize, level: usize) {
+        use serde_json::Value as V;
+        let pad = |s: &mut String, l: usize| { s.push('\n'); s.push_str(&" ".repeat(n * l)); };
+        match v {
+            V::Array(a) if !a.is_empty() => {
+                s.push('[');
+                for (i, x) in a.iter().enumerate() {
+                    if i > 0 { s.push(','); }
+                    pad(s, level + 1);
+                    write_indent(x, s, n, level + 1);
+                }
+                pad(s, level);
+                s.push(']');
+            }
+            V::Object(m) if !m.is_empty() => {
+                s.push('{');
+                for (i, (k, x)) in m.iter().enumerate() {
+                    if i > 0 { s.push(','); }
+                    pad(s, level + 1);
+                    string(k, s);
+                    s.push_str(": ");
+                    write_indent(x, s, n, level + 1);
+                }
+                pad(s, level);
+                s.push('}');
+            }
+            other => write(other, s),
+        }
+    }
+
     fn write(v: &serde_json::Value, s: &mut String) {
         use serde_json::Value as V;
         match v {
@@ -454,6 +542,8 @@ pub mod py {
             assert_eq!(dumps(&v), r#"{"b": [1, 2.5, 1e+20, 1e-05, "\u00e9\u0001"], "a": null}"#);
             assert_eq!(float(100.0), "100.0");
             assert_eq!(float(0.0001), "0.0001");
+            let v: serde_json::Value = serde_json::from_str(r#"{"a": [1, {"b": []}], "c": {}}"#).unwrap();
+            assert_eq!(dumps_indent(&v, 1), "{\n \"a\": [\n  1,\n  {\n   \"b\": []\n  }\n ],\n \"c\": {}\n}");
         }
     }
 }
