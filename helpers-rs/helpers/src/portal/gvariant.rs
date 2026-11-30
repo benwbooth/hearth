@@ -69,14 +69,10 @@ impl Ty {
         })
     }
 
-    pub fn parse(s: &str) -> Option<Ty> {
-        let mut i = 0;
-        let t = Ty::parse_one(s.as_bytes(), &mut i)?;
-        (i == s.len()).then_some(t)
-    }
 }
 
 impl GV {
+    #[cfg(test)]
     pub fn ty(&self) -> Ty {
         match self {
             GV::B(_) => Ty::Basic('b'), GV::Y(_) => Ty::Basic('y'), GV::N(_) => Ty::Basic('n'),

@@ -13,6 +13,7 @@ mod greeter_info;
 mod sysinfo;
 mod askpass;
 mod color_scheme;
+mod portal;
 mod printers;
 mod rclone;
 mod tray_pids;
@@ -31,6 +32,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-sysinfo", sysinfo::main),
     ("hearth-askpass", askpass::main),
     ("hearth-color-scheme", color_scheme::main),
+    ("hearth-portal", portal::main),
     ("hearth-printers", printers::main),
     ("hearth-rclone", rclone::main),
     ("hearth-tray-pids", tray_pids::main),

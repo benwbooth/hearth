@@ -61,7 +61,7 @@ pub fn data_dirs() -> Vec<PathBuf> {
 /// values unescaped).
 #[derive(Debug, Clone, Default)]
 pub struct AppInfo {
-    pub id: String,
+
     pub path: PathBuf,
     keys: HashMap<String, String>,
 }
@@ -143,9 +143,9 @@ impl AppInfo {
 
     /// g_desktop_app_info_new_from_filename's checks: an Application whose
     /// TryExec and Exec programs exist.
-    fn load(id: &str, path: &Path) -> Option<AppInfo> {
+    fn load(path: &Path) -> Option<AppInfo> {
         let keys = read_entry(path)?;
-        let info = AppInfo { id: id.to_owned(), path: path.to_owned(), keys };
+        let info = AppInfo { path: path.to_owned(), keys };
         if info.get("Type") != Some("Application") { return None; }
         if let Some(t) = info.get("TryExec").filter(|s| !s.is_empty()) {
             hearth_common::which(t)?;
@@ -190,7 +190,7 @@ pub fn app_info_for_desktop_id(desktop_id: &str) -> Option<AppInfo> {
         if read_entry(&path).is_some_and(|k| k.get("Hidden").map(|s| s.trim()) == Some("true")) {
             return None;
         }
-        if let Some(info) = AppInfo::load(desktop_id, &path) { return Some(info); }
+        if let Some(info) = AppInfo::load(&path) { return Some(info); }
     }
     None
 }
