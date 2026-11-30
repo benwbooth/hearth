@@ -117,3 +117,127 @@ pub fn proxy<'a>(
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
 }
+
+/// `access(2)`: may the real user read/write/run `path` (libc::R_OK, ...)?
+pub fn access(path: &std::path::Path, mode: i32) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    unsafe { libc::access(c.as_ptr(), mode) == 0 }
+}
+
+/// Python's `shutil.which`: the first executable file named `cmd` on PATH
+/// (or `cmd` itself when it has a slash).
+pub fn which(cmd: &str) -> Option<PathBuf> {
+    let ok = |p: &std::path::Path| p.is_file() && access(p, libc::X_OK);
+    if cmd.contains('/') {
+        let p = PathBuf::from(cmd);
+        return ok(&p).then_some(p);
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(|d| d.join(cmd))
+        .find(|p| ok(p))
+}
+
+/// How a `run_timeout` ended without output.
+#[derive(Debug)]
+pub enum RunError {
+    /// It could not start (not found, not executable...).
+    Spawn(std::io::Error),
+    /// Still running at the deadline: killed.
+    Timeout,
+}
+
+/// Run a command (stdin from /dev/null, stderr dropped), wait at most
+/// `timeout`, and return its stdout; killed when late. Like Python's
+/// `subprocess.run(cmd, capture_output=True, timeout=t).stdout`.
+pub fn run_timeout(cmd: &mut std::process::Command, timeout: std::time::Duration)
+    -> Result<Vec<u8>, RunError>
+{
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(RunError::Spawn)?;
+    let mut out = child.stdout.take().expect("piped stdout");
+    // Read on a thread so a chatty child can't fill the pipe and stall.
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = out.read_to_end(&mut buf);
+        buf
+    });
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(RunError::Timeout);
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            Err(_) => break,
+        }
+    }
+    // A grandchild may still hold the pipe open: don't wait on it forever.
+    let left = deadline.saturating_duration_since(std::time::Instant::now())
+        .max(std::time::Duration::from_millis(100));
+    let start = std::time::Instant::now();
+    while !reader.is_finished() {
+        if start.elapsed() >= left { return Err(RunError::Timeout); }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Ok(reader.join().unwrap_or_default())
+}
+
+pub mod passwd {
+    //! The user database (getpwent/getpwuid: NSS, like Python's `pwd`).
+    use std::ffi::CStr;
+
+    #[derive(Debug, Clone)]
+    pub struct Entry {
+        pub name: String,
+        pub uid: u32,
+        pub gecos: String,
+        pub dir: String,
+        pub shell: String,
+    }
+
+    fn s(p: *const libc::c_char) -> String {
+        if p.is_null() { return String::new(); }
+        unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+    }
+
+    unsafe fn entry(p: *const libc::passwd) -> Entry {
+        let p = unsafe { &*p };
+        Entry { name: s(p.pw_name), uid: p.pw_uid, gecos: s(p.pw_gecos), dir: s(p.pw_dir), shell: s(p.pw_shell) }
+    }
+
+    /// Every account (Python's `pwd.getpwall()`), in database order.
+    pub fn all() -> Vec<Entry> {
+        let mut out = Vec::new();
+        unsafe {
+            libc::setpwent();
+            loop {
+                let p = libc::getpwent();
+                if p.is_null() { break; }
+                out.push(entry(p));
+            }
+            libc::endpwent();
+        }
+        out
+    }
+
+    pub fn by_uid(uid: u32) -> Option<Entry> {
+        let p = unsafe { libc::getpwuid(uid) };
+        (!p.is_null()).then(|| unsafe { entry(p) })
+    }
+
+    pub fn by_name(name: &str) -> Option<Entry> {
+        let c = std::ffi::CString::new(name).ok()?;
+        let p = unsafe { libc::getpwnam(c.as_ptr()) };
+        (!p.is_null()).then(|| unsafe { entry(p) })
+    }
+
+    pub fn uid() -> u32 { unsafe { libc::getuid() } }
+}
