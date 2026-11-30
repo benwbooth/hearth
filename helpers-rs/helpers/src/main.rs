@@ -11,6 +11,7 @@ mod file_chooser;
 mod fprint_watch;
 mod greeter_info;
 mod keyring;
+mod keyring_prompter;
 mod sysinfo;
 mod tray_pids;
 mod user;
@@ -26,6 +27,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-fprint-watch", fprint_watch::main),
     ("hearth-greeter-info", greeter_info::main),
     ("hearth-keyring", keyring::main),
+    ("hearth-keyring-prompter", keyring_prompter::main),
     ("hearth-sysinfo", sysinfo::main),
     ("hearth-tray-pids", tray_pids::main),
     ("hearth-user", user::main),
