@@ -56,6 +56,7 @@ ShellRoot {
     HotCorners {}
     DisplayConfirm {}
     SessionConfirm {}
+    RestartNotice {}
     HelpWindow {}
     SpotlightWindow {}
     LaunchpadWindow {}
