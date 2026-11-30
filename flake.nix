@@ -127,12 +127,21 @@
     '';
 
     # Shown in About This Computer: the commit this build came from.
-    hearthVersion = "0.1.0 (${self.shortRev or self.dirtyShortRev or "dev"})";
+    # Without menu-survey/ (the global-menu survey's tooling and data, never
+    # part of the shell): a commit that only touches it builds the same
+    # package, so devloop neither smoke-tests nor restarts the live shell.
+    hearthSrc = lib.cleanSourceWith {
+      src = lib.cleanSource ./.;
+      filter = path: _type: !(lib.hasPrefix (toString ./menu-survey) path);
+    };
+    # Named after the sources' content, not the commit: the same shell keeps
+    # the same id (and package) across survey-only commits.
+    hearthVersion = "0.1.0 (${builtins.substring 11 8 (toString hearthSrc)})";
 
     hearth = pkgs.stdenvNoCC.mkDerivation {
       pname = "hearth";
       version = "0.1.0";
-      src = lib.cleanSource ./.;
+      src = hearthSrc;
       nativeBuildInputs = [ pkgs.makeWrapper ];
       installPhase = ''
         runHook preInstall
