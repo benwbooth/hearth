@@ -18,6 +18,7 @@ mod rclone;
 mod tray_pids;
 mod user;
 mod clipboard;
+mod open;
 mod session;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
@@ -39,10 +40,14 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-user", user::main),
     ("hearth-ai", hearth_ai::main),
     ("hearth-clipboard", clipboard::main),
+    ("hearth-open", open::main),
     ("hearth-session", session::main),
 ];
 
-const ALIASES: &[(&str, &str)] = &[];
+/// Other names a helper is started as, not linked by nix (`--list` leaves
+/// them out): xdg-open and open are links to the hearth-open wrapper, whose
+/// `exec -a "$0"` hands their name on.
+const ALIASES: &[(&str, &str)] = &[("xdg-open", "hearth-open"), ("open", "hearth-open")];
 
 fn main() {
     let mut args: Vec<String> = std::env::args().collect();
