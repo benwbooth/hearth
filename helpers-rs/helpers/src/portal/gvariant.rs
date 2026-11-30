@@ -104,6 +104,12 @@ impl GV {
         match self { GV::S(s) | GV::O(s) | GV::G(s) => Some(s), _ => None }
     }
 
+    /// The value for a `v` slot (a{sv}, a signal's v): dbus-python sent a
+    /// GVariant of type v as its content there, one variant level, not two.
+    pub fn to_dbus_slot(&self) -> Option<Value<'static>> {
+        match self { GV::V(inner) => inner.to_dbus(), other => other.to_dbus() }
+    }
+
     /// The D-Bus value that sends the same type (the Python helper's
     /// gv_to_dbus): a maybe becomes its value or "" when empty.
     pub fn to_dbus(&self) -> Option<Value<'static>> {
@@ -528,6 +534,7 @@ mod tests {
         assert_eq!(v.value_signature().to_string(), "a(ss)");
         let v = parse("<<'x'>>").unwrap().to_dbus().unwrap();
         assert_eq!(v.value_signature().to_string(), "v");
+        assert_eq!(parse("<'x'>").unwrap().to_dbus_slot().unwrap(), Value::from("x"));
         assert_eq!(parse("@ms nothing").unwrap().to_dbus().unwrap(), Value::from(""));
         assert!(parse("()").unwrap().to_dbus().is_none());
     }

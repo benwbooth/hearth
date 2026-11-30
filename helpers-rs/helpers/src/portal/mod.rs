@@ -330,7 +330,7 @@ impl Core {
             out.insert(format!("{KDE_NS}{g}"), keys.iter().map(|(k, v)| (k.clone(), s(v.clone()))).collect());
         }
         for (ns, keys) in self.dconf.lock().unwrap().iter() {
-            out.insert(ns.clone(), keys.iter().filter_map(|(k, v)| Some((k.clone(), ov(v.to_dbus()?)))).collect());
+            out.insert(ns.clone(), keys.iter().filter_map(|(k, v)| Some((k.clone(), ov(v.to_dbus_slot()?)))).collect());
         }
         out
     }
@@ -356,7 +356,7 @@ impl Core {
     }
 
     fn dconf_changed(&self, ns: &str, key: &str, gv: &GV) {
-        if let Some(v) = gv.to_dbus() { self.setting_changed(ns, key, v); }
+        if let Some(v) = gv.to_dbus_slot() { self.setting_changed(ns, key, v); }
         if ns == "org.gnome.desktop.interface" && (key == "color-scheme" || key == "enable-animations") {
             // appearance falls back to / derives from these
             for (k, v) in self.appearance() {
@@ -802,7 +802,7 @@ fn wanted(ns: &str, patterns: &[String]) -> bool {
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Settings")]
 impl Settings {
-    #[zbus(property)]
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 { 1 }
 
     async fn read_all(&self, patterns: Vec<String>) -> HashMap<String, HashMap<String, OwnedValue>> {
@@ -828,7 +828,7 @@ impl Lockdown {
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Lockdown")]
 impl Lockdown {
-    #[zbus(property)]
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 { 1 }
     #[zbus(property, name = "disable-printing")]
     fn disable_printing(&self) -> bool { self.get("disable-printing") }
@@ -907,7 +907,7 @@ impl Notification {
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Notification")]
 impl Notification {
-    #[zbus(property)]
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 { 1 }
 
     async fn add_notification(&self, #[zbus(connection)] conn: &zbus::Connection,
@@ -985,7 +985,7 @@ struct Account(Arc<Core>);
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Account")]
 impl Account {
-    #[zbus(property)]
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 { 1 }
 
     async fn get_user_information(&self, #[zbus(object_server)] server: &zbus::ObjectServer,
@@ -1017,7 +1017,7 @@ struct Access(Arc<Core>);
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Access")]
 impl Access {
-    #[zbus(property)]
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 { 1 }
 
     #[allow(clippy::too_many_arguments)]
@@ -1061,7 +1061,7 @@ struct AppChooser(Arc<Core>);
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.AppChooser")]
 impl AppChooser {
-    #[zbus(property)]
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 { 2 }
 
     async fn choose_application(&self, #[zbus(object_server)] server: &zbus::ObjectServer,
@@ -1107,7 +1107,7 @@ struct DynamicLauncher(Arc<Core>);
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.DynamicLauncher")]
 impl DynamicLauncher {
-    #[zbus(property)]
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 { 1 }
     #[zbus(property, name = "SupportedLauncherTypes")]
     fn supported_launcher_types(&self) -> u32 { 3 }
@@ -1151,7 +1151,7 @@ struct Email;
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Email")]
 impl Email {
-    #[zbus(property)]
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 { 3 }
 
     async fn compose_email(&self, _handle: OwnedObjectPath, _app_id: String, _window: String,
@@ -1220,7 +1220,7 @@ impl Print {
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Print")]
 impl Print {
-    #[zbus(property)]
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 { 1 }
 
     #[allow(clippy::too_many_arguments)]

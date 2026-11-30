@@ -119,8 +119,8 @@
       xprop   # hearth-appmenu: X11 windows' menu properties (xwayland-satellite)
       xrestop # hearth-appmenu: an X11 window's pid when it sets no _NET_WM_PID (XRes)
       tesseract # hearth_ocr_menu: popups no accessibility tree shows (Qt Quick menus), read off the screen
-      # Portal backend (helpers/hearth-portal): org.gnome.* settings from
-      # dconf, `gio launch` for the mail app.
+      # Portal backend (hearth-portal, helpers-rs): org.gnome.* settings from
+      # dconf, `gio mime` / `gio launch` for the mail app.
       dconf glib
       # Wallpaper engine (helpers/hearth-wallpaper, desktop/Background.qml):
       # Wallpaper Engine projects, macOS .heic dynamic desktops, video
@@ -357,7 +357,7 @@
         Name=io.github.benwbooth.Accounts
         Exec=$out/bin/hearth-accounts serve
         EOF
-        # hearth's desktop portal backend (helpers/hearth-portal): colour
+        # hearth's desktop portal backend (hearth-portal, helpers-rs): colour
         # scheme, notifications, permissions, Open With, print, web apps,
         # email. xdg-desktop-portal starts it on demand; route interfaces to
         # it with xdg.portal.config.<desktop> = { default = [ "hearth" ]; }

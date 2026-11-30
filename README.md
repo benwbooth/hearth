@@ -214,7 +214,7 @@ newEvent [YYYY-MM-DD] | openNext | refresh`.
 ## Desktop portal
 
 hearth is the arbor session's xdg-desktop-portal backend
-(`helpers/hearth-portal`, `org.freedesktop.impl.portal.desktop.hearth`,
+(`hearth-portal` in helpers-rs, `org.freedesktop.impl.portal.desktop.hearth`,
 `share/xdg-desktop-portal/portals/hearth.portal`), replacing
 xdg-desktop-portal-gtk. xdg-desktop-portal starts it on demand; it runs
 without the shell too.
