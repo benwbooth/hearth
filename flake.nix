@@ -95,15 +95,7 @@
       p.dbus-python p.pygobject3
       p.cryptography                     # hearth-keyring-prompter: the keyring's secret exchange (AES)
       p.pyyaml                           # hearth-appmenu: menu modules (menus/*.yaml)
-      p.websockets                       # hearth-voice: the WhisperLive server
       p.huggingface-hub                  # hearth-ai: `hf download` for Get More
-    ]);
-
-    # Spoken replies (helpers/hearth-kokoro): Kokoro-82M on the CPU. misaki
-    # (Kokoro's English pronunciation) needs spaCy's English model, which it
-    # would otherwise try to pip-install at run time.
-    kokoroPython = pkgs.python3.withPackages (p: [
-      p.kokoro p.numpy p.soundfile p.spacy-models.en_core_web_sm
     ]);
 
     # Everything the shell's widgets shell out to.
@@ -133,7 +125,7 @@
       # Spotlight (hearth-search (helpers-rs), hearth-indexer): the index, the
       # calculator and unit conversions, PDF previews.
       recoll libqalculate poppler-utils
-      # Voice assistant (helpers/hearth-voice): spoken replies, the
+      # Voice assistant (hearth-voice, hearth-kokoro (helpers-rs)): spoken replies, the
       # listening sounds
       # come from sound-theme-freedesktop (HEARTH_SOUND_DIR below).
       piper-tts
@@ -242,7 +234,6 @@
           --prefix QT_PLUGIN_PATH : ${pluginPath} \
           --set-default HEARTH_BACKGROUND_DIRS ${backgroundDirs} \
           --set-default HEARTH_AVATAR_DIR $out/share/hearth/avatars \
-          --set-default HEARTH_KOKORO_PYTHON ${kokoroPython}/bin/python \
           --set-default HEARTH_FONT_DIR ${fontDir} \
           --set-default HEARTH_CLOUD_ICONS ${cloudIcons} \
           --set-default HEARTH_VERSION "${hearthVersion}" \

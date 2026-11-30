@@ -15,6 +15,7 @@ mod search;
 mod sysinfo;
 mod tray_pids;
 mod user;
+mod voice;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
@@ -31,6 +32,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-sysinfo", sysinfo::main),
     ("hearth-tray-pids", tray_pids::main),
     ("hearth-user", user::main),
+    ("hearth-voice", voice::main),
 ];
 
 fn main() {
