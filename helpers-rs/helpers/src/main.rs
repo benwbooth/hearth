@@ -7,6 +7,7 @@
 mod badges;
 mod file_chooser;
 mod fprint_watch;
+mod greeter_info;
 mod tray_pids;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
@@ -16,6 +17,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-badges", badges::main),
     ("hearth-file-chooser", file_chooser::main),
     ("hearth-fprint-watch", fprint_watch::main),
+    ("hearth-greeter-info", greeter_info::main),
     ("hearth-tray-pids", tray_pids::main),
 ];
 
