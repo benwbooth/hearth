@@ -5,6 +5,7 @@
 
 pub mod electron;
 pub mod util;
+pub mod appmenu;
 pub mod atspi;
 pub mod atspi_menu;
 pub mod ocr;
