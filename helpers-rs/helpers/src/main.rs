@@ -21,6 +21,7 @@ mod clipboard;
 mod indexer;
 mod llama_server;
 mod open;
+mod recover_lock;
 mod session;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
@@ -45,6 +46,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-indexer", indexer::main),
     ("hearth-llama-server", llama_server::main),
     ("hearth-open", open::main),
+    ("hearth-recover-lock", recover_lock::main),
     ("hearth-session", session::main),
 ];
 
