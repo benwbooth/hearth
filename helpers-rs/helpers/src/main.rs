@@ -11,6 +11,7 @@ mod fprint_watch;
 mod greeter_info;
 mod sysinfo;
 mod tray_pids;
+mod user;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
@@ -23,6 +24,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-greeter-info", greeter_info::main),
     ("hearth-sysinfo", sysinfo::main),
     ("hearth-tray-pids", tray_pids::main),
+    ("hearth-user", user::main),
 ];
 
 fn main() {
