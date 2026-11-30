@@ -6,13 +6,15 @@ cd "$(dirname "$0")/.."
 systemctl --user stop hearth-menu-probe-w0 hearth-menu-probe-w1 hearth-menu-probe-w2 hearth-menu-probe-w3 hearth-menu-probe-w4 hearth-menu-probe-w5 hearth-menu-probe-w6 hearth-menu-probe-w7 hearth-menu-probe-w10 hearth-menu-probe-w11 hearth-menu-probe-w12 2>/dev/null
 sleep 4
 [ "${NOREQUEUE:-}" ] || python3 -I - <<'PY'
-import glob, json
+import glob, json, importlib.util
+_spec = importlib.util.spec_from_file_location("build_db", "scripts/build_db.py")
+_b = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(_b)
+OUTCOME = _b.outcome
 n = 0
 for fn in glob.glob("data/probe*.jsonl"):
     rows = [json.loads(l) for l in open(fn) if l.strip()]
-    def full(r):  # build_db's outcome(): 2+ menus, or one opened ☰ with its items
-        tops = [m for m in r.get("menus", []) if not m.endswith(":0")]
-        return r.get("result") == "menus" and (len(tops) >= 2 or (len(tops) == 1 and int(tops[0].rsplit(":", 1)[1] or 0) >= 2))
+    def full(r):  # build_db's outcome() (a bar of unread "…" menus isn't)
+        return OUTCOME(r) == "full"
     good = {r["attr"] for r in rows if r.get("variant") == "session" and full(r)}
     skip = {r["attr"] for r in rows if r.get("variant") == "build"}
     keep = [r for r in rows if r["attr"] in good or r["attr"] in skip]

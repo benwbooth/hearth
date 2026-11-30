@@ -886,6 +886,11 @@ def attempt_windows(attr, before, win, wait_menu, escaped=False):
         opened = open_placeholders(menus, dump, cw["id"])
         if opened:
             dump, menus = opened
+        if os.environ.get("MENU_PROBE_HOLD"):
+            # Debugging: the app and its rig stay this many seconds after
+            # the measurement, to look at with menu-rig.sh.
+            print(f"holding {attr} for {os.environ['MENU_PROBE_HOLD']} s", file=sys.stderr, flush=True)
+            time.sleep(float(os.environ["MENU_PROBE_HOLD"]))
         w = next((x for x in windows() if x["id"] == cw["id"]), cw)
         req = dump.get("request") or {}
         route = req.get("kind") or ("none" if not menus else "?")
@@ -992,7 +997,8 @@ def open_placeholders(menus, dump, win_id=None):
     measure what it then holds."""
     if (dump.get("request") or {}).get("kind") not in ("atspi", "x11") or not menus:
         return None
-    thin = [l for l, n in menus if n <= 1 and l][:3]
+    # Every one: a title that opens onto "…" is a menu that doesn't work.
+    thin = [l for l, n in menus if n <= 1 and l][:12]
     if not thin:
         return None
     for label in thin:
