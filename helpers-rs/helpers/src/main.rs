@@ -4,12 +4,15 @@
 //! shell, systemd units and D-Bus .service files call them as before.
 //! `hearth-helpers NAME ARGS...` runs one by name too.
 
+mod accounts;
 mod badges;
 mod bt_agent;
 mod calendar;
 mod file_chooser;
 mod fprint_watch;
 mod greeter_info;
+mod keyring;
+mod keyring_prompter;
 mod sysinfo;
 mod askpass;
 mod color_scheme;
@@ -22,12 +25,15 @@ type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
 /// Every helper by its installed name.
 pub const HELPERS: &[(&str, Main)] = &[
+    ("hearth-accounts", accounts::main),
     ("hearth-badges", badges::main),
     ("hearth-bt-agent", bt_agent::main),
     ("hearth-calendar", calendar::main),
     ("hearth-file-chooser", file_chooser::main),
     ("hearth-fprint-watch", fprint_watch::main),
     ("hearth-greeter-info", greeter_info::main),
+    ("hearth-keyring", keyring::main),
+    ("hearth-keyring-prompter", keyring_prompter::main),
     ("hearth-sysinfo", sysinfo::main),
     ("hearth-askpass", askpass::main),
     ("hearth-color-scheme", color_scheme::main),
