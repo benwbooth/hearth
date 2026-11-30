@@ -13,6 +13,8 @@ mod fprint_watch;
 mod greeter_info;
 mod keyring;
 mod keyring_prompter;
+mod kokoro;
+mod search;
 mod sysinfo;
 mod askpass;
 mod color_scheme;
@@ -20,6 +22,7 @@ mod printers;
 mod rclone;
 mod tray_pids;
 mod user;
+mod voice;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
@@ -34,6 +37,8 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-greeter-info", greeter_info::main),
     ("hearth-keyring", keyring::main),
     ("hearth-keyring-prompter", keyring_prompter::main),
+    ("hearth-kokoro", kokoro::main),
+    ("hearth-search", search::main),
     ("hearth-sysinfo", sysinfo::main),
     ("hearth-askpass", askpass::main),
     ("hearth-color-scheme", color_scheme::main),
@@ -44,6 +49,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-ai", hearth_ai::main),
     ("hearth-appmenu", hearth_appmenu::appmenu::main),
     ("hearth-atspi-menu", hearth_appmenu::atspi_menu::main),
+    ("hearth-voice", voice::main),
 ];
 
 fn main() {
