@@ -19,6 +19,7 @@ mod tray_pids;
 mod user;
 mod clipboard;
 mod indexer;
+mod llama_server;
 mod open;
 mod session;
 
@@ -42,6 +43,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-ai", hearth_ai::main),
     ("hearth-clipboard", clipboard::main),
     ("hearth-indexer", indexer::main),
+    ("hearth-llama-server", llama_server::main),
     ("hearth-open", open::main),
     ("hearth-session", session::main),
 ];
