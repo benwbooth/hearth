@@ -94,7 +94,6 @@
       p.pyyaml                           # hearth-appmenu: menu modules (menus/*.yaml)
       p.websockets                       # hearth-voice: the WhisperLive server
       p.huggingface-hub                  # hearth-ai: `hf download` for Get More
-      (p.toPythonModule recoll)          # hearth-search: recoll's Python API
     ]);
 
     # Spoken replies (helpers/hearth-kokoro): Kokoro-82M on the CPU. misaki
@@ -128,7 +127,7 @@
       # posters, Shadertoy compiles (qsb), API keys in the Secret Service.
       linux-wallpaperengine libheif.bin ffmpeg-headless
       kdePackages.qtshadertools libsecret
-      # Spotlight (helpers/hearth-search, hearth-indexer): the index, the
+      # Spotlight (hearth-search (helpers-rs), hearth-indexer): the index, the
       # calculator and unit conversions, PDF previews.
       recoll libqalculate poppler-utils
       # Voice assistant (helpers/hearth-voice): spoken replies, the

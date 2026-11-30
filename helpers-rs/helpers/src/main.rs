@@ -10,6 +10,7 @@ mod calendar;
 mod file_chooser;
 mod fprint_watch;
 mod greeter_info;
+mod search;
 mod sysinfo;
 mod tray_pids;
 mod user;
@@ -24,6 +25,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-file-chooser", file_chooser::main),
     ("hearth-fprint-watch", fprint_watch::main),
     ("hearth-greeter-info", greeter_info::main),
+    ("hearth-search", search::main),
     ("hearth-sysinfo", sysinfo::main),
     ("hearth-tray-pids", tray_pids::main),
     ("hearth-user", user::main),
