@@ -169,6 +169,8 @@ MouseArea {
                     fragmentShader: "../shaders/trayicon.frag.qsb"
                     readonly property color target: Theme.barFg
                     readonly property real toneOnly: root.toneOnly
+                    // The layer's texel (rendered at rasterSize: twice the device size).
+                    readonly property vector2d texel: Qt.vector2d(1 / Math.max(1, iconItem.rasterSize), 1 / Math.max(1, iconItem.rasterSize))
                 }
             }
             Item {

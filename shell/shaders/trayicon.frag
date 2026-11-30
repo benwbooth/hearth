@@ -30,6 +30,7 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     vec4 target;        // the menu bar's text colour
     float toneOnly;     // 1: colours count as tones too (the whole icon monochrome)
+    vec2 texel;         // one texel of `source` in texture coordinates
 };
 layout(binding = 1) uniform sampler2D source;
 
@@ -41,6 +42,28 @@ float saturation(vec3 rgb) {
     return mx > 0.0 ? (mx - mn) / mx : 0.0;
 }
 
+// One sample: kept as it is (coloured) or in the text colour (monochrome),
+// premultiplied.
+vec4 shade(vec2 uv, float mainTone, float tile, float cutout) {
+    vec4 c = texture(source, uv);
+    if (c.a <= 0.0) return vec4(0.0);
+    vec3 rgb = c.rgb / c.a;                       // straight colour
+
+    // 0 = keep (coloured), 1 = monochrome (grey).
+    float w = max(1.0 - smoothstep(0.12, 0.3, saturation(rgb)), toneOnly);
+    float d = abs(lum(rgb) - mainTone);
+    // Ink near the main tone, cut out where it contrasts; on a tile, the
+    // marks are the ink and the tile itself is cut away.
+    // (A tile's soft edge and drop shadow are not marks.)
+    // A cut-out silhouette: tighter, so a white detail on a mid-tone shape
+    // (dots, a play triangle) is a hole, not ink.
+    float near = 1.0 - mix(smoothstep(0.3, 0.55, d), smoothstep(0.12, 0.3, d), cutout);
+    float ink = mix(near, smoothstep(0.14, 0.34, d) * smoothstep(0.6, 0.95, c.a), tile);
+    vec4 keep = vec4(rgb * c.a, c.a);
+    vec4 mono = vec4(target.rgb, 1.0) * (c.a * ink);
+    return mix(keep, mono, w);
+}
+
 void main() {
 
     // The main tone: the most common luminance (8 bins) of the opaque,
@@ -49,6 +72,7 @@ void main() {
     float sum[8];
     for (int k = 0; k < 8; k++) { cnt[k] = 0.0; sum[k] = 0.0; }
     float opaque = 0.0;
+    float coloured = 0.0;                          // opaque pixels with a colour
     vec4 box = vec4(1.0, 1.0, 0.0, 0.0);          // visible part: min xy, max xy
     for (int i = 0; i < 16; i++) {
         for (int j = 0; j < 16; j++) {
@@ -58,6 +82,7 @@ void main() {
             if (s.a > 0.5) {
                 opaque += 1.0;
                 vec3 sr = s.rgb / s.a;
+                if (saturation(sr) >= 0.2) coloured += 1.0;
                 if (saturation(sr) < 0.2 || toneOnly > 0.5) {
                     float l = lum(sr);
                     int k = min(7, int(l * 8.0));
@@ -88,6 +113,14 @@ void main() {
         }
     }
     float tile = step(0.5, opaque / 256.0) * step(4.0, marks);
+    // A coloured logo going monochrome (toneOnly) becomes a silhouette with
+    // its details cut out, like a macOS template image: the main shape is
+    // the ink and whatever contrasts with it is a hole (BlueBubbles' bubble
+    // with its three dots, Spotifast's circle with its play triangle). Only
+    // colourless pictures keep the tile rule above (ChatGPT's white tile
+    // with a black knot: the knot is the ink).
+    float cutout = toneOnly * step(0.3, coloured / max(opaque, 1.0));
+    tile *= 1.0 - cutout;
 
     // Zoom the visible part (on a tile: its marks) to fill the slot, keeping
     // its shape and centre; a grid cell of slack each side, at most 1.6x.
@@ -99,18 +132,15 @@ void main() {
     centre = clamp(centre, vec2(span * 0.5), vec2(1.0 - span * 0.5));
     vec2 uv = centre + (qt_TexCoord0 - 0.5) * span;
 
-    vec4 c = texture(source, uv);
-    if (c.a <= 0.0) { fragColor = vec4(0.0); return; }
-    vec3 rgb = c.rgb / c.a;                       // straight colour
-
-    // 0 = keep (coloured), 1 = monochrome (grey).
-    float w = max(1.0 - smoothstep(0.12, 0.3, saturation(rgb)), toneOnly);
-    float d = abs(lum(rgb) - mainTone);
-    // Ink near the main tone, cut out where it contrasts; on a tile, the
-    // marks are the ink and the tile itself is cut away.
-    // (A tile's soft edge and drop shadow are not marks.)
-    float ink = mix(1.0 - smoothstep(0.3, 0.55, d), smoothstep(0.14, 0.34, d) * smoothstep(0.6, 0.95, c.a), tile);
-    vec4 keep = vec4(rgb * c.a, c.a);
-    vec4 mono = vec4(target.rgb, 1.0) * (c.a * ink);
-    fragColor = mix(keep, mono, w) * qt_Opacity;
+    // Four samples a quarter of a screen pixel apart, averaged: the mark /
+    // tile decision is a threshold, and one sample per pixel left the edges
+    // of a coloured logo turned monochrome as stair-steps (BlueBubbles,
+    // Spotifast). The picture is rendered at twice the device size, so one
+    // screen pixel is span * 2 texels.
+    vec2 q = span * 0.5 * texel;
+    vec4 acc = shade(uv + vec2(-q.x, -q.y), mainTone, tile, cutout)
+             + shade(uv + vec2( q.x, -q.y), mainTone, tile, cutout)
+             + shade(uv + vec2(-q.x,  q.y), mainTone, tile, cutout)
+             + shade(uv + vec2( q.x,  q.y), mainTone, tile, cutout);
+    fragColor = acc * 0.25 * qt_Opacity;
 }
