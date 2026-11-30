@@ -659,7 +659,7 @@ Actions, Documents, Folders, Images, Other, the calculator, web suggestions
 
 ## AI
 
-One hub for every model the desktop uses: `helpers/hearth-ai`,
+One hub for every model the desktop uses: `hearth-ai` (`helpers-rs/ai`),
 `services/Ai.qml`, Settings > AI and the AI item in the menu bar.
 
 - Backends: Ollama (the system's `services.ollama`), llama.cpp
@@ -683,7 +683,7 @@ One hub for every model the desktop uses: `helpers/hearth-ai`,
   starts, Unload stops; units behind a `*-proxy.socket` still start on
   demand).
 - Every other runtime, found by what listens on a local port
-  (`helpers/hearth_ai_runtimes.py`): LM Studio, vLLM, SGLang, KoboldCpp,
+  (`helpers-rs/ai/src/runtimes.rs`): LM Studio, vLLM, SGLang, KoboldCpp,
   text-generation-webui, TabbyAPI, LocalAI, llamafile, Lemonade, Jan,
   GPT4All, Docker Model Runner and ComfyUI by their process (or, in a
   container, their usual port and API), and any other server answering
@@ -696,8 +696,9 @@ One hub for every model the desktop uses: `helpers/hearth-ai`,
   their own models (Jan, GPT4All) are shown, not unloaded. Their model
   folders join the inventory. Ports systemd holds for on-demand units are
   never probed. A new runtime is one entry in `RUNTIMES`;
-  `scripts/test-ai-runtimes.py` checks them all against stand-ins.
-- Every installed model (`helpers/hearth_ai_models.py`), sorted into
+  `cargo test -p hearth-ai --test runtimes` (in `helpers-rs`) checks them
+  all against stand-ins.
+- Every installed model (`helpers-rs/ai/src/models.rs`), sorted into
   Language, Embeddings, Speech to text, Text to speech, Image generation,
   Video generation, Audio & music, Vision and Other: Ollama, Magnitude,
   GGUF folders (llama.cpp's models folder, model services' folders,
@@ -718,7 +719,8 @@ One hub for every model the desktop uses: `helpers/hearth-ai`,
   Q4_K_M or nearest plus any vision projector, downloaded into LM
   Studio's publisher/repo folder), each running LocalAI's gallery
   (installed through its `/models/apply`), and a Hugging Face search by
-  category (`hf download` into the Hugging Face cache).
+  category (downloaded over HTTP into the Hugging Face cache layout,
+  `~/.cache/huggingface/hub/models--org--name`, where other tools find it).
 - Graphics memory: GPU busy % and VRAM used/total per GPU from amdgpu's
   sysfs (also next to the AI icon), GTT spill, and per process from DRM
   fdinfo (`drm-memory-vram`/`gtt`, `drm-engine-*` for GPU time). Models
@@ -758,8 +760,8 @@ One hub for every model the desktop uses: `helpers/hearth-ai`,
   main.rs in Turbine and fix the warning" goes through Turbine's widget
   tree, exactly and on screen, instead of screenshots (look/read/wait
   need no OK). A newer Turbine takes over the connection.
-  `scripts/test-ai-turbine.py` checks it against a Turbine in a pty and a
-  stand-in model (`TURBINE_BIN=` when it isn't on PATH).
+  `scripts/test-ai-turbine.py` checks the built hub against a Turbine in a
+  pty and a stand-in model (`TURBINE_BIN=` when it isn't on PATH).
 - Apps: hearth-ai serves the same models to any app as an OpenAI-compatible
   server on `127.0.0.1:18380` (`ai.api.port`; off with Settings > AI >
   Apps > "Let apps use these models", `ai.api.enabled`). While it runs,

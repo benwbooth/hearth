@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Checks the assistant's Turbine tools (helpers/hearth-ai, TurbineTools)
-end to end without a model or a window:
+"""Checks the assistant's Turbine tools (hearth-ai in helpers-rs/ai, mcp.rs)
+end to end without a model or a window, against the built binary:
 
-    python3 scripts/test-ai-turbine.py      # turbine on PATH, or TURBINE_BIN=...
+    scripts/build-helpers.sh && python3 scripts/test-ai-turbine.py
+    # turbine on PATH, or TURBINE_BIN=...; HEARTH_AI_BIN=path/to/hearth-ai
 
 Turbine runs in a pseudo-terminal of its own with --automation on a socket
 in a private runtime folder; a stand-in llama-server plays the model and
@@ -29,7 +30,9 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HUB = os.path.join(os.path.dirname(HERE), "helpers", "hearth-ai")
+HUB = os.environ.get("HEARTH_AI_BIN") or os.path.join(os.path.dirname(HERE), "helpers-rs", "target", "links", "hearth-ai")
+if not os.path.exists(HUB):
+    sys.exit("%s isn't built: run scripts/build-helpers.sh (or HEARTH_AI_BIN=...)" % HUB)
 TURBINE = os.environ.get("TURBINE_BIN") or shutil.which("turbine")
 if not TURBINE:
     sys.exit("turbine isn't on PATH (TURBINE_BIN=path/to/turbine)")
@@ -163,10 +166,11 @@ check(os.path.exists(sock), "Turbine opened its automation socket in a pty")
 # --- hearth-ai on stdin ------------------------------------------------------------
 
 env = dict(os.environ, XDG_CONFIG_HOME=os.path.dirname(cfg_dir), XDG_RUNTIME_DIR=run_dir,
+           XDG_STATE_HOME=os.path.join(tmp, "state"),
            PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""), HEARTH_AI_MANAGE_DRYRUN="1",
            HEARTH_AI_API="0", HEARTH_AI_DRYRUN="1")
 env.pop("TURBINE_SOCKET", None)
-hub = subprocess.Popen([sys.executable, HUB], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+hub = subprocess.Popen([HUB], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                        stderr=open(os.path.join(tmp, "hub.log"), "w"), text=True, bufsize=1, env=env,
                        start_new_session=True)
 events = []

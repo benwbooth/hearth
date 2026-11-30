@@ -184,4 +184,38 @@ mod tests {
         assert_eq!(sha, "c0ffee");
         assert_eq!((files[0].etag.as_str(), files[1].etag.as_str(), files[1].size), ("gitsha", "lfssha", 99));
     }
+
+    /// A stand-in Hugging Face: the repo's file list and its files, one of
+    /// them in a folder; the download lands in the cache layout.
+    #[test]
+    fn downloads_into_the_cache_layout() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let mut s = c.unwrap();
+                let req = crate::api::read_request(&s).unwrap();
+                let body: Vec<u8> = if req.path.starts_with("/api/models/org/m/revision/main") {
+                    crate::util::dumps(&json!({"sha": "c0ffee", "siblings": [
+                        {"rfilename": "config.json", "size": 2, "blobId": "b1"},
+                        {"rfilename": "sub/w.bin", "size": 5, "blobId": "x", "lfs": {"sha256": "s256", "size": 5}}]}), &PY).into_bytes()
+                } else if req.path == "/org/m/resolve/c0ffee/config.json" { b"{}".to_vec() }
+                else if req.path == "/org/m/resolve/c0ffee/sub/w.bin" { b"hello".to_vec() }
+                else { b"no".to_vec() };
+                let _ = crate::api::head(&mut s, 200, &[("Content-Length", body.len().to_string())]);
+                let _ = s.write_all(&body);
+            }
+        });
+        let hub = std::env::temp_dir().join(format!("hearth-hfdl-{}", std::process::id()));
+        let hub = hub.to_string_lossy().into_owned();
+        let seen = std::sync::Mutex::new(Vec::new());
+        download_repo_to(&hub, "org/m", &format!("http://127.0.0.1:{port}"), &|_, d, t, _| seen.lock().unwrap().push((d, t))).unwrap();
+        let d = format!("{hub}/models--org--m");
+        assert_eq!(std::fs::read_to_string(format!("{d}/refs/main")).unwrap(), "c0ffee");
+        assert_eq!(std::fs::read_to_string(format!("{d}/snapshots/c0ffee/sub/w.bin")).unwrap(), "hello");
+        assert_eq!(std::fs::read_link(format!("{d}/snapshots/c0ffee/sub/w.bin")).unwrap().to_string_lossy(), "../../../blobs/s256");
+        assert_eq!(std::fs::read_to_string(format!("{d}/blobs/b1")).unwrap(), "{}");
+        assert_eq!(seen.lock().unwrap().last(), Some(&(7, 7)));
+        std::fs::remove_dir_all(&hub).unwrap();
+    }
 }
