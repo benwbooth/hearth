@@ -219,6 +219,24 @@ def main():
         # discover() skipping comm == "systemd"; and skip_ports works.
         f2 = [f for f in rt.discover(skip_ports={18231}) if f["port"] == 18231]
         check(f2 == [], "skip_ports leaves a covered port alone")
+
+        # An unknown listener on a kernel-picked port (an OAuth login's
+        # one-shot redirect server, bound to port 0) is never connected to:
+        # it would take the probe as Google's answer and exit.
+        import socket
+        oneshot = socket.socket()
+        oneshot.bind(("127.0.0.1", 0))
+        oneshot.listen(1)
+        oneshot.setblocking(False)
+        oport = oneshot.getsockname()[1]
+        f3 = [f for f in rt.discover() if f["port"] == oport]
+        try:
+            oneshot.accept()
+            touched = True
+        except BlockingIOError:
+            touched = False
+        oneshot.close()
+        check(f3 == [] and not touched, "one-shot listener on ephemeral port %d left alone" % oport)
     finally:
         for pr in procs.values():
             if pr.poll() is None:

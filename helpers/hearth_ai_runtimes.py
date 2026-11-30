@@ -14,7 +14,9 @@ a local port:
   still shows up.
 
 Never probed: ports systemd holds for on-demand units (probing
-inkling-2-mini-proxy.socket would start a 20 GB model), and ports the
+inkling-2-mini-proxy.socket would start a 20 GB model), unrecognised
+listeners on a kernel-picked (ephemeral) port (an OAuth login's one-shot
+redirect listener takes the probe as its answer and exits), and ports the
 caller already covers (Ollama, hearth's llama.cpp, Magnitude, model units).
 
 Each runtime is data, not code: a new one is an entry in RUNTIMES (how to
@@ -132,6 +134,15 @@ def _listening():
     return out
 
 
+def _ephemeral(port):
+    """Whether port is in the range the kernel hands out for port 0."""
+    try:
+        lo, hi = (int(x) for x in _read("/proc/sys/net/ipv4/ip_local_port_range").split())
+    except ValueError:
+        lo, hi = 32768, 60999
+    return lo <= port <= hi
+
+
 def _inode_pids():
     """socket inode -> pid, for this user's processes (others' fds aren't readable)."""
     out = {}
@@ -246,6 +257,12 @@ def discover(skip_ports=(), skip_pid=lambda pid: False):
             if not rts:
                 continue
         elif not rt:
+            if _ephemeral(port):
+                # A port the kernel picked (bind to port 0): a one-shot
+                # server such as an OAuth login's redirect listener, which
+                # takes the first request as its answer and exits. Model
+                # servers listen on a port someone configured.
+                continue
             rts = [GENERIC]
         else:
             rts = [rt]
