@@ -10,7 +10,7 @@ import Quickshell.Services.SystemTray
 // that hides to the tray) gets the app's own "activate" instead.
 //
 // Matched by, in order:
-// - the process: the tray icon's D-Bus owner pid (helpers/hearth-tray-pids)
+// - the process: the tray icon's D-Bus owner pid (hearth-tray-pids, helpers-rs)
 //   is the window's pid (Claude, Almanac, the update checker...);
 // - the name: the icon's id or title is the window's app id
 //   (com.stremio.Stremio, which a Flatpak proxy registers);

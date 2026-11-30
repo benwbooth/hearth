@@ -1,0 +1,45 @@
+//! hearth-helpers: every hearth helper in one binary. Installed once and
+//! symlinked under each helper's name (share/hearth/helpers/hearth-badges ->
+//! hearth-helpers); the name it was started as picks the helper, so the
+//! shell, systemd units and D-Bus .service files call them as before.
+//! `hearth-helpers NAME ARGS...` runs one by name too.
+
+mod tray_pids;
+
+type Main = fn(Vec<String>) -> anyhow::Result<i32>;
+
+/// Every helper by its installed name.
+pub const HELPERS: &[(&str, Main)] = &[
+    ("hearth-tray-pids", tray_pids::main),
+];
+
+fn main() {
+    let mut args: Vec<String> = std::env::args().collect();
+    let argv0 = args.first().cloned().unwrap_or_default();
+    let mut name = std::path::Path::new(&argv0)
+        .file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if name == "hearth-helpers" {
+        if args.len() < 2 || args[1] == "--list" {
+            for (n, _) in HELPERS { println!("{n}"); }
+            std::process::exit(if args.len() < 2 { 2 } else { 0 });
+        }
+        args.remove(0);
+        name = args[0].clone();
+    }
+    let Some((_, run)) = HELPERS.iter().find(|(n, _)| *n == name) else {
+        eprintln!("hearth-helpers: no helper named {name:?}");
+        std::process::exit(127);
+    };
+    // The shell closing our stdout is the normal way to end: no panic on EPIPE.
+    reset_sigpipe();
+    match run(args) {
+        Ok(code) => std::process::exit(code),
+        Err(e) => { eprintln!("{name}: {e:#}"); std::process::exit(1) }
+    }
+}
+
+fn reset_sigpipe() {
+    unsafe extern "C" { fn signal(sig: i32, handler: usize) -> usize; }
+    // SIGPIPE = 13, SIG_DFL = 0
+    unsafe { signal(13, 0); }
+}

@@ -110,6 +110,9 @@ run)
   # helpers (udisksctl/nmcli monitor, ...) outlive a shell killed on its own.
   [[ -f $dir/qs.pid ]] && kill -- -"$(cat "$dir/qs.pid")" 2>/dev/null || true
   sleep 0.3
+  # The Rust helpers from this checkout (helpers-rs/target/links, first on
+  # the shell's PATH): cargo only recompiles what changed.
+  "$repo/scripts/build-helpers.sh" >/dev/null || echo "test-session: building the helpers failed" >&2
   mkdir -p "$dir/state" "$dir/cache" "$dir/config"
   ( unset HYPRLAND_INSTANCE_SIGNATURE NIRI_SOCKET DISPLAY WAYLAND_SOCKET NOTIFY_SOCKET
     export WAYLAND_DISPLAY=$(way) ARBOR_SOCKET=$(arbor_sock) QT_QPA_PLATFORM=wayland \
@@ -121,7 +124,7 @@ run)
       GSETTINGS_BACKEND=memory \
       XDG_CONFIG_HOME=${HEARTH_TEST_XDG_CONFIG:-$dir/config} XDG_CACHE_HOME=${HEARTH_TEST_XDG_CACHE:-$dir/cache} \
       XDG_STATE_HOME=${HEARTH_TEST_XDG_STATE:-$dir/state} \
-      PATH="${HEARTH_TEST_PATH:+$HEARTH_TEST_PATH:}$repo/helpers:$(runtime_path):$(dirname "$(cat "$dir/arbor-bin")"):$PATH"
+      PATH="${HEARTH_TEST_PATH:+$HEARTH_TEST_PATH:}$repo/helpers-rs/target/links:$repo/helpers:$(runtime_path):$(dirname "$(cat "$dir/arbor-bin")"):$PATH"
     daemon "$dir/qs.pid" "$dir/qs.log" "$(quickshell)/bin/quickshell" -p "$repo/shell" )
   sleep 3
   grep -E 'ERROR|WARN|error' "$dir/qs.log" | grep -vE 'accessibility|host portal|Empty key' || true

@@ -38,6 +38,56 @@
     # the Vulkan build, which is in the binary cache and runs well on RDNA 3.
     llama-cpp = pkgs.llama-cpp-vulkan;
 
+    # The helpers (helpers-rs/): one Rust multicall binary, symlinked under
+    # each helper's name into share/hearth/helpers (CLAUDE.md). Its own
+    # derivation from helpers-rs/ alone, so QML-only commits don't rebuild it;
+    # cargo runs in the persistent /var/tmp/cargo-nix target dir (the system
+    # flake exposes it to the sandbox), so a change recompiles only itself.
+    helpersCargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ./helpers-rs/Cargo.lock; };
+    hearth-helpers = pkgs.rustPlatform.buildRustPackage {
+      pname = "hearth-helpers";
+      version = "0.1.0";
+      src = lib.cleanSourceWith {
+        src = lib.cleanSource ./helpers-rs;
+        filter = path: _type: baseNameOf path != "target";
+      };
+      cargoDeps = helpersCargoDeps;
+      nativeBuildInputs = [ pkgs.rsync pkgs.mold ];
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
+      buildPhase = ''
+        runHook preBuild
+        workDir=$TMPDIR/cargo-nix
+        if [ -w /var/tmp/cargo-nix ]; then workDir=/var/tmp/cargo-nix/hearth-helpers; fi
+        # The store vendor copy only changes with Cargo.lock; a per-build copy
+        # gets new mtimes, which would rebuild every dependency.
+        sed -i "s|^directory = .*|directory = \"${helpersCargoDeps}\"|" "$NIX_BUILD_TOP/.cargo/config.toml"
+        (
+          # Writable by everyone: each build may run as a different nixbld user.
+          umask 000
+          mkdir -p "$workDir/src" "$workDir/target"
+          rsync -rc --no-times --no-perms --chmod=a+rwX --delete ./ "$workDir/src/"
+          export NIX_ENFORCE_PURITY=0
+          cd "$workDir/src"
+          CARGO_HOME="$NIX_BUILD_TOP/.cargo" CARGO_TARGET_DIR="$workDir/target" \
+            cargo build --release --offline --locked -j "$NIX_BUILD_CORES"
+          find "$workDir/target" -mindepth 1 -user "$(id -u)" ! -perm -o+w -exec chmod a+rwX {} + 2>/dev/null || true
+        )
+        install -Dm755 "$workDir/target/release/hearth-helpers" target/hearth-helpers
+        runHook postBuild
+      '';
+      installPhase = ''
+        runHook preInstall
+        install -Dm755 target/hearth-helpers $out/bin/hearth-helpers
+        # One link per helper name, for hearth's helpers/ dir.
+        mkdir -p $out/share/hearth-helpers
+        for n in $($out/bin/hearth-helpers --list); do
+          ln -s $out/bin/hearth-helpers $out/share/hearth-helpers/$n
+        done
+        runHook postInstall
+      '';
+      doCheck = false;
+    };
+
     python = pkgs.python3.withPackages (p: [
       p.dbus-python p.pygobject3
       p.cryptography                     # hearth-keyring-prompter: the keyring's secret exchange (AES)
@@ -132,7 +182,8 @@
     # package, so devloop neither smoke-tests nor restarts the live shell.
     hearthSrc = lib.cleanSourceWith {
       src = lib.cleanSource ./.;
-      filter = path: _type: !(lib.hasPrefix (toString ./menu-survey) path);
+      filter = path: _type: !(lib.hasPrefix (toString ./menu-survey) path)
+        && !(lib.hasPrefix (toString ./helpers-rs) path);
     };
     # Named after the sources' content, not the commit: the same shell keeps
     # the same id (and package) across survey-only commits.
@@ -158,6 +209,10 @@
         cp applications/*.desktop $out/share/applications/
         chmod +x $out/share/hearth/helpers/*
         patchShebangs $out/share/hearth/helpers
+        # The Rust helpers (helpers-rs/), each a link to the one binary.
+        for l in ${hearth-helpers}/share/hearth-helpers/*; do
+          ln -sfn ${hearth-helpers}/bin/hearth-helpers $out/share/hearth/helpers/"$(basename "$l")"
+        done
         # hearth-launch: apps started with their launch rules (launch/,
         # README "Launch rules"), on a stable path for the desktop entries
         # it writes: hearth's Python (the rules are YAML), libdbusmenu for
@@ -345,7 +400,7 @@
   in {
     packages.${system} = {
       default = hearth;
-      inherit hearth quickshell appmenu-gtk-module appmenu-gtk2-module java-atk-wrapper recoll;
+      inherit hearth hearth-helpers quickshell appmenu-gtk-module appmenu-gtk2-module java-atk-wrapper recoll;
       inherit (boot) plymouth-theme-hearth grub-theme-hearth;
       boot-screenshots = import ./boot/vm-test.nix { inherit pkgs; module = self.nixosModules.boot; };
     };
@@ -380,9 +435,10 @@
     # `nix develop`, then `quickshell -p shell` runs straight from the
     # checkout and hot-reloads on every save.
     devShells.${system}.default = pkgs.mkShell {
-      packages = runtimeDeps ++ [ pkgs.kdePackages.qtdeclarative ];
+      packages = runtimeDeps ++ [ pkgs.kdePackages.qtdeclarative pkgs.cargo pkgs.rustc ];
       shellHook = ''
-        export PATH="$PWD/helpers:$PATH"
+        # The Rust helpers: scripts/build-helpers.sh builds and links them.
+        export PATH="$PWD/helpers-rs/target/links:$PWD/helpers:$PATH"
         export HEARTH_FONT_DIR=''${HEARTH_FONT_DIR:-${fontDir}}
         export QML_IMPORT_PATH=${qmlPath}''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}
         export QT_PLUGIN_PATH=${pluginPath}''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}

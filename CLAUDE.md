@@ -25,8 +25,13 @@ README.md first.
 - Hyprland dispatches go through `services/Hypr.qml` (the Lua config means
   `hyprctl dispatch` takes Lua expressions such as `hl.dsp.focus({ workspace = 3 })`).
 - Quickshell has no generic DBus. Shell out with `Process` (nmcli, udisksctl,
-  busctl, ddcutil...) or add a small relay in `helpers/` (python3 with
-  dbus-python + gi is in the runtime PATH) that prints JSON lines.
+  busctl, ddcutil...) or add a helper that prints JSON lines. Helpers are
+  Rust, never Python: modules of the multicall binary in `helpers-rs/`
+  (zbus for D-Bus, `hearth_common::emit` for JSON lines), registered in
+  `helpers-rs/helpers/src/main.rs`'s `HELPERS` under the name the shell runs;
+  nix links each name into `share/hearth/helpers`. `scripts/build-helpers.sh`
+  builds them for tests (test-session.sh `run` does it itself). Python helpers
+  still in `helpers/` are being ported (no new Python).
 - Give each Indicator an `ipcName` (set in `bar/MenuBar.qml` and
   `bar/PanelIndicators.qml`) so `hearth-ipc call indicator-<name> toggle`
   opens it. A new menu bar item also gets an entry (same id) in
