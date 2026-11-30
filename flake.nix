@@ -54,6 +54,9 @@
       cargoDeps = helpersCargoDeps;
       nativeBuildInputs = [ pkgs.rsync pkgs.mold ];
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
+      # hearth-kokoro loads onnxruntime at run time (the other helpers never
+      # do); the path is built in, which also keeps it in the closure.
+      HEARTH_ONNXRUNTIME = "${pkgs.onnxruntime}/lib/libonnxruntime.so";
       buildPhase = ''
         runHook preBuild
         workDir=$TMPDIR/cargo-nix
@@ -134,6 +137,7 @@
       # listening sounds
       # come from sound-theme-freedesktop (HEARTH_SOUND_DIR below).
       piper-tts
+      espeak-ng # hearth-kokoro: pronunciation (IPA) for Kokoro
       llama-cpp
       # About This Computer (helpers/hearth-sysinfo).
       usbutils vulkan-tools
