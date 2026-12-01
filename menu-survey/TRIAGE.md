@@ -124,6 +124,27 @@ reads the popover's list-box rows (hearth b54f20d: Catfish's six entries).
   dialogs drawn inside the window (Pixelorama's splash) aren't separate
   windows and stay: first-window-dialog.
 
+## Where it stands (2026-12-01, ce78d7d)
+
+66.3% of installs have a working global menu, 25.5% need none (91.8%
+settled); 197 apps (2.6%) are still todo, 387 blocked, 98 to retest. Hand
+decisions with reasons are in data/triaged.tsv; what a person saw in each
+no-menu window is in data/looked.tsv.
+
+Waiting on Ben:
+
+| Decision | What it would do |
+|---|---|
+| Build the 120 apps that aren't prebuilt? | Measure them (and run them on the desktop) by compiling locally; the survey's "prebuilt only" rule skips them now |
+| /etc/nixos lock bump + rebuild | Brings hearth's global-menu module changes live: X11-only Flatpaks told the session is X11 (d443f6a), JDK_JAVA_OPTIONS blank for Flatpaks (a94640d). Held back while another session's /etc/nixos migration is uncommitted |
+| Electron apps with run-time menus (BlueMail, Mailspring, Mattermost, Google Chat, PicGo) | Their menu exists only over X11 dbusmenu; a per-app X11 launch rule would give it back at the cost of XWayland scaling and title-bar dragging |
+| KDE Qt Quick apps missing QML modules (KHangMan, Calligra, Artikulate, Calindori) | Need Kirigami Addons / QtMultimedia on the session's QML path (KDE libraries) or a nixpkgs fix |
+| EFL apps (Terminology, Ephoto) | Need AT-SPI's ScreenReaderEnabled session-wide (CPU and memory in every Chromium/Electron/Firefox) |
+
+Left as is, with why (see data/triaged.tsv): run as root (pkexec), need an
+account, a device or another desktop's services, the apps' own crashes and
+packaging failures, games without their data.
+
 ## Impossible for now (retry later)
 
 Ben, 2026-11-26: "impossible" doesn't mean giving up: it parks an app until
