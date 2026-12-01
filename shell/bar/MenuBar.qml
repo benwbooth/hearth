@@ -737,6 +737,11 @@ PanelWindow {
                 text: "Hide This Item"
                 onTriggered: { itemMenu.close(); BarItems.setShow(bar.menuId, "hidden"); }
             }
+            MenuItem {
+                visible: bar.menuId === "clock"
+                text: "Date & Time Format…"
+                onTriggered: { itemMenu.close(); BarItems.openSettings("clock"); }
+            }
             MenuSeparator {}
             MenuItem {
                 text: BarItems.editing ? "Done Editing" : "Edit Menu Bar"

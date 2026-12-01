@@ -20,7 +20,7 @@ Indicator {
     readonly property var mb: Settings.menubar
     readonly property string lineText: {
         const d = clock.date;
-        // Settings > Menu Bar > Clock > Custom format: Qt's date/time
+        // Settings > Menu Bar > Clock > Custom date and time format: Qt's date/time
         // letters ("ddd d MMM HH:mm"), instead of the switches.
         if (customFormat) return nextText + Qt.formatDateTime(d, customFormat);
         const parts = [];

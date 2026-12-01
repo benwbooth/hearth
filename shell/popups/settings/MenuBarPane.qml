@@ -199,6 +199,23 @@ ColumnLayout {
         property real grabY: 0
         clip: true
 
+        // A search result inside this item's options (Settings search: "date
+        // format"...): open them, so the row can be shown.
+        function hasRow(it, label) {
+            if (!it) return false;
+            // (Each row's options hold every item's blocks; `applies` says
+            // whether one is this item's.)
+            if (it.applies === false) return false;
+            if (it.label === label && it.found !== undefined) return true;
+            for (const c of it.children) if (hasRow(c, label)) return true;
+            return false;
+        }
+        Connections {
+            target: ShellState
+            function onSettingsHighlightChanged() {
+                if (ShellState.settingsHighlight && row.hasRow(opts, ShellState.settingsHighlight)) row.expanded = true;
+            }
+        }
         // Settings opened from an item's right-click menu: that item, open.
         Component.onCompleted: if (focused) focusSoon.start()
         onFocusedChanged: if (focused) focusSoon.start()
@@ -354,7 +371,8 @@ ColumnLayout {
             width: parent.width - x - 30
 
             OptRow {
-                visible: !!row.cat.dropdown
+                applies: !!row.cat.dropdown
+                visible: applies
                 label: "Can move into ⌃ when the menu bar is full"
                 note: row.entryId === "trayicons" ? "App icons go first, starting from the left." : "Off: it always stays in the bar, and other items make room."
                 Toggle {
@@ -363,7 +381,8 @@ ColumnLayout {
                 }
             }
             OptRow {
-                visible: BarItems.opt(row.entryId, "style") !== undefined
+                applies: BarItems.opt(row.entryId, "style") !== undefined
+                visible: applies
                 label: "Show as"
                 note: "Graph: the value with a minute of history. Number: just the value, narrower."
                 Segmented {
@@ -373,7 +392,8 @@ ColumnLayout {
                 }
             }
             OptRow {
-                visible: row.entryId === "workspaces"
+                applies: row.entryId === "workspaces"
+                visible: applies
                 label: "Size"
                 note: "How tall each workspace's box is in the menu bar."
                 Segmented {
@@ -384,7 +404,8 @@ ColumnLayout {
             }
             // The clock's options (most are older menubar.* settings).
             Column {
-                visible: row.entryId === "clock"
+                readonly property bool applies: row.entryId === "clock"
+                visible: applies
                 width: parent.width
                 readonly property bool custom: String(BarItems.opt("clock", "format") || "").trim() !== ""
                 OptRow {
@@ -404,8 +425,8 @@ ColumnLayout {
                     Toggle { checked: !!pane.mb.showDate; onToggled: c => pane.setMb("showDate", c) }
                 }
                 OptRow {
-                    label: "Date style"
-                    note: "Short: Fri Nov 20. Long: Friday, November 20. Numeric: your region's short date. ISO: 2026-11-20."
+                    label: "Date format"
+                    note: "Short: Fri Nov 20. Long: Friday, November 20. Numeric: your region's short date. ISO 8601: 2026-11-20."
                     enabled: !parent.custom && !!pane.mb.showDate
                     Segmented {
                         options: [{ value: "short", label: "Short" }, { value: "long", label: "Long" }, { value: "numeric", label: "Numeric" }, { value: "iso", label: "ISO" }]
@@ -419,7 +440,7 @@ ColumnLayout {
                     Toggle { checked: !!pane.mb.showSeconds; onToggled: c => pane.setMb("showSeconds", c) }
                 }
                 OptRow {
-                    label: "Custom format"
+                    label: "Custom date and time format"
                     note: "Write your own instead of the switches above, e.g. ddd d MMM  HH:mm. Letters: d day, ddd Fri, dddd Friday, M/MM/MMM/MMMM month, yy/yyyy year, H/HH 24-hour, h 12-hour, mm minutes, ss seconds, AP AM/PM, 'text' as is. Empty: use the switches."
                     tip: "Now: " + Qt.formatDateTime(new Date(), fmt.text || "ddd MMM d  HH:mm")
                     TextBox {
@@ -449,5 +470,5 @@ ColumnLayout {
             }
         }
     }
-    component OptRow: SettingsRow {}
+    component OptRow: SettingsRow { property bool applies: true }
 }
