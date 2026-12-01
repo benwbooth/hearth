@@ -188,6 +188,17 @@ Singleton {
         repeat: true
         onTriggered: root.refresh()
     }
+    // A request that never finishes (it happened at a shell start) would
+    // leave `loading` on for good, which also blocks the retry below: give
+    // up after 20 s and let the retry run.
+    Timer {
+        interval: 20 * 1000
+        running: root.loading
+        onTriggered: {
+            root.loading = false;
+            root.error = "No answer from the weather service";
+        }
+    }
     // Retry sooner after a failure (e.g. no network yet at login).
     Timer {
         interval: 2 * 60 * 1000

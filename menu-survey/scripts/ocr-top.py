@@ -15,7 +15,10 @@ proves nothing.
 import json
 import sys
 
+# hearth_ocr_menu.py lives beside this script since the helpers became Rust
+# (helpers-rs/appmenu/src/ocr.rs is the one hearth runs).
 sys.path.insert(0, sys.argv[2])
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
 import hearth_ocr_menu as o  # noqa: E402
 
 window = int(sys.argv[1])

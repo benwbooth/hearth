@@ -50,42 +50,7 @@ Indicator {
 
     Process {
         id: scan
-        command: ["python3", "-c", `
-import os, json
-skip = {"pipewire", "wireplumber", "pipewire-media-session"}
-out = []
-for pid in os.listdir("/proc"):
-    if not pid.isdigit():
-        continue
-    try:
-        fds = os.scandir(f"/proc/{pid}/fd")
-    except OSError:
-        continue
-    dev = None
-    with fds:
-        for fd in fds:
-            try:
-                t = os.readlink(fd.path)
-            except OSError:
-                continue
-            if t.startswith("/dev/video"):
-                dev = t
-                break
-    if not dev:
-        continue
-    try:
-        comm = open(f"/proc/{pid}/comm").read().strip()
-    except OSError:
-        continue
-    if comm in skip or comm.startswith(".pipewire"):
-        continue
-    try:
-        dev = open(f"/sys/class/video4linux/{os.path.basename(dev)}/name").read().strip()
-    except OSError:
-        pass
-    out.append({"pid": int(pid), "name": comm, "device": dev})
-print(json.dumps(out))
-`]
+        command: ["hearth-camera-users"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {

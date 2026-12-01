@@ -223,7 +223,7 @@ PanelWindow {
     readonly property var itemById: ({
         "workspaces": workspaces, "treetop.cpu": gCpu, "treetop.mem": gMem, "treetop.gpu": gGpu, "treetop.vram": gVram,
         "treetop.disk": gDisk, "treetop.net": gNet, "treetop.temp": gTemp, "devapps": devApps, "trayicons": tray,
-        "recording": recording, "media": media, "clipboard": clipboard, "zones": zones, "network": network, "rdp": rdp,
+        "recording": recording, "media": media, "clipboard": clipboard, "zones": zones, "docking": docking, "network": network, "rdp": rdp,
         "camera": camera, "printers": printers, "drives": drives, "weather": weather, "keyboard": keyboard,
         "battery": battery, "bluetooth": bluetooth, "brightness": brightness, "volume": volume, "notifications": bell,
         "more": tray.chevron, "help": help, "spotlight": spotlight, "controlcenter": controlCenter, "ai": assistant, "clock": clock
@@ -528,6 +528,7 @@ PanelWindow {
                 Media { id: media; ipcName: "media" }
                 Clipboard { id: clipboard; ipcName: "clipboard" }
                 Zones { id: zones; ipcName: "zones" }
+                DockingControl { id: docking; ipcName: "docking" }
                 Network { id: network; ipcName: "network" }
                 Rdp { id: rdp; ipcName: "rdp" }
                 Camera { id: camera; ipcName: "camera" }

@@ -1,5 +1,5 @@
-# Spotlight's indexer (README "Spotlight"): recoll without its Qt GUI, with
-# the Python module hearth-search queries through. nixpkgs' recoll points two
+# Spotlight's indexer (README "Spotlight"): recoll without its Qt GUI (hearth-search
+# queries it with recollq). nixpkgs' recoll points two
 # rarely used filters at LyX (a Qt 5 app) and catdvi (TeX Live) and wraps its
 # command-line tools with Qt 5's hook, which pulls Qt 5 and GTK 3 into the
 # closure. Here those filters get stubs (.lyx and .dvi files are still found

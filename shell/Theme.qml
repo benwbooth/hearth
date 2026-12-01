@@ -199,7 +199,7 @@ Singleton {
     readonly property real menuTracking: -0.09
     readonly property string monoFamily: "Hack"
 
-    // AI model categories (helpers/hearth_ai_models.py CATEGORIES): a
+    // AI model categories (hearth-ai: helpers-rs/ai/src/models.rs CATEGORIES): a
     // colour for the graphics memory bar and an icon for lists.
     function aiCategoryColor(cat) {
         return ({ llm: "#3daee9", embedding: "#1abc9c", stt: "#f39c1f", tts: "#e93a9a", image: "#9b59b6",

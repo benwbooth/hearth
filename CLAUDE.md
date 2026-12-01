@@ -30,8 +30,7 @@ README.md first.
   (zbus for D-Bus, `hearth_common::emit` for JSON lines), registered in
   `helpers-rs/helpers/src/main.rs`'s `HELPERS` under the name the shell runs;
   nix links each name into `share/hearth/helpers`. `scripts/build-helpers.sh`
-  builds them for tests (test-session.sh `run` does it itself). Python helpers
-  still in `helpers/` are being ported (no new Python).
+  builds them for tests (test-session.sh `run` does it itself).
 - Give each Indicator an `ipcName` (set in `bar/MenuBar.qml` and
   `bar/PanelIndicators.qml`) so `hearth-ipc call indicator-<name> toggle`
   opens it. A new menu bar item also gets an entry (same id) in

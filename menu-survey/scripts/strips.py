@@ -16,7 +16,7 @@ import glob
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "helpers"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # hearth_ocr_menu.py, beside this script
 import hearth_ocr_menu as o  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

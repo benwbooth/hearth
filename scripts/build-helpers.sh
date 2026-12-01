@@ -11,4 +11,7 @@ rm -rf "$links"; mkdir -p "$links"
 for n in $(target/debug/hearth-helpers --list); do
   ln -s ../debug/hearth-helpers "$links/$n"
 done
+# What helpers find beside their links in the installed package
+# (share/hearth/{launch,hypr,menus}): the checkout's own, for dev builds.
+for d in launch hypr menus; do ln -sfn "../../$d" "$repo/helpers-rs/target/$d"; done
 echo "$links"

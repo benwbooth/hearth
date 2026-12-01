@@ -325,9 +325,16 @@ Scope {
         ColumnLayout {
             spacing: 14
             Title { text: "How windows work" }
+            PushButton {
+                visible: Compositor.isArbor
+                text: Settings.docking.enabled ? "Docking tutorial" : "Try docking: hands-on tutorial"
+                primary: !Settings.docking.tutorialDone
+                tooltip: "Five minutes with practice windows: docking, tabs, resizing, the camera, saved views"
+                onClicked: Docking.tutorialRequested()
+            }
             Para {
                 text: Compositor.isArbor
-                    ? "Windows open floating, like sheets of paper on a desk: drag them anywhere by the title bar. To dock a window, drag it to the edge of another window (or of the screen): it snaps in beside it and the two share the space. Docked windows never overlap. Drag the gap between two docked windows to resize both."
+                    ? "Windows open floating, like sheets of paper on a desk: drag them anywhere by the title bar. With docking turned on (Settings > Docking, off at first), drag a window to the edge of another window (or of the screen): it snaps in beside it and the two share the space. Docked windows never overlap. Drag the gap between two docked windows to resize both."
                     : "Windows can float freely or be tiled. Drag a window by its title bar to move it; hold Shift while dragging to snap it into a zone. Super+T switches a window between floating and tiled."
             }
             Row {
@@ -398,8 +405,8 @@ Scope {
                 { art: "search", title: "Open anything",
                   text: "Search opens apps, documents, folders and settings, and does sums and unit conversions. Or press the voice key and just say it: “open Kog”, “volume to 50”. Everything runs on this computer.",
                   keys: [["Super", "Space"], ["Super", "Alt", "Space"]] },
-                { art: "docking", title: "Docking windows",
-                  text: "Drag a window by its title bar and drop it on the edge of another one: it docks beside it and they share the space without overlapping. Drop it anywhere else and it floats. Super+D docks or undocks the window you're in.",
+                { art: "docking", title: "Docking windows (optional)",
+                  text: "Windows float freely unless you turn on docking (Settings > Docking): then drop a window on the edge of another and it docks beside it, sharing the space without overlapping. The docking tutorial teaches it hands-on in five minutes: Help → Docking tutorial, or Settings > Docking.",
                   keys: [["Super", "D"], ["Super", "Q"], ["Super", "F"]] },
                 { art: "zones", title: "Zones",
                   text: "Pick a zone layout from the zones icon in the menu bar. Hold Shift while dragging a window and drop it into a zone, or press Super+Ctrl+1…9 to send the window you're in to that zone. Super+Ctrl+Page Down switches to the next layout.",
