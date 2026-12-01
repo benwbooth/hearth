@@ -90,6 +90,7 @@ Singleton {
             "        enable " + (on ? "true" : "false"),
             "        pinch-anywhere " + (d.pinchAnywhere ? "true" : "false"),
             "    }",
+            "    gaps " + Math.max(0, Math.round(Number(d.gaps) || 0)),
             "}"
         ];
         if (on && d.keys) {

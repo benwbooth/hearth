@@ -108,27 +108,27 @@ Scope {
           todo: "Wait a moment for Practice A and B to appear.",
           enter: () => root.openPractice(["A", "B"]),
           done: () => !!root.win("A") && !!root.win("B"), showMe: null },
-        { title: "Dock a window",
+        { title: "Dock a window", setup: "floating",
           art: "dock",
           body: "Drag a window by its title bar (the strip at its top). As it nears the edge of another window, a blue box shows where it will go. Let go and they share the space side by side. Near the edge of the screen, it docks beside everything.",
           todo: "Drag Practice B onto the right edge of Practice A, then let go.",
           enter: () => {},
           done: () => root.docked(root.win("A")) && root.docked(root.win("B")),
           showMe: () => { root.act("MoveWindowToTiling", { id: root.idOf("A") }); root.act("MoveWindowToTiling", { id: root.idOf("B") }); } },
-        { title: "Resize both at once",
+        { title: "Resize both at once", setup: "docked",
           art: "resize",
           body: "Between two docked windows is a gap. Drag it and one window grows while the other shrinks; nothing else moves.",
           todo: "Point at the gap between A and B (the pointer becomes ↔) and drag it sideways.",
           enter: () => { const a = root.win("A"); root.baseline = a && a.size ? a.size[0] : 0; },
           done: () => { const a = root.win("A"); return !!a && !!a.size && root.docked(a) && Math.abs(a.size[0] - root.baseline) > 40; },
           showMe: () => root.act("SetWindowWidth", { id: root.idOf("A"), change: { SetProportion: 35 } }) },
-        { title: "Tabs: two windows in one place",
+        { title: "Tabs: two windows in one place", setup: "docked",
           art: "tab",
           body: "Hold a window over a docked window, away from its edges, and keep still for half a second: the whole window lights up, and letting go makes them tabs. (When you pick B up, A grows into its space; that's normal.) Click a tab to switch, or press Super+, and Super+.",
           todo: "Drag Practice B over the middle of Practice A, keep still until all of A lights up blue, then let go.",
           enter: () => {},
           done: () => root.tabbed(root.win("A"), root.win("B")), showMe: null },
-        { title: "Take a tab out again",
+        { title: "Take a tab out again", setup: "docked",
           art: "untab",
           body: "Drag a tab's window away and it comes out of the group; drop it on an edge to dock it beside the other one again.",
           todo: "Drag Practice B by its title bar onto the left or right edge of A.",
@@ -136,43 +136,43 @@ Scope {
           enter: () => { if (!root.tabbed(root.win("A"), root.win("B"))) Qt.callLater(() => root.go(root.step + 1)); },
           done: () => root.docked(root.win("A")) && root.docked(root.win("B")) && !root.tabbed(root.win("A"), root.win("B")),
           showMe: () => { root.act("MoveWindowToFloating", { id: root.idOf("B") }); root.act("MoveWindowToTiling", { id: root.idOf("B") }); } },
-        { title: "Zoom out to see everything",
+        { title: "Zoom out to see everything", setup: "docked",
           art: "zoom",
           body: "With many windows docked, each would get too small, so they spread beyond the screen and the camera follows the window you're in. Zoom out to see them all at once: tiny ones show as app icons. With just two windows everything already fits, so the view barely changes; that's fine.",
           todo: "Press Ctrl+Alt+Space, or pinch in with Super held, or click ⤢ in the menu bar's docking menu." + root.keysNote,
           enter: () => {},
           done: () => Docking.showingAll || Docking.zoomed, showMe: () => Docking.showAll() },
-        { title: "Step back in",
+        { title: "Step back in", setup: "docked",
           art: "zoomin",
           body: "Double-click a window to see it on its own, or step in a level at a time. Ctrl+Alt+Return shows the window you're in on its own; press it again to go back.",
           todo: "Press Ctrl+Alt+↓ (step in), or double-click Practice A's title bar." + root.keysNote,
           enter: () => {},
           done: () => !Docking.showingAll && !Docking.zoomed, showMe: () => Docking.zoomIn() },
-        { title: "Back and forward",
+        { title: "Back and forward", setup: "docked",
           art: "back",
           body: "The camera remembers where it has been, like a web browser: Back returns to the previous view and focus, Forward undoes that.",
           todo: "Press Ctrl+Alt+[ (Back), or the ← button in the docking menu." + root.keysNote,
           enter: () => {},
           done: () => Docking.canGoForward, showMe: () => Docking.back() },
-        { title: "Save a view",
+        { title: "Save a view", setup: "docked",
           art: "save",
           body: "Keep up to nine views you go back to often. A view remembers where the camera is and which window you were in. Numbers of saved views show in the menu bar's docking item.",
           todo: "Press Ctrl+Alt+Shift+1 to save this view as 1 (Ctrl+Alt+1 brings it back), or click 1 in the docking menu." + root.keysNote,
           enter: () => { root.baseline = Docking.savedViews.length; },
           done: () => Docking.savedViews.length > root.baseline, showMe: () => Docking.saveView(1) },
-        { title: "Floating windows stay on top",
+        { title: "Floating windows stay on top", setup: "docked",
           art: "desktop",
           body: "Windows you don't dock keep floating above the docked ones: dialogs, a calculator, a video. Hide them for a moment to see your docked windows unobstructed; click one of them in the Dock or Alt+Tab to it and they come back.",
           todo: "Practice C floats. Press Ctrl+Alt+D to hide the floating windows, or click the desktop button in the docking menu." + root.keysNote,
           enter: () => root.openPractice(["C"]),
           done: () => Docking.desktopHidden, showMe: () => Docking.toggleDesktop() },
-        { title: "Arrange everything at once",
+        { title: "Arrange everything at once", setup: "docked",
           art: "arrange",
           body: "Arrange Windows docks every floating window on this desktop into a neat grid, and evens out the sizes. Dialogs stay floating.",
           todo: "Open the docking menu in the menu bar and choose Arrange Windows.",
           enter: () => { root.openPractice(["D"]); if (Docking.desktopHidden) Docking.toggleDesktop(); },
           done: () => root.docked(root.win("C")) && root.docked(root.win("D")), showMe: () => Docking.arrange() },
-        { title: "Back to floating",
+        { title: "Back to floating", setup: "arranged",
           art: "float",
           body: "Super+D floats the window you're in (or docks it, if it floats). Float All Windows undocks everything on this desktop, each window staying where it is: the way back to ordinary windows at any time.",
           todo: "Choose Float All Windows in the docking menu (or press Super+D in each practice window).",
@@ -187,6 +187,43 @@ Scope {
     ]
     readonly property var cur: steps[Math.max(0, Math.min(step, steps.length - 1))]
     readonly property bool last: step >= steps.length - 1
+
+    // Put the practice windows back the way a step starts ("floating": all
+    // float side by side; "docked": A and B docked side by side, C and D
+    // floating; "arranged": all docked), so a step can be tried again.
+    // Actions go one by one (each is its own IPC connection).
+    property var queue: []
+    function runQueue(list) { root.queue = list; queueTimer.restart(); }
+    Timer {
+        id: queueTimer
+        interval: 180
+        repeat: true
+        onTriggered: {
+            if (!root.queue.length) { stop(); return; }
+            // A step that returns false isn't ready yet: try it again next tick.
+            if (root.queue[0]() === false) return;
+            root.queue = root.queue.slice(1);
+        }
+    }
+    function putBack(kind) {
+        const ids = ["A", "B", "C", "D"].filter(l => root.practice.indexOf(l) >= 0).map(l => [l, root.idOf(l)]).filter(x => x[1] !== null);
+        const steps = [];
+        if (Docking.desktopHidden) steps.push(() => Docking.toggleDesktop());
+        for (const [l, id] of ids) steps.push(() => root.act("MoveWindowToFloating", { id: id }));
+        if (kind === "floating") {
+            steps.push(() => { root.spread = []; });
+        } else if (kind === "docked") {
+            steps.push(() => { root.spread = []; });
+            // Wait until every practice window floats and has been put in place.
+            steps.push(() => root.spread.length >= root.practice.length);
+            steps.push(() => root.act("MoveWindowToTiling", { id: root.idOf("A") }));
+            steps.push(() => root.act("MoveWindowToTiling", { id: root.idOf("B") }));
+        } else if (kind === "arranged") {
+            steps.push(() => Docking.arrange());
+        }
+        steps.push(() => { root.stepDone = false; root.baseline = null; root.cur.enter(); });
+        root.runQueue(steps);
+    }
 
     function go(n) {
         root.step = Math.max(0, Math.min(n, root.steps.length - 1));
@@ -389,6 +426,12 @@ Scope {
                             }
                             Item { Layout.fillWidth: true }
                             PushButton {
+                                visible: !!root.cur.setup && !root.stepDone
+                                text: "Put the windows back"
+                                tooltip: "Arrange the practice windows the way this step starts, to try it again"
+                                onClicked: root.putBack(root.cur.setup)
+                            }
+                            PushButton {
                                 visible: !!root.cur.showMe && !root.stepDone
                                 text: "Show me"
                                 tooltip: "Do this step for me, so I can see what happens"
@@ -529,6 +572,7 @@ Scope {
         function start(): void { root.start(); }
         function step(n: int): void { root.open = true; root.go(n); }
         function close(): void { root.finish(); }
+        function putBack(): void { if (root.cur.setup) root.putBack(root.cur.setup); }
         function state(): string {
             return JSON.stringify({ open: root.open, step: root.step, title: root.cur.title, done: root.stepDone,
                                     practice: root.practice.map(l => { const w = root.win(l); return { l: l, id: w ? w.id : null, floating: w ? w.floating : null }; }) });

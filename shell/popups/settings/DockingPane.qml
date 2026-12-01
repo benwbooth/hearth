@@ -95,6 +95,16 @@ ColumnLayout {
             }
         }
         SettingsRow {
+            label: "Space between docked windows"
+            note: "0 puts docked windows edge to edge; you can still drag the line between two of them to resize both."
+            ValueSlider {
+                implicitWidth: 260
+                from: 0; to: 24; step: 1; suffix: " px"
+                value: Number(Settings.docking.gaps) || 0
+                onMoved: v => Settings.set("docking.gaps", v)
+            }
+        }
+        SettingsRow {
             label: "Camera keys"
             note: "Ctrl+Alt with Space, the arrows, [ ], Return, D, N and the numbers drive the camera (listed below). Off if another app needs those keys."
             Toggle {

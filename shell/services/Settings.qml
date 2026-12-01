@@ -71,6 +71,7 @@ Singleton {
         docking: {
             enabled: false,             // drags onto window/screen edges dock; off: everything floats
             pinchAnywhere: false,       // touchpad pinch zooms the camera over windows too (no Super)
+            gaps: 0,                    // px between docked windows (and around them)
             keys: true,                 // the Ctrl+Alt camera keys (Ctrl+Alt+Space, arrows, 1-9...)
             fileManager: "grove",       // Ctrl+Alt+N opens this, docked beside the focused window
             tutorialDone: false,        // the docking tutorial was finished once
