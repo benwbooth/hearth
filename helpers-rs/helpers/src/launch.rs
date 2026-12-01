@@ -84,7 +84,7 @@ fn normpath(p: &Path) -> PathBuf {
 }
 
 /// os.path.realpath: links resolved as far as the path exists.
-fn realpath(p: &Path) -> PathBuf {
+pub(crate) fn realpath(p: &Path) -> PathBuf {
     if let Ok(c) = p.canonicalize() { return c; }
     let abs = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
     match (abs.parent(), abs.file_name()) {
@@ -303,7 +303,7 @@ fn toolkit_of_dir(d: &Path) -> Option<&'static str> {
 
 /// os.walk (top-down, links to folders listed but not followed): `f` sees
 /// each folder, may empty its subfolders, and stops the walk with Some.
-fn walk<T>(top: &Path, f: &mut dyn FnMut(&Path, &mut Vec<String>, &[String]) -> Option<T>) -> Option<T> {
+pub(crate) fn walk<T>(top: &Path, f: &mut dyn FnMut(&Path, &mut Vec<String>, &[String]) -> Option<T>) -> Option<T> {
     let Ok(rd) = std::fs::read_dir(top) else { return None };
     let (mut dirs, mut files) = (Vec::new(), Vec::new());
     for e in rd.flatten() {
@@ -1077,3 +1077,6 @@ mod tests {
         let _ = std::fs::remove_file(&p);
     }
 }
+
+/// os.path.normpath of a path given as text.
+pub(crate) fn normpath_str(s: &str) -> String { normpath(Path::new(s)).to_string_lossy().into_owned() }

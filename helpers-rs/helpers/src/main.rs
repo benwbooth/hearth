@@ -24,6 +24,7 @@ mod open;
 mod recover_lock;
 mod session;
 mod launch;
+mod wallpaper;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
@@ -50,6 +51,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-recover-lock", recover_lock::main),
     ("hearth-session", session::main),
     ("hearth-launch", launch::main),
+    ("hearth-wallpaper", wallpaper::main),
 ];
 
 /// Other names a helper is started as, not linked by nix (`--list` leaves
