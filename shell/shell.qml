@@ -58,6 +58,7 @@ ShellRoot {
     SessionConfirm {}
     RestartNotice {}
     HelpWindow {}
+    DockingTutorial {}
     SpotlightWindow {}
     LaunchpadWindow {}
     VoiceOverlay {}

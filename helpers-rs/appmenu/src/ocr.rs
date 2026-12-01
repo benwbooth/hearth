@@ -606,6 +606,115 @@ pub fn changed_box(a: Option<&Grey>, b: &Grey) -> Option<(usize, usize, usize, u
     Some((x0.saturating_sub(pad), y0.saturating_sub(pad), (x1 + pad).min(w), (y1 + pad).min(h)))
 }
 
+/// A drawn title's text contrast: around its centre, ±14 by ±5 logical px.
+fn title_contrast(g: &Grey, cx: f64, cy: f64, k: f64) -> i32 {
+    let (x0, x1) = (((cx - 14.0 * k).max(0.0)) as usize, ((cx + 14.0 * k) as usize).min(g.w));
+    let (y0, y1) = (((cy - 5.0 * k).max(0.0)) as usize, ((cy + 5.0 * k) as usize).min(g.h));
+    let mut px: Vec<u8> = Vec::new();
+    for y in y0..y1 {
+        px.extend_from_slice(&g.rows[y][x0..x1.max(x0)]);
+    }
+    contrast_of(px)
+}
+
+fn contrast_of(mut px: Vec<u8>) -> i32 {
+    if px.is_empty() {
+        return 0;
+    }
+    px.sort_unstable();
+    let bg = px[px.len() / 2] as i32;
+    let (lo, hi) = (px[0] as i32, px[px.len() - 1] as i32);
+    (bg - lo).max(hi - bg)
+}
+
+/// Greyed out: contrast well under the strongest one's (and that one
+/// strong: a row all faint is no sign of anything).
+trait PipeGreyed {
+    fn pipe_greyed(self) -> Vec<bool>;
+}
+impl PipeGreyed for Vec<i32> {
+    fn pipe_greyed(self) -> Vec<bool> {
+        let max = self.iter().copied().max().unwrap_or(0);
+        self.iter().map(|&c| max >= 80 && (c as f64) < max as f64 * 0.65).collect()
+    }
+}
+
+/// Which items look greyed out (disabled): their text's contrast with the
+/// background well under the strongest item's. Each item's row is its
+/// centre's line ±5 px across [xa, xb).
+pub fn greyed_out(g: &Grey, items: &[Found], xa: usize, xb: usize) -> Vec<bool> {
+    items.iter().map(|(_, _, (_, cy))| {
+        let (y0, y1) = ((*cy as i64 - 5).max(0) as usize, ((*cy as i64 + 6).max(0) as usize).min(g.h));
+        let mut px: Vec<u8> = Vec::new();
+        for y in y0..y1 {
+            px.extend_from_slice(&g.rows[y][xa.min(g.w)..xb.min(g.w).max(xa.min(g.w))]);
+        }
+        contrast_of(px)
+    }).collect::<Vec<_>>().pipe_greyed()
+}
+
+/// A popup's box from its border lines: the outermost columns that changed
+/// over (nearly) the most rows, as far down as those changed. None without
+/// such a frame.
+pub fn border_box(a: Option<&Grey>, b: &Grey) -> Option<(usize, usize, usize, usize)> {
+    let step = 24i32;
+    let a = a?;
+    if a.w != b.w || a.h != b.h {
+        return None;
+    }
+    let diff = |y: usize, x: usize| (a.rows[y][x] as i32 - b.rows[y][x] as i32).abs() > step;
+    let mut cols = vec![0usize; a.w];
+    for y in 0..a.h {
+        if a.rows[y] == b.rows[y] {
+            continue;
+        }
+        for (x, c) in cols.iter_mut().enumerate() {
+            if diff(y, x) {
+                *c += 1;
+            }
+        }
+    }
+    let cmax = *cols.iter().max()?;
+    if cmax < 20 {
+        return None;
+    }
+    let strong: Vec<usize> = (0..a.w).filter(|&x| cols[x] as f64 >= cmax as f64 * 0.8).collect();
+    let (x0, x1) = (*strong.first()?, *strong.last()? + 1);
+    if x1 - x0 < 40 {
+        return None;
+    }
+    // Rows: as far as its border columns changed.
+    let rows: Vec<usize> = (0..a.h).filter(|&y| diff(y, x0) || diff(y, x1 - 1)).collect();
+    let (y0, y1) = (*rows.first()?, *rows.last()? + 1);
+    (y1 - y0 >= 20).then_some((x0, y0, x1, y1))
+}
+
+/// The bounds of every pixel that changed (by more than changed_box's
+/// step) between two grey captures of the same size; None if none did.
+pub fn changed_bounds(a: Option<&Grey>, b: &Grey) -> Option<(usize, usize, usize, usize)> {
+    let (pad, step) = (2usize, 24i32);
+    let a = a?;
+    if a.w != b.w || a.h != b.h {
+        return None;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+    for y in 0..a.h {
+        let (p, q) = (&a.rows[y], &b.rows[y]);
+        if p == q {
+            continue;
+        }
+        for x in 0..a.w {
+            if (p[x] as i32 - q[x] as i32).abs() > step {
+                x0 = x0.min(x);
+                x1 = x1.max(x + 1);
+                y0 = y0.min(y);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    (x1 > x0 && y1 > y0).then(|| (x0.saturating_sub(pad), y0.saturating_sub(pad), (x1 + pad).min(a.w), (y1 + pad).min(a.h)))
+}
+
 const STD_TITLES: &[&str] = &["file", "edit", "view", "help", "tools", "go", "window", "windows", "options",
     "settings", "insert", "format", "bookmarks", "history", "search", "project", "preferences"];
 
@@ -655,6 +764,13 @@ pub fn menu_bar(rows: &[Row], k: f64, top: f64) -> Vec<Title> {
                 groups.push(Some(vec![pair[1]]));
             }
         }
+        // Standard titles read as one group (OmegaT's tight "View Tools"):
+        // each its own.
+        let groups: Vec<Option<Vec<&Word>>> = groups.into_iter().flat_map(|g| match g {
+            Some(g) if g.len() > 1 && g.iter().all(|d| STD_TITLES.contains(&d.t.trim_matches(|c| c == '&' || c == '_').to_lowercase().as_str())) =>
+                g.into_iter().map(|d| Some(vec![d])).collect::<Vec<_>>(),
+            other => vec![other],
+        }).collect();
         let mut titles: Vec<Title> = Vec::new();
         for g in &groups {
             let Some(g) = g else { break };
@@ -793,6 +909,9 @@ pub struct Session {
     dir: PathBuf,
     n: usize,
     before_px: Option<Grey>,
+    /// After read_popup: whether each item read looked enabled (its text
+    /// as strong as the strongest item's, not greyed out).
+    pub last_enabled: Vec<bool>,
 }
 
 impl Session {
@@ -804,7 +923,7 @@ impl Session {
             use std::os::unix::fs::DirBuilderExt;
             std::fs::DirBuilder::new().mode(0o700).create(&d).ok().map(|_| d)
         }).ok_or_else(|| anyhow::anyhow!("no temp folder for captures"))?;
-        Ok(Session { window, dir, n: 0, before_px: None })
+        Ok(Session { window, dir, n: 0, before_px: None, last_enabled: vec![] })
     }
 
     pub fn shot(&mut self) -> Option<PathBuf> {
@@ -833,14 +952,64 @@ impl Session {
     /// capture's size. Read twice: the second time cropped to the text
     /// column, so its icons can't swallow a word ("About").
     pub fn read_popup(&mut self, before: &[Row]) -> (Vec<Found>, Option<(usize, usize)>) {
+        self.read_popup_below(before, None, None)
+    }
+
+    /// read_popup, only below `top` (logical pixels): the drawn bar's
+    /// title that opened the menu, highlighted in the changed area, kept
+    /// tesseract from reading the menu under it at all (NBTExplorer's
+    /// boxed "Help" over "About F1").
+    /// `left` (logical): a menu opened from a title starts at most there
+    /// (a frame found right of it missed its left border: OmegaT's Tools).
+    pub fn read_popup_below(&mut self, before: &[Row], top: Option<f64>, left: Option<f64>) -> (Vec<Found>, Option<(usize, usize)>) {
         let Some(p) = self.shot() else { return (vec![], None) };
         let r = (|| -> anyhow::Result<(Vec<Found>, Option<(usize, usize)>)> {
             let g = read_png(&p)?;
             let (w, h) = (g.w, g.h);
             // Only where the window changed (the menu drawn over the page:
             // DOSBox-X's console text beside it would join its lines).
-            let mut bx = changed_box(self.before_px.as_ref(), &g);
+            let k = match window_size(self.window) {
+                Some((ww, _)) if ww != 0.0 => w as f64 / ww,
+                _ => 1.0,
+            };
+            let top_px = top.map(|t| ((t * k) as usize).min(h));
+            let below = |b: (usize, usize, usize, usize)| match top_px {
+                Some(t) if b.3 > t + 4 => (b.0, b.1.max(t), b.2, b.3),
+                _ => b,
+            };
+            let mut bx = changed_box(self.before_px.as_ref(), &g).map(below);
             let mut rows = menu_rows(before, ocr_rows_of(&p, &g, bx)?);
+            // A popup's own frame, when it's well inside the changed block
+            // (the window redrew around the menu too: OmegaT's panels on
+            // focus), wins if it reads as a menu.
+            let area = |b: (usize, usize, usize, usize)| (b.2 - b.0) * (b.3 - b.1);
+            let left_px = left.map(|l| (l.max(0.0) * k) as usize);
+            if let Some(fb) = border_box(self.before_px.as_ref(), &g).map(below)
+                .map(|b| (left_px.map_or(b.0, |l| b.0.min(l)), b.1, b.2, b.3)) {
+                // (No changed block at all: rows were read off the whole window.)
+                if bx.is_none_or(|b| area(fb) * 10 < area(b) * 8) {
+                    let r = menu_rows(before, ocr_rows_of(&p, &g, Some(fb))?);
+                    if items_of(&r).len() >= 2 {
+                        (bx, rows) = (Some(fb), r);
+                    }
+                }
+            }
+            // A menu the colour of the page under it: only its icon strip
+            // changed as a block (NBTExplorer's white menu on its white
+            // window), or only its border lines (OmegaT's grey menu over
+            // grey panels). The box between its borders, then everything
+            // that changed.
+            for f in [border_box as fn(Option<&Grey>, &Grey) -> Option<(usize, usize, usize, usize)>, changed_bounds] {
+                if !rows.is_empty() {
+                    break;
+                }
+                if let Some(b) = f(self.before_px.as_ref(), &g).map(below) {
+                    if Some(b) != bx {
+                        bx = Some(b);
+                        rows = menu_rows(before, ocr_rows_of(&p, &g, bx)?);
+                    }
+                }
+            }
             let col = text_column(&rows);
             if let (false, Some(col)) = (rows.is_empty(), col) {
                 let right = match bx {
@@ -865,10 +1034,29 @@ impl Session {
                 let right = bx.map(|b| b.2).unwrap_or(w) as f64;
                 rows = fill_shortcuts(&p, &g, rows, right);
             }
-            Ok((items_of(&rows), Some((w, h))))
+            let items = items_of(&rows);
+            let (xa, xb) = bx.map(|b| (b.0, b.2)).unwrap_or((0, w));
+            self.last_enabled = greyed_out(&g, &items, xa, xb).into_iter().map(|d| !d).collect();
+            Ok((items, Some((w, h))))
         })();
         let _ = std::fs::remove_file(&p);
         r.unwrap_or((vec![], None))
+    }
+
+    /// A ☰ drawn near the window's top, in logical pixels from its
+    /// geometry, or None.
+    pub fn drawn_burger(&mut self) -> Option<(f64, f64)> {
+        let p = self.shot()?;
+        let r = (|| {
+            let g = read_png(&p).ok()?;
+            let k = match window_size(self.window) {
+                Some((ww, _)) if ww != 0.0 => g.w as f64 / ww,
+                _ => 1.0,
+            };
+            find_burger(&g, k, 80.0).map(|(x, y)| (x / k, y / k))
+        })();
+        let _ = std::fs::remove_file(&p);
+        r
     }
 
     /// The window's drawn menu bar ([(title, (x, y))]; a drawn ☰ alone
@@ -884,6 +1072,8 @@ impl Session {
             };
             let rows = ocr_rows_of(&p, &g, Some((0, 0, g.w, g.h.min((80.0 * k) as usize))))?;
             let mut bar = menu_bar(&rows, k, 70.0);
+            self.last_enabled = bar.iter().map(|(_, (cx, cy))| title_contrast(&g, *cx, *cy, k)).collect::<Vec<_>>()
+                .pipe_greyed().into_iter().map(|d| !d).collect();
             if bar.is_empty() {
                 // No drawn menu bar: a drawn ☰ is a one-menu bar.
                 if let Some(at) = find_burger(&g, k, 80.0) {

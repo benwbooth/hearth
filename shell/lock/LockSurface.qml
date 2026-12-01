@@ -50,6 +50,7 @@ Item {
         WallpaperView {
             id: wall
             anchors.fill: parent
+            fadeFirst: false
             scale: root.zoom
             view: root.view
             px: Qt.size(Math.round(root.width * (root.screen ? root.screen.devicePixelRatio || 1 : 1)),
@@ -87,14 +88,19 @@ Item {
         opacity: ui.opacity
     }
 
-    // Fades the whole screen in from black once the wallpaper is ready.
+    // Fades the whole screen in from black once the wallpaper is ready, and only then brings
+    // the clock and buttons in: the glass buttons blur the wallpaper, so before it was decoded
+    // they showed as empty frames (every wake, as the monitor coming back re-adds the output
+    // and rebuilds this surface; a full-size picture takes over a second). Videos and shaders
+    // don't report ready; the timer is a last resort.
+    readonly property bool revealed: wall.ready || wall.kind === "video" || wall.kind === "shader" || readyFallback.done
     Rectangle {
         anchors.fill: parent
         color: "black"
-        opacity: wall.ready || readyFallback.done ? 0 : 1
+        opacity: root.revealed ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: 450; easing.type: Easing.OutCubic } }
     }
-    Timer { id: readyFallback; property bool done: false; interval: 700; running: true; onTriggered: done = true }
+    Timer { id: readyFallback; property bool done: false; interval: 3000; running: true; onTriggered: done = true }
 
     // ------------------------------------------------------------- input
 
@@ -148,7 +154,11 @@ Item {
         anchors.fill: parent
         opacity: 0
         scale: 1
-        Component.onCompleted: appear.start()
+        Component.onCompleted: if (root.revealed) appear.start()
+        Connections {
+            target: root
+            function onRevealedChanged() { if (root.revealed && ui.opacity === 0 && !appear.running) appear.start(); }
+        }
         ParallelAnimation {
             id: appear
             NumberAnimation { target: ui; property: "opacity"; from: 0; to: 1; duration: 600; easing.type: Easing.OutCubic }

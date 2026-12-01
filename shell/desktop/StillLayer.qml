@@ -8,6 +8,10 @@ Item {
     property string source: ""          // a local file path
     property string fit: "fill"         // fill | fit | center | tile
     property int fadeMs: 900
+    // false: the first picture appears at once instead of fading in (the lock screen, whose
+    // glass buttons blur it: they stayed empty while it faded in).
+    property bool fadeFirst: true
+    property bool everShown: false
     property size pixelSize: Qt.size(width, height)
     readonly property bool ready: (a.visible && a.status === Image.Ready) || (b.visible && b.status === Image.Ready)
     signal shown()
@@ -24,6 +28,16 @@ Item {
     function swap() {
         const front = useA ? b : a, old = useA ? a : b;
         front.z = 1; old.z = 0;
+        if (!everShown && !fadeFirst) {
+            everShown = true;
+            fade.stop();
+            front.opacity = 1;
+            useA = !useA;
+            old.source = "";
+            root.shown();
+            return;
+        }
+        everShown = true;
         fade.target = front;
         fade.restart();
         useA = !useA;

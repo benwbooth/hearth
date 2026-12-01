@@ -62,6 +62,9 @@ Singleton {
         { id: "zones", label: "Window zones", icon: "view-split-left-right", group: "Status",
           note: "Snap zones for windows (FancyZones style): pick a layout or edit one.", dropdown: true, canMove: true, opts: {},
           rightAction: "Show Zone Overlay" },
+        { id: "docking", label: "Docking", icon: "view-split-left-right", group: "Status",
+          note: "While docking is on: back and forward, show everything, the floating windows, saved views 1-9, Arrange and Float All.",
+          dropdown: true, canMove: true, opts: {}, when: "docking is on", rightAction: "Docking Settings…" },
         { id: "network", label: "Network", icon: "network-wireless", group: "Control Center",
           note: "Wi-Fi and wired network: connect, switch networks, VPN.", dropdown: true, canMove: false, opts: {} },
         { id: "rdp", label: "Remote desktop", icon: "krdc", group: "Status",
@@ -109,7 +112,7 @@ Singleton {
     // least important first; app icons go before all of these, from the
     // left). Items not listed go after these.
     readonly property var overflowOrder: ["treetop.temp", "treetop.net", "treetop.disk", "treetop.vram", "treetop.gpu", "treetop.mem", "treetop.cpu",
-        "workspaces", "weather", "devapps", "ai", "media", "clipboard", "zones", "rdp", "printers", "drives", "keyboard",
+        "workspaces", "weather", "devapps", "ai", "media", "clipboard", "zones", "docking", "rdp", "printers", "drives", "keyboard",
         "brightness", "bluetooth", "help", "camera", "recording", "volume", "network", "battery", "notifications", "spotlight",
         "controlcenter", "clock"]
 

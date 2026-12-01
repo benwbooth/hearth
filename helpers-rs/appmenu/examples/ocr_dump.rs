@@ -14,7 +14,9 @@ fn main() {
     let before = ocr::ocr_rows(b, None).unwrap();
     let mrows = ocr::menu_rows(&before, ocr::ocr_rows(f, bx).unwrap());
     let items = ocr::items_of(&mrows);
+    let border = ocr::border_box(Some(&gb), &ga);
+    let border_items = border.map(|b| ocr::items_of(&ocr::menu_rows(&before, ocr::ocr_rows(f, Some(b)).unwrap())));
     let burger = ocr::find_burger(&ocr::read_png(bu).unwrap(), 1.0, 80.0);
-    println!("{}", serde_json::json!({"bar": bar, "box": bx, "items": items, "burger": burger,
+    println!("{}", serde_json::json!({"bar": bar, "box": bx, "items": items, "burger": burger, "border": border, "border_items": border_items,
         "rows": before.iter().map(|r| r.text.clone()).collect::<Vec<_>>()}));
 }

@@ -223,10 +223,13 @@
         # start in $HOME so a bar run from a since-deleted directory doesn't
         # hand every app a dangling cwd.
         mkdir -p $out/libexec
+        # HEARTH_SHELL_DIR: run another copy of shell/ (devloop's fast path:
+        # a commit that only changes QML runs this package on that commit's
+        # shell/, with no package build).
         makeWrapper ${quickshell}/bin/quickshell $out/libexec/hearth-shell \
           --run 'cd "$HOME"' \
           --run 'if [ -n "''${QT_WAYLAND_RECONNECT+x}" ]; then export QS_CHILD_QT_WAYLAND_RECONNECT="$QT_WAYLAND_RECONNECT"; unset QT_WAYLAND_RECONNECT; fi' \
-          --add-flags "-p $out/share/hearth/shell" \
+          --add-flags "-p \"\''${HEARTH_SHELL_DIR:-$out/share/hearth/shell}\"" \
           --prefix PATH : ${lib.makeBinPath runtimeDeps}:$out/share/hearth/helpers \
           --prefix QML_IMPORT_PATH : ${qmlPath} \
           --prefix QT_PLUGIN_PATH : ${pluginPath} \

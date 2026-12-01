@@ -191,9 +191,9 @@ Singleton {
         if (live(id)) send({ cmd: "open", id: id });
         const labels = labelPath(id, root.tree, []);
         if (labels && labels.length && root.win) {
-            const k = root.win.appId + "\n" + labels.join("\n");
+            const k = root.win.id + "\n" + labels.join("\n");
             const w = Object.assign({}, root.opening);
-            if (!w[k]) w[k] = { app: root.win.appId, labels: labels, tries: 0, at: Date.now() };
+            if (!w[k]) w[k] = { win: root.win.id, labels: labels, tries: 0, at: Date.now() };
             root.opening = w;
             openCheck.start();
         }
@@ -201,10 +201,12 @@ Singleton {
     // Never a menu that opens onto nothing: a (sub)menu still empty, or
     // holding only the reader's "…" placeholder, a few seconds after it
     // opened (the read found no items, or the open was lost) is asked once
-    // more, then left out of the bar and of its parent menu for that app.
-    // Only while it is empty: a later read that fills it shows it again.
-    property var opening: ({})     // app\nlabels -> { app, labels, tries, at }
-    property var deadMenus: ({})   // app\nlabels -> true
+    // more, then left out of the bar and of its parent menu for that
+    // window, for 2 minutes (a modal dialog in front, Natron's "check for
+    // updates?", blocks its menus until it's answered). Only while it is
+    // empty: a later read that fills it shows it again.
+    property var opening: ({})     // window\nlabels -> { win, labels, tries, at }
+    property var deadMenus: ({})   // window\nlabels -> when it was found dead
     function nodeAt(labels) {
         let node = root.tree;
         for (const l of labels)
@@ -220,7 +222,8 @@ Singleton {
     function dead(node, labels) {
         if (!root.win || !node || !(node.submenu || (node.children || []).length)) return false;
         const l = labels || labelPath(node.id, root.tree, []);
-        return !!l && !!root.deadMenus[root.win.appId + "\n" + l.join("\n")] && hollow(node);
+        const t = l ? root.deadMenus[root.win.id + "\n" + l.join("\n")] : 0;
+        return !!t && root.deadClock - t < 120000 && hollow(node);
     }
     Timer {
         id: openCheck
@@ -232,19 +235,41 @@ Singleton {
             for (const k in w) {
                 const o = w[k];
                 if (now - o.at < 6000) continue;
-                const node = root.win && root.win.appId === o.app ? root.nodeAt(o.labels) : null;
+                const node = root.win && root.win.id === o.win ? root.nodeAt(o.labels) : null;
                 if (node && root.hollow(node) && o.tries === 0) {
                     // Once more (the reader was busy with another read).
                     o.tries = 1; o.at = now;
                     if (root.live(node.id)) root.send({ cmd: "open", id: node.id });
                     continue;
                 }
-                if (node && root.hollow(node)) { d[k] = true; changed = true; }
+                if (node && root.hollow(node)) { d[k] = now; changed = true; }
                 delete w[k];
             }
             root.opening = w;
-            if (changed) root.deadMenus = d;
+            if (changed) { root.deadMenus = d; root.deadClock = now; deadExpiry.restart(); }
             if (!Object.keys(w).length) stop();
+        }
+    }
+    // Another window in front (a dialog answered, the user back from
+    // elsewhere): every menu gets its chance again.
+    property string deadWin: ""
+    onWinChanged: {
+        const id = root.win ? String(root.win.id) : "";
+        if (id === deadWin) return;
+        deadWin = id;
+        if (Object.keys(deadMenus).length) deadMenus = ({});
+    }
+    // dead()'s clock, so the bar re-evaluates when entries expire.
+    property real deadClock: 0
+    Timer {
+        id: deadExpiry
+        interval: 120500
+        onTriggered: {
+            const now = Date.now(), d = {};
+            for (const k in root.deadMenus) if (now - root.deadMenus[k] < 120000) d[k] = root.deadMenus[k];
+            root.deadMenus = d;
+            root.deadClock = now;
+            if (Object.keys(d).length) restart();
         }
     }
     function close(id) { if (live(id)) send({ cmd: "close", id: id }); }
@@ -315,6 +340,9 @@ Singleton {
         // `hearth-ipc call appmenu engage true`: as if the pointer were on the
         // global menu bar (tests: reads that wait for it run).
         function engage(on: bool): void { root.setEngaged("ipc", on); }
+        // `hearth-ipc call appmenu retryDead`: menus hidden for opening onto
+        // nothing get their chance again (tests: an app still loading).
+        function retryDead(): void { root.deadMenus = ({}); root.opening = ({}); }
         function dump(): string { return JSON.stringify({ key: root.key, request: root.request, own: root.ownRequest, forced: root.forced, registrar: root.registrarOwned, appMenu: root.gtkAppMenu,
             // The window's menus once, merged with the extra ones (MPRIS,
             // harvested shortcuts). Sending `menu` and the merged tree both
