@@ -92,7 +92,7 @@ Scope {
     function act(name, args) { Compositor.arborAction(name, args || {}); }
     function idOf(letter) { const w = root.win(letter); return w ? Number(w.id) : null; }
 
-    readonly property string keysNote: Settings.docking.keys ? "" : " (The Ctrl+Alt keys are off in Settings > Docking; use the menu bar's docking menu instead.)"
+    readonly property string keysNote: Settings.docking.keys ? "" : " (The Ctrl+Alt keys are off in Settings > Docking; use the Docking menu instead.)"
 
     // Every step: title, what it is (body), what to do (todo), the picture
     // (art), enter(), done() and showMe() (null: needs your hands).
@@ -140,7 +140,7 @@ Scope {
         { title: "Zoom out to see everything", setup: "docked",
           art: "zoom",
           body: "With many windows docked, each would get too small, so they spread beyond the screen and the camera follows the window you're in. Zoom out to see them all at once: tiny ones show as app icons. With just two windows everything already fits, so the view barely changes; that's fine.",
-          todo: "Press Ctrl+Alt+Space, or pinch in with Super held, or click ⤢ in the menu bar's docking menu." + root.keysNote,
+          todo: "Press Ctrl+Alt+Space; or hold Super and pinch two fingers together on the trackpad; or click the ⤢ button in the Docking menu (its icon is two side-by-side rectangles near the top right of the menu bar; or press \"Open the Docking menu\" below)." + root.keysNote,
           enter: () => {},
           done: () => Docking.showingAll || Docking.zoomed, showMe: () => Docking.showAll() },
         { title: "Step back in", setup: "docked",
@@ -152,37 +152,37 @@ Scope {
         { title: "Back and forward", setup: "docked",
           art: "back",
           body: "The camera remembers where it has been, like a web browser: Back returns to the previous view and focus, Forward undoes that.",
-          todo: "Press Ctrl+Alt+[ (Back), or the ← button in the docking menu." + root.keysNote,
+          todo: "Press Ctrl+Alt+[ (Back), or click the ← button in the Docking menu (its icon is two side-by-side rectangles near the top right of the menu bar; or press \"Open the Docking menu\" below)." + root.keysNote,
           enter: () => {},
           done: () => Docking.canGoForward, showMe: () => Docking.back() },
         { title: "Save a view", setup: "docked",
           art: "save",
-          body: "Keep up to nine views you go back to often. A view remembers where the camera is and which window you were in. Numbers of saved views show in the menu bar's docking item.",
-          todo: "Press Ctrl+Alt+Shift+1 to save this view as 1 (Ctrl+Alt+1 brings it back), or click 1 in the docking menu." + root.keysNote,
+          body: "Keep up to nine views you go back to often. A view remembers where the camera is and which window you were in. Numbers of saved views show next to the Docking icon in the menu bar.",
+          todo: "Press Ctrl+Alt+Shift+1 to save this view as 1 (Ctrl+Alt+1 brings it back), or click 1 under Saved views in the Docking menu (its icon is two side-by-side rectangles near the top right of the menu bar; or press \"Open the Docking menu\" below)." + root.keysNote,
           enter: () => { root.baseline = Docking.savedViews.length; },
           done: () => Docking.savedViews.length > root.baseline, showMe: () => Docking.saveView(1) },
         { title: "Floating windows stay on top", setup: "docked",
           art: "desktop",
           body: "Windows you don't dock keep floating above the docked ones: dialogs, a calculator, a video. Hide them for a moment to see your docked windows unobstructed; click one of them in the Dock or Alt+Tab to it and they come back.",
-          todo: "Practice C floats. Press Ctrl+Alt+D to hide the floating windows, or click the desktop button in the docking menu." + root.keysNote,
+          todo: "Practice C floats. Press Ctrl+Alt+D to hide the floating windows, or click the desktop button in the Docking menu (its icon is two side-by-side rectangles near the top right of the menu bar; or press \"Open the Docking menu\" below)." + root.keysNote,
           enter: () => root.openPractice(["C"]),
           done: () => Docking.desktopHidden, showMe: () => Docking.toggleDesktop() },
         { title: "Arrange everything at once", setup: "docked",
           art: "arrange",
           body: "Arrange Windows docks every floating window on this desktop into a neat grid, and evens out the sizes. Dialogs stay floating.",
-          todo: "Open the docking menu in the menu bar and choose Arrange Windows.",
+          todo: "Choose Arrange Windows in the Docking menu (its icon is two side-by-side rectangles near the top right of the menu bar; or press \"Open the Docking menu\" below).",
           enter: () => { root.openPractice(["D"]); if (Docking.desktopHidden) Docking.toggleDesktop(); },
           done: () => root.docked(root.win("C")) && root.docked(root.win("D")), showMe: () => Docking.arrange() },
         { title: "Back to floating", setup: "arranged",
           art: "float",
           body: "Super+D floats the window you're in (or docks it, if it floats). Float All Windows undocks everything on this desktop, each window staying where it is: the way back to ordinary windows at any time.",
-          todo: "Choose Float All Windows in the docking menu (or press Super+D in each practice window).",
+          todo: "Choose Float All Windows in the Docking menu (its icon is two side-by-side rectangles near the top right of the menu bar; or press \"Open the Docking menu\" below) (or press Super+D in each practice window).",
           enter: () => {},
           done: () => ["A", "B", "C", "D"].every(l => { const w = root.win(l); return !w || !root.docked(w); }),
           showMe: () => Docking.floatAll() },
         { title: "That's docking",
           art: "done",
-          body: "Drag onto an edge: dock. Onto the middle and wait: tab. Drag the gap: resize. Ctrl+Alt+Space: everything. Ctrl+Alt+↑ ↓: step out and in. Ctrl+Alt+[ ]: back and forward. Ctrl+Alt+Shift+1…9 saves a view, Ctrl+Alt+1…9 goes to it. Ctrl+Alt+D: hide the floating windows. Super+D: dock or float.\n\nEverything is in Settings > Docking (with every key), the menu bar's docking menu, and Help (search \"dock\").",
+          body: "Drag onto an edge: dock. Onto the middle and wait: tab. Drag the gap: resize. Ctrl+Alt+Space: everything. Ctrl+Alt+↑ ↓: step out and in. Ctrl+Alt+[ ]: back and forward. Ctrl+Alt+Shift+1…9 saves a view, Ctrl+Alt+1…9 goes to it. Ctrl+Alt+D: hide the floating windows. Super+D: dock or float.\n\nEverything is in Settings > Docking (with every key), the Docking menu in the menu bar, and Help (search \"dock\").",
           todo: "Press Done to close the practice windows.",
           enter: () => {}, done: () => false, showMe: null }
     ]
@@ -440,6 +440,12 @@ Scope {
                                 onClicked: root.back()
                             }
                             Item { Layout.fillWidth: true }
+                            PushButton {
+                                visible: root.cur.todo.indexOf("Docking menu") >= 0 && !root.stepDone
+                                text: "Open the Docking menu"
+                                tooltip: "Opens the Docking menu in the menu bar (two side-by-side rectangles, near the top right)"
+                                onClicked: ShellState.openIndicator("docking")
+                            }
                             PushButton {
                                 visible: !!root.cur.setup && !root.stepDone
                                 text: "Put the windows back"
