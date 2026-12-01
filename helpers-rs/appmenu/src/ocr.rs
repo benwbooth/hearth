@@ -745,7 +745,7 @@ pub fn menu_bar(rows: &[Row], k: f64, top: f64) -> Vec<Title> {
                 || (!d.t.is_empty() && d.t.chars().all(char::is_alphanumeric))
         }).collect();
         words.sort_by(|a, b| a.x0.partial_cmp(&b.x0).unwrap_or(std::cmp::Ordering::Equal));
-        if words.len() < 3 {
+        if words.is_empty() {
             continue;
         }
         let mut hs: Vec<f64> = words.iter().map(|d| d.y1 - d.y0).collect();
@@ -794,8 +794,16 @@ pub fn menu_bar(rows: &[Row], k: f64, top: f64) -> Vec<Title> {
         }
         let std_n = titles.iter().filter(|(t, _)| STD_TITLES.contains(&t.to_lowercase().as_str())).count();
         // Three titles, one of them standard; or two standard ones alone
-        // (MSBuild Log Viewer's "File Help").
-        if !((titles.len() >= 3 && std_n > 0) || (titles.len() == 2 && std_n == 2)) {
+        // (MSBuild Log Viewer's "File Help"); or one standard title alone in
+        // its row, in the window's left half (COSMIC header bars' lone
+        // "View": Calculator, Tweaks, Examine). A guess that opens nothing
+        // is hidden by the menu bar (AppMenu.dead).
+        // (Only File, Edit or View: a header's lone "Settings" or "Search"
+        // is a page title or a field, and would be a menu that opens nothing.)
+        let alone = titles.len() == 1 && ["file", "edit", "view"].contains(&titles[0].0.to_lowercase().as_str())
+            && groups.iter().filter(|g| g.is_some()).count() == 1
+            && titles[0].1 .0 < 300.0 * k && r.y0 < 40.0 * k;
+        if !((titles.len() >= 3 && std_n > 0) || (titles.len() == 2 && std_n == 2) || alone) {
             continue;
         }
         return titles;
