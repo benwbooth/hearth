@@ -39,51 +39,76 @@ Row {
         return fresh.concat(list.filter(i => rank(i) >= 0).sort((a, b) => rank(a) - rank(b)));
     }
     readonly property var shownItems: iconsShow === "hidden" ? [] : sorted(items.filter(i => i.status !== Status.Passive))
-    readonly property var hiddenItems: iconsShow === "hidden" ? [] : items.filter(i => i.status === Status.Passive)
+    readonly property var hiddenItems: iconsShow === "hidden" ? [] : sorted(items.filter(i => i.status === Status.Passive))
     readonly property int sniInMenu: iconsShow === "overflow" ? shownItems.length : Math.min(sniOverflow, shownItems.length)
     readonly property var barItems: shownItems.slice(sniInMenu)
-    readonly property var menuItems: shownItems.slice(0, sniInMenu).concat(hiddenItems)
+    readonly property var menuShown: shownItems.slice(0, sniInMenu)
+    readonly property var menuItems: menuShown.concat(hiddenItems)
     // Width of the icons left in the bar and of the chevron, for the fit.
     readonly property real chevronWidth: more.implicitWidth
 
     // --- Ctrl-drag to rearrange (like Cmd-drag on a Mac) ---
-    // The icon follows the pointer, the others slide out of its way; on
-    // release the new order is saved.
-    property int dragIndex: -1
-    property real dragOffset: 0
-    readonly property int dropIndex: {
-        if (dragIndex < 0) return -1;
-        const me = barRep.itemAt(dragIndex);
-        if (!me) return dragIndex;
-        const c = me.x + dragOffset + me.width / 2;
-        let n = 0;
-        for (let j = 0; j < barRep.count; j++) {
-            const it = barRep.itemAt(j);
-            if (j !== dragIndex && it && it.x + it.width / 2 < c) n++;
-        }
-        return n;
-    }
-    function shiftFor(j) {
-        if (dragIndex < 0 || j === dragIndex) return 0;
-        const w = barRep.itemAt(dragIndex) ? barRep.itemAt(dragIndex).width : 0;
-        if (dragIndex < dropIndex && j > dragIndex && j <= dropIndex) return -w;
-        if (dropIndex < dragIndex && j >= dropIndex && j < dragIndex) return w;
-        return 0;
-    }
-    function endDrag() {
-        if (dragIndex < 0) return;
-        const from = dragIndex, to = dropIndex;
-        dragIndex = -1;
-        dragOffset = 0;
+    // In the bar and in the dropdown's grid: the icon follows the pointer,
+    // the others slide out of its way, and on release the new order is
+    // saved. One drag at a time (`drag`: the TrayDrag of the bar or of the
+    // dropdown).
+    property TrayDrag drag: null
+    TrayDrag { id: barDrag; rep: barRep; list: root.barItems }
+    // Saves the whole order with group[from] moved to group[to] (`group`:
+    // the bar's icons or the dropdown's).
+    function save(group, from, to) {
         if (to === from || to < 0) return;
-        const bar = barItems.slice();
-        const moved = bar.splice(from, 1)[0];
-        bar.splice(to, 0, moved);
-        const keys = shownItems.slice(0, sniInMenu).concat(bar).map(orderKey);
+        const g = group.slice();
+        g.splice(to, 0, g.splice(from, 1)[0]);
+        // (The dropdown's icons come first; icons that would show and the
+        // passive ones are sorted apart, so mixing them in `g` is harmless.)
+        const all = group === barItems ? menuShown.concat(g, hiddenItems) : g.concat(barItems);
+        const keys = all.map(orderKey);
         // Apps that aren't running now keep their place after the others.
-        // Later: the new order rebuilds the icons, the released one included.
         const order = keys.concat(savedOrder.filter(k => keys.indexOf(k) < 0));
+        // Later: the new order rebuilds the icons, the released one included.
         Qt.callLater(() => Settings.set("menubar.trayOrder", order));
+    }
+    component TrayDrag: QtObject {
+        id: td
+        required property Repeater rep
+        required property var list
+        property int index: -1
+        property real dx: 0
+        property real dy: 0
+        // Where the dragged icon would land: the icon nearest its centre
+        // (its own place included).
+        readonly property int dropIndex: {
+            if (index < 0) return -1;
+            const me = rep.itemAt(index);
+            if (!me) return index;
+            const cx = me.x + dx + me.width / 2, cy = me.y + dy + me.height / 2;
+            let best = index, bestD = Infinity;
+            for (let j = 0; j < rep.count; j++) {
+                const it = rep.itemAt(j);
+                if (!it) continue;
+                const d = Math.hypot(it.x + it.width / 2 - cx, it.y + it.height / 2 - cy);
+                if (d < bestD) { bestD = d; best = j; }
+            }
+            return best;
+        }
+        // An icon between the dragged one's place and its drop place moves
+        // one place towards it (as a point offset, so it works in a grid).
+        function shift(j) {
+            if (index < 0 || j === index) return Qt.point(0, 0);
+            let k = j;
+            if (index < dropIndex && j > index && j <= dropIndex) k = j - 1;
+            else if (dropIndex < index && j >= dropIndex && j < index) k = j + 1;
+            const a = rep.itemAt(j), b = rep.itemAt(k);
+            return a && b ? Qt.point(b.x - a.x, b.y - a.y) : Qt.point(0, 0);
+        }
+        function start(i) { dx = 0; dy = 0; index = i; root.drag = td; }
+        function end(apply) {
+            const from = index, to = dropIndex;
+            index = -1; dx = 0; dy = 0;
+            if (root.drag === td) root.drag = null;
+            if (apply) root.save(list, from, to);
+        }
     }
 
     Repeater {
@@ -110,8 +135,15 @@ Row {
                 columns: 6
                 spacing: 2
                 Repeater {
+                    id: menuRep
                     model: root.menuItems
-                    delegate: TrayItem { inMenu: true }
+                    delegate: TrayItem { inMenu: true; drag: menuDrag }
+                }
+                // The dropdown's own drag (in two directions).
+                TrayDrag {
+                    id: menuDrag
+                    rep: menuRep
+                    list: root.menuItems
                 }
             }
             Rectangle {
@@ -275,28 +307,38 @@ Row {
         // (from the dropdown: below the chevron, as the dropdown closes).
         function showMenu() { trayMenu.show(modelData, inMenu ? more : item); }
 
-        // Ctrl-drag: rearrange (see root.dragIndex). Ctrl+click does nothing
+        // Ctrl-drag: rearrange (root.TrayDrag). Ctrl+click does nothing
         // else, so a drag that ends where it started doesn't open the app.
         required property int index
+        property TrayDrag drag: barDrag
         property bool ctrlPress: false
-        property real pressX: 0
-        readonly property bool dragged: !inMenu && root.dragIndex === index
+        property point pressAt: Qt.point(0, 0)
+        readonly property bool dragged: drag.index === index
+        readonly property point shift: drag.shift(index)
         z: dragged ? 2 : 0
         opacity: dragged ? 0.85 : 1
         transform: Translate {
-            x: item.dragged ? root.dragOffset : (item.inMenu ? 0 : root.shiftFor(item.index))
+            x: item.dragged ? item.drag.dx : item.shift.x
+            y: item.dragged ? item.drag.dy : item.shift.y
             Behavior on x { enabled: !item.dragged; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+            Behavior on y { enabled: !item.dragged; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
         }
         onPressed: mouse => {
-            ctrlPress = !inMenu && mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.ControlModifier) !== 0;
+            ctrlPress = mouse.button === Qt.LeftButton && Compositor.ctrlHeld(mouse);
             if (!ctrlPress) return;
-            pressX = mouse.x;
-            root.dragOffset = 0;
-            root.dragIndex = index;
+            // (On the screen: the icon itself moves under the pointer.)
+            pressAt = mapToGlobal(mouse.x, mouse.y);
+            drag.start(index);
         }
-        onPositionChanged: mouse => { if (dragged) root.dragOffset = mouse.x - pressX; }
-        onReleased: if (dragged) root.endDrag()
-        onCanceled: if (dragged) root.endDrag()
+        onPositionChanged: mouse => {
+            if (!dragged) return;
+            const g = mapToGlobal(mouse.x, mouse.y);
+            drag.dx = g.x - pressAt.x;
+            // In the bar only sideways.
+            if (inMenu) drag.dy = g.y - pressAt.y;
+        }
+        onReleased: if (dragged) drag.end(true)
+        onCanceled: if (dragged) drag.end(false)
 
         onClicked: mouse => {
             if (ctrlPress) { ctrlPress = false; return; }

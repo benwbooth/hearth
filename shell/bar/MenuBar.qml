@@ -579,7 +579,7 @@ PanelWindow {
             cursorShape: bar.dragId ? Qt.ClosedHandCursor : BarItems.editing ? Qt.OpenHandCursor : Qt.ArrowCursor
             onPressed: mouse => {
                 const id = bar.idAt(mouse.x);
-                const superHeld = (mouse.modifiers & Qt.MetaModifier) !== 0;
+                const superHeld = Compositor.superHeld(mouse);
                 if (mouse.button === Qt.RightButton) {
                     // App icons keep their own menus (Super+right click or
                     // Edit Menu Bar gives theirs).

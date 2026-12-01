@@ -54,6 +54,12 @@ Singleton {
     // arbor: docking state of the focused workspace (services/Docking.qml).
     readonly property var docking: backend && backend.docking !== undefined ? backend.docking : null
     readonly property var workspaces: backend ? backend.workspaces : []
+    // Modifier keys held now ({ ctrl, shift, alt, super }; arbor tells us,
+    // the bars never have keyboard focus). With a click, use ctrlHeld(mouse)
+    // / superHeld(mouse): the event's own modifiers or these.
+    readonly property var modifiers: backend && backend.modifiers ? backend.modifiers : ({})
+    function ctrlHeld(mouse) { return (mouse && (mouse.modifiers & Qt.ControlModifier) !== 0) || !!modifiers.ctrl; }
+    function superHeld(mouse) { return (mouse && (mouse.modifiers & Qt.MetaModifier) !== 0) || !!modifiers.super; }
     readonly property var focusedWindow: windows.find(w => w.focused) || null
     readonly property string focusedWindowId: focusedWindow && focusedWindow.id !== undefined ? String(focusedWindow.id) : ""
     readonly property var focusedWorkspace: workspaces.find(w => w.focused) || null

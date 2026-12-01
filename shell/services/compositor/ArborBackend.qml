@@ -21,6 +21,10 @@ Scope {
     // can_go_forward, saved_views: [n], desktop_hidden }, or null from an
     // arbor without it.
     property var docking: null
+    // Modifier keys held on the keyboard ({ ctrl, shift, alt, super }), from
+    // arbor's ModifiersChanged: hearth's bars never have keyboard focus, so
+    // Wayland never tells them (Ctrl-drag in the tray, Super-drag in the bar).
+    property var modifiers: ({ ctrl: false, shift: false, alt: false, super: false })
     function refreshDocking() {
         root.request("Docking", r => { if (r.Ok && r.Ok.Docking) root.docking = r.Ok.Docking; });
     }
@@ -198,6 +202,9 @@ Scope {
             break;
         case "ZoneDragChanged":
             root.zoneDrag(d.drag || null);
+            break;
+        case "ModifiersChanged":
+            root.modifiers = { ctrl: !!d.ctrl, shift: !!d.shift, alt: !!d.alt, super: !!d.super };
             break;
         case "DockingChanged":
             root.docking = d.state;
