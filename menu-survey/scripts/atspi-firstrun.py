@@ -173,6 +173,16 @@ def main():
             pressed.append("[ticked agreement]")
             time.sleep(0.8)
         cands = [(n, o) for n, o in buttons(app) if not NEVER.search(n)]
+        # Close dismisses a dialog in front of a window; with one window
+        # left it would close the app itself (IntelliJ's own title bar's
+        # Close, not recognised as a window control, after its agreement).
+        try:
+            windows = sum(1 for i in range(app.get_child_count())
+                          if (app.get_child_at_index(i).get_state_set().contains(Atspi.StateType.SHOWING)))
+        except Exception:
+            windows = 1
+        if windows <= 1:
+            cands = [(n, o) for n, o in cands if not re.match(r"^(&)?(close|dismiss)\W*$", n, re.I)]
         pick = None
         for pat in ORDER:
             pick = next(((n, o) for n, o in cands if pat.search(n)), None)
