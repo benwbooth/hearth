@@ -35,9 +35,16 @@ if [[ -z $hearth_bin ]]; then
   [[ -x $hearth_bin ]] || hearth_bin=$(command -v hearth) || { echo "no hearth" >&2; exit 2; }
 fi
 hearth_bin=$(readlink -f "$hearth_bin")
+# The package that runs: devloop's fast path hands a small script that
+# runs a package's bin/hearth on another shell/ (HEARTH_SHELL_DIR).
+pkg_bin=$hearth_bin
+if [[ ! -e $(dirname "$hearth_bin")/../libexec/hearth-shell ]]; then
+  p=$(grep -ho '/nix/store/[^ "]*-hearth-[^/ "]*/bin/hearth' "$hearth_bin" 2>/dev/null | head -1)
+  [[ -n $p ]] && pkg_bin=$p
+fi
 # The quickshell the hearth wrapper runs (for `quickshell ipc`).
 qs=$(grep -ho '/nix/store/[^ "]*-quickshell-[^/ "]*/bin/quickshell' \
-  "$(dirname "$hearth_bin")/../libexec/hearth-shell" "$hearth_bin" 2>/dev/null | head -1)
+  "$(dirname "$pkg_bin")/../libexec/hearth-shell" "$pkg_bin" 2>/dev/null | head -1)
 [[ -x $qs ]] || { echo "can't find quickshell for $hearth_bin" >&2; exit 2; }
 
 mkdir -p "$state_root/hearth-smoke"
