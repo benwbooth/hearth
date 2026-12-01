@@ -591,8 +591,12 @@ static SUBMENU: LazyLock<BRegex> = LazyLock::new(|| BRegex::new(r"submenu\s*:\s*
 /// The app's menus: [{"title", "items": [{"label", "keys"} | "separator"]}].
 pub fn menus_for(path: &str) -> Vec<Menu> {
     let m = menus_in(path);
-    if !m.is_empty() || !path.ends_with(".asar") {
+    if !m.is_empty() {
         return m;
+    }
+    if !path.ends_with(".asar") {
+        // An unpacked app folder: no siblings to look at.
+        return if uses_menu_api(path) { m } else { default_menu() };
     }
     // A loader archive (Obsidian's app.asar loads obsidian.asar, where the
     // menu template is): the other archives beside it.
@@ -602,7 +606,41 @@ pub fn menus_for(path: &str) -> Vec<Menu> {
         .filter(|p| p.ends_with(".asar") && p != path && !p.ends_with("/default_app.asar"))
         .collect();
     others.sort();
-    others.iter().map(|p| menus_in(p)).find(|m| !m.is_empty()).unwrap_or_default()
+    if let Some(m) = others.iter().map(|p| menus_in(p)).find(|m| !m.is_empty()) {
+        return m;
+    }
+    // An app that never sets a menu shows Electron's default one (File,
+    // Edit, View, Window: Aonsoku, Podman Desktop, Stretchly, ytDownloader
+    // over dbusmenu in the menu survey); under Wayland nothing exports it.
+    if std::iter::once(path.to_owned()).chain(others).all(|p| !uses_menu_api(&p)) {
+        return default_menu();
+    }
+    vec![]
+}
+
+/// Whether the app's own scripts set the app's menu (a window's own
+/// setMenu(null), Stretchly's break windows, or a tray menu from
+/// buildFromTemplate leaves the default in place).
+fn uses_menu_api(path: &str) -> bool {
+    let Some(files) = open_app(path) else { return true }; // unreadable: assume so
+    files.names().iter().any(|n| {
+        is_script(n) && !n.contains("node_modules") && files.size(n) <= MAX_JS
+            && files.read(n).is_some_and(|t| ["setApplicationMenu"]
+                .iter().any(|k| t.contains(k)))
+    })
+}
+
+/// Electron's own menu for an app that sets none (its Linux default:
+/// lib/browser/default-menu.ts), with the items hearth can run.
+fn default_menu() -> Vec<Menu> {
+    let file: &[Option<&str>] = &[Some("quit")];
+    let edit: &[Option<&str>] = &[Some("undo"), Some("redo"), None, Some("cut"), Some("copy"), Some("paste"),
+        Some("delete"), None, Some("selectall")];
+    let view: &[Option<&str>] = &[Some("reload"), Some("forcereload"), Some("toggledevtools"), None,
+        Some("resetzoom"), Some("zoomin"), Some("zoomout"), None, Some("togglefullscreen")];
+    let window: &[Option<&str>] = &[Some("minimize"), Some("close")];
+    [("File", file), ("Edit", edit), ("View", view), ("Window", window)].iter()
+        .map(|(t, r)| Menu { title: (*t).to_owned(), items: role_entries(r) }).collect()
 }
 
 fn menus_in(path: &str) -> Vec<Menu> {
