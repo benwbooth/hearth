@@ -1,0 +1,45 @@
+--- a/src/core/iconimageprovider.cpp	2026-12-01 08:58:59.265077351 -0800
++++ b/src/core/iconimageprovider.cpp	2026-12-01 08:58:59.304152701 -0800
+@@ -2,6 +2,8 @@
+ #include <algorithm>
+ 
+ #include <qcolor.h>
++#include <qdiriterator.h>
++#include <qfileinfo.h>
+ #include <qicon.h>
+ #include <qlogging.h>
+ #include <qpainter.h>
+@@ -33,6 +35,33 @@
+ 	auto icon = QIcon::fromTheme(iconName);
+ 	if (icon.isNull() && !fallbackName.isEmpty()) icon = QIcon::fromTheme(fallbackName);
+ 	if (icon.isNull() && !path.isEmpty()) icon = QPixmap(path);
++	// An app's IconThemePath is a theme search path: usually a hicolor tree
++	// (<path>/hicolor/scalable/status/<name>.svg), not the flat file above.
++	// Look for <name>.svg/.png under it, scalable first, and load it as an
++	// icon so an SVG renders at the requested size (hearth, canopy's tray).
++	if (icon.isNull() && !path.isEmpty()) {
++		auto dir = path.sliced(0, path.lastIndexOf('/'));
++		auto base = iconName.sliced(iconName.lastIndexOf('/') + 1);
++		QString best;
++		int bestSize = -1;
++		QDirIterator it(
++		    dir,
++		    {base + ".svg", base + ".svgz", base + ".png"},
++		    QDir::Files,
++		    QDirIterator::Subdirectories | QDirIterator::FollowSymlinks
++		);
++		while (it.hasNext()) {
++			auto file = it.next();
++			auto info = QFileInfo(file);
++			auto sizeDir = info.dir().path().section('/', -2, -2);
++			int size = info.suffix().startsWith("svg") ? 100000 : sizeDir.section('x', 0, 0).toInt();
++			if (size > bestSize) {
++				bestSize = size;
++				best = file;
++			}
++		}
++		if (!best.isEmpty()) icon = QIcon(best);
++	}
+ 
+ 	auto targetSize = requestedSize.isValid() ? requestedSize : QSize(100, 100);
+ 	if (targetSize.width() == 0 || targetSize.height() == 0) targetSize = QSize(2, 2);

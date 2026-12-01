@@ -29,6 +29,9 @@
         ./nix/quickshell-child-reconnect.patch
         ./nix/quickshell-screencopy-output.patch
         ./nix/quickshell-toplevel-capture-gone.patch
+        # An app's IconThemePath is a hicolor tree, not a flat folder:
+        # canopy's tray icon came out as Quickshell's missing-icon checker.
+        ./nix/quickshell-icon-theme-path.patch
       ];
     });
 
