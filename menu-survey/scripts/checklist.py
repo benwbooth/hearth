@@ -146,6 +146,12 @@ def gap_of(measured, toolkit, p):
                          ("not detected as an appimage", "harness-appimage-tauri"),
                          ("cannot open shared object", "harness-missing-library"),
                          ("version `glibc_", "harness-missing-library"),
+                         # A nixpkgs Qt Quick app without a QML module it
+                         # imports (KDE apps relying on Plasma's system-wide
+                         # Kirigami Addons, QtMultimedia): it fails on this
+                         # desktop too (Qt's messages reach the log since
+                         # QT_FORCE_STDERR_LOGGING, 2026-11-30).
+                         ("is not installed", "blocked:missing-qml-module"),
                          ("no constructor defined", "blocked:app-crash"),
                          ("panic", "blocked:app-crash"), ("segmentation fault", "blocked:app-crash"),
                          ("traceback", "blocked:app-crash"), ("bail out", "blocked:app-crash")):
@@ -515,6 +521,7 @@ GAP_NOTES = {
     "blocked:needs-root": "Runs as root (pkexec): outside your session's buses; keys still reach it (modules)",
     "blocked:needs-other-desktop": "Refuses to run outside its desktop (KWin, GNOME Shell)",
     "blocked:gnome-only": "Refuses to run outside GNOME",
+    "blocked:missing-qml-module": "nixpkgs package lacks a QML module it imports (Plasma supplies it system-wide); fails on this desktop too",
     "blocked:not-in-nixpkgs": "Renamed or removed from nixpkgs since the app list was made: dropped, or measured through its Flathub copy",
     "blocked:not-prebuilt": "Unfree or not in the binary cache, and no Flathub copy: testing it means building it (Ben: prebuilt only)",
     "blocked:install-failed": "Its download or install failed",

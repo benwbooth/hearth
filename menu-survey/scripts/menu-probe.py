@@ -185,6 +185,10 @@ SESSION_ENV = {
     # (OpenUtau, PixiEditor, ILSpy) before its window. A harness limit,
     # not the session's: the feature off here only.
     "DOTNET_EnableWriteXorExecute": "0",
+    # Qt's messages to the app's log, not the journal (with stderr not a
+    # terminal Qt logs to journald: KHangMan's "module QtMultimedia is not
+    # installed" left an empty log, so a no-window result said nothing).
+    "QT_FORCE_STDERR_LOGGING": "1",
     # Icon themes and other shared data, as in a session (GTK aborts on a
     # missing icon otherwise). Read-only system paths.
     "XDG_DATA_DIRS": "/run/current-system/sw/share:/etc/profiles/per-user/" + os.environ.get("USER", "ben") + "/share",
