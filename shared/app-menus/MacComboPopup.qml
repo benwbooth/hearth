@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Templates as T
 
 // The list a pop-up button (ComboBox) opens, macOS style: a glass menu
 // placed so the current choice sits over the button, its text lined up with
@@ -7,7 +8,9 @@ import QtQuick.Controls.Basic
 //     ComboBox { id: box; delegate: MacComboItem { combo: box }; popup: MacComboPopup { combo: box } }
 Popup {
     id: pop
-    property ComboBox combo: null
+    // (Any combo: a Controls ComboBox or one built on the template, like
+    // Tessera's SlimCombo; typed ComboBox, those were refused and the list was empty.)
+    property T.ComboBox combo: null
     property alias dark: style.dark
     property alias accent: style.appAccent
     readonly property MacMenuStyle macStyle: MacMenuStyle {

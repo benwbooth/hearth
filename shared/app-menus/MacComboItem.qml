@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Templates as T
 
 // A row of a MacComboPopup: a MacMenuItem's look, with a checkmark on the
 // current choice (shared by Ben's Qt Quick apps; see MacMenuStyle.qml).
@@ -8,7 +9,9 @@ ItemDelegate {
     id: row
     required property int index
     required property var model
-    property ComboBox combo: null
+    // (Any combo: a Controls ComboBox or one built on the template, like
+    // Tessera's SlimCombo; typed ComboBox, those were refused and the list was empty.)
+    property T.ComboBox combo: null
     readonly property MacMenuStyle st: combo && combo.popup && combo.popup.macStyle ? combo.popup.macStyle : ownStyle
     MacMenuStyle { id: ownStyle; window: row.palette.window; highlight: row.palette.highlight }
     // The row's text: the model's textRole, or the item itself.
