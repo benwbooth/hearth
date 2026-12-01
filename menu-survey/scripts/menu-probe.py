@@ -50,7 +50,10 @@ DISKDIR = os.path.join("/var/tmp", "menu-rig-" + os.environ.get("USER", "ben"), 
 # Short (/tmp is on disk here): a Flatpak'd Chromium puts its SingletonSocket
 # in HOME/.var/app/ID/cache/scoped_dir.../ and dies past the 108-byte socket
 # limit (Tidal HiFi, Unity Hub, Cherry Studio under ~/.cache/...).
-APPROOT = f"/tmp/mr{WORKER or 0}"
+# Short (sockets under XDG_RUNTIME_DIR stay under 108 bytes), and on
+# /var/tmp, not /tmp: apps in a buildFHSEnv with a private /tmp (Steam)
+# couldn't see a home or runtime dir under /tmp ("bwrap: Can't chdir").
+APPROOT = f"/var/tmp/mr{WORKER or 0}"
 
 
 def rmtree(path):
@@ -60,7 +63,7 @@ def rmtree(path):
     real = os.path.realpath(path)
     user = os.environ.get("USER", "ben")
     roots = (f"/var/tmp/menu-rig-{user}/", os.path.expanduser("~/.cache/hearth-menu-survey/"))
-    short_tmp = re.fullmatch(r"/tmp/menu-rig-\d+-\d+|/tmp/mr\d+/apps/\d+(/.*)?", real.rstrip("/"))
+    short_tmp = re.fullmatch(r"(/var)?/tmp/(menu-rig-|mrt-)\d+-\d+|(/var)?/tmp/mr\d+/apps/\d+(/.*)?", real.rstrip("/"))
     if not (short_tmp or real.startswith(roots)) or real.rstrip("/") in {r.rstrip("/") for r in roots}:
         print(f"menu-probe: refusing to delete {path}", file=sys.stderr, flush=True)
         return
@@ -756,7 +759,7 @@ def attempt(attr, argv, variant, extra_env, extra_args, wait_win=50, wait_menu=1
         # A short TMPDIR: Chromium puts its SingletonSocket there and dies
         # when the path passes the 108-byte socket limit (ChatGPT, Brave,
         # Spotify under ~/.cache/... never opened a window).
-        tmp = f"/tmp/menu-rig-{WORKER or 0}-{SCOPE['n'] + 1}"
+        tmp = f"/var/tmp/mrt-{WORKER or 0}-{SCOPE['n'] + 1}"
         rmtree(tmp)
         os.makedirs(tmp, mode=0o700, exist_ok=True)
         env["TMPDIR"] = tmp
