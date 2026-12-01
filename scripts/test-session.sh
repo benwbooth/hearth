@@ -103,6 +103,9 @@ start)
   for _ in $(seq 50); do ARBOR_SOCKET=$(arbor_sock) timeout 2 "$arbor_bin" msg version >/dev/null 2>&1 && break; sleep 0.1; done
   ARBOR_SOCKET=$(arbor_sock) timeout 2 "$arbor_bin" msg version >/dev/null 2>&1 ||
     { echo "headless arbor does not answer on $(arbor_sock); see $dir/arbor.log" >&2; exit 1; }
+  # A lock left by an earlier session on this display name (services/Lock.qml's
+  # flag file) would lock this one at start, with the real fingerprint reader.
+  rm -f "$XDG_RUNTIME_DIR/hearth-locked-$(way)"
   echo "session $name: WAYLAND_DISPLAY=$(way) ARBOR_SOCKET=$(arbor_sock)"
   ;;
 run)
@@ -157,6 +160,7 @@ stop)
   for p in qs arbor host-dbus; do
     [[ -f $dir/$p.pid ]] && kill -9 -- -"$(cat "$dir/$p.pid")" 2>/dev/null || true
   done
+  [[ -s $dir/wayland ]] && rm -f "$XDG_RUNTIME_DIR/hearth-locked-$(way)"
   rm -rf "$dir"
   ;;
 *)

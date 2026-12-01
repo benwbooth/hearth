@@ -440,6 +440,12 @@ ColumnLayout {
                     Toggle { checked: !!pane.mb.showSeconds; onToggled: c => pane.setMb("showSeconds", c) }
                 }
                 OptRow {
+                    label: "Show the time zone"
+                    note: "Its abbreviation after the time (13:05 PST, PDT in summer), also on the lock screen. In your own format: the letter t."
+                    enabled: !parent.custom
+                    Toggle { checked: !!pane.mb.showTimeZone; onToggled: c => pane.setMb("showTimeZone", c) }
+                }
+                OptRow {
                     label: "Custom date and time format"
                     note: "Write your own instead of the switches above, e.g. ddd d MMM  HH:mm. Letters: d day, ddd Fri, dddd Friday, M/MM/MMM/MMMM month, yy/yyyy year, H/HH 24-hour, h 12-hour, mm minutes, ss seconds, AP AM/PM, t time zone (PST/PDT), 'text' as is. Empty: use the switches."
                     tip: "Now: " + Qt.formatDateTime(new Date(), fmt.text || "ddd MMM d  HH:mm")
