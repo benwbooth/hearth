@@ -1077,6 +1077,9 @@ mod tests {
         let both = run("org.x.Both");
         assert!(both.contains(&"--ozone-platform=wayland".to_string()), "{both:?}");
         assert!(!both.iter().any(|a| a.contains("XDG_SESSION_TYPE")), "{both:?}");
+        // Electron: complete accessibility (an in-page menu bar), once.
+        assert_eq!(both.iter().filter(|a| a.starts_with("--force-renderer-accessibility")).collect::<Vec<_>>(),
+            vec!["--force-renderer-accessibility=complete"], "{both:?}");
         let _ = std::fs::remove_dir_all(&tmp);
     }
     #[test]
