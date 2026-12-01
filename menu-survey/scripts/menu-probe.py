@@ -294,6 +294,59 @@ def nix_build_unfree(attr, timeout=1200):
     return outs, (r.stderr.strip().splitlines() or [""])[-1]
 
 
+# MENU_PROBE_BUILD=1 (Ben, 2026-12-01: "build them ... don't build a browser
+# or something; anything over 10 min to build, skip it"): a package not in
+# the binary cache is built locally, unless what it needs built is heavy
+# (a browser engine, Electron, a compiler, a big toolkit) or it takes over
+# 10 minutes.
+BUILD_LOCAL = os.environ.get("MENU_PROBE_BUILD") == "1"
+BUILD_LIMIT = 600
+
+
+def heavy_build(attr, unfree):
+    """(heavy, why): from a dry run, whether building `attr` means building
+    something heavy (HEAVY: a compiler, a browser engine, Electron, Qt
+    WebEngine, WebKit, GTK...)."""
+    env = dict(ENV, NIXPKGS_ALLOW_UNFREE="1") if unfree else ENV
+    r = subprocess.run(["nix", "build", "--dry-run", "--impure", "--inputs-from", "/etc/nixos", f"nixpkgs#{attr}"],
+                       capture_output=True, text=True, timeout=300, env=env)
+    if r.returncode:
+        return True, (r.stderr.strip().splitlines() or [""])[-1]
+    drvs, building = [], False
+    for l in r.stderr.splitlines():
+        if "will be built" in l:
+            building = True
+            continue
+        if "will be fetched" in l:
+            building = False
+            continue
+        if building and l.strip().endswith(".drv"):
+            drvs.append(os.path.basename(l.strip())[33:-4])
+    heavy = [d for d in drvs if HEAVY.search(d) or re.search(r"chromium|firefox|webkit|qtwebengine|electron|thunderbird", d, re.I)]
+    return bool(heavy) or len(drvs) > 40, f"{len(drvs)} to build" + (f", heavy: {heavy[:3]}" if heavy else "")
+
+
+def nix_build_local(attr, unfree):
+    """Build `attr` locally: one job of four cores, BUILD_LIMIT seconds at
+    most (the nix client is stopped then, which stops the build)."""
+    heavy, why = heavy_build(attr, unfree)
+    if heavy:
+        return [], f"skipped (heavy: {why})"
+    args = ["nix", "build", "--print-out-paths", "--no-link", "--impure", "--inputs-from", "/etc/nixos",
+            "--option", "max-jobs", "1", "--option", "cores", "4", f"nixpkgs#{attr}"]
+    global ENV
+    old = ENV
+    if unfree:
+        ENV = dict(ENV, NIXPKGS_ALLOW_UNFREE="1")
+    try:
+        r = sh(args, timeout=BUILD_LIMIT)
+    finally:
+        ENV = old
+    outs = [l for l in (getattr(r, "stdout", "") or "").split() if l.startswith("/nix/store/")]
+    err = ((getattr(r, "stderr", "") or "").strip().splitlines() or ["over 10 min"])[-1]
+    return outs, (f"built locally ({why})" if outs else f"skipped ({err[:150]})")
+
+
 def tool(name, attr=None):
     if name not in TOOLS:
         outs, _ = nix_build(attr or name, root=name)  # rooted: per-app deletes keep it
@@ -1589,6 +1642,17 @@ def probe(attr):
                     store_delete(outs)
     if src in ("nixpkgs-unfree", "nixpkgs-uncached"):
         fid = APPS[attr].get("flathub")
+        if not fid and BUILD_LOCAL:
+            outs, why = nix_build_local(attr, unfree=(src == "nixpkgs-unfree"))
+            if not outs:
+                return [dict(attr=attr, variant="build", result="not-prebuilt", error=why)]
+            try:
+                rows = probe_store(attr, outs, why)
+                for r in rows:
+                    r["built_locally"] = why
+                return rows
+            finally:
+                store_delete(outs)
         if not fid:
             return [dict(attr=attr, variant="build", result="not-prebuilt")]
         rows = probe_flatpak("flathub:" + fid)
@@ -1603,6 +1667,8 @@ def probe(attr):
         for r in rows:
             r["attr"], r["via_flathub"] = attr, fid
         return rows
+    if not outs and BUILD_LOCAL and re.search(r"max-jobs|will be built", err or ""):
+        outs, err = nix_build_local(attr, unfree=(src == "nixpkgs-unfree"))
     try:
         return probe_store(attr, outs, err)
     finally:
