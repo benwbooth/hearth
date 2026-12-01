@@ -153,7 +153,10 @@ Scope {
           art: "back",
           body: "The camera remembers where it has been, like a web browser: Back returns to the previous view and focus, Forward undoes that.",
           todo: "Press Ctrl+Alt+[ (Back), or click the ← button in the Docking menu (its icon is two side-by-side rectangles near the top right of the menu bar; or press \"Open the Docking menu\" below)." + root.keysNote,
-          enter: () => {},
+          // Back needs somewhere to go back to: after a restart or Skip the
+          // camera has no history yet, so make two moves (with two windows
+          // they look the same).
+          enter: () => { if (!Docking.canGoBack) root.runQueue([() => Docking.showAll(), () => Docking.frameWindow()]); },
           done: () => Docking.canGoForward, showMe: () => Docking.back() },
         { title: "Save a view", setup: "docked",
           art: "save",

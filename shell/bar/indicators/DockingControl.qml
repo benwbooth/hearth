@@ -22,7 +22,7 @@ Indicator {
         onRunningChanged: if (!running) root.blink = false
     }
     active: root.popup.open || root.blink
-    icon: Docking.showingAll ? "zoom-fit-best" : Docking.zoomed ? "zoom-out" : "view-split-left-right"
+    icon: Quickshell.shellDir + "/assets/docking.svg"
     text: Docking.savedViews.length ? Docking.savedViews.join("") : ""
     tooltip: Docking.showingAll ? "Docking: showing everything" : Docking.zoomed ? "Docking: zoomed out" : "Docking"
     tooltipSub: "Back, forward, saved views and tidying up. Scroll to zoom the camera; right-click for Docking Settings"
