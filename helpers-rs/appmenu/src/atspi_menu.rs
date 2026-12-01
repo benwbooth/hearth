@@ -412,7 +412,12 @@ fn inner_label(o: &Acc) -> String {
 /// A drawn menu bar read off the screen.
 struct OcrBar {
     titles: Vec<(String, (f64, f64))>, // in logical pixels
+    title_enabled: Vec<bool>,          // each title's look (a greyed one: the app's disabled menu)
     items: HashMap<i64, Vec<ocr::Found>>, // title index -> items
+    enabled: HashMap<i64, Vec<bool>>,     // title index -> each item's look
+    /// Its titles ignore a synthetic click (Java on X11): menus open with
+    /// F10 and Right, items are chosen with Down and Enter.
+    keyboard: bool,
 }
 
 // Windows that showed no drawn menu bar (by window, not program: .NET
@@ -592,6 +597,7 @@ impl AtspiMenu {
         }
         let mut ses = ocr::Session::new(self.window)?;
         let (bar, k) = ses.bar();
+        let title_enabled = std::mem::take(&mut ses.last_enabled);
         drop(ses);
         let titles: Vec<(String, (f64, f64))> = bar.into_iter().map(|(t, (x, y))| (t, (x / k, y / k))).collect();
         if titles.is_empty() {
@@ -600,7 +606,7 @@ impl AtspiMenu {
             }
             return Ok(None);
         }
-        Ok(Some(OcrBar { titles, items: HashMap::new() }))
+        Ok(Some(OcrBar { titles, title_enabled, items: HashMap::new(), enabled: HashMap::new(), keyboard: false }))
     }
 
     fn apps(&self) -> Result<Vec<Acc>> {
@@ -1169,9 +1175,13 @@ impl AtspiMenu {
         let found: Vec<(String, String)> = self.ocrbar.as_ref()
             .and_then(|b| b.items.get(&i)).map(|v| v.iter().map(|f| (f.0.clone(), f.1.clone())).collect())
             .unwrap_or_default();
+        let enabled: Vec<bool> = self.ocrbar.as_ref().and_then(|b| b.enabled.get(&i)).cloned().unwrap_or_default();
         found.into_iter().enumerate().map(|(j, (label, sc))| {
             let mut it = item(self.nid(&[i, j as i64]), &label);
             set(&mut it, "shortcut", sc);
+            if enabled.get(j) == Some(&false) {
+                set(&mut it, "enabled", false);
+            }
             it
         }).collect()
     }
@@ -2369,27 +2379,66 @@ impl AtspiMenu {
     }
 
     /// Open title i, read its menu, close it again.
+    fn ocr_keys(&self, keys: &str) -> bool {
+        arbor(&["send-keys", "--id", &self.window.to_string(), "--keys", keys])
+    }
+
+    /// The keys that open title i's menu from the keyboard: F10 opens the
+    /// first menu (Swing, WinForms, GTK, Qt), Right moves along the bar.
+    fn ocr_menu_keys(&self, i: i64) -> String {
+        // Right skips greyed titles (OmegaT's Edit and Go To with no project).
+        let en = self.ocrbar.as_ref().map(|b| b.title_enabled.clone()).unwrap_or_default();
+        let rights = (0..i as usize).filter(|&m| en.get(m) != Some(&false)).count();
+        std::iter::once("F10".to_owned()).chain((0..rights).map(|_| "Right".to_owned())).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Open title i, read its menu, close it again.
     fn ocr_read(&mut self, i: i64) {
+        let debug = hearth_common::env("HEARTH_OCR_DEBUG").is_some();
         let Ok(mut ses) = ocr::Session::new(self.window) else { return };
         let Some((before, _)) = ses.rows(None) else { return };
         let Some((x, y)) = self.ocrbar.as_ref().map(|b| b.titles[i as usize].1) else { return };
-        if !self.ocr_click_at(x, y) {
-            if hearth_common::env("HEARTH_OCR_DEBUG").is_some() {
-                err(format!("ocr: click on title {i} at ({x}, {y}) failed"));
+        let keyboard = self.ocrbar.as_ref().is_some_and(|b| b.keyboard);
+        let (mut found, mut size) = (Vec::new(), None);
+        if !keyboard {
+            if !self.ocr_click_at(x, y) {
+                if debug {
+                    err(format!("ocr: click on title {i} at ({x}, {y}) failed"));
+                }
+                return;
             }
-            return;
+            sleep(0.6);
+            // Below the title (its row's lower half; the title's highlight
+            // isn't part of the menu).
+            (found, size) = ses.read_popup_below(&before, Some(y + 10.0), Some(x - 40.0));
+            if found.is_empty() {
+                // Not drawn yet (a slow app, a busy machine): once more.
+                sleep(1.0);
+                (found, size) = ses.read_popup_below(&before, Some(y + 10.0), Some(x - 40.0));
+            }
         }
-        sleep(0.6);
-        // Below the title (its row's lower half; the title's highlight
-        // isn't part of the menu).
-        let (mut found, mut size) = ses.read_popup_below(&before, Some(y + 10.0));
+        let mut by_keys = false;
         if found.is_empty() {
-            // Not drawn yet (a slow app, a busy machine): once more.
-            sleep(1.0);
-            (found, size) = ses.read_popup_below(&before, Some(y + 10.0));
+            // The click opened nothing: Java on X11 ignores a synthetic
+            // click on its menu bar (OmegaT's Flatpak) but takes F10.
+            if !keyboard {
+                self.ocr_keys("Escape");
+                sleep(0.3);
+            }
+            let greyed = self.ocrbar.as_ref().is_some_and(|b| b.title_enabled.get(i as usize) == Some(&false));
+            if !greyed && self.ocr_keys(&self.ocr_menu_keys(i)) {
+                by_keys = true;
+                sleep(0.8);
+                (found, size) = ses.read_popup_below(&before, Some(y + 10.0), Some(x - 40.0));
+                if found.is_empty() {
+                    sleep(1.0);
+                    (found, size) = ses.read_popup_below(&before, Some(y + 10.0), Some(x - 40.0));
+                }
+            }
         }
-        if hearth_common::env("HEARTH_OCR_DEBUG").is_some() {
-            err(format!("ocr: title {i} at ({x}, {y}): {found:?}"));
+        let looks = std::mem::take(&mut ses.last_enabled);
+        if debug {
+            err(format!("ocr: title {i} at ({x}, {y}){}: {found:?} enabled {looks:?}", if by_keys { " by keys" } else { "" }));
         }
         let k = match (size, ocr::window_size(self.window)) {
             (Some((w, _)), Some((ww, _))) if ww != 0.0 => w as f64 / ww,
@@ -2399,12 +2448,20 @@ impl AtspiMenu {
         // area) isn't the menu's.
         if let Some(bar) = self.ocrbar.as_mut() {
             let names: HashSet<String> = bar.titles.iter().map(|(t, _)| ocr::norm(t)).collect();
-            let items = found.into_iter().filter(|(l, _, _)| {
+            let (items, enabled): (Vec<ocr::Found>, Vec<bool>) = found.into_iter().enumerate().filter(|(_, (l, _, _))| {
                 !names.contains(&ocr::norm(l)) && l.split_whitespace().filter(|w| names.contains(&ocr::norm(w))).count() < 2
-            }).map(|(l, sc, (px, py))| (l, sc, (px / k, py / k))).collect();
+            }).map(|(n, (l, sc, (px, py)))| ((l, sc, (px / k, py / k)), looks.get(n).copied().unwrap_or(true))).unzip();
+            if by_keys && !items.is_empty() {
+                bar.keyboard = true;
+            }
             bar.items.insert(i, items);
+            bar.enabled.insert(i, enabled);
         }
-        self.ocr_click_at(x, y); // a second click on the title closes it
+        if by_keys {
+            self.ocr_keys("Escape Escape"); // the menu, then the bar's selection
+        } else {
+            self.ocr_click_at(x, y); // a second click on the title closes it
+        }
     }
 
     fn ocr_click(&mut self, path: &[i64]) {
@@ -2413,6 +2470,19 @@ impl AtspiMenu {
         }
         let (i, j) = (path[0], path[1]);
         let Some(bar) = self.ocrbar.as_ref() else { return };
+        if bar.keyboard {
+            // Down moves over the enabled items only (Swing skips greyed
+            // ones and separators), from none selected; Return chooses.
+            let en = bar.enabled.get(&i).cloned().unwrap_or_default();
+            let n = bar.items.get(&i).map(Vec::len).unwrap_or(0);
+            if j as usize >= n || en.get(j as usize) == Some(&false) {
+                return;
+            }
+            let downs = (0..=j as usize).filter(|&m| en.get(m) != Some(&false)).count();
+            let keys = format!("{} {} Return", self.ocr_menu_keys(i), vec!["Down"; downs].join(" "));
+            self.ocr_keys(&keys);
+            return;
+        }
         let Some((label, _, (ix, iy))) = bar.items.get(&i).and_then(|its| its.get(j as usize)).cloned() else { return };
         let Some((x, y)) = bar.titles.get(i as usize).map(|t| t.1) else { return };
         let Ok(mut ses) = ocr::Session::new(self.window) else { return };
