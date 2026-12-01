@@ -26,9 +26,11 @@ Popup {
     leftPadding: style.padding + 0.001
     margins: Math.round(4 * style.pt)
     x: below ? 0 : Math.round(textX - style.gutter - style.padding)
-    // Below the button instead (an editable combo: the list mustn't cover
-    // what is being typed).
-    property bool below: combo ? combo.editable : false
+    // Below the button instead: an editable combo (the list mustn't cover
+    // what is being typed), or one longer than fits (its current row over
+    // the button put the list far off the window, then pushed back on
+    // anywhere: Tessera's kernel list floated mid-pane).
+    property bool below: combo ? combo.editable || combo.count > maxRows : false
     // At most this many rows; more scroll.
     property int maxRows: 16
     y: !combo ? 0 : below ? combo.height + 2
@@ -55,8 +57,11 @@ Popup {
         currentIndex: pop.combo ? pop.combo.highlightedIndex : -1
         highlightMoveDuration: 0
         boundsBehavior: Flickable.StopAtBounds
+        // (Scrolled to the current choice when it opens.)
+        onCountChanged: if (pop.visible && pop.combo) positionViewAtIndex(Math.max(0, pop.combo.currentIndex), ListView.Contain)
         ScrollIndicator.vertical: ScrollIndicator {}
     }
+    onOpened: if (combo) list.positionViewAtIndex(Math.max(0, combo.currentIndex), ListView.Contain)
     enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: style.inMs; easing.type: Easing.OutCubic } }
     exit: Transition {
         SequentialAnimation {
