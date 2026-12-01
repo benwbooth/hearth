@@ -51,7 +51,17 @@ Scope {
         }
     }
 
+    // The workspace you were on: the tour runs on an empty one of its own
+    // (your floating windows would cover the docked practice windows and
+    // the gap between them), and goes back when it ends.
+    property var homeWorkspace: null
     function start() {
+        if (!root.open) {
+            const ws = Compositor.focusedWorkspace;
+            root.homeWorkspace = ws ? ws.id : null;
+            const busy = ws && Compositor.windowsOn(ws.id).length > 0;
+            if (busy) Compositor.focusEmptyWorkspace();
+        }
         root.step = 0;
         root.stepDone = false;
         root.open = true;
@@ -60,6 +70,8 @@ Scope {
         Settings.set("docking.tutorialDone", true);
         root.practice = [];
         root.spread = [];
+        if (root.homeWorkspace !== null) Compositor.focusWorkspace(root.homeWorkspace);
+        root.homeWorkspace = null;
         root.open = false;
     }
 
@@ -92,7 +104,7 @@ Scope {
           enter: () => {}, done: () => Docking.enabled, showMe: null },
         { title: "Two practice windows",
           art: "two",
-          body: "These two windows are just for practice; nothing you do to them matters. Both float, like every new window.",
+          body: "These two windows are just for practice; nothing you do to them matters. Both float, like every new window. The tour has a workspace of its own, so your windows stay where they are; it takes you back when it ends.",
           todo: "Wait a moment for Practice A and B to appear.",
           enter: () => root.openPractice(["A", "B"]),
           done: () => !!root.win("A") && !!root.win("B"), showMe: null },
