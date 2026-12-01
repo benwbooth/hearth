@@ -153,6 +153,17 @@ def gap_of(measured, toolkit, p):
                          # QT_FORCE_STDERR_LOGGING, 2026-11-30).
                          ("is not installed", "blocked:missing-qml-module"),
                          ("no constructor defined", "blocked:app-crash"),
+                         # The app's own failures, seen once Qt and the rest
+                         # log to the app log (2026-12-01).
+                         ("modulenotfounderror", "blocked:app-crash"),
+                         ("buffer overflow detected", "blocked:app-crash"),
+                         ("a fatal exception has occurred", "blocked:app-crash"),
+                         ("exception in thread", "blocked:app-crash"),
+                         ("unhandledpromiserejection", "blocked:app-crash"),
+                         ("core dumped", "blocked:app-crash"),
+                         ("typeerror:", "blocked:app-crash"),
+                         ("cannot find java", "blocked:app-packaging"),
+                         ("no qt platform plugin could be initialized", "blocked:app-packaging"),
                          ("panic", "blocked:app-crash"), ("segmentation fault", "blocked:app-crash"),
                          ("traceback", "blocked:app-crash"), ("bail out", "blocked:app-crash")):
             if pat in log:
