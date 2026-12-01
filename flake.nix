@@ -254,6 +254,30 @@
         rdir="\''${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/hearth"
         mkdir -p "\$rdir"
         sess="\''${ARBOR_SOCKET:-\''${WAYLAND_DISPLAY:-}}"
+        # One hearth per session (two meant two menu bars, two docks and two
+        # of every popup, 2026-12-01). A launcher holds a per-session lock
+        # (ARBOR_SOCKET; the shell and what it starts don't inherit it) and
+        # writes its pid next to it. A second one:
+        # - arbor's login fallback (HEARTH_FALLBACK=1, arbor/config.kdl)
+        #   leaves the running hearth alone and exits;
+        # - any other (devloop's, a manual start) replaces it: TERM, then up
+        #   to 10 s for it to let go. devloop stops its old one first anyway.
+        lockf="\$rdir/launcher-\$(printf '%s' "\$sess" | ${pkgs.coreutils}/bin/tr -c 'A-Za-z0-9._-' _).lock"
+        exec 9>>"\$lockf"
+        if ! ${pkgs.util-linux}/bin/flock -n 9; then
+          if [ -n "\''${HEARTH_FALLBACK:-}" ]; then
+            echo "hearth: already running in this session; the fallback isn't needed" >&2
+            exit 0
+          fi
+          old=\$(cat "\$lockf.pid" 2>/dev/null)
+          echo "hearth: replacing the one already running in this session (pid \$old)" >&2
+          [ -n "\$old" ] && kill -TERM "\$old" 2>/dev/null
+          if ! ${pkgs.util-linux}/bin/flock -w 10 9; then
+            echo "hearth: the running one didn't stop; not starting another" >&2
+            exit 1
+          fi
+        fi
+        echo \$\$ >"\$lockf.pid"
         if [ -e "\$rdir/running" ]; then
           if [ "\$(cat "\$rdir/running")" = "\$sess" ]; then
             [ -e "\$rdir/restart-reason" ] || printf 'crash\\nIt stopped unexpectedly and was started again.\\n' >"\$rdir/restart-reason"
@@ -291,7 +315,7 @@
         }
         trap stop TERM INT HUP
         while :; do
-          ${pkgs.util-linux}/bin/setsid $out/libexec/hearth-shell "\$@" &
+          ${pkgs.util-linux}/bin/setsid $out/libexec/hearth-shell "\$@" 9>&- &
           child=\$!
           wait "\$child"; rc=\$?
           reap
