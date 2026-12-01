@@ -73,7 +73,8 @@ Singleton {
             pinchAnywhere: false,       // touchpad pinch zooms the camera over windows too (no Super)
             keys: true,                 // the Ctrl+Alt camera keys (Ctrl+Alt+Space, arrows, 1-9...)
             fileManager: "grove",       // Ctrl+Alt+N opens this, docked beside the focused window
-            tutorialDone: false         // the docking tutorial was finished once
+            tutorialDone: false,        // the docking tutorial was finished once
+            tutorialOffered: false      // it opened by itself once (first start on an arbor with docking)
         },
         // Launchpad (popups/LaunchpadWindow.qml): every installed app.
         launchpad: {

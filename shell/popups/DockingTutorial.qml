@@ -37,6 +37,20 @@ Scope {
         function onTutorialRequested() { root.start(); }
     }
 
+    // Once: the first time hearth runs on an arbor that has docking, the
+    // tour opens by itself (its first page turns docking on or says it's
+    // on), so nobody has to find it. Not in test shells.
+    Timer {
+        interval: 6000
+        running: Settings.loaded && Docking.supported && !Settings.docking.tutorialOffered
+                 && !Settings.docking.tutorialDone && !root.open
+                 && Quickshell.env("HEARTH_SESSION_DRYRUN") !== "1"
+        onTriggered: {
+            Settings.set("docking.tutorialOffered", true);
+            root.start();
+        }
+    }
+
     function start() {
         root.step = 0;
         root.stepDone = false;
