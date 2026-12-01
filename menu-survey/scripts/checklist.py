@@ -305,6 +305,10 @@ def machine_row(r):
         status, solution = "done", f"general:{r['route_today']}"
     elif today == "burger":
         status, solution = "partial", f"general:{r['route_today']}-burger"
+    elif r["best"] == "full" and r["lever"] == "hearth-launch":
+        # Full menus as the desktop starts it: hearth-launch's rules
+        # (launch/rules.yaml) from the dock, launcher and xdg-open.
+        status, solution = "done", "general:hearth-launch"
     elif r["best"] == "full" and r["lever"] == "flatpak+registrar":
         # Full menus once the Flatpak may talk to the registrar: the global
         # Flatpak override in nix/global-menu.nix (2026-11-25).

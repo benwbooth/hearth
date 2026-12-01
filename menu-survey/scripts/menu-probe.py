@@ -82,7 +82,8 @@ ENV = dict(os.environ, MENU_RIG_DIR=RIGDIR)
 ENV.pop("QT_QUICK_CONTROLS_STYLE", None)
 # MENU_PROBE_DEVLOOP=1: the rig runs devloop's latest arbor and hearth (the
 # engine as it is now) instead of the installed ones.
-HEARTH_PKG = ""
+# HEARTH_PKG set by the caller: that package (a test overlay) everywhere.
+HEARTH_PKG = os.environ.get("HEARTH_PKG", "")
 if os.environ.get("MENU_PROBE_DEVLOOP") == "1":
     _dl = os.path.expanduser("~/.local/state/devloop")
     HEARTH_PKG = os.path.dirname(os.path.dirname(os.path.realpath(f"{_dl}/hearth/bin/hearth")))
@@ -1710,6 +1711,15 @@ def probe_argv(attr, argv, tk, extra):
         levers = []
         is_chromish = tk in ("electron", "chromium", "cef") or "electron" in " ".join(argv).lower()
         if is_chromish:
+            # First as the desktop starts it: through hearth-launch, whose
+            # rules give Electron/Chromium Wayland, libdbusmenu and the
+            # accessibility flag (launch/rules.yaml) from the dock, launcher
+            # and xdg-open alike. A full menu bar this way is done.
+            hl = os.path.join(HEARTH_PKG or "/run/current-system/sw", "share", "hearth", "helpers", "hearth-launch")
+            if os.path.exists(hl):
+                # (MENU_PROBE_LAUNCH_ARGS: extra flags after its own, testing a rule change.)
+                levers.append(("hearth-launch", {}, os.environ.get("MENU_PROBE_LAUNCH_ARGS", "").split(),
+                               [hl, "run", "--"] + list(argv)))
             dbm = tool("libdbusmenu")
             levers.append(("electron+libdbusmenu", {"LD_LIBRARY_PATH": f"{dbm}/lib"}, []))
             levers.append(("chromium-a11y", {}, ["--force-renderer-accessibility"]))
@@ -1723,8 +1733,9 @@ def probe_argv(attr, argv, tk, extra):
             if is_chromish:
                 x11["LD_LIBRARY_PATH"] = f"{tool('libdbusmenu')}/lib"
             levers.append(("x11", x11, ["--ozone-platform=x11"] if is_chromish else []))
-        for name, env, args in levers:
-            rr = attempt(attr, argv, name, env, args)
+        for lever in levers:
+            name, env, args = lever[:3]
+            rr = attempt(attr, lever[3] if len(lever) > 3 else argv, name, env, args)
             rr.update(toolkit=tk)
             rows.append(rr)
             if rr["result"] == "menus":
