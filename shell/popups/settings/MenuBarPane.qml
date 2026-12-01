@@ -116,7 +116,7 @@ ColumnLayout {
         wrapMode: Text.Wrap
         elide: Text.ElideNone
         color: Theme.fgDim
-        text: "Left to right as in the menu bar. Drag ≡ to move an item. Menu Bar: always there (when the bar is too full, items that may move go into the ⌃ menu at its right). ⌃ Only: just in the ⌃ menu. Hidden: nowhere. Click › for an item's options. In the menu bar, Super-drag an item to move it, drag it below the bar to hide it, or right-click it."
+        text: "Left to right as in the menu bar. Drag ≡ to move an item. Menu Bar: always there (when the bar is too full, items that may move go into the ⌃ menu at its right). ⌃ Only: just in the ⌃ menu. Hidden: nowhere. Click › for an item's options. In the menu bar, Ctrl-drag an item to move it, drag it below the bar to hide it, or right-click it."
     }
 
     SettingsGroup {

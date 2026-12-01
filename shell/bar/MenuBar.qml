@@ -308,7 +308,7 @@ PanelWindow {
         .map(id => ({ key: id, item: itemById[id] }))
 
     // --- editing in place (like macOS's Cmd-drag) ---
-    // Super-drag an item, or any drag while "Edit Menu Bar" is on: drop it
+    // Ctrl- or Super-drag an item, or any drag while "Edit Menu Bar" is on: drop it
     // between two others to move it, below the bar to hide it. A right
     // click on an item: Hide, Only in the ⌃ menu, Edit Menu Bar, Menu Bar
     // Settings… (app icons keep their own right-click menus).
@@ -580,6 +580,9 @@ PanelWindow {
             onPressed: mouse => {
                 const id = bar.idAt(mouse.x);
                 const superHeld = Compositor.superHeld(mouse);
+                // Ctrl too (like Cmd on a Mac), except on the app icons,
+                // where Ctrl-drag moves one icon (bar/Tray.qml).
+                const ctrlHeld = Compositor.ctrlHeld(mouse);
                 if (mouse.button === Qt.RightButton) {
                     // App icons keep their own menus (Super+right click or
                     // Edit Menu Bar gives theirs).
@@ -587,7 +590,8 @@ PanelWindow {
                     bar.openItemMenu(id);
                     return;
                 }
-                if (!id || !(BarItems.editing || superHeld)) {
+                if (id === "trayicons" && ctrlHeld && !superHeld && !BarItems.editing) { mouse.accepted = false; return; }
+                if (!id || !(BarItems.editing || superHeld || ctrlHeld)) {
                     if (!BarItems.editing) mouse.accepted = false;
                     return;
                 }

@@ -23,7 +23,7 @@ Scope {
     property var docking: null
     // Modifier keys held on the keyboard ({ ctrl, shift, alt, super }), from
     // arbor's ModifiersChanged: hearth's bars never have keyboard focus, so
-    // Wayland never tells them (Ctrl-drag in the tray, Super-drag in the bar).
+    // Wayland never tells them (Ctrl- or Super-drag in the bar).
     property var modifiers: ({ ctrl: false, shift: false, alt: false, super: false })
     function refreshDocking() {
         root.request("Docking", r => { if (r.Ok && r.Ok.Docking) root.docking = r.Ok.Docking; });
