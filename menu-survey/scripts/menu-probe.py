@@ -1339,10 +1339,13 @@ def probe_flatpak(attr):
     # survey says which Java Flatpaks work with that override.
     java_override = False
     jaw = os.path.realpath(os.path.join(HEARTH_PKG or "/run/current-system/sw", "lib/java-atk-wrapper"))
-    if os.path.isdir(jaw) and (toolkit_of(attr) in ("java-swing", "javafx") or "openjdk" in meta.lower()):
+    if os.path.isdir(jaw) and (toolkit_of(attr) in ("java-swing", "javafx") or "openjdk" in meta.lower()
+                               or flatpak_has_java(fid)):
         opts = (f"-Xbootclasspath/a:{jaw}/java-atk-wrapper.jar"
                 " -Djavax.accessibility.assistive_technologies=org.GNOME.Accessibility.AtkWrapper")
-        argv = argv[:-1] + [f"--filesystem={jaw}:ro", f"--env=JAVA_TOOL_OPTIONS={opts}",
+        # /nix/store as the desktop's global Flatpak override gives it: the
+        # bridge's native half links Nix libraries.
+        argv = argv[:-1] + ["--filesystem=/nix/store:ro", f"--filesystem={jaw}:ro", f"--env=JAVA_TOOL_OPTIONS={opts}",
                             f"--env=JDK_JAVA_OPTIONS={opts}", fid]
         java_override = True
     rows = []
@@ -1406,6 +1409,20 @@ def appimage_url(how):
 # MENU_PROBE_EXTRA_ENV="K=V K2=V2": added to every app's environment
 # (experiments on one rig).
 SESSION_ENV.update(dict(kv.split("=", 1) for kv in os.environ.get("MENU_PROBE_EXTRA_ENV", "").split() if "=" in kv))
+
+
+def flatpak_has_java(fid):
+    """A Flatpak bundling its own Java runtime (JMeter: a JRE under /app,
+    no openjdk extension in its metadata): a bin/java in its files."""
+    loc = flatpak("info", "--show-location", fid).stdout.strip()
+    files = os.path.join(loc, "files")
+    for dp, dn, fn in os.walk(files):
+        if dp[len(files):].count("/") > 4:
+            dn[:] = []
+            continue
+        if os.path.basename(dp) == "bin" and "java" in fn:
+            return True
+    return False
 
 
 def sandboxed(argv):
