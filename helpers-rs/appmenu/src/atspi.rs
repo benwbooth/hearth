@@ -1,8 +1,10 @@
 //! A small AT-SPI client over zbus: the accessibility bus (org.a11y.Bus
 //! GetAddress), the desktop's applications and their accessibles, with the
-//! calls hearth-atspi-menu makes. Nothing is cached (libatspi's cache is
-//! what the Python reader turned off for the app it read: under a main loop
-//! it never saw a popup appear); every question goes to the app.
+//! calls hearth-atspi-menu makes. Nothing an app shows is cached (libatspi's
+//! cache is what the Python reader turned off for the app it read: under a
+//! main loop it never saw a popup appear); every question goes to the app.
+//! Only what keeps apps from hanging is remembered: which ones just timed
+//! out, and which objects sit in their app's own AtkPlug.
 
 use anyhow::{Result, anyhow};
 use std::cell::RefCell;
@@ -10,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
@@ -19,6 +21,7 @@ pub mod role {
     pub const CHECK_BOX: u32 = 7;
     pub const CHECK_MENU_ITEM: u32 = 8;
     pub const DIALOG: u32 = 16;
+    pub const FILLER: u32 = 20;
     pub const FRAME: u32 = 23;
     pub const LABEL: u32 = 29;
     pub const LIST: u32 = 31;
@@ -104,8 +107,18 @@ struct Bus {
 
 thread_local! {
     static BUS: RefCell<Option<Rc<Bus>>> = const { RefCell::new(None) };
+    /// Apps whose last call timed out, and when (see `call`).
+    static HUNG: RefCell<HashMap<Arc<str>, Instant>> = RefCell::new(HashMap::new());
+    /// Whether an object sits in its own process's AtkPlug (see `in_own_plug`).
+    static IN_PLUG: RefCell<HashMap<Acc, bool>> = RefCell::new(HashMap::new());
 }
 use std::rc::Rc;
+
+/// How long an app that timed out is left alone. A GTK app blocked in a
+/// synchronous D-Bus call to itself (see `in_own_plug`) stays blocked for
+/// D-Bus's default timeout, 25 s; every call sent meanwhile only queues up
+/// more work for it.
+const HUNG_FOR: Duration = Duration::from_secs(25);
 
 /// The accessibility bus's address if something answers there, else
 /// None. Asked without auto-start: on a test's private session bus, an
@@ -184,8 +197,33 @@ where
     R: for<'d> zbus::zvariant::DynamicDeserialize<'d>,
 {
     let b = bus()?;
-    let m = b.conn.call_method(Some(&*a.bus), &*a.path, Some(iface), method, body)?;
-    Ok(m.body().deserialize()?)
+    let hung = HUNG.with(|h| {
+        let mut h = h.borrow_mut();
+        match h.get(&a.bus) {
+            Some(t) if t.elapsed() < HUNG_FOR => true,
+            Some(_) => {
+                h.remove(&a.bus);
+                false
+            }
+            None => false,
+        }
+    });
+    if hung {
+        return Err(anyhow!("{} not answering (timed out lately)", a.bus));
+    }
+    match b.conn.call_method(Some(&*a.bus), &*a.path, Some(iface), method, body) {
+        Ok(m) => Ok(m.body().deserialize()?),
+        Err(e) => {
+            if is_timeout(&e) {
+                HUNG.with(|h| h.borrow_mut().insert(a.bus.clone(), Instant::now()));
+            }
+            Err(e.into())
+        }
+    }
+}
+
+fn is_timeout(e: &zbus::Error) -> bool {
+    matches!(e, zbus::Error::InputOutput(io) if io.kind() == std::io::ErrorKind::TimedOut)
 }
 
 fn prop<T>(a: &Acc, iface: &str, name: &str) -> Result<T>
@@ -289,11 +327,62 @@ impl Acc {
         prop(&self.app_root(), "org.a11y.atspi.Application", "Version")
     }
 
-    /// Extents in window coordinates.
+    /// Extents in window coordinates. Not asked inside an app's own
+    /// AtkPlug (see `in_own_plug`): that hangs the app.
     pub fn extents(&self) -> Result<Rect> {
+        if self.in_own_plug() {
+            return Err(anyhow!("{} {} is in its app's own AtkPlug: no extents", self.bus, self.path));
+        }
         let (x, y, width, height): (i32, i32, i32, i32) =
             call(self, "org.a11y.atspi.Component", "GetExtents", &(COORD_WINDOW,))?;
         Ok(Rect { x, y, width, height })
+    }
+
+    /// Whether this object is inside an AtkPlug embedded in an AtkSocket of
+    /// the same process (Flutter's Linux embedder: its semantics tree is a
+    /// plug in the window's socket). at-spi2-atk answers such an object's
+    /// GetExtents by asking the socket over D-Bus, i.e. the app calls itself
+    /// synchronously from its main loop and hangs until D-Bus's 25 s timeout
+    /// (BlueBubbles froze after every focus change). The tell: going up the
+    /// parents never reaches the app's root; the top is the socket, a filler
+    /// with no parent. Ordinary widgets reach the root. Known answers are
+    /// kept for every object on the way.
+    fn in_own_plug(&self) -> bool {
+        let known = |a: &Acc| IN_PLUG.with(|m| m.borrow().get(a).copied());
+        if let Some(v) = known(self) {
+            return v;
+        }
+        let mut chain = vec![];
+        let mut cur = self.clone();
+        let verdict = loop {
+            if &*cur.path == ROOT_PATH {
+                break false;
+            }
+            if let Some(v) = known(&cur) {
+                break v;
+            }
+            chain.push(cur.clone());
+            if chain.len() > 64 {
+                break false;
+            }
+            match cur.parent() {
+                // Another process's socket forwards elsewhere: no hang.
+                Ok(Some(p)) if p.bus != cur.bus => break false,
+                Ok(Some(p)) => cur = p,
+                Ok(None) => break chain.len() > 1 && cur.role().is_ok_and(|r| r == role::FILLER),
+                Err(_) => break false,
+            }
+        };
+        IN_PLUG.with(|m| {
+            let mut m = m.borrow_mut();
+            if m.len() > 20_000 {
+                m.clear();
+            }
+            for a in chain {
+                m.insert(a, verdict);
+            }
+        });
+        verdict
     }
 
     pub fn n_actions(&self) -> Result<i32> {
