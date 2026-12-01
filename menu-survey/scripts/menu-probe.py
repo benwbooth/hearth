@@ -961,10 +961,12 @@ def attempt_windows(attr, before, win, wait_menu, escaped=False):
     if not full_menus(best) and not escaped and (best.get("inspect") or {}).get("atspi", {}).get("found"):
         # A first-run wizard in front (PCSX2's Setup Wizard): press its
         # Finish/Skip/Next buttons over AT-SPI, as a user would once.
-        pid = x11_app_pid((best.get("window") or {}).get("pid") or 0)
+        # (No pid for a Flatpak's X11 window: the helper finds it by title.)
+        pid = x11_app_pid((best.get("window") or {}).get("pid") or 0) or 1
         if pid:
             r = rig("run", "env", f"GI_TYPELIB_PATH={hearth_typelibs()}", hearth_python(),
-                    os.path.join(ROOT, "scripts", "atspi-firstrun.py"), str(pid),
+                    # Licences too: a throwaway rig home (Ben's OK, 2026-12-01).
+                    os.path.join(ROOT, "scripts", "atspi-firstrun.py"), "--accept-licenses", str(pid),
                     (best.get("window") or {}).get("title") or "", timeout=60)
             try:
                 pressed = json.loads(r.stdout.strip().splitlines()[-1]).get("pressed") or []

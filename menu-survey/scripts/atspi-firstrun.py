@@ -6,11 +6,15 @@ Python (gi/Atspi).
 
 Presses, over AT-SPI, a showing button of the app named like a wizard step:
 Finish/Done/Skip first, then Next/Continue/Get Started, then Close/OK, then
-No (a yes/no question: the answer that changes nothing). Never
-Accept/Agree (that would accept a license on the user's behalf), Cancel,
-Quit or Exit. Up to ROUNDS presses, a second apart, until none is left.
+No (a yes/no question: the answer that changes nothing). Never Cancel,
+Quit or Exit. Accept/Agree only with --accept-licenses: the survey's
+throwaway test rig, never a real home (Ben's OK, 2026-12-01: JetBrains'
+user agreement, Synology's EULA stood in front of their windows); then a
+checkbox saying the agreement was read is ticked first, and a data-sharing
+question is answered "Don't Send". Up to ROUNDS presses, a second apart,
+until none is left.
 
-Usage: atspi-firstrun.py PID [WINDOW_TITLE]
+Usage: atspi-firstrun.py [--accept-licenses] PID [WINDOW_TITLE]
 Prints one JSON object: {"pressed": [labels]}.
 """
 import json
@@ -32,6 +36,15 @@ ORDER = [re.compile(p, re.I) for p in (
     r"^(&)?no\W*$",
 )]
 NEVER = re.compile(r"accept|agree|cancel|quit|exit|delete|remove|install|buy|sign ?in|log ?in|register", re.I)
+ACCEPT = "--accept-licenses" in sys.argv
+if ACCEPT:
+    sys.argv.remove("--accept-licenses")
+    NEVER = re.compile(r"cancel|quit|exit|delete|remove|install|buy|sign ?in|log ?in|register|do not accept|don'?t accept|disagree|decline", re.I)
+    ORDER = [re.compile(r"^(&)?(don'?t send|do not send)\W*$", re.I),
+             re.compile(r"^(&)?(i )?(accept|agree)( and continue)?\W*$", re.I)] + ORDER
+# A checkbox confirming the agreement was read (JetBrains: "I confirm that
+# I have read and accept the terms"), ticked before Continue.
+READ_BOX = re.compile(r"(have read|read and accept|i accept|i agree|accept the terms|agree to)", re.I)
 ROUNDS = 8
 
 
@@ -109,6 +122,28 @@ def buttons(app):
     return found
 
 
+def tick_agreement(app):
+    """Tick each showing, unticked agreement checkbox; True if any."""
+    R, ticked, todo = Atspi.Role, False, [(app, 0)]
+    while todo:
+        o, d = todo.pop()
+        try:
+            if o.get_role() == R.CHECK_BOX:
+                st = o.get_state_set()
+                if READ_BOX.search(o.get_name() or "") and st.contains(Atspi.StateType.SHOWING) \
+                        and not st.contains(Atspi.StateType.CHECKED):
+                    ticked = press(o) or ticked
+                continue
+            if d < 25:
+                for i in range(min(o.get_child_count(), 200)):
+                    c = o.get_child_at_index(i)
+                    if c:
+                        todo.append((c, d + 1))
+        except Exception:
+            continue
+    return ticked
+
+
 def press(o):
     a = o.get_action_iface()
     if not a or not a.get_n_actions():
@@ -123,14 +158,20 @@ def main():
     title = sys.argv[2] if len(sys.argv) > 2 else ""
     Atspi.init()
     pressed, last, same = [], None, 0
+    app = None
     for _ in range(ROUNDS):
-        app = app_of(pid, title)
+        # The same app as last round when its window changed title (PyCharm's
+        # agreement, then its "Data Sharing" question).
+        app = app_of(pid, title) or app
         if app is None:
             break
         try:
             app.clear_cache()
         except Exception:
             pass
+        if ACCEPT and tick_agreement(app):
+            pressed.append("[ticked agreement]")
+            time.sleep(0.8)
         cands = [(n, o) for n, o in buttons(app) if not NEVER.search(n)]
         pick = None
         for pat in ORDER:
