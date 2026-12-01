@@ -2389,7 +2389,29 @@ impl AtspiMenu {
 
     /// Open title i, read its menu, close it again.
     fn ocr_keys(&self, keys: &str) -> bool {
-        arbor(&["send-keys", "--id", &self.window.to_string(), "--keys", keys])
+        // F10 first, the rest once the menu is open: a slow app (Java under
+        // load) dropped the Right presses that came before its menu, and
+        // every title read as the first one (OmegaT's View as Project).
+        let (first, rest) = match keys.split_once(' ') {
+            Some((f, r)) if f == "F10" => (f, Some(r)),
+            _ => (keys, None),
+        };
+        let w = self.window.to_string();
+        if !arbor(&["send-keys", "--id", &w, "--keys", first]) {
+            return false;
+        }
+        match rest {
+            Some(r) => {
+                sleep(0.5);
+                // One key at a time, each given a moment.
+                r.split(' ').all(|k| {
+                    let ok = arbor(&["send-keys", "--id", &w, "--keys", k]);
+                    sleep(0.12);
+                    ok
+                })
+            }
+            None => true,
+        }
     }
 
     /// The keys that open title i's menu from the keyboard: F10 opens the
