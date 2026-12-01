@@ -206,8 +206,10 @@ screenshot-path "~/Pictures/Screenshots/Screenshot_%Y%m%d_%H%M%S.png"
 // hearth: devloop's copy of the last commit (home-services devloop,
 // apps/hearth.conf: restarts the shell after each new commit, never under a
 // locked screen); the system's hearth when devloop isn't there or no
-// hearth is up 30 s after login.
-spawn-sh-at-startup "d=\"$HOME/.local/bin/devloop\"; if [ -x \"$d\" ] && [ -f \"$HOME/src/home-services/devloop/apps/hearth.conf\" ]; then \"$d\" start hearth; sleep 30; pgrep -u \"$(id -u)\" -f 'quickshell -p /nix/store/[^ ]*-hearth-[^ ]*/share/hearth/shell' >/dev/null && exit 0; fi; exec hearth"
+// hearth answers within 90 s of login (hearth-ipc: any build, devloop's
+// fast-path copies too; a process-name check missed those and started a
+// second hearth, 2026-12-01).
+spawn-sh-at-startup "d=\"$HOME/.local/bin/devloop\"; if [ -x \"$d\" ] && [ -f \"$HOME/src/home-services/devloop/apps/hearth.conf\" ]; then \"$d\" start hearth; for _ in $(seq 45); do sleep 2; hearth-ipc call lock isLocked >/dev/null 2>&1 && exit 0; done; fi; exec hearth"
 // The global menu's registrar, before any app starts: Qt and Electron apps
 // look for it once, at start, and never export their menu bar otherwise.
 // hearth's menu helper takes it over when the shell is up

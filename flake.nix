@@ -316,9 +316,12 @@
         # through hearth-ipc silently fails. Pick the newest hearth by pid.
         cat > $out/bin/hearth-ipc <<EOF
         #!${pkgs.runtimeShell}
-        # The newest running instance of an installed hearth, as Quickshell
-        # lists them: only real shell instances (not Quickshell's own helper
-        # process, which has the same command line and is always newer) and
+        # The newest running instance of an installed hearth (or devloop's
+        # fast-path copy: a package's hearth on a commit's shell/ in
+        # ~/.local/state/devloop/hearth/fast/<rev>, which every shortcut
+        # missed after a login, 2026-12-01), as Quickshell lists them: only
+        # real shell instances (not Quickshell's own helper process, which
+        # has the same command line and is always newer) and
         # only this login's runtime dir (not smoke tests or nested test
         # sessions, which run with their own). A test shell that shares the
         # runtime dir anyway (HEARTH_SESSION_DRYRUN=1, or another Wayland
@@ -328,7 +331,7 @@
         # WAYLAND_DISPLAY, which a test session had once left pointing at its
         # own display (the Settings app then never opened).
         pid="" any=""
-        for p in \$(${quickshell}/bin/quickshell list --all --json 2>/dev/null | ${pkgs.jq}/bin/jq -r '[.[] | select(.config_path | test("^/nix/store/[^/]*-hearth-[^/]*/share/hearth/shell/shell.qml\$"))] | sort_by(.launch_time) | reverse | .[].pid'); do
+        for p in \$(${quickshell}/bin/quickshell list --all --json 2>/dev/null | ${pkgs.jq}/bin/jq -r '[.[] | select(.config_path | test("(^/nix/store/[^/]*-hearth-[^/]*/share/hearth/shell|/devloop/hearth/fast/[^/]*/shell)/shell.qml\$"))] | sort_by(.launch_time) | reverse | .[].pid'); do
           env=\$(tr '\\0' '\\n' < /proc/\$p/environ 2>/dev/null) || continue
           case "\$env" in *HEARTH_SESSION_DRYRUN=1*) continue ;; esac
           [ -z "\$any" ] && any=\$p
