@@ -78,6 +78,53 @@ in
         };
       };
     })
+    (lib.mkIf config.services.flatpak.enable {
+      # X11-only Flatpaks (sockets=x11, neither wayland nor fallback-x11)
+      # in this Wayland session: Electron's ozone "auto" picks Wayland from
+      # XDG_SESSION_TYPE, finds no socket in its sandbox and quits ("Failed
+      # to connect to Wayland display": Inky, GitFiend, Apifox, Simplenote
+      # in the menu survey, 2026-12-01). Each such app gets a user override
+      # saying the session is X11; one that gains Wayland access later has
+      # it taken off again. At login and whenever Flatpaks change.
+      systemd.user.services.hearth-flatpak-x11-only = {
+        description = "Tell X11-only Flatpaks the session is X11 (user Flatpak overrides)";
+        wantedBy = [ "default.target" ];
+        serviceConfig.Type = "oneshot";
+        path = [ pkgs.flatpak pkgs.coreutils pkgs.gnugrep ];
+        script = ''
+          state="''${XDG_STATE_HOME:-$HOME/.local/state}/hearth"
+          mkdir -p "$state"
+          list="$state/flatpak-x11-only"
+          touch "$list"
+          now=$(mktemp)
+          for id in $(flatpak list --app --columns=application | sort -u); do
+            sockets=$(flatpak info --show-metadata "$id" 2>/dev/null | grep -m1 '^sockets=' | cut -d= -f2)
+            case ";$sockets;" in
+              *";wayland;"*|*";fallback-x11;"*) continue ;;
+              *";x11;"*) echo "$id" >>"$now" ;;
+            esac
+          done
+          for id in $(cat "$now"); do
+            grep -qx "$id" "$list" || flatpak override --user \
+              --env=XDG_SESSION_TYPE=x11 --env=ELECTRON_OZONE_PLATFORM_HINT=x11 "$id"
+          done
+          # Ours only: apps on the old list that now have Wayland (or are gone).
+          for id in $(cat "$list"); do
+            grep -qx "$id" "$now" || flatpak override --user \
+              --unset-env=XDG_SESSION_TYPE --unset-env=ELECTRON_OZONE_PLATFORM_HINT "$id" 2>/dev/null || true
+          done
+          mv "$now" "$list"
+        '';
+      };
+      systemd.user.paths.hearth-flatpak-x11-only = {
+        description = "Installed Flatpaks changed";
+        wantedBy = [ "default.target" ];
+        pathConfig = {
+          PathChanged = [ "%h/.local/share/flatpak/exports/share/applications" "/var/lib/flatpak/exports/share/applications" ];
+          Unit = "hearth-flatpak-x11-only.service";
+        };
+      };
+    })
     (lib.optionalAttrs (options ? services.flatpak.overrides) {
       services.flatpak.overrides = {
         # Every Flatpak may register its window's menu with hearth's
