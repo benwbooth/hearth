@@ -590,6 +590,22 @@ static SUBMENU: LazyLock<BRegex> = LazyLock::new(|| BRegex::new(r"submenu\s*:\s*
 
 /// The app's menus: [{"title", "items": [{"label", "keys"} | "separator"]}].
 pub fn menus_for(path: &str) -> Vec<Menu> {
+    let m = menus_in(path);
+    if !m.is_empty() || !path.ends_with(".asar") {
+        return m;
+    }
+    // A loader archive (Obsidian's app.asar loads obsidian.asar, where the
+    // menu template is): the other archives beside it.
+    let Some(dir) = Path::new(path).parent() else { return m };
+    let mut others: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .map(|e| e.path().to_string_lossy().into_owned())
+        .filter(|p| p.ends_with(".asar") && p != path && !p.ends_with("/default_app.asar"))
+        .collect();
+    others.sort();
+    others.iter().map(|p| menus_in(p)).find(|m| !m.is_empty()).unwrap_or_default()
+}
+
+fn menus_in(path: &str) -> Vec<Menu> {
     let Some(files) = open_app(path) else { return vec![] };
     let tr = translations(files.as_ref());
     let mut best: Vec<(String, Vec<Entry>)> = Vec::new();
