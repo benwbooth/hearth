@@ -489,13 +489,30 @@ def rebuild():
 
 def summary():
     with open(TSV) as f:
-        rows = list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
+        everything = list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
+    # The headline always counts every app, AppImages included (Ben,
+    # 2026-12-01). Install shares come only from nixpkgs/Flathub, whose pop
+    # is installs; an AppImage's pop is GitHub stars.
+    rows = [r for r in everything if r["source"] != "appimage"]
+    ai = [r for r in everything if r["source"] == "appimage"]
+    N = len(everything) or 1
+    print(f"{len(everything)} apps in all ({len(rows)} nixpkgs/Flathub + {len(ai)} AppImages)")
+    for s_ in ("done", "partial", "none-needed", "todo", "retest", "blocked"):
+        k = sum(1 for r in everything if r["status"] == s_)
+        ka = sum(1 for r in ai if r["status"] == s_)
+        print(f"  {s_:11} {k:6}  {100 * k / N:5.1f}% of apps   ({ka} AppImages)")
+    if ai:
+        g = {}
+        for r in ai:
+            if r.get("gap"):
+                g[r["gap"]] = g.get(r["gap"], 0) + 1
+        print("  AppImage gaps:", ", ".join(f"{k} {v}" for k, v in sorted(g.items(), key=lambda x: -x[1])[:15]))
     tot = sum(float(r["pop"]) for r in rows) or 1
     by = {}
     for r in rows:
         n, w = by.get(r["status"], (0, 0.0))
         by[r["status"]] = (n + 1, w + float(r["pop"]))
-    print(f"{len(rows)} apps")
+    print(f"nixpkgs/Flathub by installs: {len(rows)} apps")
     for s in ("done", "partial", "none-needed", "todo", "retest", "blocked"):
         n, w = by.get(s, (0, 0.0))
         print(f"  {s:8} {n:5}  {100 * w / tot:5.1f}% of installs")

@@ -25,7 +25,9 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 # into data/local/survey.sqlite and results.tsv.
 LOCAL = os.environ.get("MENU_SURVEY_LOCAL") == "1"
 OUTDIR = os.path.join(ROOT, "data", "local" if LOCAL else "")
-APPS_FILES = [os.path.join(ROOT, "data", "apps.tsv")] + ([os.path.join(ROOT, "data", "local", "installed_apps.tsv")] if LOCAL else [])
+# The AppImages (fetch_appimages.py: AppImageHub and AM) too: 9,622 apps
+# measured beside the 4,892 nixpkgs/Flathub ones.
+APPS_FILES = [os.path.join(ROOT, "data", "apps.tsv"), os.path.join(ROOT, "data", "appimages_apps.tsv")] + ([os.path.join(ROOT, "data", "local", "installed_apps.tsv")] if LOCAL else [])
 PROBE_GLOBS = [os.path.join(ROOT, "data", "probe*.jsonl")] + ([os.path.join(ROOT, "data", "local", "probe*.jsonl")] if LOCAL else [])
 DB = os.path.join(OUTDIR, "survey.sqlite")
 

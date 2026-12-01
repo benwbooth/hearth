@@ -233,7 +233,11 @@ def nix_build(attr, timeout=900, unfree=False, root=None):
     finally:
         ENV = old
     outs = [l for l in r.stdout.split() if l.startswith("/nix/store/")]
-    return outs, (r.stderr.strip().splitlines() or [""])[-1]
+    lines = r.stderr.strip().splitlines() or [""]
+    # Not cached: nix lists the derivations after "will be built", so the
+    # last line is a .drv path; say so instead (MENU_PROBE_BUILD keys on it).
+    said = [l.strip() for l in lines if re.search(r"will be built|max-jobs", l)]
+    return outs, (said[0] if said else lines[-1])
 
 
 HEAVY = re.compile(r"(^|-)(gcc|clang|llvm|rustc|cargo|ghc|go|openjdk|jdk|qtbase|qtwebengine|webkitgtk|chromium|"
