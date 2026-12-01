@@ -494,6 +494,19 @@ fn flatpak_files(paths: &Paths, app_id: &str) -> Option<PathBuf> {
         .find(|d| d.is_dir())
 }
 
+/// A Flatpak allowed only X11 (sockets=x11, neither wayland nor
+/// fallback-x11): told Wayland (our rules, or Electron's ozone "auto"
+/// reading XDG_SESSION_TYPE) it finds no socket in its sandbox and quits
+/// (Inky, GitFiend, Apifox in the menu survey, 2026-12-01).
+fn flatpak_x11_only(paths: &Paths, app_id: &str) -> bool {
+    let Some(d) = flatpak_files(paths, app_id) else { return false };
+    let Ok(meta) = std::fs::read_to_string(d.parent().map(|p| p.join("metadata")).unwrap_or_default()) else { return false };
+    re!(SOCK, r"(?m)^sockets=(.*)$");
+    let Some(c) = SOCK.captures(&meta) else { return false };
+    let s: Vec<&str> = c[1].split(';').map(str::trim).collect();
+    s.contains(&"x11") && !s.contains(&"wayland") && !s.contains(&"fallback-x11")
+}
+
 fn toolkit_of_flatpak(paths: &Paths, app_id: &str) -> Option<&'static str> {
     let d = flatpak_files(paths, app_id)?;
     // Its metadata names a base app first (org.electronjs.Electron2.BaseApp,
@@ -612,6 +625,16 @@ fn plan(paths: &Paths, argv: &[String], app: Option<&str>, rules: &[Value], cach
             for (k, v) in pairs(r, "env") { opts.push(format!("--env={k}={v}")); }
             for (k, v) in pairs(r, "force") { opts.push(format!("--env={k}={v}")); }
             for k in items(r.get("unset")) { opts.push(format!("--unset-env={k}")); }
+        }
+        let mut args = args;
+        if target.as_deref().is_some_and(|t| flatpak_x11_only(paths, t)) {
+            // X11 it is, whatever the rules say about Wayland (the last
+            // --env of a name wins).
+            for a in args.iter_mut() {
+                if a.starts_with("--ozone-platform=") { *a = "--ozone-platform=x11".into(); }
+            }
+            opts.push("--env=ELECTRON_OZONE_PLATFORM_HINT=x11".into());
+            opts.push("--env=XDG_SESSION_TYPE=x11".into());
         }
         let run_at = cmd.iter().position(|a| a == "run").map(|i| i + 1).unwrap_or(0);
         let mut out = cmd[..run_at].to_vec();
@@ -1025,6 +1048,37 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn x11_only_flatpak_runs_as_x11() {
+        let tmp = std::env::temp_dir().join(format!("hl-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let mk = |id: &str, sockets: &str| {
+            let app = tmp.join("data/flatpak/app").join(id).join("current/active");
+            std::fs::create_dir_all(app.join("files")).unwrap();
+            std::fs::write(app.join("metadata"), format!(
+                "[Application]\nname={id}\nbase=org.electronjs.Electron2.BaseApp\n\n[Context]\nsockets={sockets};\n")).unwrap();
+        };
+        mk("org.x.Only", "x11");
+        mk("org.x.Both", "wayland;fallback-x11");
+        let rules_dir = tmp.join("rules");
+        std::fs::create_dir_all(&rules_dir).unwrap();
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../launch/rules.yaml"), rules_dir.join("rules.yaml")).unwrap();
+        let paths = Paths { rule_dirs: vec![rules_dir], data_home: tmp.join("data"), out_dir: tmp.join("out"),
+            cache: tmp.join("cache.json"), originals: tmp.join("orig"), shim_dir: tmp.join("shim") };
+        let rules = load_rules(&paths);
+        let run = |id: &str| {
+            let argv: Vec<String> = ["flatpak", "run", id].iter().map(|s| s.to_string()).collect();
+            plan(&paths, &argv, None, &rules, &mut Map::new()).cmd
+        };
+        let only = run("org.x.Only");
+        assert!(only.contains(&"--ozone-platform=x11".to_string()), "{only:?}");
+        assert!(only.contains(&"--env=XDG_SESSION_TYPE=x11".to_string()), "{only:?}");
+        assert!(!only.iter().any(|a| a == "--ozone-platform=wayland"), "{only:?}");
+        let both = run("org.x.Both");
+        assert!(both.contains(&"--ozone-platform=wayland".to_string()), "{both:?}");
+        assert!(!both.iter().any(|a| a.contains("XDG_SESSION_TYPE")), "{both:?}");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
     #[test]
     fn shlex() {
         assert_eq!(shlex_split(r#"a "b c" 'd e' f\ g "x\$y" "q\"r" ''"#).unwrap(),
