@@ -645,6 +645,28 @@ impl AtspiMenu {
             }
             if byname.len() == 1 {
                 apps = byname;
+            } else if byname.is_empty() {
+                // The frame's name and the window's title can differ after
+                // the first dash (IntelliJ: "IntelliJ IDEA Home - IntelliJ
+                // IDEA" for "IntelliJ IDEA Home – Trial"): the same head,
+                // when only one app has it.
+                let head = |t: &str| -> String {
+                    t.replace(['–', '—'], "-").split(" - ").next().unwrap_or("").trim().to_lowercase()
+                };
+                let want = head(&self.title);
+                if want.len() >= 4 {
+                    let mut byhead = Vec::new();
+                    for a in kids.iter().flatten() {
+                        let hit = a.children(20).map(|fs| fs.into_iter().flatten()
+                            .any(|f| f.name().map(|n| head(&n) == want).unwrap_or(false))).unwrap_or(false);
+                        if hit {
+                            byhead.push(a.clone());
+                        }
+                    }
+                    if byhead.len() == 1 {
+                        apps = byhead;
+                    }
+                }
             }
         }
         Ok(apps)
@@ -1151,6 +1173,15 @@ impl AtspiMenu {
                 let mut t = if let Some(k) = kept {
                     let mut t = self.convert(&k, &path, 0, true, false).unwrap_or_else(|| item(nid, &label));
                     set(&mut t, "submenu", true);
+                    // Closed again and back to a placeholder (IntelliJ): the
+                    // items read when it was open.
+                    let named = t.get("children").and_then(Value::as_array)
+                        .is_some_and(|c| c.iter().any(|x| x.get("label").and_then(Value::as_str).is_some_and(|l| !l.is_empty())));
+                    if !named {
+                        if let Some(c) = self.cache.get(&path).filter(|c| !c.is_empty()).cloned() {
+                            set(&mut t, "children", self.filled(&c));
+                        }
+                    }
                     t
                 } else {
                     let kids = self.filled(self.cache.get(&path).map(Vec::as_slice).unwrap_or(&[]));
@@ -1570,7 +1601,12 @@ impl AtspiMenu {
         }
         if self.kind == Some(Kind::Kept) {
             let Some(o) = self.node(&path) else { return };
-            if o.child_count().unwrap_or(0) > 0 {
+            // Only a lone unnamed child: a placeholder until the menu first
+            // opens (IntelliJ's Swing menus), not its items.
+            let placeholder = |o: &Acc| o.child_count().unwrap_or(0) == 1
+                && o.child(0).ok().flatten().is_some_and(|c| c.name().unwrap_or_default().is_empty()
+                    && c.child_count().unwrap_or(0) <= 1);
+            if o.child_count().unwrap_or(0) > 0 && !placeholder(&o) {
                 self.emit(); // just read it again (states change)
                 return;
             }
@@ -1580,7 +1616,11 @@ impl AtspiMenu {
                 self.probe(false);
                 return;
             }
-            self.wait(|_| (o.child_count().unwrap_or(0) > 0).then_some(()), 30);
+            self.wait(|_| (o.child_count().unwrap_or(0) > 0 && !placeholder(&o)).then_some(()), 30);
+            // Kept: IntelliJ's menus drop their items again once closed.
+            if !placeholder(&o) {
+                self.read(&o, &path);
+            }
             if o.states().map(|s| s.contains(S::EXPANDED)).unwrap_or(false) {
                 self.act(&o);
             }
@@ -2299,8 +2339,21 @@ impl AtspiMenu {
             return;
         }
         if kind == Kind::Kept {
-            if let Some(o) = self.node(&path) {
+            // (An unnamed item is a closed menu's placeholder, not the item.)
+            if let Some(o) = self.node(&path).filter(|o| path.len() < 2 || !o.name().unwrap_or_default().is_empty()) {
                 self.act(&o);
+                return;
+            }
+            // Its menu dropped its items once closed (IntelliJ): open the
+            // top menu, then the item is there to press.
+            if path.len() >= 2 {
+                if let Some(top) = self.node(&path[..1]) {
+                    self.act(&top);
+                    let p2 = path.clone();
+                    if let Some(it) = self.wait(|me| me.node(&p2).filter(|o| !o.name().unwrap_or_default().is_empty()), 75) {
+                        self.act(&it);
+                    }
+                }
             }
             return;
         }
