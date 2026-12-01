@@ -976,6 +976,12 @@ def attempt_windows(attr, before, win, wait_menu, escaped=False):
                 if again and again["n_items"] > best["n_items"]:
                     again["first_run_pressed"] = pressed
                     best = again
+    if not real_menus(best) and not escaped and best.get("result") == "fallback" and "ocr_top" not in best:
+        # The strip now, while the window is surely up: Escape below can
+        # close it (most strips were missed: "no window").
+        t = dict(best, attr=attr)
+        ocr_top(t)
+        best["ocr_top"] = t.get("ocr_top")
     if not real_menus(best) and not escaped:
         # A start screen / welcome dialog in front: Escape once, look again.
         # To each of the app's other windows (a modal "check for updates?"
@@ -1131,12 +1137,19 @@ def ocr_top(r):
     can be told from "menus nothing reads" (a drawn bar, an icon button)."""
     if r.get("result") != "fallback" or not (r.get("window") or {}).get("title"):
         return
-    wid = next((w["id"] for w in windows() if w.get("title") == r["window"]["title"]
-                and w.get("app_id") != "org.quickshell"), None)
+    if "rows" in (r.get("ocr_top") or {}):
+        return  # taken already, before the Escape step
+    ws = [w for w in windows() if w.get("app_id") != "org.quickshell"]
+    wid = next((w["id"] for w in ws if w.get("title") == r["window"]["title"]), None)
+    if wid is None and ws:
+        # Its title changed since (a document name, a loaded page): the rig
+        # runs only this app, so its newest window.
+        wid = max(w["id"] for w in ws)
     helpers = os.path.join(HEARTH_PKG or "/run/current-system/sw", "share", "hearth", "helpers")
     tess = tool("tesseract")
     os.makedirs(os.path.join(SHOTS, "top"), exist_ok=True)
     if wid is None or not tess or not os.path.isdir(helpers):
+        r["ocr_top"] = {"skip": "no window" if wid is None else "no tesseract" if not tess else "no helpers " + helpers}
         return
     res = rig("run", "env", f"XDG_RUNTIME_DIR={os.environ['XDG_RUNTIME_DIR']}", f"PATH={tess}/bin:{os.environ.get('PATH', '')}",
               sys.executable, "-I", os.path.join(ROOT, "scripts", "ocr-top.py"), str(wid), helpers,
