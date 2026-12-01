@@ -130,8 +130,8 @@ Scope {
           done: () => root.tabbed(root.win("A"), root.win("B")), showMe: null },
         { title: "Take a tab out again", setup: "docked",
           art: "untab",
-          body: "Drag a tab's window away and it comes out of the group; drop it on an edge to dock it beside the other one again.",
-          todo: "Drag Practice B by its title bar onto the left or right edge of A.",
+          body: "A and B are tabs now: they share one place and you see one at a time. Pick up the tab you see and A shows again where they were; drop it near A's edge, or the screen's edge, and it docks beside A again.",
+          todo: "Drag Practice B by its title bar to the left or right edge of the screen and let go.",
           // Tabs skipped: nothing to take out, go on.
           needsTabs: true,
           enter: () => { if (!root.tabbed(root.win("A"), root.win("B"))) Qt.callLater(() => root.go(root.step + 1)); },
