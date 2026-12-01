@@ -28,13 +28,63 @@ Row {
     readonly property string iconsShow: BarItems.show("trayicons")
 
     readonly property var items: SystemTray.items.values
-    readonly property var shownItems: iconsShow === "hidden" ? [] : items.filter(i => i.status !== Status.Passive)
+    // Your order (Ctrl-drag an icon, saved as menubar.trayOrder by title or
+    // id, lowercased): apps you haven't placed yet come first, at the left,
+    // like a new app's icon on macOS.
+    function orderKey(sni) { return String(sni.title || sni.id || "").toLowerCase(); }
+    readonly property var savedOrder: Settings.menubar.trayOrder || []
+    function sorted(list) {
+        const rank = sni => savedOrder.indexOf(orderKey(sni));
+        const fresh = list.filter(i => rank(i) < 0);
+        return fresh.concat(list.filter(i => rank(i) >= 0).sort((a, b) => rank(a) - rank(b)));
+    }
+    readonly property var shownItems: iconsShow === "hidden" ? [] : sorted(items.filter(i => i.status !== Status.Passive))
     readonly property var hiddenItems: iconsShow === "hidden" ? [] : items.filter(i => i.status === Status.Passive)
     readonly property int sniInMenu: iconsShow === "overflow" ? shownItems.length : Math.min(sniOverflow, shownItems.length)
     readonly property var barItems: shownItems.slice(sniInMenu)
     readonly property var menuItems: shownItems.slice(0, sniInMenu).concat(hiddenItems)
     // Width of the icons left in the bar and of the chevron, for the fit.
     readonly property real chevronWidth: more.implicitWidth
+
+    // --- Ctrl-drag to rearrange (like Cmd-drag on a Mac) ---
+    // The icon follows the pointer, the others slide out of its way; on
+    // release the new order is saved.
+    property int dragIndex: -1
+    property real dragOffset: 0
+    readonly property int dropIndex: {
+        if (dragIndex < 0) return -1;
+        const me = barRep.itemAt(dragIndex);
+        if (!me) return dragIndex;
+        const c = me.x + dragOffset + me.width / 2;
+        let n = 0;
+        for (let j = 0; j < barRep.count; j++) {
+            const it = barRep.itemAt(j);
+            if (j !== dragIndex && it && it.x + it.width / 2 < c) n++;
+        }
+        return n;
+    }
+    function shiftFor(j) {
+        if (dragIndex < 0 || j === dragIndex) return 0;
+        const w = barRep.itemAt(dragIndex) ? barRep.itemAt(dragIndex).width : 0;
+        if (dragIndex < dropIndex && j > dragIndex && j <= dropIndex) return -w;
+        if (dropIndex < dragIndex && j >= dropIndex && j < dragIndex) return w;
+        return 0;
+    }
+    function endDrag() {
+        if (dragIndex < 0) return;
+        const from = dragIndex, to = dropIndex;
+        dragIndex = -1;
+        dragOffset = 0;
+        if (to === from || to < 0) return;
+        const bar = barItems.slice();
+        const moved = bar.splice(from, 1)[0];
+        bar.splice(to, 0, moved);
+        const keys = shownItems.slice(0, sniInMenu).concat(bar).map(orderKey);
+        // Apps that aren't running now keep their place after the others.
+        // Later: the new order rebuilds the icons, the released one included.
+        const order = keys.concat(savedOrder.filter(k => keys.indexOf(k) < 0));
+        Qt.callLater(() => Settings.set("menubar.trayOrder", order));
+    }
 
     Repeater {
         id: barRep
@@ -225,7 +275,31 @@ Row {
         // (from the dropdown: below the chevron, as the dropdown closes).
         function showMenu() { trayMenu.show(modelData, inMenu ? more : item); }
 
+        // Ctrl-drag: rearrange (see root.dragIndex). Ctrl+click does nothing
+        // else, so a drag that ends where it started doesn't open the app.
+        required property int index
+        property bool ctrlPress: false
+        property real pressX: 0
+        readonly property bool dragged: !inMenu && root.dragIndex === index
+        z: dragged ? 2 : 0
+        opacity: dragged ? 0.85 : 1
+        transform: Translate {
+            x: item.dragged ? root.dragOffset : (item.inMenu ? 0 : root.shiftFor(item.index))
+            Behavior on x { enabled: !item.dragged; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        }
+        onPressed: mouse => {
+            ctrlPress = !inMenu && mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.ControlModifier) !== 0;
+            if (!ctrlPress) return;
+            pressX = mouse.x;
+            root.dragOffset = 0;
+            root.dragIndex = index;
+        }
+        onPositionChanged: mouse => { if (dragged) root.dragOffset = mouse.x - pressX; }
+        onReleased: if (dragged) root.endDrag()
+        onCanceled: if (dragged) root.endDrag()
+
         onClicked: mouse => {
+            if (ctrlPress) { ctrlPress = false; return; }
             if (mouse.button === Qt.LeftButton) {
                 if (modelData.onlyMenu && modelData.hasMenu) showMenu();
                 // Like a dock icon: to the front, or minimized when it

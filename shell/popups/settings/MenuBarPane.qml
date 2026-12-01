@@ -43,6 +43,17 @@ ColumnLayout {
             }
         }
         SettingsDivider {}
+        SettingsRow {
+            label: "App icon order"
+            note: "Hold Ctrl and drag an app's icon in the menu bar to move it; the order is remembered. Apps you haven't placed yet show at the left."
+            PushButton {
+                text: "Reset"
+                enabled: (pane.mb.trayOrder || []).length > 0
+                tooltip: "Forget the order and show app icons in the order the apps started."
+                onClicked: pane.setMb("trayOrder", [])
+            }
+        }
+        SettingsDivider {}
         SwitchRow { label: "Monochrome icons"; note: "Menu bar icons in the text colour, like macOS's symbols, apps' tray icons too (except those shown in colour below)."; key: "monochromeIcons" }
         // One row per app with a tray icon: keep it in colour.
         Repeater {

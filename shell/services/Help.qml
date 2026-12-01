@@ -146,6 +146,7 @@ Singleton {
         { title: "Window menu: Minimize, Zoom, Full Screen, Float, move to another workspace, switch between the app's windows" },
         { title: "Settings: pointer (macOS-style or Breeze)", pane: "appearance" },
         { title: "Settings: monochrome menu bar icons, menu bar style", pane: "menubar" },
+        { title: "Rearrange app icons in the menu bar (tray): hold Ctrl and drag an icon left or right; the order is remembered", keys: "Ctrl+drag" },
         { title: "Rearrange the menu bar: hold Super and drag an item left or right (like Cmd-drag on a Mac); drag it below the bar to hide it", keys: "Super+drag" },
         { title: "Edit Menu Bar: drag menu bar items without holding Super, Done when finished", run: () => BarItems.editing = true },
         { title: "Menu bar item menu: right-click an item for Hide This Item, Show Only in the ⌃ Menu, Edit Menu Bar, Menu Bar Settings…", keys: "Right-click" },
