@@ -51,6 +51,8 @@ Singleton {
     readonly property var windows: backend ? backend.windows : []
     // The compositor's own overview is open (arbor's Mission Control).
     readonly property bool overviewOpen: !!(backend && backend.overviewOpen)
+    // arbor: docking state of the focused workspace (services/Docking.qml).
+    readonly property var docking: backend && backend.docking !== undefined ? backend.docking : null
     readonly property var workspaces: backend ? backend.workspaces : []
     readonly property var focusedWindow: windows.find(w => w.focused) || null
     readonly property string focusedWindowId: focusedWindow && focusedWindow.id !== undefined ? String(focusedWindow.id) : ""

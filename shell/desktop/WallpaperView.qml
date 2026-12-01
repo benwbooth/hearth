@@ -20,6 +20,8 @@ Item {
     property real speed: 1
     // Save a still of a shader for the lock screen and the menu bar.
     property bool posters: false
+    // false: the first still appears at once (StillLayer.fadeFirst).
+    property bool fadeFirst: true
     readonly property string kind: view ? view.kind : "still"
     readonly property bool held: paused || speed <= 0.001
 
@@ -32,6 +34,7 @@ Item {
         source: root.view && root.view.fileA ? root.view.fileA : ""
         fit: root.view ? root.view.fit : "fill"
         pixelSize: root.px
+        fadeFirst: root.fadeFirst
     }
     StillLayer {
         id: still
@@ -40,6 +43,7 @@ Item {
         fit: root.view ? root.view.fit : "fill"
         pixelSize: root.px
         fadeMs: 1200
+        fadeFirst: root.fadeFirst
         opacity: root.view && root.view.fileA ? root.view.blend : 1
         Behavior on opacity { NumberAnimation { duration: 2500 } }
         onReadyChanged: if (ready && root.posters) Wallpaper.backgroundReady()

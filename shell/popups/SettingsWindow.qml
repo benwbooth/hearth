@@ -22,6 +22,7 @@ Scope {
         { id: "menubar", label: "Menu Bar", icon: "preferences-desktop" },
         { id: "dock", label: "Desktop & Dock", icon: "preferences-system-windows" },
         { id: "layout", label: "Layout", icon: "view-split-top-bottom" },
+        { id: "docking", label: "Docking", icon: "view-split-left-right" },
         { id: "wallpaper", label: "Wallpaper", icon: "preferences-desktop-wallpaper" },
         { id: "lockscreen", label: "Lock Screen", icon: "system-lock-screen" },
         { id: "hotcorners", label: "Hot Corners", icon: "preferences-desktop-screensaver" },
@@ -117,7 +118,7 @@ Scope {
         ai: "settings/AiPane.qml", voice: "settings/VoicePane.qml",
         bluetooth: "settings/BluetoothPane.qml", menubar: "settings/MenuBarPane.qml",
         accounts: "settings/AccountsPane.qml", passwords: "settings/PasswordsPane.qml",
-        printers: "settings/PrintersPane.qml"
+        printers: "settings/PrintersPane.qml", docking: "settings/DockingPane.qml"
     })
     // What follows ":" in an opened pane name ("accounts:<id>").
     property string paneArg: ""
@@ -274,7 +275,7 @@ Scope {
                         spacing: 14
 
                         Label {
-                            text: ({ appearance: "Appearance", menubar: "Menu Bar", dock: "Desktop & Dock", layout: "Layout",
+                            text: ({ appearance: "Appearance", menubar: "Menu Bar", dock: "Desktop & Dock", layout: "Layout", docking: "Docking",
                                      wallpaper: "Wallpaper", mouse: "Mouse & Touchpad", night: "Night Light", notifications: "Notifications",
                                      hotcorners: "Hot Corners", displays: "Displays", keyboard: "Keyboard", shortcuts: "Keyboard Shortcuts",
                                      windowrules: "Window Rules", power: "Sleep & Power", lockscreen: "Lock Screen", clipboard: "Clipboard", screenshots: "Screenshots",

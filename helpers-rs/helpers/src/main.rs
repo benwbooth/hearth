@@ -4,15 +4,21 @@
 //! shell, systemd units and D-Bus .service files call them as before.
 //! `hearth-helpers NAME ARGS...` runs one by name too.
 
+mod accounts;
 mod badges;
 mod bt_agent;
 mod calendar;
 mod file_chooser;
 mod fprint_watch;
 mod greeter_info;
+mod keyring;
+mod keyring_prompter;
+mod kokoro;
+mod search;
 mod sysinfo;
 mod askpass;
 mod color_scheme;
+mod portal;
 mod printers;
 mod rclone;
 mod tray_pids;
@@ -23,20 +29,27 @@ mod llama_server;
 mod open;
 mod recover_lock;
 mod session;
+mod voice;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
 /// Every helper by its installed name.
 pub const HELPERS: &[(&str, Main)] = &[
+    ("hearth-accounts", accounts::main),
     ("hearth-badges", badges::main),
     ("hearth-bt-agent", bt_agent::main),
     ("hearth-calendar", calendar::main),
     ("hearth-file-chooser", file_chooser::main),
     ("hearth-fprint-watch", fprint_watch::main),
     ("hearth-greeter-info", greeter_info::main),
+    ("hearth-keyring", keyring::main),
+    ("hearth-keyring-prompter", keyring_prompter::main),
+    ("hearth-kokoro", kokoro::main),
+    ("hearth-search", search::main),
     ("hearth-sysinfo", sysinfo::main),
     ("hearth-askpass", askpass::main),
     ("hearth-color-scheme", color_scheme::main),
+    ("hearth-portal", portal::main),
     ("hearth-printers", printers::main),
     ("hearth-rclone", rclone::main),
     ("hearth-tray-pids", tray_pids::main),
@@ -48,6 +61,9 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-open", open::main),
     ("hearth-recover-lock", recover_lock::main),
     ("hearth-session", session::main),
+    ("hearth-appmenu", hearth_appmenu::appmenu::main),
+    ("hearth-atspi-menu", hearth_appmenu::atspi_menu::main),
+    ("hearth-voice", voice::main),
 ];
 
 /// Other names a helper is started as, not linked by nix (`--list` leaves

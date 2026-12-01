@@ -18,7 +18,7 @@ import ".."
 //   Screen      click a screen.   All screens   click anywhere.
 // Screenshot / Record switches between a picture and a video of the same
 // choice. Pointer and Delay apply to the capture. Enter or double-click
-// takes it, Esc cancels; R / W / S / A switch modes, arrows nudge the
+// takes it, Delete / Backspace clear the region, Esc cancels; R / W / S / A switch modes, arrows nudge the
 // region (Shift: resize).
 // Without a delay, Region and Screen come from the frozen frame, so menus
 // and tooltips open when you pressed Print stay in the picture.
@@ -31,6 +31,12 @@ Scope {
     property int delay: 0
     // Selection: { output, x, y, w, h } in that output's logical px.
     property var sel: null
+    // No region: the next drag draws a new one (and the old one isn't
+    // remembered for next time either).
+    function clearSel() {
+        root.sel = null;
+        Screenshots.setOpt("lastRegion", null);
+    }
     readonly property bool hasSel: !!sel && sel.w >= 2 && sel.h >= 2
 
     Connections {
@@ -501,6 +507,12 @@ Scope {
                     };
                     switch (event.key) {
                     case Qt.Key_Escape: root.close(); break;
+                    // Delete / Backspace: clear the region, so the next drag draws
+                    // a new one (a remembered region can fill the screen, and then
+                    // every drag moved it).
+                    case Qt.Key_Delete: case Qt.Key_Backspace:
+                        if (root.mode === "region") root.clearSel();
+                        break;
                     case Qt.Key_R: root.setMode("region"); break;
                     case Qt.Key_W: root.setMode("window"); break;
                     case Qt.Key_S: root.setMode("screen"); break;

@@ -54,6 +54,9 @@
       cargoDeps = helpersCargoDeps;
       nativeBuildInputs = [ pkgs.rsync pkgs.mold ];
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
+      # hearth-kokoro loads onnxruntime at run time (the other helpers never
+      # do); the path is built in, which also keeps it in the closure.
+      HEARTH_ONNXRUNTIME = "${pkgs.onnxruntime}/lib/libonnxruntime.so";
       buildPhase = ''
         runHook preBuild
         workDir=$TMPDIR/cargo-nix
@@ -90,17 +93,7 @@
 
     python = pkgs.python3.withPackages (p: [
       p.dbus-python p.pygobject3
-      p.cryptography                     # hearth-keyring-prompter: the keyring's secret exchange (AES)
-      p.pyyaml                           # hearth-appmenu: menu modules (menus/*.yaml)
-      p.websockets                       # hearth-voice: the WhisperLive server
-      (p.toPythonModule recoll)          # hearth-search: recoll's Python API
-    ]);
-
-    # Spoken replies (helpers/hearth-kokoro): Kokoro-82M on the CPU. misaki
-    # (Kokoro's English pronunciation) needs spaCy's English model, which it
-    # would otherwise try to pip-install at run time.
-    kokoroPython = pkgs.python3.withPackages (p: [
-      p.kokoro p.numpy p.soundfile p.spacy-models.en_core_web_sm
+      p.pyyaml                           # hearth-launch: launch rules (launch/*.yaml)
     ]);
 
     # Everything the shell's widgets shell out to.
@@ -119,21 +112,22 @@
       xprop   # hearth-appmenu: X11 windows' menu properties (xwayland-satellite)
       xrestop # hearth-appmenu: an X11 window's pid when it sets no _NET_WM_PID (XRes)
       tesseract # hearth_ocr_menu: popups no accessibility tree shows (Qt Quick menus), read off the screen
-      # Portal backend (helpers/hearth-portal): org.gnome.* settings from
-      # dconf, `gio launch` for the mail app.
+      # Portal backend (hearth-portal, helpers-rs): org.gnome.* settings from
+      # dconf, `gio mime` / `gio launch` for the mail app.
       dconf glib
       # Wallpaper engine (helpers/hearth-wallpaper, desktop/Background.qml):
       # Wallpaper Engine projects, macOS .heic dynamic desktops, video
       # posters, Shadertoy compiles (qsb), API keys in the Secret Service.
       linux-wallpaperengine libheif.bin ffmpeg-headless
       kdePackages.qtshadertools libsecret
-      # Spotlight (helpers/hearth-search, hearth-indexer): the index, the
+      # Spotlight (hearth-search (helpers-rs), hearth-indexer): the index, the
       # calculator and unit conversions, PDF previews.
       recoll libqalculate poppler-utils
-      # Voice assistant (helpers/hearth-voice): spoken replies, the
+      # Voice assistant (hearth-voice, hearth-kokoro (helpers-rs)): spoken replies, the
       # listening sounds
       # come from sound-theme-freedesktop (HEARTH_SOUND_DIR below).
       piper-tts
+      espeak-ng # hearth-kokoro: pronunciation (IPA) for Kokoro
       llama-cpp
       # About This Computer (helpers/hearth-sysinfo).
       usbutils vulkan-tools
@@ -229,16 +223,18 @@
         # start in $HOME so a bar run from a since-deleted directory doesn't
         # hand every app a dangling cwd.
         mkdir -p $out/libexec
+        # HEARTH_SHELL_DIR: run another copy of shell/ (devloop's fast path:
+        # a commit that only changes QML runs this package on that commit's
+        # shell/, with no package build).
         makeWrapper ${quickshell}/bin/quickshell $out/libexec/hearth-shell \
           --run 'cd "$HOME"' \
           --run 'if [ -n "''${QT_WAYLAND_RECONNECT+x}" ]; then export QS_CHILD_QT_WAYLAND_RECONNECT="$QT_WAYLAND_RECONNECT"; unset QT_WAYLAND_RECONNECT; fi' \
-          --add-flags "-p $out/share/hearth/shell" \
+          --add-flags "-p \"\''${HEARTH_SHELL_DIR:-$out/share/hearth/shell}\"" \
           --prefix PATH : ${lib.makeBinPath runtimeDeps}:$out/share/hearth/helpers \
           --prefix QML_IMPORT_PATH : ${qmlPath} \
           --prefix QT_PLUGIN_PATH : ${pluginPath} \
           --set-default HEARTH_BACKGROUND_DIRS ${backgroundDirs} \
           --set-default HEARTH_AVATAR_DIR $out/share/hearth/avatars \
-          --set-default HEARTH_KOKORO_PYTHON ${kokoroPython}/bin/python \
           --set-default HEARTH_FONT_DIR ${fontDir} \
           --set-default HEARTH_CLOUD_ICONS ${cloudIcons} \
           --set-default HEARTH_VERSION "${hearthVersion}" \
@@ -255,6 +251,22 @@
         export HEARTH_RESTARTER=1
         child=
         recent=()
+        # Why the shell (re)starts, for its "Hearth restarted" notification
+        # (popups/RestartNotice.qml reads and removes restart-reason): an
+        # update (devloop writes "update" before swapping builds), a crash
+        # (the last launcher never stopped cleanly: "running" is left from
+        # this same arbor session), or nothing at login.
+        rdir="\''${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/hearth"
+        mkdir -p "\$rdir"
+        sess="\''${ARBOR_SOCKET:-\''${WAYLAND_DISPLAY:-}}"
+        if [ -e "\$rdir/running" ]; then
+          if [ "\$(cat "\$rdir/running")" = "\$sess" ]; then
+            [ -e "\$rdir/restart-reason" ] || printf 'crash\\nIt stopped unexpectedly and was started again.\\n' >"\$rdir/restart-reason"
+          else
+            rm -f "\$rdir/restart-reason"
+          fi
+        fi
+        printf '%s\\n' "\$sess" >"\$rdir/running"
         # Asked to stop: TERM the shell, KILL it if it hasn't gone in 4 s.
         # devloop KILLs this wrapper after 5 s, which would orphan a
         # lingering shell; one still holding the session lock then refused
@@ -279,6 +291,7 @@
             kill -KILL -- "-\$child" 2>/dev/null
             wait "\$child"
           fi
+          rm -f "\$rdir/running"
           exit 143
         }
         trap stop TERM INT HUP
@@ -293,7 +306,11 @@
           recent=("\''${keep[@]}" "\$now")
           (( \''${#recent[@]} > 5 )) && { echo "hearth: the shell keeps ending; giving up" >&2; exit "\$rc"; }
           if [ "\$rc" = 75 ]; then echo "hearth: the shell asked to be restarted (exit 75); starting it again" >&2
-          else echo "hearth: arbor restarted (exit \$rc); starting the shell again" >&2; fi
+          else echo "hearth: arbor restarted (exit \$rc); starting the shell again" >&2
+            # 75 follows arbor's own restart (it says so itself); 255 is the
+            # shell losing its display connection: a crash.
+            printf 'crash\\nIt lost its connection to the display (exit %s) and was started again.\\n' "\$rc" >"\$rdir/restart-reason"
+          fi
           sleep 0.3
         done
         EOF
@@ -357,7 +374,7 @@
         Name=io.github.benwbooth.Accounts
         Exec=$out/bin/hearth-accounts serve
         EOF
-        # hearth's desktop portal backend (helpers/hearth-portal): colour
+        # hearth's desktop portal backend (hearth-portal, helpers-rs): colour
         # scheme, notifications, permissions, Open With, print, web apps,
         # email. xdg-desktop-portal starts it on demand; route interfaces to
         # it with xdg.portal.config.<desktop> = { default = [ "hearth" ]; }

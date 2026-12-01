@@ -185,6 +185,10 @@ SESSION_ENV = {
     # (OpenUtau, PixiEditor, ILSpy) before its window. A harness limit,
     # not the session's: the feature off here only.
     "DOTNET_EnableWriteXorExecute": "0",
+    # Qt's messages to the app's log, not the journal (with stderr not a
+    # terminal Qt logs to journald: KHangMan's "module QtMultimedia is not
+    # installed" left an empty log, so a no-window result said nothing).
+    "QT_FORCE_STDERR_LOGGING": "1",
     # Icon themes and other shared data, as in a session (GTK aborts on a
     # missing icon otherwise). Read-only system paths.
     "XDG_DATA_DIRS": "/run/current-system/sw/share:/etc/profiles/per-user/" + os.environ.get("USER", "ben") + "/share",
@@ -906,9 +910,9 @@ def attempt_windows(attr, before, win, wait_menu, escaped=False):
                    n_windows=len(cands))
         if best is None or cur["n_items"] > best["n_items"]:
             best = cur
-        if cur["result"] == "menus":
+        if real_menus(cur):
             break
-    if best["result"] != "menus" and escaped == "esc":
+    if not real_menus(best) and escaped == "esc":
         # Still nothing: a separate first-run window (Vesktop Setup, DBeaver's
         # Product Configuration, a welcome or what's-new window) that a user
         # would close once; close it if the app has another window.
@@ -946,12 +950,41 @@ def attempt_windows(attr, before, win, wait_menu, escaped=False):
                 if again and again["n_items"] > best["n_items"]:
                     again["first_run_pressed"] = pressed
                     best = again
-    if best["result"] != "menus" and not escaped:
+    if not real_menus(best) and not escaped:
         # A start screen / welcome dialog in front: Escape once, look again.
+        # To each of the app's other windows (a modal "check for updates?"
+        # in front of the measured one: Natron), else to whatever has focus.
+        # The main window: the first one the app opened (a dialog or a
+        # promo window comes after it: TeamSpeak 3's "Introducing the next
+        # generation", a nickname prompt), else the one measured.
+        mine = sorted((w for w in windows() if w["id"] not in before and w.get("app_id") != "org.quickshell"),
+                      key=lambda w: w["id"])
+        main_id = mine[0]["id"] if len(mine) >= 2 else None
+        main = (best.get("window") or {}).get("title")
+        others = [w for w in mine if (w["id"] != main_id if main_id is not None else w.get("title") != main)]
         wt = tool("wtype")
-        if wt:
-            rig("run", f"{wt}/bin/wtype", "-k", "Escape")
+        for w in others:
+            rig("run", "arbor", "msg", "action", "send-keys", "--id", str(w["id"]), "--keys", "Escape")
+        if wt or others:
+            if not others:
+                rig("run", f"{wt}/bin/wtype", "-k", "Escape")
             time.sleep(2)
+            # Still there (a promo page Escape doesn't close): closed, as a
+            # user would, while the main window stays.
+            # A chain of them (TeamSpeak 3: a promo, then an account prompt,
+            # then a nickname prompt, each as the last one closes): every
+            # new one too, a few rounds.
+            for _ in range(4):
+                now = [w for w in windows() if w["id"] not in before and w.get("app_id") != "org.quickshell"]
+                left = [w["id"] for w in now if w["id"] != main_id]
+                if main_id is None or not left or main_id not in {w["id"] for w in now}:
+                    break
+                for wid in left:
+                    rig("run", "arbor", "msg", "action", "close-window", "--id", str(wid))
+                time.sleep(3)
+            if main_id is not None:
+                rig("run", "arbor", "msg", "action", "focus-window", "--id", str(main_id))
+                time.sleep(1)
             if [w for w in windows() if w["id"] not in before and w.get("app_id") != "org.quickshell"]:
                 again = attempt_windows(attr, before, win, wait_menu, escaped="esc")
                 if again and again["n_items"] > best["n_items"]:
@@ -986,11 +1019,24 @@ def tray_items(root_pid):
     return found
 
 
+def real_menus(r):
+    """Menus that open onto items: not the reader's unread "…" (a one-item
+    menu not in read_menus), which a bar of titles behind a modal dialog
+    shows (Natron's "check for updates?")."""
+    read = set(r.get("read_menus") or [])
+    res = []
+    for m in r.get("menus", []) if r.get("result") == "menus" else []:
+        label, _, n = m.rpartition(":")
+        if n.isdigit() and (int(n) >= 2 or (int(n) == 1 and label in read)):
+            res.append(m)
+    return res
+
+
 def full_menus(r):
-    return r.get("result") == "menus" and len([m for m in r.get("menus", []) if not m.endswith(":0")]) >= 2
+    return len(real_menus(r)) >= 2
 
 
-def open_placeholders(menus, dump, win_id=None):
+def open_placeholders(menus, dump, win_id=None, retry=True):
     """Menus hearth reads only when they open (the AT-SPI ☰, a Kirigami
     drawer) show one placeholder item until then. Open each in the menu bar,
     as the user would (hearth reads it unseen, arbor ProbeWindow), and
@@ -1021,6 +1067,23 @@ def open_placeholders(menus, dump, win_id=None):
         if win_id:  # the bar's menu closes when the app takes focus back
             rig("run", "arbor", "msg", "action", "focus-window", "--id", str(win_id))
             time.sleep(0.5)
+    # Still unread: the app may have been drawing still (a GTK 4 window
+    # blank for its first seconds at idle CPU: What IP). Once more, after
+    # letting hearth retry the menus it hid.
+    # (A title hearth hid for opening onto nothing is gone from the summary.)
+    again = [l for l in thin if dict(menus).get(l, 0) <= 1 and l not in read_menus(dump)]
+    if again and retry:
+        time.sleep(5)
+        rig("ipc", "call", "appmenu", "retryDead", timeout=10)
+        time.sleep(2)
+        try:
+            d = json.loads(rig("ipc", "call", "appmenu", "summary", timeout=20).stdout)
+        except Exception:
+            d = None
+        if d:
+            r = open_placeholders(app_menus(d), d, win_id, retry=False)
+            if r:
+                dump, menus = r
     dump["opened"] = thin
     return dump, menus
 
