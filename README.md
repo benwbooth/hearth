@@ -211,6 +211,23 @@ again when Almanac saves; it opens things with `almanac --open-event` /
 made-up sample calendar (tests, screenshots). `hearth-ipc call calendar
 newEvent [YYYY-MM-DD] | openNext | refresh`.
 
+## Date & Time
+
+Settings > Date & Time picks the time zone (search a city or region) and how
+the time is written; the menu bar clock and the lock screen share the format
+(`shell/services/ClockFormat.qml`: 24-hour, date format short/long/numeric/ISO
+8601, seconds, the zone's abbreviation, or a custom Qt format from Menu Bar >
+Clock). The zone changes through systemd-timedated (`timedatectl
+set-timezone`, polkit asks for an administrator), which NixOS refuses while
+`time.timeZone` is set. Import `nixosModules.datetime` and set
+
+```nix
+hearth.dateTime = { enable = true; defaultTimeZone = "America/Los_Angeles"; };
+```
+
+instead: it leaves `time.timeZone` unset and starts at `defaultTimeZone`
+whenever `/etc/localtime` is missing.
+
 ## Desktop portal
 
 hearth is the arbor session's xdg-desktop-portal backend
