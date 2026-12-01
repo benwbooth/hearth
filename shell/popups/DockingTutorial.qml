@@ -133,6 +133,7 @@ Scope {
           body: "Drag a tab's window away and it comes out of the group; drop it on an edge to dock it beside the other one again.",
           todo: "Drag Practice B by its title bar onto the left or right edge of A.",
           // Tabs skipped: nothing to take out, go on.
+          needsTabs: true,
           enter: () => { if (!root.tabbed(root.win("A"), root.win("B"))) Qt.callLater(() => root.go(root.step + 1)); },
           done: () => root.docked(root.win("A")) && root.docked(root.win("B")) && !root.tabbed(root.win("A"), root.win("B")),
           showMe: () => { root.act("MoveWindowToFloating", { id: root.idOf("B") }); root.act("MoveWindowToTiling", { id: root.idOf("B") }); } },
@@ -231,6 +232,20 @@ Scope {
         root.baseline = null;
         root.cur.enter();
     }
+    // Back: the step before, with the practice windows put back the way it
+    // starts (else it could count as done at once, or skip itself). "Take a
+    // tab out" needs tabs, which only your drag can make: Back goes to the
+    // tabs step instead.
+    function back() {
+        let n = root.step - 1;
+        if (n > 0 && root.steps[n].needsTabs && !root.tabbed(root.win("A"), root.win("B"))) n--;
+        root.step = Math.max(0, n);
+        root.stepDone = false;
+        root.baseline = null;
+        advance.stop();
+        if (root.cur.setup) root.putBack(root.cur.setup);
+        else root.cur.enter();
+    }
 
     // Watch for the step being done (window list and docking state change
     // in bursts while dragging; a short poll is simplest and cheap).
@@ -238,7 +253,7 @@ Scope {
         interval: 250
         repeat: true
         running: root.open && !root.stepDone && root.step > 0 && !root.last
-                 && root.spread.length >= root.practice.length
+                 && root.spread.length >= root.practice.length && root.queue.length === 0
         onTriggered: {
             let ok = false;
             try { ok = !!root.cur.done(); } catch (e) { ok = false; }
@@ -422,7 +437,7 @@ Scope {
                                 visible: root.step > 0
                                 text: "Back"
                                 tooltip: "The previous step"
-                                onClicked: root.go(root.step - 1)
+                                onClicked: root.back()
                             }
                             Item { Layout.fillWidth: true }
                             PushButton {
@@ -573,6 +588,7 @@ Scope {
         function step(n: int): void { root.open = true; root.go(n); }
         function close(): void { root.finish(); }
         function putBack(): void { if (root.cur.setup) root.putBack(root.cur.setup); }
+        function back(): void { root.back(); }
         function state(): string {
             return JSON.stringify({ open: root.open, step: root.step, title: root.cur.title, done: root.stepDone,
                                     practice: root.practice.map(l => { const w = root.win(l); return { l: l, id: w ? w.id : null, floating: w ? w.floating : null }; }) });
