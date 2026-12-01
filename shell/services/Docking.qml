@@ -31,6 +31,8 @@ Singleton {
     readonly property bool desktopHidden: !!(state && state.desktop_hidden)
 
     signal tutorialRequested()
+    // The docking tutorial points at the menu bar item: it blinks while set.
+    property bool attention: false
 
     // --- actions (arbor IPC) ---
     function act(name, args) { Compositor.arborAction(name, args || {}); }

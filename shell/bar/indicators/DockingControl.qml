@@ -12,6 +12,16 @@ import "../.."
 Indicator {
     id: root
     shown: Docking.enabled
+    // Blinks while the docking tutorial points at it (Docking.attention).
+    property bool blink: false
+    Timer {
+        running: Docking.attention && !root.popup.open
+        interval: 450
+        repeat: true
+        onTriggered: root.blink = !root.blink
+        onRunningChanged: if (!running) root.blink = false
+    }
+    active: root.popup.open || root.blink
     icon: Docking.showingAll ? "zoom-fit-best" : Docking.zoomed ? "zoom-out" : "view-split-left-right"
     text: Docking.savedViews.length ? Docking.savedViews.join("") : ""
     tooltip: Docking.showingAll ? "Docking: showing everything" : Docking.zoomed ? "Docking: zoomed out" : "Docking"

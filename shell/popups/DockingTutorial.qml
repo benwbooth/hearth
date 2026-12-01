@@ -187,6 +187,12 @@ Scope {
           enter: () => {}, done: () => false, showMe: null }
     ]
     readonly property var cur: steps[Math.max(0, Math.min(step, steps.length - 1))]
+    // Point at the Docking menu in the menu bar while a step talks about it.
+    Binding {
+        target: Docking
+        property: "attention"
+        value: root.open && !root.stepDone && root.cur.todo.indexOf("Docking menu") >= 0
+    }
     readonly property bool last: step >= steps.length - 1
 
     // Put the practice windows back the way a step starts ("floating": all
@@ -357,7 +363,7 @@ Scope {
                 id: frame
                 x: shadowPad
                 y: shadowPad
-                width: Math.round(640 * Theme.pt)
+                width: Math.round(720 * Theme.pt)
                 height: content.implicitHeight + Math.round(32 * Theme.pt)
                 radius: Math.round(18 * Theme.pt)
                 transform: Translate { x: 0.001; y: 0.001 }
@@ -370,6 +376,7 @@ Scope {
                     spacing: Math.round(16 * Theme.pt)
 
                     TutorialArt {
+                        id: artBox
                         Layout.alignment: Qt.AlignTop
                         kind: root.cur.art
                         done: root.stepDone
@@ -377,6 +384,9 @@ Scope {
 
                     ColumnLayout {
                         Layout.fillWidth: true
+                        // Never wider than the card: long button rows wrap below.
+                        Layout.maximumWidth: content.width - artBox.width - content.spacing
+                        Layout.preferredWidth: Layout.maximumWidth
                         spacing: 8
                         RowLayout {
                             Layout.fillWidth: true
@@ -434,49 +444,56 @@ Scope {
                             Layout.fillWidth: true
                             spacing: 8
                             PushButton {
+                                Layout.alignment: Qt.AlignTop
                                 visible: root.step > 0
                                 text: "Back"
                                 tooltip: "The previous step"
                                 onClicked: root.back()
                             }
-                            Item { Layout.fillWidth: true }
-                            PushButton {
-                                visible: root.cur.todo.indexOf("Docking menu") >= 0 && !root.stepDone
-                                text: "Open the Docking menu"
-                                tooltip: "Opens the Docking menu in the menu bar (two side-by-side rectangles, near the top right)"
-                                onClicked: ShellState.openIndicator("docking")
-                            }
-                            PushButton {
-                                visible: !!root.cur.setup && !root.stepDone
-                                text: "Put the windows back"
-                                tooltip: "Arrange the practice windows the way this step starts, to try it again"
-                                onClicked: root.putBack(root.cur.setup)
-                            }
-                            PushButton {
-                                visible: !!root.cur.showMe && !root.stepDone
-                                text: "Show me"
-                                tooltip: "Do this step for me, so I can see what happens"
-                                onClicked: root.cur.showMe()
-                            }
-                            PushButton {
-                                visible: root.step > 0 && !root.last && !root.stepDone
-                                text: "Skip"
-                                tooltip: "Go on without doing this step"
-                                onClicked: root.go(root.step + 1)
-                            }
-                            PushButton {
-                                visible: root.step === 0
-                                primary: true
-                                text: Docking.enabled ? "Next" : "Turn on docking"
-                                tooltip: Docking.enabled ? "Start with two practice windows" : "Turn docking on (Settings > Docking) and start"
-                                onClicked: { if (!Docking.enabled) Docking.setEnabled(true, false); root.go(1); }
-                            }
-                            PushButton {
-                                visible: root.last
-                                primary: true
-                                text: "Done"
-                                tooltip: "Close the practice windows and end the tutorial"
-                                onClicked: root.finish()
+                            // The rest on the right, wrapping onto another row when they don't fit.
+                            Flow {
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignTop
+                                spacing: 8
+                                layoutDirection: Qt.RightToLeft
+                                PushButton {
+                                    visible: root.last
+                                    primary: true
+                                    text: "Done"
+                                    tooltip: "Close the practice windows and end the tutorial"
+                                    onClicked: root.finish()
+                                }
+                                PushButton {
+                                    visible: root.step === 0
+                                    primary: true
+                                    text: Docking.enabled ? "Next" : "Turn on docking"
+                                    tooltip: Docking.enabled ? "Start with two practice windows" : "Turn docking on (Settings > Docking) and start"
+                                    onClicked: { if (!Docking.enabled) Docking.setEnabled(true, false); root.go(1); }
+                                }
+                                PushButton {
+                                    visible: root.step > 0 && !root.last && !root.stepDone
+                                    text: "Skip"
+                                    tooltip: "Go on without doing this step"
+                                    onClicked: root.go(root.step + 1)
+                                }
+                                PushButton {
+                                    visible: !!root.cur.showMe && !root.stepDone
+                                    text: "Show me"
+                                    tooltip: "Do this step for me, so I can see what happens"
+                                    onClicked: root.cur.showMe()
+                                }
+                                PushButton {
+                                    visible: !!root.cur.setup && !root.stepDone
+                                    text: "Put the windows back"
+                                    tooltip: "Arrange the practice windows the way this step starts, to try it again"
+                                    onClicked: root.putBack(root.cur.setup)
+                                }
+                                PushButton {
+                                    visible: root.cur.todo.indexOf("Docking menu") >= 0 && !root.stepDone
+                                    text: "Open the Docking menu"
+                                    tooltip: "Opens the Docking menu in the menu bar (two side-by-side rectangles, near the top right)"
+                                    onClicked: ShellState.openIndicator("docking")
+                                }
                             }
                         }
                     }
