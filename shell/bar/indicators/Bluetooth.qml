@@ -16,7 +16,7 @@ Indicator {
     readonly property bool on: adapter?.enabled ?? false
     readonly property var devices: adapter ? adapter.devices.values : []
     readonly property var paired: devices.filter(d => d.paired || d.bonded)
-        .sort((a, b) => (b.connected - a.connected) || a.name.localeCompare(b.name))
+        .sort((a, b) => BtRecent.compare(a, b))
     readonly property var connected: paired.filter(d => d.connected)
     readonly property var discovered: devices.filter(d => !d.paired && !d.bonded)
         .sort((a, b) => (b.pairing - a.pairing) || a.name.localeCompare(b.name))

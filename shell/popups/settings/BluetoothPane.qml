@@ -18,7 +18,7 @@ ColumnLayout {
     readonly property bool on: adapter?.enabled ?? false
     readonly property var devices: adapter ? adapter.devices.values : []
     readonly property var mine: devices.filter(d => d.paired || d.bonded)
-        .sort((a, b) => (b.connected - a.connected) || a.name.localeCompare(b.name))
+        .sort((a, b) => BtRecent.compare(a, b))
     // Nearby: only ones with a real name (BlueZ lists bare addresses too).
     readonly property var nearby: devices.filter(d => !d.paired && !d.bonded && d.name && d.name !== d.address.replace(/:/g, "-"))
         .sort((a, b) => (b.pairing - a.pairing) || a.name.localeCompare(b.name))
