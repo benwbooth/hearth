@@ -780,6 +780,12 @@ pub fn menu_bar(rows: &[Row], k: f64, top: f64) -> Vec<Title> {
             if cs.len() < 2 || g.len() > 3 || !(cs[0].is_uppercase() || cs[0].is_numeric())
                 || ".:?!,%".contains(cs[cs.len() - 1]) || cs[1..].iter().any(|c| c.is_numeric())
             {
+                // An icon read as a stray letter or two before the first
+                // title (Oboete's sidebar toggle as "m" before File Edit
+                // View) isn't the bar's end.
+                if titles.is_empty() && cs.len() <= 2 {
+                    continue;
+                }
                 break;
             }
             let y0 = g.iter().map(|d| d.y0).fold(f64::INFINITY, f64::min);
