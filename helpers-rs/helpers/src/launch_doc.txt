@@ -1,0 +1,40 @@
+hearth-launch: start apps with what they need on the Hearth desktop,
+however they were installed (Nix, Flatpak, AppImage).
+
+    hearth-launch run --app DESKTOP-ID -- COMMAND [ARGS...]
+    hearth-launch sync [--dry-run]
+    hearth-launch detect DESKTOP-ID|COMMAND...
+
+The rules (launch/rules.yaml, then ~/.config/hearth/launch/*.yaml) say what
+an app gets, by toolkit (Electron, Chromium) or by app: environment
+variables and command-line flags (its global menu over AT-SPI or dbusmenu,
+Wayland, the keyring...). They used to live in per-app Nix wrappers, which
+a Flatpak or an AppImage of the same app never went through.
+
+`sync` gives every app a rule applies to an entry in
+~/.local/share/applications (which comes before the system's, Flatpak's and
+Nix's application folders) that is the app's own entry with each Exec=
+starting it through `hearth-launch run`. An entry already there (the user's
+own, Brave's web apps, an AppImage integrator's) is rewritten in place, its
+original kept in ~/.local/state/hearth/launch/originals and put back when
+no rule applies any more; if the app rewrites it, the new one is the
+original. So everything that starts apps from
+their desktop entries applies the rules: hearth's dock, launcher and
+Spotlight, xdg-open, file managers, the portal's "open with", autostart.
+Entries are hearth's only when they say X-Hearth-Launch-Source=: a user's
+own file of the same name is never touched. It writes only what changed, so
+it can run whenever an application folder changes (hearth-launch-sync.path).
+
+`run` applies the matching rules and execs the command; on any error it
+execs the command unchanged: it never keeps an app from starting.
+
+Toolkits are detected without running anything (`detect` shows what):
+- a Flatpak by its installed files (on the host, under
+  {~/.local/share,/var/lib}/flatpak/app/ID/current/active/files);
+- an AppImage by its squashfs listing (unsquashfs -l at the ELF's end);
+- anything else by following the command through wrapper scripts to its
+  binary, and the files next to it.
+Electron: resources/app.asar or default_app.asar beside the binary (or an
+"electron" binary). Chromium-based (Chrome, Brave, CEF): chrome_100_percent.pak
+or resources.pak with icudtl.dat beside it. Results are cached in
+~/.cache/hearth/launch-detect.json by path and modification time.

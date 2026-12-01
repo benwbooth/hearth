@@ -214,11 +214,11 @@
         done
         # hearth-launch: apps started with their launch rules (launch/,
         # README "Launch rules"), on a stable path for the desktop entries
-        # it writes: hearth's Python (the rules are YAML), libdbusmenu for
-        # Electron's native menu bar, unsquashfs to look inside AppImages.
+        # it writes: libdbusmenu for Electron's native menu bar, unsquashfs to
+        # look inside AppImages.
         makeWrapper $out/share/hearth/helpers/hearth-launch $out/bin/hearth-launch \
           --set-default HEARTH_LIBDBUSMENU ${pkgs.libdbusmenu}/lib \
-          --prefix PATH : ${lib.makeBinPath [ python pkgs.squashfsTools ]}
+          --prefix PATH : ${lib.makeBinPath [ pkgs.squashfsTools ]}
         # hearth-open: xdg-open and open through GIO (default apps, desktop
         # entries and so launch rules); xdg-utils' xdg-open as its fallback.
         makeWrapper $out/share/hearth/helpers/hearth-open $out/bin/hearth-open \
