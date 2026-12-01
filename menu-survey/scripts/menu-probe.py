@@ -1032,7 +1032,7 @@ def full_menus(r):
     return len(real_menus(r)) >= 2
 
 
-def open_placeholders(menus, dump, win_id=None):
+def open_placeholders(menus, dump, win_id=None, retry=True):
     """Menus hearth reads only when they open (the AT-SPI ☰, a Kirigami
     drawer) show one placeholder item until then. Open each in the menu bar,
     as the user would (hearth reads it unseen, arbor ProbeWindow), and
@@ -1063,6 +1063,23 @@ def open_placeholders(menus, dump, win_id=None):
         if win_id:  # the bar's menu closes when the app takes focus back
             rig("run", "arbor", "msg", "action", "focus-window", "--id", str(win_id))
             time.sleep(0.5)
+    # Still unread: the app may have been drawing still (a GTK 4 window
+    # blank for its first seconds at idle CPU: What IP). Once more, after
+    # letting hearth retry the menus it hid.
+    # (A title hearth hid for opening onto nothing is gone from the summary.)
+    again = [l for l in thin if dict(menus).get(l, 0) <= 1 and l not in read_menus(dump)]
+    if again and retry:
+        time.sleep(5)
+        rig("ipc", "call", "appmenu", "retryDead", timeout=10)
+        time.sleep(2)
+        try:
+            d = json.loads(rig("ipc", "call", "appmenu", "summary", timeout=20).stdout)
+        except Exception:
+            d = None
+        if d:
+            r = open_placeholders(app_menus(d), d, win_id, retry=False)
+            if r:
+                dump, menus = r
     dump["opened"] = thin
     return dump, menus
 

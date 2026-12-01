@@ -1043,6 +1043,22 @@ impl Session {
         r.unwrap_or((vec![], None))
     }
 
+    /// A ☰ drawn near the window's top, in logical pixels from its
+    /// geometry, or None.
+    pub fn drawn_burger(&mut self) -> Option<(f64, f64)> {
+        let p = self.shot()?;
+        let r = (|| {
+            let g = read_png(&p).ok()?;
+            let k = match window_size(self.window) {
+                Some((ww, _)) if ww != 0.0 => g.w as f64 / ww,
+                _ => 1.0,
+            };
+            find_burger(&g, k, 80.0).map(|(x, y)| (x / k, y / k))
+        })();
+        let _ = std::fs::remove_file(&p);
+        r
+    }
+
     /// The window's drawn menu bar ([(title, (x, y))]; a drawn ☰ alone
     /// is [("Menu", (x, y))]) and the capture's scale (pixels per logical
     /// pixel), or ([], 1).

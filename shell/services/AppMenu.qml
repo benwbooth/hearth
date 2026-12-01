@@ -340,6 +340,9 @@ Singleton {
         // `hearth-ipc call appmenu engage true`: as if the pointer were on the
         // global menu bar (tests: reads that wait for it run).
         function engage(on: bool): void { root.setEngaged("ipc", on); }
+        // `hearth-ipc call appmenu retryDead`: menus hidden for opening onto
+        // nothing get their chance again (tests: an app still loading).
+        function retryDead(): void { root.deadMenus = ({}); root.opening = ({}); }
         function dump(): string { return JSON.stringify({ key: root.key, request: root.request, own: root.ownRequest, forced: root.forced, registrar: root.registrarOwned, appMenu: root.gtkAppMenu,
             // The window's menus once, merged with the extra ones (MPRIS,
             // harvested shortcuts). Sending `menu` and the merged tree both

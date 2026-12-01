@@ -1856,6 +1856,15 @@ impl AtspiMenu {
         let mut at = None;
         let Some((before, _)) = ses.rows(None) else { return false };
         let mut pts = self.twins();
+        // Last, the ☰ as drawn: GTK 4 reports a header bar's buttons
+        // relative to its padded box, (7, 6) px off (What IP, Trayscale),
+        // and the click there opened nothing.
+        if let Some((x, y)) = ses.drawn_burger() {
+            let d = (round1(x), round1(y), true);
+            if !pts.iter().any(|q| (q.0 - d.0).abs() < 3.0 && (q.1 - d.1).abs() < 3.0) {
+                pts.push(d);
+            }
+        }
         if let Some(last) = self.burger_at() {
             if pts.iter().any(|q| (q.0, q.1) == (last.0, last.1)) {
                 // the one that opened it last time first
