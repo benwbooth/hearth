@@ -65,7 +65,7 @@ in
         Environment = "XDG_RUNTIME_DIR=%t/at-spi-live";
       };
     }
-    { hearth.flatpakBlankEnv = [ "JAVA_TOOL_OPTIONS" ]; }
+    { hearth.flatpakBlankEnv = [ "JAVA_TOOL_OPTIONS" "JDK_JAVA_OPTIONS" ]; }
     (lib.mkIf (config.services.flatpak.enable && config.hearth.flatpakBlankEnv != [ ]) {
       systemd.user.services.hearth-flatpak-blank-env = {
         description = "Blank session variables Flatpaks can't use (user Flatpak overrides)";
