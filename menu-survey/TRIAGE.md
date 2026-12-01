@@ -102,6 +102,28 @@ pointer after 400 ms, like a real click (verified: Catfish's ☰ opens), and
 the reader clicks for real when GTK 3's accessible press opens nothing, then
 reads the popover's list-box rows (hearth b54f20d: Catfish's six entries).
 
+## Found 2026-11-30 / 12-01
+
+- **Menus that open onto "…"**: a title whose read finds nothing is hidden
+  per window (shown again on refocus or after 2 minutes); the survey no
+  longer counts "…" as an item (141 apps had been graded full on such bars).
+- **Screen-read bars**: menus the colour of the page (NBTExplorer) found by
+  their border lines; Java's ignored clicks (OmegaT) answered by F10/arrow
+  keys with greyed items skipped; GTK 4 header bar buttons reported ~7 px
+  off (What IP), so the drawn ☰ is tried too.
+- **X11-only Flatpaks** (sockets=x11 only): Electron picks Wayland from
+  XDG_SESSION_TYPE and quits. hearth's global-menu module now tells them
+  the session is X11 (user override per app; d443f6a). Needs the
+  /etc/nixos lock bump and a rebuild.
+- **nixpkgs KDE Qt Quick apps** (KHangMan, Calligra, Artikulate, Calindori):
+  import QML modules (Kirigami Addons, QtMultimedia) that only a Plasma
+  system provides; they fail on this desktop too. blocked:missing-qml-module.
+  Fix would be in nixpkgs (or a session-wide QML path with those modules,
+  which brings KDE libraries in: Ben's call).
+- **First-run windows**: chains of them (TeamSpeak 3) are closed in rounds;
+  dialogs drawn inside the window (Pixelorama's splash) aren't separate
+  windows and stay: first-window-dialog.
+
 ## Impossible for now (retry later)
 
 Ben, 2026-11-26: "impossible" doesn't mean giving up: it parks an app until
