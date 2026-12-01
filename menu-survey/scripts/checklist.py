@@ -95,6 +95,22 @@ def load_probes():
     return rows
 
 
+def load_triaged():
+    """data/triaged.tsv: apps decided by hand, with the reason: attr,
+    status (none-needed | blocked), gap, note. For what no measurement can
+    settle (run as root, a tray or daemon, another desktop's part, needs
+    hardware or an account). Never over a measured "done"."""
+    out = {}
+    try:
+        for line in open(os.path.join(ROOT, "data", "triaged.tsv")):
+            f = line.rstrip("\n").split("\t")
+            if len(f) >= 3 and not line.startswith("#"):
+                out[f[0]] = (f[1], f[2], f[3] if len(f) > 3 else "")
+    except OSError:
+        pass
+    return out
+
+
 def load_looked():
     """data/looked.tsv: what a person saw in a no-tree window's top strip
     (strips.py contact sheets): attr, verdict, note. Verdicts: none (no
@@ -398,6 +414,13 @@ def rebuild():
             elif r["gap"].startswith("blocked:"):
                 r["status"] = "blocked"
     old = {}
+    triaged = load_triaged()
+    for r in rows:
+        t = triaged.get(r["attr"])
+        if t and r["status"] != "done":
+            r["status"], r["gap"] = t[0], t[1]
+            r["notes"] = t[2] or r.get("notes", "")
+            r["solution"] = "none-needed:triaged" if t[0] == "none-needed" else r.get("solution", "todo")
     if os.path.exists(TSV):
         with open(TSV) as f:
             for r in csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE):
@@ -536,6 +559,8 @@ GAP_NOTES = {
     "blocked:needs-root": "Runs as root (pkexec): outside your session's buses; keys still reach it (modules)",
     "blocked:needs-other-desktop": "Refuses to run outside its desktop (KWin, GNOME Shell)",
     "blocked:gnome-only": "Refuses to run outside GNOME",
+    "blocked:needs-device": "Needs a device the test rig has none of (an Android phone, a smart-card reader)",
+    "blocked:electron-x11-only-menu": "Electron menu built at run time: exported only on X11, and hearth-launch runs Electron on Wayland",
     "blocked:missing-qml-module": "nixpkgs package lacks a QML module it imports (Plasma supplies it system-wide); fails on this desktop too",
     "blocked:not-in-nixpkgs": "Renamed or removed from nixpkgs since the app list was made: dropped, or measured through its Flathub copy",
     "blocked:not-prebuilt": "Unfree or not in the binary cache, and no Flathub copy: testing it means building it (Ben: prebuilt only)",
