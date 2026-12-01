@@ -439,6 +439,8 @@
     nixosModules.keyring = import ./nix/keyring.nix self;
     # The Hearth look for Qt, GTK and Flatpak apps.
     nixosModules.appearance = import ./nix/appearance.nix self;
+    # The time zone from Settings > Date & Time (README "Date & Time").
+    nixosModules.datetime = import ./nix/datetime.nix self;
     # Per-user glue (home-manager): arbor's config include, Vicinae, satty,
     # hyprlock, the GTK font.
     homeManagerModules.default = import ./nix/home.nix self;

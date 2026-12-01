@@ -25,6 +25,7 @@ Scope {
         { id: "docking", label: "Docking", icon: "view-split-left-right" },
         { id: "wallpaper", label: "Wallpaper", icon: "preferences-desktop-wallpaper" },
         { id: "lockscreen", label: "Lock Screen", icon: "system-lock-screen" },
+        { id: "datetime", label: "Date & Time", icon: "preferences-system-time" },
         { id: "hotcorners", label: "Hot Corners", icon: "preferences-desktop-screensaver" },
         { id: "bluetooth", label: "Bluetooth", icon: "preferences-system-bluetooth" },
         { id: "displays", label: "Displays", icon: "preferences-desktop-display" },
@@ -113,7 +114,7 @@ Scope {
         keyboard: "settings/KeyboardPane.qml", shortcuts: "settings/ShortcutsPane.qml",
         windowrules: "settings/WindowRulesPane.qml", power: "settings/PowerPane.qml",
         clipboard: "settings/ClipboardPane.qml", sound: "settings/SoundPane.qml", screenshots: "settings/ScreenshotsPane.qml",
-        wallpaper: "settings/WallpaperPane.qml", lockscreen: "settings/LockScreenPane.qml",
+        wallpaper: "settings/WallpaperPane.qml", lockscreen: "settings/LockScreenPane.qml", datetime: "settings/DateTimePane.qml",
         users: "settings/UsersPane.qml", spotlight: "settings/SpotlightPane.qml",
         ai: "settings/AiPane.qml", voice: "settings/VoicePane.qml",
         bluetooth: "settings/BluetoothPane.qml", menubar: "settings/MenuBarPane.qml",
@@ -275,11 +276,8 @@ Scope {
                         spacing: 14
 
                         Label {
-                            text: ({ appearance: "Appearance", menubar: "Menu Bar", dock: "Desktop & Dock", layout: "Layout", docking: "Docking",
-                                     wallpaper: "Wallpaper", mouse: "Mouse & Touchpad", night: "Night Light", notifications: "Notifications",
-                                     hotcorners: "Hot Corners", displays: "Displays", keyboard: "Keyboard", shortcuts: "Keyboard Shortcuts",
-                                     windowrules: "Window Rules", power: "Sleep & Power", lockscreen: "Lock Screen", clipboard: "Clipboard", screenshots: "Screenshots",
-                                     users: "Users & Accounts", accounts: "Internet Accounts", passwords: "Passwords & Keys", spotlight: "Search", bluetooth: "Bluetooth", printers: "Printers", ai: "AI", voice: "Voice Assistant" })[root.pane] || ""
+                            // (The sidebar's names: one list, so a new pane has its title.)
+                            text: root.paneLabel(root.pane)
                             font.pointSize: Theme.fontSize + 6
                             font.weight: Font.Bold
                         }

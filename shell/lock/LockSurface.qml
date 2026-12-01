@@ -197,8 +197,14 @@ Item {
 
             Label {
                 anchors.horizontalCenter: parent.horizontalCenter
-                visible: root.cfg.dateFormat !== "none"
-                text: Qt.formatDate(clockCol.now, root.cfg.dateFormat === "short" ? "ddd MMM d" : "dddd, MMMM d")
+                // "menubar" (the default): the menu bar clock's format
+                // (services/ClockFormat.qml), with the time zone if it shows one.
+                readonly property string menubarText: ClockFormat.lockDate(clockCol.now)
+                    + (ClockFormat.showZone && !ClockFormat.custom ? " · " + ClockFormat.zone(clockCol.now) : "")
+                visible: root.cfg.dateFormat !== "none" && text !== ""
+                text: root.cfg.dateFormat === "short" ? Qt.formatDate(clockCol.now, "ddd MMM d")
+                    : root.cfg.dateFormat === "long" ? Qt.formatDate(clockCol.now, "dddd, MMMM d")
+                    : menubarText
                 color: Qt.rgba(1, 1, 1, 0.92)
                 font.family: Theme.displayFontFamily
                 font.pointSize: 0.75 * Math.round(26 * root.k)
@@ -210,10 +216,9 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: {
                     const d = clockCol.now;
-                    if (clockCol.h24) return Qt.formatTime(d, "HH:mm");
-                    let h = d.getHours() % 12;
-                    if (h === 0) h = 12;
-                    return h + ":" + Qt.formatTime(d, "mm");
+                    // "auto": the menu bar's format (seconds too); 12/24 pick
+                    // the hours, still with the menu bar's seconds.
+                    return ClockFormat.lockTime(d, root.cfg.clock === "auto" ? undefined : clockCol.h24);
                 }
                 color: Qt.rgba(1, 1, 1, 0.94)
                 font.family: Theme.displayFontFamily

@@ -93,9 +93,9 @@ ColumnLayout {
         SettingsDivider {}
         SettingsRow {
             label: "Date"
-            note: "The date above the clock."
+            note: "The date above the clock. Like menu bar: the menu bar clock's date format (Settings > Menu Bar > Clock, or Date & Time), ISO or your own included."
             Segmented {
-                options: [{ value: "long", label: "Friday, November 20" }, { value: "short", label: "Fri Nov 20" }, { value: "none", label: "None" }]
+                options: [{ value: "menubar", label: "Like menu bar" }, { value: "long", label: "Friday, November 20" }, { value: "short", label: "Fri Nov 20" }, { value: "none", label: "None" }]
                 value: pane.c.dateFormat
                 onPicked: v => pane.set("dateFormat", v)
             }

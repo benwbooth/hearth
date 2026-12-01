@@ -41,6 +41,7 @@ Singleton {
             showDate: true,
             showWeekday: true,
             showSeconds: false,
+            showTimeZone: false,        // the time zone's abbreviation after the time ("PST")
             showCalendar: true,         // the clock's popup lists Almanac's events (helpers/hearth-calendar)
             showNextEvent: false,       // "Standup in 10 min" before the clock, from an hour ahead
             // The status items, left to right, with where each shows and its
@@ -121,7 +122,7 @@ Singleton {
         // Lock screen (services/Lock.qml, lock/LockScreen.qml).
         lockScreen: {
             clock: "auto",              // "auto" (like the menu bar) | "12" | "24"
-            dateFormat: "long",         // "long" (Friday, November 20) | "short" (Fri Nov 20) | "none"
+            dateFormat: "menubar",      // "menubar" (the menu bar clock's format) | "long" (Friday, November 20) | "short" (Fri Nov 20) | "none"
             showMedia: true,            // now playing controls
             showNotifications: true,    // how many notifications came in
             showPower: true,            // Sleep / Restart / Shut Down buttons
