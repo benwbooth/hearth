@@ -88,11 +88,12 @@ Item {
         opacity: ui.opacity
     }
 
-    // Fades the whole screen in from black once the wallpaper is ready, and only then brings
-    // the clock and buttons in: the glass buttons blur the wallpaper, so before it was decoded
-    // they showed as empty frames (every wake, as the monitor coming back re-adds the output
-    // and rebuilds this surface; a full-size picture takes over a second). Videos and shaders
-    // don't report ready; the timer is a last resort.
+    // Fades the wallpaper in from black once it's decoded (every wake, as the monitor coming
+    // back re-adds the output and rebuilds this surface; a full-size picture takes over a
+    // second). The clock and buttons don't wait for it: they're there at once, the glass
+    // buttons in their plain frosted fill until the wallpaper they blur is ready (with glass
+    // over nothing they were empty frames; waiting made them come up seconds late,
+    // 2026-12-01). Videos and shaders don't report ready; the timer is a last resort.
     readonly property bool revealed: wall.ready || wall.kind === "video" || wall.kind === "shader" || readyFallback.done
     Rectangle {
         anchors.fill: parent
@@ -154,15 +155,11 @@ Item {
         anchors.fill: parent
         opacity: 0
         scale: 1
-        Component.onCompleted: if (root.revealed) appear.start()
-        Connections {
-            target: root
-            function onRevealedChanged() { if (root.revealed && ui.opacity === 0 && !appear.running) appear.start(); }
-        }
+        Component.onCompleted: appear.start()
         ParallelAnimation {
             id: appear
-            NumberAnimation { target: ui; property: "opacity"; from: 0; to: 1; duration: 600; easing.type: Easing.OutCubic }
-            NumberAnimation { target: clockCol; property: "shift"; from: -28 * root.k; to: 0; duration: 700; easing.type: Easing.OutCubic }
+            NumberAnimation { target: ui; property: "opacity"; from: 0; to: 1; duration: 250; easing.type: Easing.OutCubic }
+            NumberAnimation { target: clockCol; property: "shift"; from: -28 * root.k; to: 0; duration: 400; easing.type: Easing.OutCubic }
         }
         ParallelAnimation {
             id: vanish
@@ -240,13 +237,13 @@ Item {
             LockMedia {
                 anchors.horizontalCenter: parent.horizontalCenter
                 visible: !!root.cfg.showMedia && player !== null
-                backdrop: backdrop
+                backdrop: root.revealed ? backdrop : null
                 k: root.k
             }
             LockGlass {
                 anchors.horizontalCenter: parent.horizontalCenter
                 visible: !!root.cfg.showNotifications && Lock.notificationCount > 0
-                backdrop: backdrop
+                backdrop: root.revealed ? backdrop : null
                 width: notifRow.implicitWidth + 28 * root.k
                 height: 34 * root.k
                 Row {
@@ -384,7 +381,7 @@ Item {
 
                 LockGlass {
                     id: field
-                    backdrop: backdrop
+                    backdrop: root.revealed ? backdrop : null
                     width: Math.round(260 * root.k)
                     height: Math.round(36 * root.k)
                     property real shake: 0
@@ -578,19 +575,19 @@ Item {
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: 160 } }
                 LockButton {
-                    k: root.k; round: true; backdrop: backdrop
+                    k: root.k; round: true; backdrop: root.revealed ? backdrop : null
                     icon: "system-suspend-symbolic"; caption: "Sleep"
                     tip: "Put the computer to sleep"
                     onClicked: Session.run("suspend")
                 }
                 LockButton {
-                    k: root.k; round: true; backdrop: backdrop
+                    k: root.k; round: true; backdrop: root.revealed ? backdrop : null
                     icon: "system-reboot-symbolic"; caption: "Restart"
                     tip: "Restart the computer"
                     onClicked: powerRow.asking = "reboot"
                 }
                 LockButton {
-                    k: root.k; round: true; backdrop: backdrop
+                    k: root.k; round: true; backdrop: root.revealed ? backdrop : null
                     icon: "system-shutdown-symbolic"; caption: "Shut Down"
                     tip: "Turn the computer off"
                     onClicked: powerRow.asking = "poweroff"
@@ -599,7 +596,7 @@ Item {
             LockGlass {
                 id: confirm
                 anchors.centerIn: parent
-                backdrop: backdrop
+                backdrop: root.revealed ? backdrop : null
                 radius: 18 * root.k
                 width: confirmCol.implicitWidth + 40 * root.k
                 height: confirmCol.implicitHeight + 28 * root.k
