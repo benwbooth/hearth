@@ -200,7 +200,9 @@ pub fn open_app(path: &str) -> Option<Box<dyn Files>> {
     if path.ends_with(".asar") && p.is_file() {
         return AsarFiles::open(p).ok().map(|a| Box::new(a) as Box<dyn Files>);
     }
-    if p.is_dir() && p.join("package.json").exists() {
+    // An app folder (with a package.json, or one app_path found from a
+    // script: Aonsoku's lib/aonsoku has only out/ and node_modules/).
+    if p.is_dir() {
         return Some(Box::new(DirFiles::open(p)));
     }
     None
@@ -802,6 +804,21 @@ pub fn app_path(pid: i64) -> String {
         }
         if Path::new(&p).is_dir() && Path::new(&p).join("package.json").exists() {
             return p;
+        }
+        // A script given to a shared Electron (Aonsoku: electron
+        // .../lib/aonsoku/out/main/index.js): its app folder, the nearest
+        // one above with a package.json.
+        if a.ends_with(".js") && Path::new(&p).is_file() {
+            let mut d = Path::new(&p).parent();
+            for _ in 0..6 {
+                let Some(dir) = d else { break };
+                if dir.join("package.json").is_file() || dir.join("node_modules").is_dir() {
+                    return dir.to_string_lossy().into_owned();
+                }
+                d = dir.parent();
+            }
+            // (none: the script's own folder)
+            return Path::new(&p).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
         }
     }
     let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) else { return String::new() };
