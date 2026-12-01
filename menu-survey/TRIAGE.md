@@ -130,6 +130,13 @@ Ben, 2026-11-26: "impossible" doesn't mean giving up: it parks an app until
 a new route exists, and the list is revisited then (DOSBox-X moved from here
 to done with the screen-read menu bar, 6b7458a).
 
+- **Electron apps that build their menu at run time** (BlueMail, Mailspring,
+  Mattermost, Google Chat for Linux, PicGo; 2026-12-01): their native menu is
+  exported over dbusmenu only on X11, the template isn't in their code for
+  hearth to read, and their in-window menu bar is hidden. hearth-launch
+  starts Electron on Wayland (X11 doubled their scale and broke title-bar
+  dragging). Possible later: a per-app X11 rule if Ben prefers the menu over
+  Wayland for one of them, or reading the hidden menu bar after Alt shows it.
 - **Tiny bitmap-font menu bars (xfig, Xaw apps):** the bar is plainly on
   screen (File Edit View Snap Help), but tesseract reads 10 px bordered
   Xaw buttons as "BFile [Bedit Bview" at best, at any upscale, binarized or
