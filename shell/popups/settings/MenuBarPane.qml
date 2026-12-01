@@ -441,7 +441,7 @@ ColumnLayout {
                 }
                 OptRow {
                     label: "Custom date and time format"
-                    note: "Write your own instead of the switches above, e.g. ddd d MMM  HH:mm. Letters: d day, ddd Fri, dddd Friday, M/MM/MMM/MMMM month, yy/yyyy year, H/HH 24-hour, h 12-hour, mm minutes, ss seconds, AP AM/PM, 'text' as is. Empty: use the switches."
+                    note: "Write your own instead of the switches above, e.g. ddd d MMM  HH:mm. Letters: d day, ddd Fri, dddd Friday, M/MM/MMM/MMMM month, yy/yyyy year, H/HH 24-hour, h 12-hour, mm minutes, ss seconds, AP AM/PM, t time zone (PST/PDT), 'text' as is. Empty: use the switches."
                     tip: "Now: " + Qt.formatDateTime(new Date(), fmt.text || "ddd MMM d  HH:mm")
                     TextBox {
                         id: fmt
