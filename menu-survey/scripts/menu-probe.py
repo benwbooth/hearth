@@ -786,6 +786,26 @@ def attempt(attr, argv, variant, extra_env, extra_args, wait_win=50, wait_menu=1
         # an app in another runtime dir can't Spawn (every Chromium and
         # Electron Flatpak's sandbox). Cleanup still finds it by HOME/TMPDIR.
         env["XDG_RUNTIME_DIR"] = os.path.join(RIGDIR, "run")
+        # Flatpak looks for the Wayland socket there too ($XDG_RUNTIME_DIR/
+        # $WAYLAND_DISPLAY): without it every Electron/Chromium Flatpak
+        # without an X11 fallback quit ("Failed to connect to Wayland
+        # display": Apifox, GitFiend, Inky). Linked from the real one.
+        wd = ""
+        try:
+            for l in open(os.path.join(RIGDIR, "arbor.env")):
+                if l.startswith("WAYLAND_DISPLAY="):
+                    wd = l.split("=", 1)[1].strip()
+        except OSError:
+            pass
+        if wd and not wd.startswith("/"):
+            for suf in ("", ".lock"):
+                src = os.path.join(os.environ["XDG_RUNTIME_DIR"], wd + suf)
+                dst = os.path.join(RIGDIR, "run", wd + suf)
+                if os.path.exists(src) and not os.path.lexists(dst):
+                    try:
+                        os.symlink(src, dst)
+                    except OSError:
+                        pass
     # A lived-in home: the XDG user folders (gdm-settings and Varia crash on
     # a None Downloads folder) and a login shell (scrcpy runs $SHELL).
     home = env["HOME"]
@@ -1303,6 +1323,14 @@ def probe_flatpak(attr):
     # abstract X11 socket, Ben's own display's too (LVNAuth's startup.sh
     # sets DISPLAY=:0.0 and opened on the real desktop, 2026-11-25).
     argv = ["env", f"FLATPAK_USER_DIR={FLATPAK_DIR}", "flatpak", "run", "--unshare=network", fid]
+    # An X11-only Flatpak (sockets=x11, no wayland or fallback-x11) in a
+    # Wayland session: Electron's ozone "auto" picks Wayland from
+    # XDG_SESSION_TYPE and quits ("Failed to connect to Wayland display":
+    # Inky, GitFiend, Apifox). Told it's X11, as hearth's flatpak-x11-only
+    # overrides do on the desktop.
+    sockets = (re.search(r"^sockets=(.*)$", meta, re.M) or [None, ""])[1].split(";")
+    if "x11" in sockets and "wayland" not in sockets and "fallback-x11" not in sockets:
+        argv = argv[:-1] + ["--env=XDG_SESSION_TYPE=x11", "--env=ELECTRON_OZONE_PLATFORM_HINT=x11", fid]
     # A Java app: run it as hearth.globalMenu.javaFlatpaks would (the bridge
     # folder read-only, JAVA_TOOL_OPTIONS and JDK_JAVA_OPTIONS), so the
     # survey says which Java Flatpaks work with that override.
