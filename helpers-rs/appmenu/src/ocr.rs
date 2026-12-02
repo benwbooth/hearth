@@ -823,7 +823,13 @@ pub fn menu_bar(rows: &[Row], k: f64, top: f64) -> Vec<Title> {
             let y1 = g.iter().map(|d| d.y1).fold(f64::NEG_INFINITY, f64::max);
             titles.push((t, ((g[0].x0 + g[g.len() - 1].x1) / 2.0, (y0 + y1) / 2.0)));
         }
-        let std_n = titles.iter().filter(|(t, _)| STD_TITLES.contains(&t.to_lowercase().as_str())).count();
+        // "Settings", "Search", "Preferences", "History" and "Project" are
+        // tab and page names too (easylpac's "Profile Notification Chip Info
+        // Settings About" tabs): they don't make a row a menu bar alone.
+        let std_n = titles.iter().filter(|(t, _)| {
+            let t = t.to_lowercase();
+            STD_TITLES.contains(&t.as_str()) && !["settings", "search", "preferences", "history", "project"].contains(&t.as_str())
+        }).count();
         // Three titles, one of them standard; or two standard ones alone
         // (MSBuild Log Viewer's "File Help"); or one standard title alone in
         // its row, in the window's left half (COSMIC header bars' lone
@@ -1235,6 +1241,10 @@ mod tests {
                              w("help", 180.0, 5.0, 200.0, 15.0)]);
         assert_eq!(menu_bar(&[lower], 1.0, 70.0).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
                    ["file", "edit", "settings", "window", "help"]);
+        // Tabs aren't a bar.
+        let tabs = row(vec![w("Profile", 10.0, 5.0, 40.0, 15.0), w("Notification", 55.0, 5.0, 105.0, 15.0),
+                            w("Settings", 120.0, 5.0, 150.0, 15.0), w("About", 165.0, 5.0, 190.0, 15.0)]);
+        assert!(menu_bar(&[tabs], 1.0, 70.0).is_empty());
         // Motif's underlined mnemonics: "’Eile Yiew Tools Data Preferences Help".
         let motif = row(vec![w("’Eile", 10.0, 5.0, 30.0, 15.0), w("Yiew", 45.0, 5.0, 65.0, 15.0),
                              w("Tools", 80.0, 5.0, 100.0, 15.0), w("Help", 115.0, 5.0, 135.0, 15.0)]);
