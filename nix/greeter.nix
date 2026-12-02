@@ -13,6 +13,8 @@ self:
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.hearth-greeter;
+  # NixOS 26.11+: greetd's PAM service substacks `login` (useDefaultRules = false).
+  newGreetdPam = lib.versionAtLeast lib.trivial.release "26.11";
   system = pkgs.stdenv.hostPlatform.system;
   sessions = config.services.displayManager.sessionData.desktops;
   arbor = lib.getExe' cfg.arborPackage "arbor";
@@ -228,7 +230,19 @@ in
       # Password only: pam_fprintd would block the stack waiting for a
       # finger, and the keyring needs the password itself.
       fprintAuth = lib.mkDefault false;
-      rules = lib.mkIf cfg.keyring.enable (let
+      # NixOS 26.11's greetd module swaps the default stack for a substack of
+      # `login`; hearth keeps greetd's own stack (as on 26.05), so the oo7
+      # rules below have pam_unix to sit next to and text-console `login`
+      # stays without pam_oo7.
+      useDefaultRules = lib.mkIf newGreetdPam (lib.mkForce true);
+      # ...with what 26.05's greetd module set for that stack (pam_systemd,
+      # pam_loginuid, nullok).
+      startSession = lib.mkIf newGreetdPam true;
+      allowNullPassword = lib.mkIf newGreetdPam true;
+      rules = lib.mkMerge [
+      (lib.mkIf newGreetdPam (lib.genAttrs [ "auth" "account" "password" "session" ]
+        (_: { login.enable = lib.mkForce false; })))
+      (lib.mkIf cfg.keyring.enable (let
         r = config.security.pam.services.greetd.rules;
         oo7 = "${cfg.keyring.pamPackage}/lib/security/pam_oo7.so";
       in {
@@ -243,9 +257,12 @@ in
           modulePath = "${config.security.pam.package}/lib/security/pam_unix.so";
           settings = { nullok = true; likeauth = true; };
         };
-        auth.oo7 = { order = r.auth.unix.order - 750; control = "optional"; modulePath = oo7; };
-        session.oo7 = { order = r.session.systemd.order + 50; control = "optional"; modulePath = oo7; };
-      });
+        # Named hearth-oo7: NixOS 26.11 has its own oo7 rules (off unless
+        # security.pam.services.<name>.oo7.enable), which would switch these off.
+        auth.hearth-oo7 = { order = r.auth.unix.order - 750; control = "optional"; modulePath = oo7; };
+        session.hearth-oo7 = { order = r.session.systemd.order + 50; control = "optional"; modulePath = oo7; };
+      }))
+      ];
     };
 
     # `passwd` changes the keyring's password too: pam_oo7 hands the old
@@ -257,7 +274,7 @@ in
     # `passwd USER` gives no old password: then hearth's unlock dialog asks.
     security.pam.services.passwd.rules.password = lib.mkIf cfg.keyring.enable {
       unix.control = lib.mkForce "required";
-      oo7 = {
+      hearth-oo7 = {
         order = config.security.pam.services.passwd.rules.password.unix.order + 50;
         control = "optional";
         modulePath = "${cfg.keyring.pamPackage}/lib/security/pam_oo7.so";

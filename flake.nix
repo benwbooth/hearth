@@ -149,6 +149,9 @@
 
     # Global menus for plain GtkMenuBars (README "Global menu").
     appmenu-gtk-module = pkgs.callPackage ./nix/appmenu-gtk-module.nix { };
+    # GTK 2 only while nixpkgs still builds it: NixOS 26.11 marks gtk2 broken
+    # (removal by 27.05), so there are no GTK 2 apps to give menus to.
+    withGtk2 = !(pkgs.gtk2.meta.broken or false);
     appmenu-gtk2-module = pkgs.callPackage ./nix/appmenu-gtk-module.nix { gtk = pkgs.gtk2; gtkVersion = "2"; };
     # Global menus for Java Swing apps (README "Global menu"): the AT-SPI
     # bridge JAVA_TOOL_OPTIONS (arbor/config.kdl) loads into every JVM.
@@ -420,7 +423,7 @@
         ln -s ${appmenu-gtk-module}/lib/gtk-3.0/modules/libappmenu-gtk-module.so $out/lib/gtk-3.0/modules/
         # The same for GTK 2 apps (same module name, GTK 2's own folder).
         mkdir -p $out/lib/gtk-2.0/modules
-        ln -s ${appmenu-gtk2-module}/lib/gtk-2.0/modules/libappmenu-gtk-module.so $out/lib/gtk-2.0/modules/
+        ${pkgs.lib.optionalString withGtk2 "ln -s ${appmenu-gtk2-module}/lib/gtk-2.0/modules/libappmenu-gtk-module.so $out/lib/gtk-2.0/modules/"}
         # GTK 2 has no built-in accessibility: GTK_MODULES' gail (in each
         # app's own GTK 2) and atk-bridge (here) put its windows on AT-SPI.
         ln -s ${pkgs.at-spi2-core}/lib/gtk-2.0/modules/libatk-bridge.so $out/lib/gtk-2.0/modules/
@@ -438,10 +441,10 @@
   in {
     packages.${system} = {
       default = hearth;
-      inherit hearth hearth-helpers quickshell appmenu-gtk-module appmenu-gtk2-module java-atk-wrapper recoll;
+      inherit hearth hearth-helpers quickshell appmenu-gtk-module java-atk-wrapper recoll;
       inherit (boot) plymouth-theme-hearth grub-theme-hearth;
       boot-screenshots = import ./boot/vm-test.nix { inherit pkgs; module = self.nixosModules.boot; };
-    };
+    } // pkgs.lib.optionalAttrs withGtk2 { inherit appmenu-gtk2-module; };
 
     # The login screen (README "Login screen"): greetd + arbor + hearth-greeter.
     nixosModules.greeter = import ./nix/greeter.nix self;
