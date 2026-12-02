@@ -1535,6 +1535,13 @@ def sandboxed(argv):
     if true:
         args += ["--tmpfs", "/bin", "--ro-bind", os.path.realpath("/bin/sh"), "/bin/sh",
                  "--ro-bind", os.path.realpath(true), "/bin/true"]
+    # WebKitGTK's own bubblewrap sandbox (Wails, Tauri and other WebKit
+    # apps) does "--symlink ../tmp /var/tmp" after binding the app's cache,
+    # which the rig keeps under /var/tmp/menu-rig-*: "Can't make symlink at
+    # /var/tmp", dbus-proxy fails and the app aborts. A rig artefact (on the
+    # desktop the cache is ~/.cache), and this bwrap already confines the
+    # app, so WebKit's inner one is off here.
+    args += ["--setenv", "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"]
     return args + ["--"] + argv
 
 
