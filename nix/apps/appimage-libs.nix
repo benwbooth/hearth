@@ -39,4 +39,7 @@ pick [
   "gobject-introspection" "libXv" "libXau" "gnutls" "libtasn1" "libidn2" "libunwind" "pam" "libbsd"
   "pcre2" "sqlite" "graphite2" "libjpeg8" "ocl-icd" "bluez" "lame" "libvlc" "lcms2"
   "graphene" "libgudev" "bzip2" "libdeflate" "file"
+  # 2026-12-02: the next ones by count (2+ AppImages, then cheap singles)
+  "ayatana-ido" "libXdmcp" "libpsl" "xdotool" "sdl3" "openal" "gtk-layer-shell"
+  "libwebp" "glfw" "lzo" "libXres" "md4c" "rtmpdump" "fftwFloat" "sndio"
 ]
