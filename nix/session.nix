@@ -79,6 +79,11 @@ in
   systemd.user.services.hearth-launch-sync = {
     description = "hearth-launch: desktop entries starting apps with their launch rules";
     wantedBy = [ "default.target" ];
+    # A burst of changes (devloop install rewriting every launcher, a big
+    # cleanup) starts it many times in a few seconds; systemd's default
+    # limit (5 in 10 s) then failed it, and the path unit with it, so the
+    # folders stopped being watched. A sync that changes nothing is cheap.
+    unitConfig.StartLimitIntervalSec = 0;
     serviceConfig = {
       Type = "oneshot";
       ExecStart = "${hearth}/bin/hearth-launch sync";
