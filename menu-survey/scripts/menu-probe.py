@@ -925,7 +925,7 @@ def attempt(attr, argv, variant, extra_env, extra_args, wait_win=50, wait_menu=1
         time.sleep(0.5)
     res = dict(attr=attr, variant=variant, argv=argv[:1] + extra_args, t_window=round(time.time() - t0, 1))
     if not win:
-        res.update(result="no-window", log_tail=tail(os.path.join(DISKDIR, "app.log")))
+        res.update(result="no-window", log_tail=tail(os.path.join(DISKDIR, "app.log"), n=40))
         # A tray-only app (Flameshot, EasyEffects, KTeaTime): no window, its
         # menu is its tray icon's. Nothing for the menu bar to show.
         tray = tray_items(proc.pid)
@@ -1540,9 +1540,12 @@ def sandboxed(argv):
 
 def appimage_terminal_only():
     """Whether the AppImage just run (appimage-run's newest extraction under
-    the attempt homes) has a desktop file with Terminal=true."""
+    the attempt dirs) has a desktop file with Terminal=true."""
     import glob
-    dirs = glob.glob(os.path.join(DISKDIR, "apps", "*", "home", ".cache", "appimage-run", "*"))
+    # appimage-run extracts to $XDG_CACHE_HOME/appimage-run, which the
+    # attempt points at tmp/.mount_cache (older runs: home/.cache).
+    dirs = [d for sub in (("home", ".cache"), ("tmp", ".mount_cache"))
+            for d in glob.glob(os.path.join(DISKDIR, "apps", "*", *sub, "appimage-run", "*"))]
     if not dirs:
         return False
     newest = max(dirs, key=lambda d: os.path.getmtime(d) if os.path.exists(d) else 0)

@@ -10,4 +10,4 @@ let
   pkgs = (builtins.getFlake "github:NixOS/nixpkgs/${rev}").legacyPackages.x86_64-linux;
 in
 # The list is shared with the desktop's appimage-run (hearth.apps.appimage).
-pkgs.appimage-run.override { extraPkgs = import ../nix/apps/appimage-libs.nix; }
+import ../nix/apps/appimage-run.nix pkgs
