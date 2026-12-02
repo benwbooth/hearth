@@ -38,4 +38,5 @@ pick [
   "libsoup_3" "gtk4" "libadwaita" "libffi" "libxkbfile" "libayatana-indicator" "libdecor"
   "gobject-introspection" "libXv" "libXau" "gnutls" "libtasn1" "libidn2" "libunwind" "pam" "libbsd"
   "pcre2" "sqlite" "graphite2" "libjpeg8" "ocl-icd" "bluez" "lame" "libvlc" "lcms2"
+  "graphene" "libgudev" "bzip2" "libdeflate" "file"
 ]
