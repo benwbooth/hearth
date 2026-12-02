@@ -312,6 +312,20 @@ def app_categories():
             fid = r["attr"].removeprefix("flathub:") if r["attr"].startswith("flathub:") else r.get("flathub") or ""
             if fid in flat:
                 cats.setdefault(r["attr"], set()).update(flat[fid])
+    # AppImages: AppImageHub's feed by GitHub repo (AM's catalog has none).
+    try:
+        feed = json.load(open(os.path.expanduser("~/.cache/hearth-menu-survey/catalogs/appimagehub-feed.json")))
+        hub = {}
+        for it in feed["items"]:
+            for l in it.get("links") or []:
+                if l.get("type") == "GitHub" and l.get("url"):
+                    hub[l["url"].strip("/").lower()] = {c for c in it.get("categories") or [] if c}
+        for a, d in json.load(open(os.path.join(ROOT, "data", "appimages.json"))).items():
+            c = hub.get((d.get("repo") or "").lower())
+            if c:
+                cats.setdefault(a, set()).update(c)
+    except (OSError, ValueError, KeyError):
+        pass
     return cats
 
 
@@ -408,7 +422,12 @@ def rebuild():
                 elif x in ("not-prebuilt", "install-failed"):
                     r["status"], r["gap"] = "blocked", "blocked:" + x
             if r["gap"] == "no-a11y:sdl-glfw" or (r["gap"].startswith(("no-a11y:", "flatpak-no-a11y"))
-                                                  and is_game(cats.get(r["attr"], set()))):
+                                                  and (is_game(cats.get(r["attr"], set()))
+                                                       # AppImageHub gives main categories only, no genre:
+                                                       # a bare Game with no accessibility tree is a game.
+                                                       or (r["source"] == "appimage"
+                                                           and "Game" in cats.get(r["attr"], set())
+                                                           and not cats[r["attr"]] & NOT_ONLY_GAME))):
                 # Games (SDL/GLFW/own engine, or Categories=Game with no a11y): their menus are
                 # in the game. Ben, 2026-11-23: no global menu needed; the
                 # emulators with Qt/GTK front ends are classified by those.

@@ -236,7 +236,7 @@ def nix_build(attr, timeout=900, unfree=False, root=None):
     lines = r.stderr.strip().splitlines() or [""]
     # Not cached: nix lists the derivations after "will be built", so the
     # last line is a .drv path; say so instead (MENU_PROBE_BUILD keys on it).
-    said = [l.strip() for l in lines if re.search(r"will be built|max-jobs", l)]
+    said = [l.strip() for l in lines if re.search(r"will be built|max-jobs|Refusing to evaluate", l)]
     return outs, (said[0] if said else lines[-1])
 
 
@@ -311,11 +311,15 @@ def heavy_build(attr, unfree):
     """(heavy, why): from a dry run, whether building `attr` means building
     something heavy (HEAVY: a compiler, a browser engine, Electron, Qt
     WebEngine, WebKit, GTK...)."""
-    env = dict(ENV, NIXPKGS_ALLOW_UNFREE="1") if unfree else ENV
+    # Test-rig builds only: unfree dependencies and insecure ones (an old
+    # Electron, libsoup 2) are allowed; nothing here is installed.
+    env = dict(ENV, NIXPKGS_ALLOW_UNFREE="1", NIXPKGS_ALLOW_INSECURE="1")
     r = subprocess.run(["nix", "build", "--dry-run", "--impure", "--inputs-from", "/etc/nixos", f"nixpkgs#{attr}"],
                        capture_output=True, text=True, timeout=300, env=env)
     if r.returncode:
-        return True, (r.stderr.strip().splitlines() or [""])[-1]
+        lines = r.stderr.strip().splitlines() or [""]
+        said = [l.strip() + (" (broken)" if "broken" in r.stderr else "") for l in lines if "Refusing to evaluate" in l]
+        return True, (said[0] if said else lines[-1])
     drvs, building = [], False
     for l in r.stderr.splitlines():
         if "will be built" in l:
@@ -340,8 +344,7 @@ def nix_build_local(attr, unfree):
             "--option", "max-jobs", "1", "--option", "cores", "4", f"nixpkgs#{attr}"]
     global ENV
     old = ENV
-    if unfree:
-        ENV = dict(ENV, NIXPKGS_ALLOW_UNFREE="1")
+    ENV = dict(ENV, NIXPKGS_ALLOW_UNFREE="1", NIXPKGS_ALLOW_INSECURE="1")
     try:
         r = sh(args, timeout=BUILD_LIMIT)
     finally:
@@ -1671,7 +1674,7 @@ def probe(attr):
         for r in rows:
             r["attr"], r["via_flathub"] = attr, fid
         return rows
-    if not outs and BUILD_LOCAL and re.search(r"max-jobs|will be built", err or ""):
+    if not outs and BUILD_LOCAL and re.search(r"max-jobs|will be built|insecure|unfree license|Refusing to evaluate", err or ""):
         outs, err = nix_build_local(attr, unfree=(src == "nixpkgs-unfree"))
     try:
         return probe_store(attr, outs, err)
