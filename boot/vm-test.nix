@@ -4,12 +4,16 @@
 # Nothing here touches the host's bootloader.
 # xres/yres: the monitor's preferred mode (default the LG's 5120x2160; this
 # machine's firmware only gets 3440x1440 from it, see README "Boot").
-{ pkgs, module, xres ? 5120, yres ? 2160 }:
+# pictureMenu: hearth.boot.pictureMenu (the antialiased picture menu).
+# menuShown: the menu shows with its countdown instead of hidden (then
+# grub-hidden.png is the menu before any key).
+{ pkgs, module, xres ? 5120, yres ? 2160, pictureMenu ? false, menuShown ? false }:
 pkgs.testers.runNixOSTest {
   name = "hearth-boot-screenshots";
   nodes.machine = { pkgs, lib, ... }: {
     imports = [ module ];
     hearth.boot.enable = true;
+    hearth.boot.pictureMenu = pictureMenu;
     virtualisation = {
       useBootLoader = true;
       useEFIBoot = true;
@@ -21,6 +25,7 @@ pkgs.testers.runNixOSTest {
     };
     boot.loader.efi.canTouchEfiVariables = false;
     boot.loader.timeout = lib.mkForce 60;
+    boot.loader.grub.timeoutStyle = lib.mkIf menuShown (lib.mkForce "menu");
     boot.loader.grub = {
       enable = true;
       efiSupport = true;
@@ -58,7 +63,21 @@ pkgs.testers.runNixOSTest {
     machine.send_key("down")
     time.sleep(1)
     machine.screenshot("grub-windows-selected")
-    machine.send_key("up")
+    # All Configurations (the last entry) and back out of it with Esc.
+    machine.send_key("down")
+    time.sleep(0.5)
+    machine.send_key("down")
+    time.sleep(1)
+    machine.screenshot("grub-submenu-selected")
+    machine.send_key("ret")
+    time.sleep(2)
+    machine.screenshot("grub-all-configurations")
+    machine.send_key("esc")
+    time.sleep(2)
+    machine.screenshot("grub-back")
+    for _ in range(3):
+        machine.send_key("up")
+        time.sleep(0.5)
     time.sleep(1)
     machine.send_key("ret")
     for i in range(16):

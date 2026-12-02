@@ -147,59 +147,70 @@ def build(height, tdir):
     # Rounded glass: white 12% fill, a 1 px rim at 20% that brightens along the
     # top edge (light from above, as hearth's glass shader), drawn at 4x and
     # downsampled for smooth corners.
-    SS = 4
-    mid = 8
-    side = 2 * RADIUS + mid
-    big = Image.new("RGBA", (side * SS, side * SS), (0, 0, 0, 0))
-    d = ImageDraw.Draw(big)
-    r = RADIUS * SS
-    d.rounded_rectangle([0, 0, side * SS - 1, side * SS - 1], r,
-                        fill=(255, 255, 255, 31), outline=(255, 255, 255, 52),
-                        width=SS)
-    # Top sheen: a brighter rim on the upper third.
-    sheen = Image.new("RGBA", big.size, (0, 0, 0, 0))
-    ds = ImageDraw.Draw(sheen)
-    ds.rounded_rectangle([0, 0, side * SS - 1, side * SS - 1], r,
-                         outline=(255, 255, 255, 70), width=SS)
-    mask = Image.new("L", big.size, 0)
-    ImageDraw.Draw(mask).rectangle([0, 0, side * SS, RADIUS * SS], fill=255)
-    mask = mask.filter(ImageFilter.GaussianBlur(RADIUS * SS / 3))
-    big = Image.composite(Image.alpha_composite(big, sheen), big, mask)
-    box = big.resize((side, side), Image.LANCZOS)
+    def glass_box(radius, dst):
+        SS = 4
+        mid = 8
+        side = 2 * radius + mid
+        big = Image.new("RGBA", (side * SS, side * SS), (0, 0, 0, 0))
+        d = ImageDraw.Draw(big)
+        r = radius * SS
+        d.rounded_rectangle([0, 0, side * SS - 1, side * SS - 1], r,
+                            fill=(255, 255, 255, 31), outline=(255, 255, 255, 52),
+                            width=SS)
+        # Top sheen: a brighter rim on the upper third.
+        sheen = Image.new("RGBA", big.size, (0, 0, 0, 0))
+        ds = ImageDraw.Draw(sheen)
+        ds.rounded_rectangle([0, 0, side * SS - 1, side * SS - 1], r,
+                             outline=(255, 255, 255, 70), width=SS)
+        mask = Image.new("L", big.size, 0)
+        ImageDraw.Draw(mask).rectangle([0, 0, side * SS, radius * SS], fill=255)
+        mask = mask.filter(ImageFilter.GaussianBlur(radius * SS / 3))
+        big = Image.composite(Image.alpha_composite(big, sheen), big, mask)
+        box = big.resize((side, side), Image.LANCZOS)
 
-    R, M = RADIUS, mid
-    parts = {
-        "nw": (0, 0, R, R), "n": (R, 0, R + M, R), "ne": (R + M, 0, side, R),
-        "w": (0, R, R, R + M), "c": (R, R, R + M, R + M),
-        "e": (R + M, R, side, R + M),
-        "sw": (0, R + M, R, side), "s": (R, R + M, R + M, side),
-        "se": (R + M, R + M, side, side),
-    }
-    for k, b in parts.items():
-        box.crop(b).save(f"{tdir}/select_{k}.png")
+        R, M = radius, mid
+        parts = {
+            "nw": (0, 0, R, R), "n": (R, 0, R + M, R), "ne": (R + M, 0, side, R),
+            "w": (0, R, R, R + M), "c": (R, R, R + M, R + M),
+            "e": (R + M, R, side, R + M),
+            "sw": (0, R + M, R, side), "s": (R, R + M, R + M, side),
+            "se": (R + M, R + M, side, side),
+        }
+        for k, b in parts.items():
+            box.crop(b).save(f"{dst}/select_{k}.png")
+        # GRUB shifts an item's content by its box's top/left border, so with
+        # only the selected item boxed it would jump down by the radius. A
+        # transparent box of the same size on every item keeps them all on
+        # one grid.
+        clear = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        for k, b in parts.items():
+            clear.crop(b).save(f"{dst}/item_{k}.png")
 
-    # GRUB shifts an item's content by its box's top/left border, so with only the
-    # selected item boxed it would jump down by RADIUS. A transparent box of the
-    # same size on every item keeps them all on one grid.
-    clear = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-    for k, b in parts.items():
-        clear.crop(b).save(f"{tdir}/item_{k}.png")
+    glass_box(RADIUS, tdir)
+
+    # --- antialiased text --------------------------------------------------------
+    # GRUB's fonts are 1-bit bitmaps (PF2 has no greys), and on a panel that
+    # stretches GRUB's mode (the LG: 3440x1440 shown at 5120x2160) 1-bit text
+    # turns ragged. Fixed text is drawn here instead and placed as images.
+    def text_image(text, size, color, index=0):
+        """(image, top): the text antialiased on transparent, and how far below
+        the line's top its glyphs start (where a GRUB label would have them)."""
+        font = ImageFont.truetype(inter, size, index=index)
+        l, t, r_, b_ = font.getbbox(text)
+        img = Image.new("RGBA", (r_ - l + 2, b_ - t + 2), color + (0,))
+        d = ImageDraw.Draw(img)
+        d.fontmode = "L"
+        d.text((1 - l, 1 - t), text, font=font, fill=color + (255,))
+        return img, t - 1
 
     # --- hint line ----------------------------------------------------------------
-    # GRUB's fonts are 1-bit bitmaps (PF2 has no greys), so fixed text is drawn
-    # here instead, antialiased, and placed as an image. Menu entries and the
-    # countdown change at boot and stay fonts.
-    hint_font = ImageFont.truetype(inter, SIZES["hint"][2], index=0)
-    hint_text = "↑ ↓  choose    ⏎  start    e  edit    c  command line"
-    l, t, r_, b_ = hint_font.getbbox(hint_text)
-    hint_w, hint_h = r_ - l + 2, b_ - t + 2
-    hint = Image.new("RGBA", (hint_w, hint_h), (0x5f, 0x5f, 0x66, 0))
-    hd = ImageDraw.Draw(hint)
-    hd.fontmode = "L"
-    hd.text((1 - l, 1 - t), hint_text, font=hint_font, fill=(0x5f, 0x5f, 0x66, 255))
-    hint.save(f"{tdir}/hint.png")
-    # The glyphs start t px below the line's top (where the label had it).
-    hint_top = px(72) - (t - 1)
+    # Menu entries and the countdown change at boot and stay fonts here.
+    hint_img, hint_t = text_image(
+        "↑ ↓  choose    ⏎  start    e  edit    c  command line",
+        SIZES["hint"][2], (0x5f, 0x5f, 0x66))
+    hint_img.save(f"{tdir}/hint.png")
+    hint_w, hint_h = hint_img.size
+    hint_top = px(72) - hint_t
 
     # --- theme.txt --------------------------------------------------------------
     row = ITEM_H + 2 * ITEM_PAD + ITEM_SPACE
@@ -257,6 +268,185 @@ def build(height, tdir):
     }}
     """
     with open(f"{tdir}/theme.txt", "w") as f:
+        f.write(textwrap.dedent(theme))
+
+    build_picture(height, tdir, px, locals())
+    build_list(height, tdir, px, locals())
+
+
+def build_picture(height, tdir, px, m):
+    """The picture menu (tdir/picture/): every main-menu entry is one
+    antialiased picture of its icon and name, chosen by the entry's GRUB
+    class, and GRUB's own 1-bit text is kept off the screen. Only for menus
+    whose every entry has a class below (hearth.boot.pictureMenu)."""
+    pdir = f"{tdir}/picture"
+    os.makedirs(f"{pdir}/icons", exist_ok=True)
+    ICON, ICON_SPACE, MENU_W = m["ICON"], m["ICON_SPACE"], m["MENU_W"]
+    # GRUB still draws each entry's own text after the picture: transparent,
+    # and in a 4 px font, since the menu grows to fit the widest entry's text.
+    tiny = mkfont("Inter Regular", 0, 4, inter, "inter-hidden-4.pf2")
+    LABEL_W = MENU_W - px(130)
+    item_size = m["SIZES"]["item"][2]
+    labels = {  # class -> (icon png, name)
+        "nixos-main": ("nixos", "NixOS"),
+        "nixos": ("nixos", "NixOS"),
+        "windows": ("windows", "Windows"),
+        "efi": ("efi", "Firmware Settings"),
+        "uefi-firmware": ("efi", "Firmware Settings"),
+        "submenu": ("submenu", "All Configurations"),
+        "recovery": ("submenu", "All Configurations"),
+        "os": ("os", "Other System"),
+        "gnu-linux": ("os", "Other System"),
+        "linux": ("os", "Other System"),
+    }
+    for cls, (icon, name) in labels.items():
+        pic = Image.new("RGBA", (LABEL_W, ICON), (0, 0, 0, 0))
+        pic.alpha_composite(Image.open(f"{tdir}/icons/{icon}.png").convert("RGBA"))
+        txt, _ = m["text_image"](name, item_size, (0xf2, 0xf2, 0xf7), index=10)
+        pic.alpha_composite(txt, (ICON + ICON_SPACE, (ICON - txt.height) // 2))
+        pic.save(f"{pdir}/icons/{cls}.png")
+    for f in os.listdir(tdir):
+        if f.endswith(".png"):
+            shutil.copy(f"{tdir}/{f}", pdir)
+
+    # The countdown as a thin bar (its number would be 1-bit text).
+    BAR_W, BAR_H = px(240), px(4, 2)
+    row = m["row"]
+    theme = f"""\
+    # hearth GRUB picture menu, built for a {height} px tall gfxmode.
+    # Generated by boot/grub/mktheme.py; edit that, not this.
+    title-text: ""
+    desktop-image: "background.png"
+    desktop-image-scale-method: "stretch"
+    desktop-color: "#0e0e10"
+    terminal-font: "{m['fonts']['mono']}"
+    terminal-left: "0"
+    terminal-top: "0"
+    terminal-width: "100%"
+    terminal-height: "100%"
+    terminal-border: "0"
+
+    + boot_menu {{
+      left = 50%-{MENU_W // 2}
+      top = 50%-{int(row * 1.75)}
+      width = {MENU_W}
+      height = {row * 5}
+      item_font = "{tiny}"
+      selected_item_font = "{tiny}"
+      item_color = "#00000000"
+      selected_item_color = "#00000000"
+      icon_width = {LABEL_W}
+      icon_height = {ICON}
+      item_icon_space = {px(4)}
+      item_height = {m['ITEM_H']}
+      item_padding = {m['ITEM_PAD']}
+      item_spacing = {m['ITEM_SPACE']}
+      item_pixmap_style = "item_*.png"
+      selected_item_pixmap_style = "select_*.png"
+      scrollbar = false
+    }}
+
+    + progress_bar {{
+      id = "__timeout__"
+      left = 50%-{BAR_W // 2}
+      top = 100%-{px(116)}
+      width = {BAR_W}
+      height = {BAR_H}
+      show_text = false
+      fg_color = "#8e8e93"
+      bg_color = "#2c2c31"
+      border_color = "#2c2c31"
+    }}
+
+    + image {{
+      file = "hint.png"
+      left = 50%-{m['hint_w'] // 2}
+      top = 100%-{m['hint_top']}
+      width = {m['hint_w']}
+      height = {m['hint_h']}
+    }}
+    """
+    with open(f"{pdir}/theme.txt", "w") as f:
+        f.write(textwrap.dedent(theme))
+
+
+def build_list(height, tdir, px, m):
+    """The list theme (tdir/list/) for "All Configurations": a plain list,
+    since each generation's name only exists at boot (GRUB's 1-bit fonts).
+    The picture menu's grub.cfg hook switches to it inside that submenu."""
+    ldir = f"{tdir}/list"
+    os.makedirs(f"{ldir}/icons", exist_ok=True)
+    ICON = px(44)
+    RADIUS = px(12)
+    ITEM_H = px(56)
+    ITEM_SPACE = 2 * RADIUS + px(4)
+    LIST_W = px(1240, 600)
+    subprocess.run(["resvg", "-w", str(ICON), "-h", str(ICON), snowflake,
+                    f"{ldir}/icons/nixos.png"], check=True)
+    for alias in ("nixos-main",):
+        shutil.copy(f"{ldir}/icons/nixos.png", f"{ldir}/icons/{alias}.png")
+    m["glass_box"](RADIUS, ldir)
+    shutil.copy(f"{tdir}/background.png", ldir)
+    title, title_t = m["text_image"]("All Configurations", px(34, 16),
+                                     (0xf2, 0xf2, 0xf7), index=10)
+    title.save(f"{ldir}/title.png")
+    hint, hint_t = m["text_image"]("↑ ↓  choose    ⏎  start    esc  back",
+                                   m["SIZES"]["hint"][2], (0x5f, 0x5f, 0x66))
+    hint.save(f"{ldir}/hint.png")
+    row = ITEM_H + ITEM_SPACE
+    rows = 8
+    top = px(220)
+    theme = f"""\
+    # hearth GRUB list theme (All Configurations), {height} px tall gfxmode.
+    # Generated by boot/grub/mktheme.py; edit that, not this.
+    title-text: ""
+    desktop-image: "background.png"
+    desktop-image-scale-method: "stretch"
+    desktop-color: "#0e0e10"
+    terminal-font: "{m['fonts']['mono']}"
+    terminal-left: "0"
+    terminal-top: "0"
+    terminal-width: "100%"
+    terminal-height: "100%"
+    terminal-border: "0"
+
+    + image {{
+      file = "title.png"
+      left = 50%-{title.width // 2}
+      top = {top - px(40) - title.height}
+      width = {title.width}
+      height = {title.height}
+    }}
+
+    + boot_menu {{
+      left = 50%-{LIST_W // 2}
+      top = {top}
+      width = {LIST_W}
+      height = {row * rows}
+      item_font = "{m['fonts']['count']}"
+      selected_item_font = "{m['fonts']['count']}"
+      item_color = "#c7c7cc"
+      selected_item_color = "#ffffff"
+      icon_width = {ICON}
+      icon_height = {ICON}
+      item_icon_space = {px(18)}
+      item_height = {ITEM_H}
+      item_padding = 0
+      item_spacing = {ITEM_SPACE}
+      item_pixmap_style = "item_*.png"
+      selected_item_pixmap_style = "select_*.png"
+      scrollbar = false
+    }}
+
+    + image {{
+      file = "hint.png"
+      left = 50%-{hint.width // 2}
+      top = 100%-{px(72) - hint_t}
+      width = {hint.width}
+      height = {hint.height}
+    }}
+    """
+    with open(f"{ldir}/theme.txt", "w") as f:
         f.write(textwrap.dedent(theme))
 
 
@@ -344,6 +534,15 @@ if [ -z "$hearth_height" ]; then
   terminal_output gfxterm
   set hearth_height=600
 fi
-set theme="$hearth_dir/h$hearth_height/theme.txt"
+# hearth_menu=picture (hearth.boot.pictureMenu): the picture menu, and the
+# plain list inside "All Configurations" (the grub.cfg hook sets theme to
+# $hearth_list_theme there; leaving the submenu puts the menu's back).
+if [ "$hearth_menu" = "picture" ]; then
+  set theme="$hearth_dir/h$hearth_height/picture/theme.txt"
+else
+  set theme="$hearth_dir/h$hearth_height/theme.txt"
+fi
+set hearth_list_theme="$hearth_dir/h$hearth_height/list/theme.txt"
 export theme
+export hearth_list_theme
 """)

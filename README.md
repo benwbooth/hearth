@@ -952,8 +952,18 @@ nixos-icons' SVG with resvg, GRUB fonts made from Inter with grub-mkfont):
   the firmware's modes.
   GRUB's `boot_menu` only lays items out vertically, so macOS's horizontal
   row of disks becomes a centred column.
+  GRUB's fonts are 1-bit, which turns ragged when the monitor stretches
+  GRUB's mode (the LG shows 3440x1440 at 5120x2160), so fixed text (the key
+  hints) is drawn antialiased into images. `hearth.boot.pictureMenu = true`
+  goes further: each main-menu entry is one antialiased picture of its icon
+  and name, picked by GRUB class (the NixOS entry gets `nixos-main`;
+  `windows`, `efi`/`uefi-firmware`, `submenu`, else `os` as "Other
+  System"), GRUB's own text is hidden, the countdown is a thin bar, and an
+  install hook switches "All Configurations" to a plain list theme (the only
+  place generation names show, still 1-bit).
 - `packages.x86_64-linux.boot-screenshots`: a NixOS VM test (OVMF -> GRUB ->
-  Plymouth with the LG's 5120x2160 as the monitor's preferred mode, and fake
+  Plymouth with the LG's 5120x2160 as the monitor's preferred mode (or
+  `xres`/`yres`; `pictureMenu`, and `menuShown` for the countdown), and fake
   Windows and firmware entries) that saves screenshots of the hidden menu's wait, the GRUB menu (after Esc), the splash and the password prompt to
   `result/`. Nothing touches the host's bootloader.
 

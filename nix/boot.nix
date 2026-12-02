@@ -21,6 +21,19 @@ in {
       default = true;
       description = "Use hearth's GRUB theme (when GRUB is the bootloader).";
     };
+    pictureMenu = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Draw the main GRUB menu's entries as antialiased pictures (icon and
+        name, chosen by the entry's GRUB class) instead of GRUB's 1-bit text,
+        which turns ragged when the monitor stretches GRUB's mode. Every
+        main-menu entry needs a known class: the NixOS entry (given
+        nixos-main here), windows, efi/uefi-firmware, submenu, or
+        os/gnu-linux/linux ("Other System"). "All Configurations" stays a
+        text list (generation names only exist at boot).
+      '';
+    };
     plymouth = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -40,10 +53,26 @@ in {
         # waits (boot.loader.timeout seconds); the screen shows the boot
         # splash meanwhile.
         timeoutStyle = lib.mkDefault "hidden";
-        extraConfig = ''
+        extraConfig = lib.optionalString cfg.pictureMenu ''
+          set hearth_menu=picture
+        '' + ''
           regexp --set=1:hearth_theme_dir '^(.*)/[^/]*$' "$theme"
           source "$hearth_theme_dir/select-mode.cfg"
         '';
+      };
+    })
+    (lib.mkIf (cfg.grub && cfg.pictureMenu) {
+      boot.loader.grub = {
+        # Its own class first, so it gets the "NixOS" picture while the
+        # generations inside All Configurations keep plain nixos.
+        entryOptions = lib.mkDefault "--class nixos-main --class nixos --unrestricted";
+        # Inside "All Configurations" (and any specialisation submenu) switch
+        # to the list theme; GRUB puts the menu's theme back on leaving it.
+        extraInstallCommands = lib.concatMapStrings (b: ''
+          ${pkgs.gnused}/bin/sed -i \
+            '/^[[:space:]]*submenu ".*" --class submenu {$/a\  set theme="$hearth_list_theme"' \
+            ${lib.escapeShellArg "${b.path}/grub/grub.cfg"}
+        '') config.boot.loader.grub.mirroredBoots;
       };
     })
     (lib.mkIf cfg.plymouth {
