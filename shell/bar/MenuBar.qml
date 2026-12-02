@@ -224,7 +224,7 @@ PanelWindow {
         "workspaces": workspaces, "treetop.cpu": gCpu, "treetop.mem": gMem, "treetop.gpu": gGpu, "treetop.vram": gVram,
         "treetop.disk": gDisk, "treetop.net": gNet, "treetop.temp": gTemp, "devapps": devApps, "trayicons": tray,
         "recording": recording, "media": media, "clipboard": clipboard, "zones": zones, "docking": docking, "network": network, "rdp": rdp,
-        "camera": camera, "printers": printers, "drives": drives, "weather": weather, "keyboard": keyboard,
+        "camera": camera, "printers": printers, "drives": drives, "weather": weather, "keyboard": keyboard, "input": inputSources,
         "battery": battery, "bluetooth": bluetooth, "brightness": brightness, "volume": volume, "notifications": bell,
         "more": tray.chevron, "help": help, "search": searchButton, "controlcenter": controlCenter, "ai": assistant, "clock": clock
     })
@@ -536,6 +536,7 @@ PanelWindow {
                 Drives { id: drives; ipcName: "drives" }
                 Weather { id: weather; ipcName: "weather" }
                 Keyboard { id: keyboard; ipcName: "keyboard" }
+                InputSources { id: inputSources; ipcName: "input" }
                 Battery { id: battery; ipcName: "battery" }
                 Bluetooth { id: bluetooth; ipcName: "bluetooth" }
                 Brightness { id: brightness; ipcName: "brightness" }

@@ -58,6 +58,8 @@ Singleton {
     // the bars never have keyboard focus). With a click, use ctrlHeld(mouse)
     // / superHeld(mouse): the event's own modifiers or these.
     readonly property var modifiers: backend && backend.modifiers ? backend.modifiers : ({})
+    // arbor: { names: [layout description...], current: index } (live).
+    readonly property var keyboardLayouts: backend && backend.keyboardLayouts ? backend.keyboardLayouts : ({ names: [], current: 0 })
     function ctrlHeld(mouse) { return (mouse && (mouse.modifiers & Qt.ControlModifier) !== 0) || !!modifiers.ctrl; }
     function superHeld(mouse) { return (mouse && (mouse.modifiers & Qt.MetaModifier) !== 0) || !!modifiers.super; }
     readonly property var focusedWindow: windows.find(w => w.focused) || null

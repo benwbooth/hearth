@@ -25,6 +25,9 @@ Scope {
     // arbor's ModifiersChanged: hearth's bars never have keyboard focus, so
     // Wayland never tells them (Ctrl- or Super-drag in the bar).
     property var modifiers: ({ ctrl: false, shift: false, alt: false, super: false })
+    // arbor's keyboard layouts ({ names: [description...], current: index }),
+    // from KeyboardLayoutsChanged / KeyboardLayoutSwitched (the Input menu).
+    property var keyboardLayouts: ({ names: [], current: 0 })
     function refreshDocking() {
         root.request("Docking", r => { if (r.Ok && r.Ok.Docking) root.docking = r.Ok.Docking; });
     }
@@ -202,6 +205,12 @@ Scope {
             break;
         case "ZoneDragChanged":
             root.zoneDrag(d.drag || null);
+            break;
+        case "KeyboardLayoutsChanged":
+            root.keyboardLayouts = { names: d.keyboard_layouts.names || [], current: d.keyboard_layouts.current_idx || 0 };
+            break;
+        case "KeyboardLayoutSwitched":
+            root.keyboardLayouts = { names: root.keyboardLayouts.names, current: d.idx || 0 };
             break;
         case "ModifiersChanged":
             root.modifiers = { ctrl: !!d.ctrl, shift: !!d.shift, alt: !!d.alt, super: !!d.super };

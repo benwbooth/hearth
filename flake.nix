@@ -476,6 +476,9 @@
     nixosModules.appearance = import ./nix/appearance.nix self;
     # The time zone from Settings > Date & Time (README "Date & Time").
     nixosModules.datetime = import ./nix/datetime.nix self;
+    # Input methods (fcitx5) for Chinese, Japanese, Korean... (README
+    # "Input sources").
+    nixosModules.inputMethod = import ./nix/input-method.nix self;
     # Per-user glue (home-manager): arbor's config include, satty,
     # hyprlock, the GTK font.
     homeManagerModules.default = import ./nix/home.nix self;

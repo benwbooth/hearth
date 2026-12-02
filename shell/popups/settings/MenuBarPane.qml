@@ -57,7 +57,7 @@ ColumnLayout {
         SwitchRow { label: "Monochrome icons"; note: "Menu bar icons in the text colour, like macOS's symbols, apps' tray icons too (except those shown in colour below)."; key: "monochromeIcons" }
         // One row per app with a tray icon: keep it in colour.
         Repeater {
-            model: pane.mb.monochromeIcons !== false ? SystemTray.items.values : []
+            model: pane.mb.monochromeIcons !== false ? SystemTray.items.values.filter(i => i.id !== "Fcitx") : []
             delegate: Column {
                 id: trayRow
                 required property var modelData

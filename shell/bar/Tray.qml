@@ -27,7 +27,9 @@ Row {
     // Settings > Menu Bar > App icons: "bar" | "overflow" | "hidden".
     readonly property string iconsShow: BarItems.show("trayicons")
 
-    readonly property var items: SystemTray.items.values
+    // fcitx5's own icon ("Fcitx") is left out: the Input menu (bar/indicators/
+    // InputSources.qml) shows the input source instead.
+    readonly property var items: SystemTray.items.values.filter(i => i.id !== "Fcitx")
     // Your order (Ctrl-drag an icon, saved as menubar.trayOrder by title or
     // id, lowercased): apps you haven't placed yet come first, at the left,
     // like a new app's icon on macOS.

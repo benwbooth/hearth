@@ -17,6 +17,7 @@ Row {
     Drives { ipcName: "drives" }
     Weather { ipcName: "weather" }
     Keyboard { ipcName: "keyboard" }
+    InputSources { ipcName: "input" }
     Battery { ipcName: "battery" }
     Bluetooth { ipcName: "bluetooth" }
     Brightness { ipcName: "brightness" }

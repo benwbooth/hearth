@@ -28,6 +28,8 @@ const MARK: &str = "X-Hearth-Launch-Source";
 const HASH: &str = "X-Hearth-Launch-Hash";
 const STABLE_BIN: &str = "/run/current-system/sw/bin/hearth-launch";
 const IN_PLACE: &str = "in-place";
+/// Rules a system configuration adds (between hearth's and the user's).
+const SYSTEM_RULES: &str = "/etc/xdg/hearth/launch";
 /// Bumped whenever detection changes: older results are dropped.
 const DETECT_VERSION: i64 = 3;
 
@@ -60,7 +62,13 @@ impl Paths {
         let data_home = hearth_common::data_home();
         let state = hearth_common::state_home();
         Paths {
-            rule_dirs: vec![normpath(&here.join("../launch")), hearth_common::config_home().join("hearth/launch")],
+            // hearth's, the system's (NixOS modules: hearth.inputMethod's
+            // Chromium IME flags), the user's.
+            rule_dirs: vec![
+                normpath(&here.join("../launch")),
+                PathBuf::from(SYSTEM_RULES),
+                hearth_common::config_home().join("hearth/launch"),
+            ],
             out_dir: data_home.join("applications"),
             data_home,
             cache: hearth_common::cache_home().join("hearth/launch-detect.json"),

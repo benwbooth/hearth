@@ -18,6 +18,8 @@ indicators for everything the Plasma tray did, Settings and Help windows.
 - Search (Super+Space), the voice assistant (Super+Alt+Space) and the AI
   hub (models, VRAM): see "Search", "AI" and "Voice assistant" below.
   NixOS: `imports = [ hearth.nixosModules.ai ]; services.hearth-ai.enable = true;`
+- Typing Chinese, Japanese, Korean: input sources in the Input menu and
+  Settings > Keyboard, Ctrl+Space switches. See "Input sources" below.
 - Help: the ? in the menu bar, `hearth-ipc call help shortcuts` (Super+/).
 - Clipboard history (like Klipper): the clipboard icon in the menu bar or
   Super+V (`hearth-ipc call clipboard toggle`); kept by cliphist, fed by
@@ -257,6 +259,55 @@ Route it in NixOS with `xdg.portal.extraPortals = [ hearth ]` and
 `hearth-ipc call portal preview access|account|appchooser|launcher|print`.
 Test shells sharing the real bus set `HEARTH_PORTAL=0`.
 
+## Input sources
+
+Typing Chinese, Japanese, Korean and other languages with more characters
+than keys, as on a Mac: input methods sit next to the keyboard layouts in
+the **Input menu** in the menu bar (it shows the source in use: US, 拼, あ,
+한; scroll on it to switch; menu bar item `input`, `hearth-ipc call
+indicator-input toggle`), Ctrl+Space switches to the last source and back
+(hold Ctrl and press Space again to step through them), Ctrl+Alt+Space goes
+to the next one, and Settings > Keyboard > Input Sources adds, removes and
+orders them, picks the shortcuts, one source for all windows or one per
+window, and candidates in a row or a column.
+
+NixOS:
+```nix
+imports = [ hearth.nixosModules.inputMethod ];
+hearth.inputMethod.enable = true;
+# hearth.inputMethod.addons = [ pkgs.fcitx5-mozc pkgs.fcitx5-rime ];  # default: Chinese, Mozc, Hangul
+```
+
+- Engine: fcitx5 on its Wayland frontend, run by the user unit
+  `hearth-input-method` (Settings' "Use input methods" switch stops it and
+  leaves `~/.config/hearth/input-method-off`; fcitx5's own autostart entry
+  is hidden). arbor offers input-method-v2 (fcitx5 grabs the keyboard and
+  puts its candidate window beside the text as an input popup) and
+  text-input-v3, which GTK 3/4, Qt 6 and Chromium/Electron speak natively:
+  no `GTK_IM_MODULE`. Qt gets `QT_IM_MODULES="wayland;fcitx"` (Wayland's
+  text-input first, the fcitx plugin for X11 windows; `QT_IM_MODULE=fcitx`
+  for Qt 5), X11 apps XIM through `XMODIFIERS=@im=fcitx`. Chromium and
+  Electron apps get `--enable-wayland-ime --wayland-text-input-version=3`
+  from a launch rule the module adds (`/etc/xdg/hearth/launch/input-method.yaml`).
+  Tested on a headless arbor with pinyin, Mozc and Hangul in Qt 6, GTK 4,
+  Brave and an X11 Qt app.
+- Sources: fcitx5's group (its profile), read and set over its D-Bus
+  controller by `services/InputMethods.qml`: arbor's first keyboard layout
+  (`keyboard-us`: typing as usual) and then the input methods. arbor keeps
+  switching keyboard layouts itself; fcitx5 uses arbor's keymap.
+- Shortcuts and behaviour: hearth edits `~/.config/fcitx5/config` in place
+  (fcitx5 reads only the first config it finds). The group keys are
+  cleared (Super+Space is Search) and cloud pinyin, which sends what you
+  type online, is turned off.
+- Look: hearth writes a theme from its own colours, accent and font to
+  `~/.local/share/fcitx5/themes/hearth` (rounded panel, accent highlight)
+  and selects it in `~/.config/fcitx5/conf/classicui.conf`; it follows
+  dark/light and accent changes.
+- fcitx5-configtool is left out (it is built on KDE Frameworks);
+  `hearth.inputMethod.configTool = true` adds it for engines' own options.
+- IPC: `hearth-ipc call input-method status | select NAME | add NAME |
+  remove NAME | next | enable | disable`.
+
 ## Global menu
 
 The focused app's menus sit in the menu bar after its name (arbor with the
@@ -464,7 +515,9 @@ where an app needs more: every Electron and Chromium-based app gets the
 accessibility flag and libdbusmenu (its menus), Wayland and the Secret
 Service, whether Nix, a Flatpak or an AppImage installed it, and an app
 nobody wrote a rule for is covered by its toolkit's. Your own rules go in
-`~/.config/hearth/launch/*.yaml` (same `id` replaces a rule; `off: true`
+`~/.config/hearth/launch/*.yaml`, after the system's in
+`/etc/xdg/hearth/launch/*.yaml` (NixOS modules add theirs there, such as
+`hearth.inputMethod`'s Chromium flags; same `id` replaces a rule; `off: true`
 turns an app off).
 
 `helpers/hearth-launch` applies them. `hearth-launch sync` (a user service,
