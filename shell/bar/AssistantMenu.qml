@@ -10,7 +10,7 @@ import ".."
 // assistant's model, and the AI models on this computer: graphics memory,
 // what's loaded (Unload / Stop), Load, Unload All. Super+Alt+Space still
 // starts listening straight away; right-click opens Settings > AI.
-// Services: services/Voice.qml, services/Ai.qml. Spotlight (the magnifier)
+// Services: services/Voice.qml, services/Ai.qml. Search (the magnifier)
 // stays separate.
 //
 //   hearth-ipc call indicator-ai toggle

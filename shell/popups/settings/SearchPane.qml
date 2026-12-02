@@ -6,26 +6,26 @@ import "../../widgets"
 import "../../services"
 import "../.."
 
-// Settings > Spotlight (services/Spotlight.qml): what Spotlight shows, which
+// Settings > Search (services/Search.qml): what Search shows, which
 // folders the indexer (recoll, hearth-indexer.service) reads, and what it
 // leaves out.
 ColumnLayout {
     id: pane
     spacing: 14
 
-    readonly property var cfg: Spotlight.cfg
+    readonly property var cfg: Search.cfg
     readonly property string home: Quickshell.env("HOME")
     function tilde(p) { return p.startsWith(home) ? "~" + p.slice(home.length) : p; }
     function localPath(url) { return decodeURIComponent(String(url).replace(/^file:\/\//, "")); }
 
-    Component.onCompleted: Spotlight.requestStatus()
-    Component.onDestruction: Spotlight.forceIndex = false
-    Timer { interval: 3000; running: true; repeat: true; onTriggered: Spotlight.requestStatus() }
-    readonly property var st: Spotlight.status
+    Component.onCompleted: Search.requestStatus()
+    Component.onDestruction: Search.forceIndex = false
+    Timer { interval: 3000; running: true; repeat: true; onTriggered: Search.requestStatus() }
+    readonly property var st: Search.status
 
     Label {
         Layout.fillWidth: true
-        text: "Search finds apps, documents, folders, pictures and settings, and does sums and conversions as you type. Press " + Spotlight.shortcutText + " or click the magnifier in the menu bar."
+        text: "Search finds apps, documents, folders, pictures and settings, and does sums and conversions as you type. Press " + Search.shortcutText + " or click the magnifier in the menu bar."
         color: Theme.fgDim
         wrapMode: Text.Wrap
         elide: Text.ElideNone
@@ -45,24 +45,24 @@ ColumnLayout {
             tip: "hearth uses recoll to index files: one thread at the lowest priority, capped at 25% of a core and 512 MB, frozen while you work. After the first pass it only reads files that changed."
             RowLayout {
                 PushButton {
-                    text: Spotlight.forceIndex ? "Indexing now" : "Index Now"
-                    enabled: !Spotlight.forceIndex
+                    text: Search.forceIndex ? "Indexing now" : "Index Now"
+                    enabled: !Search.forceIndex
                     tooltip: "Index right away, even while you use the computer (until you leave this pane)"
-                    onClicked: Spotlight.forceIndex = true
+                    onClicked: Search.forceIndex = true
                 }
                 PushButton {
                     text: pane.st.indexer === "active" ? "Rebuild" : "Start"
                     tooltip: pane.st.indexer === "active" ? "Read every file again (takes a while for big folders)" : "Start the indexer now (hearth-indexer.service)"
-                    onClicked: Spotlight.reindex()
+                    onClicked: Search.reindex()
                 }
             }
         }
         SettingsDivider {}
         SettingsRow {
             label: "Only index while I'm away"
-            note: Spotlight.indexAllowed ? "Indexing is allowed right now." : "Paused: " + Spotlight.indexPausedWhy + ". New files show up after you've been away " + (pane.cfg.idleMinutes || 3) + " minutes."
+            note: Search.indexAllowed ? "Indexing is allowed right now." : "Paused: " + Search.indexPausedWhy + ". New files show up after you've been away " + (pane.cfg.idleMinutes || 3) + " minutes."
             tip: "While you use the computer the indexer is frozen (no CPU, no disk). It runs after a few minutes without keyboard or mouse input, but not while a video or game is playing or something is full screen."
-            Toggle { checked: pane.cfg.onlyWhenIdle !== false; onToggled: c => Settings.set("spotlight.onlyWhenIdle", c) }
+            Toggle { checked: pane.cfg.onlyWhenIdle !== false; onToggled: c => Settings.set("search.onlyWhenIdle", c) }
         }
         SettingsDivider {}
         SettingsRow {
@@ -73,14 +73,14 @@ ColumnLayout {
                 implicitWidth: 160
                 options: [1, 2, 3, 5, 10, 15].map(n => ({ value: n, label: n + (n === 1 ? " minute" : " minutes") }))
                 value: Number(pane.cfg.idleMinutes) || 3
-                onPicked: v => Settings.set("spotlight.idleMinutes", v)
+                onPicked: v => Settings.set("search.idleMinutes", v)
             }
         }
         SettingsDivider {}
         SettingsRow {
             label: "Index on battery"
             note: "Off: a laptop on battery never indexes."
-            Toggle { checked: !!pane.cfg.indexOnBattery; onToggled: c => Settings.set("spotlight.indexOnBattery", c) }
+            Toggle { checked: !!pane.cfg.indexOnBattery; onToggled: c => Settings.set("search.indexOnBattery", c) }
         }
     }
 
@@ -109,7 +109,7 @@ ColumnLayout {
                     note: cat.modelData.note
                     Toggle {
                         checked: pane.cfg.categories[cat.modelData.key] !== false
-                        onToggled: c => Settings.set("spotlight.categories." + cat.modelData.key, c)
+                        onToggled: c => Settings.set("search.categories." + cat.modelData.key, c)
                     }
                 }
             }
@@ -119,19 +119,19 @@ ColumnLayout {
         SettingsRow {
             label: "Ask hearth"
             note: "Offer to hand what you typed to the assistant (Settings > AI chooses the model)."
-            Toggle { checked: pane.cfg.ask !== false; onToggled: c => Settings.set("spotlight.ask", c) }
+            Toggle { checked: pane.cfg.ask !== false; onToggled: c => Settings.set("search.ask", c) }
         }
         SettingsDivider {}
         SettingsRow {
             label: "Web suggestions"
             note: "Show search suggestions from the web as you type."
             tip: "Off by default: with this on, what you type in Search is sent to DuckDuckGo's suggestion service. Nothing else leaves your computer."
-            Toggle { checked: !!pane.cfg.web; onToggled: c => Settings.set("spotlight.web", c) }
+            Toggle { checked: !!pane.cfg.web; onToggled: c => Settings.set("search.web", c) }
         }
         SettingsDivider {}
         SettingsRow {
             label: "Keyboard shortcut"
-            note: Spotlight.shortcutText + " opens Search."
+            note: Search.shortcutText + " opens Search."
             PushButton { text: "Change…"; tooltip: "Settings > Keyboard Shortcuts"; onClicked: Settings.openRequested("shortcuts") }
         }
     }
@@ -152,7 +152,7 @@ ColumnLayout {
                     PushButton {
                         text: "Remove"
                         tooltip: "Stop indexing this folder (its files disappear from Search)"
-                        onClicked: Settings.set("spotlight.folders", pane.cfg.folders.filter(f => f !== fr.modelData))
+                        onClicked: Settings.set("search.folders", pane.cfg.folders.filter(f => f !== fr.modelData))
                     }
                 }
             }
@@ -167,13 +167,13 @@ ColumnLayout {
         SettingsRow {
             label: "Search inside files"
             note: "Index the text in documents, not just their names. Off: smaller index, names only."
-            Toggle { checked: pane.cfg.contents !== false; onToggled: c => Settings.set("spotlight.contents", c) }
+            Toggle { checked: pane.cfg.contents !== false; onToggled: c => Settings.set("search.contents", c) }
         }
         SettingsDivider {}
         SettingsRow {
             label: "Include hidden files"
             note: "Files and folders whose names start with a dot (settings of apps, mostly)."
-            Toggle { checked: !!pane.cfg.hidden; onToggled: c => Settings.set("spotlight.hidden", c) }
+            Toggle { checked: !!pane.cfg.hidden; onToggled: c => Settings.set("search.hidden", c) }
         }
     }
 
@@ -198,7 +198,7 @@ ColumnLayout {
                     label: xr.modelData
                     PushButton {
                         text: "Remove"
-                        onClicked: Settings.set("spotlight.excludePaths", pane.cfg.excludePaths.filter(f => f !== xr.modelData))
+                        onClicked: Settings.set("search.excludePaths", pane.cfg.excludePaths.filter(f => f !== xr.modelData))
                     }
                 }
             }
@@ -215,8 +215,8 @@ ColumnLayout {
             TextBox {
                 implicitWidth: 320
                 text: pane.cfg.excludeNames.join(" ")
-                onAccepted: Settings.set("spotlight.excludeNames", text.split(/\s+/).filter(s => s))
-                input.onEditingFinished: Settings.set("spotlight.excludeNames", text.split(/\s+/).filter(s => s))
+                onAccepted: Settings.set("search.excludeNames", text.split(/\s+/).filter(s => s))
+                input.onEditingFinished: Settings.set("search.excludeNames", text.split(/\s+/).filter(s => s))
             }
         }
     }
@@ -227,7 +227,7 @@ ColumnLayout {
         currentFolder: "file://" + pane.home
         onAccepted: {
             const p = pane.tilde(pane.localPath(selectedFolder));
-            if (pane.cfg.folders.indexOf(p) < 0) Settings.set("spotlight.folders", pane.cfg.folders.concat([p]));
+            if (pane.cfg.folders.indexOf(p) < 0) Settings.set("search.folders", pane.cfg.folders.concat([p]));
         }
     }
     FolderDialog {
@@ -236,7 +236,7 @@ ColumnLayout {
         currentFolder: "file://" + pane.home
         onAccepted: {
             const p = pane.tilde(pane.localPath(selectedFolder));
-            if (pane.cfg.excludePaths.indexOf(p) < 0) Settings.set("spotlight.excludePaths", pane.cfg.excludePaths.concat([p]));
+            if (pane.cfg.excludePaths.indexOf(p) < 0) Settings.set("search.excludePaths", pane.cfg.excludePaths.concat([p]));
         }
     }
 }

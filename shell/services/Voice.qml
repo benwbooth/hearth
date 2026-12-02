@@ -128,7 +128,7 @@ Singleton {
     // the question, so the model's prompt cache matches).
     function askContext() { return { place: Weather.hasLocation ? Weather.locationName : "" }; }
 
-    // Typed questions (Spotlight's "Ask") skip the microphone.
+    // Typed questions (Search's "Ask") skip the microphone.
     function ask(text, byVoice) {
         text = (text || "").trim();
         if (!text) return;

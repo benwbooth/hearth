@@ -202,6 +202,23 @@ Singleton {
     }
     function reset(key) { set(key, undefined); }
 
+    // Old names in a loaded settings.json; true when it changed. Search
+    // was called Spotlight until 2026-12-02 (`spotlight` settings, the
+    // menu bar's "spotlight" item).
+    function migrate(d) {
+        let changed = false;
+        if (d.spotlight !== undefined) {
+            if (d.search === undefined) d.search = d.spotlight;
+            delete d.spotlight;
+            changed = true;
+        }
+        const items = d.menubar && d.menubar.items;
+        if (Array.isArray(items))
+            for (const e of items)
+                if (e && e.id === "spotlight") { e.id = "search"; changed = true; }
+        return changed;
+    }
+
     // Convenience bindings (re-evaluate whenever `data` changes).
     readonly property string layout: Quickshell.env("HEARTH_LAYOUT") || get("layout")
     readonly property bool mac: layout !== "panel"
@@ -264,6 +281,7 @@ Singleton {
         onLoaded: {
             try {
                 const d = JSON.parse(text());
+                if (root.migrate(d)) saveSoon.restart();
                 if (JSON.stringify(d) !== JSON.stringify(root.data)) root.data = d;
             } catch (e) { console.warn("settings.json:", e); }
             root.loaded = true;

@@ -72,7 +72,7 @@ Scope {
         case "appchooser": return (req.typeName ? "Pick the app for this " + req.typeName + "." : "Pick the app to open it with.")
             + (req.app ? " " + req.app + " asked." : "");
         case "launcher": return appName + " wants to add " + (req.webapp ? "this website as an app" : "a shortcut")
-            + ". It shows up in Launchpad and Spotlight, and you can pin it to the Dock.";
+            + ". It shows up in Launchpad and Search, and you can pin it to the Dock.";
         case "print": return req.preparing ? appName + " will print with these settings." : "";
         }
         return "";

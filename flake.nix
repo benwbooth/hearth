@@ -35,7 +35,7 @@
       ];
     });
 
-    # Spotlight's indexer (nix/recoll.nix): recoll without its GUI.
+    # Search's indexer (nix/recoll.nix): recoll without its GUI.
     recoll = pkgs.callPackage ./nix/recoll.nix { };
     # llama.cpp for the AI hub's managed server (hearth-llama-server, helpers-rs):
     # the Vulkan build, which is in the binary cache and runs well on RDNA 3.
@@ -117,7 +117,7 @@
       # posters, Shadertoy compiles (qsb), API keys in the Secret Service.
       linux-wallpaperengine libheif.bin ffmpeg-headless
       kdePackages.qtshadertools libsecret
-      # Spotlight (hearth-search (helpers-rs), hearth-indexer): the index, the
+      # Search (hearth-search (helpers-rs), hearth-indexer): the index, the
       # calculator and unit conversions, PDF previews.
       recoll libqalculate poppler-utils
       # Voice assistant (hearth-voice, hearth-kokoro (helpers-rs)): spoken replies, the
@@ -196,7 +196,7 @@
         # Built-in user pictures (avatars/CREDITS.md), for Settings > Users &
         # Accounts and the login screen: $out/share/hearth/avatars.
         cp -r avatars $out/share/hearth/
-        # hearth Settings and About This Computer as apps (Dock, Spotlight,
+        # hearth Settings and About This Computer as apps (Dock, Search,
         # Vicinae), replacing KDE's System Settings and Info Center.
         mkdir -p $out/share/applications
         cp applications/*.desktop $out/share/applications/
@@ -382,7 +382,7 @@
           --set-default QT_QPA_PLATFORM wayland \
           --set-default HEARTH_FONT_DIR ${fontDir} \
           --set-default HEARTH_XKB_RULES ${pkgs.xkeyboard_config}/share/X11/xkb/rules/evdev.lst
-        # Spotlight's indexer and the AI hub's llama.cpp server, for the
+        # Search's indexer and the AI hub's llama.cpp server, for the
         # systemd user units in nixosModules.ai; hearth-askpass, the system's
         # SUDO_ASKPASS / SSH_ASKPASS (hearth's password dialog).
         # hearth-appmenu: arbor starts its registrar first in a session (--registrar-only).
@@ -454,8 +454,8 @@
     # For app wrappers: Electron builds the accessibility tree hearth's
     # global menu reads (menus it doesn't export) only with these flags.
     lib.globalMenu.electronFlags = [ "--force-renderer-accessibility=basic" ];
-    # Spotlight's indexer and the AI hub's llama.cpp server as user units
-    # (README "Spotlight", "AI").
+    # Search's indexer and the AI hub's llama.cpp server as user units
+    # (README "Search", "AI").
     nixosModules.ai = import ./nix/ai.nix self;
     # Apps start once hearth's tray, notifications and global menu are up.
     nixosModules.session = import ./nix/session.nix self;

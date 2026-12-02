@@ -6,7 +6,7 @@ import Quickshell.Io
 // hearth's AI hub (README "AI"): every model the desktop uses, through
 // helpers/hearth-ai. Local servers (Ollama, llama.cpp) and coding-agent
 // CLIs (Claude Code, Codex, Gemini); installed and loaded models, VRAM per
-// GPU and per process; the assistant used by voice and Spotlight's "Ask".
+// GPU and per process; the assistant used by voice and Search's "Ask".
 // Settings > AI and the menu bar's AI icon show it.
 //
 //   hearth-ipc call ai state | unloadAll | load ollama qwen3.5:4b | unload ollama qwen3.5:4b

@@ -1,6 +1,6 @@
-//! hearth-indexer: Spotlight's indexer (README "Spotlight"), run by the
+//! hearth-indexer: Search's indexer (README "Search"), run by the
 //! systemd user unit hearth-indexer.service: writes recoll's config from
-//! Settings > Spotlight, then recollindex catches up with what changed and
+//! Settings > Search, then recollindex catches up with what changed and
 //! keeps watching the folders with inotify (near zero cost while nothing
 //! changes). The unit runs it at idle CPU and I/O priority.
 

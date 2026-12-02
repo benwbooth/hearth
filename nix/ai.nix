@@ -1,5 +1,5 @@
-# Spotlight's indexer and the AI hub's llama.cpp server as systemd user
-# units (README "Spotlight" and "AI"):
+# Search's indexer and the AI hub's llama.cpp server as systemd user
+# units (README "Search" and "AI"):
 #
 #   imports = [ hearth.nixosModules.ai ];
 #   services.hearth-ai.enable = true;
@@ -8,8 +8,8 @@
 # at idle CPU and I/O priority, capped at 25% of a core and 512 MB: one
 # catch-up pass, then inotify watches (no polling). hearth freezes it
 # (cgroup freezer) while you use the computer, so it only works when you're
-# away (Settings > Spotlight). Folders and exclusions come from Settings >
-# Spotlight.
+# away (Settings > Search). Folders and exclusions come from Settings >
+# Search.
 #
 # hearth-llama-server.service is not started at login: Settings > AI starts
 # and stops it (llama.cpp router mode over the models folder). Ollama stays
@@ -22,7 +22,7 @@ let
 in
 {
   options.services.hearth-ai = {
-    enable = lib.mkEnableOption "hearth's Spotlight indexer and AI hub services";
+    enable = lib.mkEnableOption "hearth's Search indexer and AI hub services";
     package = lib.mkOption {
       type = lib.types.package;
       default = self.packages.${system}.hearth;
@@ -32,7 +32,7 @@ in
     indexer.enable = lib.mkOption {
       type = lib.types.bool;
       default = true;
-      description = "Index files for Spotlight (recoll, started with the graphical session).";
+      description = "Index files for Search (recoll, started with the graphical session).";
     };
   };
 
@@ -41,7 +41,7 @@ in
     boot.kernel.sysctl."fs.inotify.max_user_watches" = lib.mkDefault 1048576;
 
     systemd.user.services.hearth-indexer = lib.mkIf cfg.indexer.enable {
-      description = "hearth Spotlight indexer (recoll)";
+      description = "hearth Search indexer (recoll)";
       wantedBy = [ "graphical-session.target" ];
       partOf = [ "graphical-session.target" ];
       after = [ "graphical-session.target" ];
@@ -52,7 +52,7 @@ in
         # Never in the way: lowest CPU and I/O priority, at most a quarter
         # of one core, memory capped (the converters it runs, like
         # pdftotext, count too). hearth also freezes the whole unit while
-        # you use the computer (services/Spotlight.qml).
+        # you use the computer (services/Search.qml).
         Nice = 19;
         CPUSchedulingPolicy = "idle";
         CPUWeight = "idle";

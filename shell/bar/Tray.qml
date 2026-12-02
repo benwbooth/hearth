@@ -215,7 +215,7 @@ Row {
                 more.popup.close();
                 const t = target;
                 if (key === "notifications") Notifications.toggleCenter();
-                else if (key === "spotlight") Spotlight.toggle();
+                else if (key === "search") Search.toggle();
                 else if (t.overflowActivate) Qt.callLater(() => t.overflowActivate());
             } else if (mouse.button === Qt.RightButton && target.rightClicked) target.rightClicked();
             else if (mouse.button === Qt.MiddleButton && key === "notifications") Notifications.toggleDnd();

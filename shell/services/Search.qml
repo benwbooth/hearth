@@ -5,16 +5,16 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.UPower
 
-// Spotlight (README "Spotlight"): search apps, files, folders, pictures,
+// Search (README "Search"): search apps, files, folders, pictures,
 // settings and actions, calculate and convert, from one field. Super+Space
-// or the magnifier in the menu bar opens popups/Spotlight.qml.
+// or the magnifier in the menu bar opens popups/SearchWindow.qml.
 //
 // Apps, settings panes and actions are matched here (in memory); files,
 // the calculator and web suggestions come from helpers/hearth-search as
 // JSON lines, so typing never waits on the index. Each keystroke sends a
 // new query id; older answers are dropped.
 //
-//   hearth-ipc call spotlight toggle | open | close | search "TEXT"
+//   hearth-ipc call search toggle | open | close | search "TEXT"
 Singleton {
     id: root
 
@@ -33,7 +33,7 @@ Singleton {
     })
     readonly property var cfg: {
         void Settings.data;
-        const d = Settings.data.spotlight || {};
+        const d = Settings.data.search || {};
         return Object.assign({}, defaults, d, { categories: Object.assign({}, defaults.categories, d.categories || {}) });
     }
 
@@ -49,7 +49,7 @@ Singleton {
     property var status: ({})
 
     readonly property string shortcutText: {
-        const e = Binds.effective.find(b => !b.off && /"spotlight" "toggle"/.test(b.action));
+        const e = Binds.effective.find(b => !b.off && /"search" "toggle"/.test(b.action));
         return e ? Binds.pretty(e.key) : "Super+Space";
     }
 
@@ -108,7 +108,7 @@ Singleton {
         }
     }
 
-    // Settings > Spotlight changed: rewrite recoll's config (the indexer
+    // Settings > Search changed: rewrite recoll's config (the indexer
     // picks it up by itself).
     readonly property string indexKey: JSON.stringify([cfg.folders, cfg.excludeNames, cfg.excludePaths, cfg.contents, cfg.hidden])
     onIndexKeyChanged: if (Settings.loaded) configureSoon.restart()
@@ -165,9 +165,16 @@ Singleton {
     property var usage: ({})
     FileView {
         id: usageFile
-        path: Quickshell.statePath("spotlight-usage.json")
+        path: Quickshell.statePath("search-usage.json")
         printErrors: false
         onLoaded: { try { root.usage = JSON.parse(text()); } catch (e) {} }
+        // Counts kept before the rename (spotlight-usage.json).
+        onLoadFailed: legacyUsage.path = Quickshell.statePath("spotlight-usage.json")
+    }
+    FileView {
+        id: legacyUsage
+        printErrors: false
+        onLoaded: { try { root.usage = JSON.parse(text()); usageFile.setText(text()); } catch (e) {} }
     }
     function used(key) {
         const u = Object.assign({}, usage);
@@ -215,7 +222,7 @@ Singleton {
         { id: "notifications", label: "Notifications", icon: "preferences-desktop-notification", words: "do not disturb alerts" },
         { id: "clipboard", label: "Clipboard", icon: "klipper-symbolic", words: "copy paste history" },
         { id: "screenshots", label: "Screenshots", icon: "camera-photo", words: "screen capture record" },
-        { id: "spotlight", label: "Search", icon: "search", words: "search index files folders" },
+        { id: "search", label: "Search", icon: "search", words: "search index files folders" },
         { id: "ai", label: "AI", icon: Quickshell.shellDir + "/assets/ai.svg", words: "models ollama llama vram gpu claude codex gemini" },
         { id: "voice", label: "Voice Assistant", icon: "audio-input-microphone", words: "siri speech microphone whisper voice piper" }
     ]
@@ -263,7 +270,7 @@ Singleton {
     }
 
     IpcHandler {
-        target: "spotlight"
+        target: "search"
         function toggle(): void { root.toggle(); }
         function open(): void { root.open = true; }
         function close(): void { root.open = false; }

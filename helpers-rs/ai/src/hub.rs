@@ -8,7 +8,7 @@
 //! Studio, ComfyUI, Piper...) sorted by category, and coding-agent CLIs
 //! (Claude Code, Codex, Gemini). It loads and unloads models, installs and
 //! deletes them, reports GPU load and VRAM per GPU, per process and per
-//! model, and runs the assistant (voice and Spotlight's "Ask") with tools.
+//! model, and runs the assistant (voice and Search's "Ask") with tools.
 //!
 //! Graphics memory is managed (arbiter.rs): a model that hasn't used the GPU
 //! for a while unloads (later for models that take long to load), and when

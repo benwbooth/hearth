@@ -15,8 +15,8 @@ indicators for everything the Plasma tray did, Settings and Help windows.
   `arbor/hearth-layer-rules.kdl` for blur.
 - Global menu (arbor + mac layout): the focused app's menus in the menu bar,
   like macOS and Unity. See "Global menu" below.
-- Spotlight (Super+Space), the voice assistant (Super+Alt+Space) and the AI
-  hub (models, VRAM): see "Spotlight", "AI" and "Voice assistant" below.
+- Search (Super+Space), the voice assistant (Super+Alt+Space) and the AI
+  hub (models, VRAM): see "Search", "AI" and "Voice assistant" below.
   NixOS: `imports = [ hearth.nixosModules.ai ]; services.hearth-ai.enable = true;`
 - Help: the ? in the menu bar, `hearth-ipc call help shortcuts` (Super+/).
 - Clipboard history (like Klipper): the clipboard icon in the menu bar or
@@ -469,7 +469,7 @@ turns an app off).
 `helpers/hearth-launch` applies them. `hearth-launch sync` (a user service,
 at login and whenever an application folder changes) gives each app a rule
 applies to a desktop entry in `~/.local/share/applications` that starts it
-through `hearth-launch run`, so the dock, Spotlight, xdg-open, file
+through `hearth-launch run`, so the dock, Search, xdg-open, file
 managers and autostart all apply the rules; entries already there (yours,
 Brave's web apps) are rewritten in place, their originals kept in
 `~/.local/state/hearth/launch/originals` and put back when no rule applies.
@@ -627,9 +627,9 @@ pane):
 - The Genie minimize effect is left to the compositor.
 - SF Pro and Apple's cursors aren't shipped (Apple-licensed).
 
-## Spotlight
+## Search
 
-Super+Space or the magnifier in the menu bar (`hearth-ipc call spotlight
+Super+Space or the magnifier in the menu bar (`hearth-ipc call search
 toggle`, or `search "TEXT"`) opens a liquid-glass field near the top of the
 screen. Results come grouped: Top Hit, Applications, System Settings,
 Actions, Documents, Folders, Images, Other, the calculator, web suggestions
@@ -660,13 +660,13 @@ Actions, Documents, Folders, Images, Other, the calculator, web suggestions
   (systemd's cgroup freezer: no CPU, no disk) while you use the computer and
   thaws it after 3 idle minutes. It stays frozen while a video or game holds
   an idle inhibitor, while anything is full screen, and on battery
-  (Settings > Spotlight: "Only index while I'm away", "Away for", "Index on
+  (Settings > Search: "Only index while I'm away", "Away for", "Index on
   battery", "Index Now"). Measured on 190,000 files (103 GB of documents):
   the first full pass with contents took 10 minutes of one core uncapped
   (about 40 minutes of away time at the cap), peaked at 150 MB of RAM and
   made a 2.9 GB index. After that it only reads changed files, which reach
   the index within 2 s of being read. Config:
-  `~/.config/hearth/recoll/recoll.conf`, written from Settings > Spotlight
+  `~/.config/hearth/recoll/recoll.conf`, written from Settings > Search
   (folders, Privacy exclusions, contents on/off, hidden files); index in
   `~/.cache/hearth/recoll`. recollindex notices config changes by itself.
 - Motion (macOS 26 Spotlight, matched by eye from recordings; est.): the
@@ -825,7 +825,7 @@ it heard, each step it took, and the answer.
 - Spoken replies (off by default): Piper, with voices downloaded from
   rhasspy/piper-voices into `~/.local/share/hearth/piper` from the Settings
   pane.
-- Spotlight's "Ask hearth" row sends the typed text to the same assistant.
+- Search's "Ask hearth" row sends the typed text to the same assistant.
 - `hearth-ipc call voice toggle|start|stop|cancel|ask "TEXT"|state`;
   `HEARTH_VOICE_INPUT=file.wav` replaces the microphone (tests).
 

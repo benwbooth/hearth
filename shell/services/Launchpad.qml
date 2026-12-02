@@ -169,7 +169,7 @@ Singleton {
     }
     function plainOrder() {
         if (sort !== "used") return apps;
-        return apps.slice().sort((x, y) => (Spotlight.usage["app:" + y.key] || 0) - (Spotlight.usage["app:" + x.key] || 0)
+        return apps.slice().sort((x, y) => (Search.usage["app:" + y.key] || 0) - (Search.usage["app:" + x.key] || 0)
                                            || x.name.localeCompare(y.name, undefined, { sensitivity: "base" }));
     }
 
@@ -271,18 +271,18 @@ Singleton {
             const hits = [];
             for (const a of apps) {
                 const e = a.entry || {};
-                let s = Spotlight.score(a.name, q);
-                if (!s) s = Math.max(Spotlight.score(e.genericName || "", q) * 0.7,
+                let s = Search.score(a.name, q);
+                if (!s) s = Math.max(Search.score(e.genericName || "", q) * 0.7,
                                      (e.keywords || []).some(k => k.toLowerCase().startsWith(q)) ? 45 : 0,
-                                     Spotlight.score(a.key.replace(/\.desktop$/, "").split(".").pop(), q) * 0.8);
-                if (s > 0) hits.push({ a: a, s: s + Spotlight.boost("app:" + a.key) });
+                                     Search.score(a.key.replace(/\.desktop$/, "").split(".").pop(), q) * 0.8);
+                if (s > 0) hits.push({ a: a, s: s + Search.boost("app:" + a.key) });
             }
             hits.sort((x, y) => y.s - x.s);
             return [{ id: "", title: "", depth: 0, collapsed: false, items: hits.map(h => h.a), custom: false }];
         }
         const shut = Settings.launchpad.collapsed || [];
         if (sort === "name" || sort === "used") {
-            void Spotlight.usage;
+            void Search.usage;
             return [{ id: "", title: "", depth: 0, collapsed: false, items: plainOrder(), custom: false }];
         }
         if (sort === "custom" && custom.groups.length) {
@@ -310,7 +310,7 @@ Singleton {
     function launch(a) {
         if (!a || !a.entry) return;
         Launch.app(a.entry);
-        Spotlight.used("app:" + a.entry.id);
+        Search.used("app:" + a.entry.id);
         hide();
     }
 

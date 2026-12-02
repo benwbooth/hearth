@@ -1,5 +1,5 @@
-//! hearth-search: Spotlight's search helper (shell/services/Spotlight.qml,
-//! README "Spotlight").
+//! hearth-search: the helper behind Search (shell/services/Search.qml,
+//! README "Search").
 //!
 //! Runs next to the shell and answers queries as JSON lines, so the UI thread
 //! never waits on the index, a subprocess or the network. Files come from
@@ -46,11 +46,11 @@ fn confdir() -> PathBuf {
         .unwrap_or_else(|| hearth_common::config_home().join("hearth/recoll"))
 }
 fn dbdir() -> PathBuf { hearth_common::cache_home().join("hearth/recoll/xapiandb") }
-fn thumbs() -> PathBuf { hearth_common::cache_home().join("hearth/spotlight-previews") }
+fn thumbs() -> PathBuf { hearth_common::cache_home().join("hearth/search-previews") }
 
 // --- settings and recoll config --------------------------------------------
 
-struct Spotlight {
+struct SearchSettings {
     folders: Vec<String>,
     exclude_names: Vec<String>,
     exclude_paths: Vec<String>,
@@ -74,15 +74,15 @@ fn strings(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
-fn spotlight_settings() -> Spotlight {
+fn search_settings() -> SearchSettings {
     let s = std::fs::read_to_string(settings_file()).ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.get("spotlight").cloned())
+        .and_then(|v| v.get("search").or_else(|| v.get("spotlight")).cloned())
         .filter(truthy)
         .unwrap_or(Value::Null);
     let list = |k: &str| s.get(k).filter(|v| truthy(v)).map(strings);
     let owned = |d: &[&str]| d.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-    Spotlight {
+    SearchSettings {
         folders: list("folders").unwrap_or_else(|| owned(DEFAULT_FOLDERS)),
         exclude_names: match s.get("excludeNames") {
             Some(v) if !v.is_null() => strings(v),
@@ -131,7 +131,7 @@ fn conf_quote(p: &str) -> String {
     if p.contains(' ') { format!("\"{p}\"") } else { p.to_string() }
 }
 
-fn config_text(s: &Spotlight) -> String {
+fn config_text(s: &SearchSettings) -> String {
     let home = hearth_common::home().to_string_lossy().into_owned();
     let db = dbdir().to_string_lossy().into_owned();
     // Folders that don't exist (no ~/Music yet) make recollindex complain.
@@ -144,7 +144,7 @@ fn config_text(s: &Spotlight) -> String {
     if !s.hidden { names.push(".*".into()); }
     let join = |v: &[String]| v.iter().map(|x| conf_quote(x)).collect::<Vec<_>>().join(" ");
     let mut lines = vec![
-        "# Written by hearth (Settings > Spotlight). Changes here are replaced.".to_string(),
+        "# Written by hearth (Settings > Search). Changes here are replaced.".to_string(),
         format!("topdirs = {}", join(&folders)),
         format!("skippedPaths = {}", join(&skipped)),
         format!("skippedNames+ = {}", join(&names)),
@@ -168,7 +168,7 @@ fn config_text(s: &Spotlight) -> String {
         "compressedfilemaxkbs = 20000".into(),
         "pdfocr = 0".into(),
         // Watching: apply changes every 2 s (default 30), so new files show
-        // up in Spotlight almost at once.
+        // up in Search almost at once.
         "monixinterval = 2".into(),
         // inotify: wait a little before re-indexing a file that keeps changing.
         "mondelaypatterns = *.log:20 *.part:60 *.crdownload:60".into(),
@@ -181,9 +181,9 @@ fn config_text(s: &Spotlight) -> String {
     lines.join("\n") + "\n"
 }
 
-/// Write recoll.conf from Settings > Spotlight; true when it changed.
+/// Write recoll.conf from Settings > Search; true when it changed.
 fn write_config() -> std::io::Result<bool> {
-    let s = spotlight_settings();
+    let s = search_settings();
     let conf = confdir();
     std::fs::create_dir_all(&conf)?;
     std::fs::create_dir_all(dbdir())?;
@@ -239,7 +239,7 @@ fn status() -> Value {
     }
     let db = dbdir();
     let has_index = db.is_dir() && std::fs::read_dir(&db).map(|mut d| d.next().is_some()).unwrap_or(false);
-    let folders: Vec<String> = spotlight_settings().folders.iter().map(|p| expand(p)).collect();
+    let folders: Vec<String> = search_settings().folders.iter().map(|p| expand(p)).collect();
     json!({"type": "status", "indexer": indexer, "phase": phase, "files": files, "total": total,
            "current": current, "hasIndex": has_index, "folders": folders})
 }
@@ -300,7 +300,7 @@ static QUERY_JUNK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[\\"():]"#).
 
 fn isalnum(w: &str) -> bool { !w.is_empty() && w.chars().all(char::is_alphanumeric) }
 
-/// Spotlight-ish text -> (recoll query string, words for ranking).
+/// Search text -> (recoll query string, words for ranking).
 ///
 /// kind:pdf / kind:image / kind:folder ..., date:today / date:yesterday /
 /// date:2026-11-20 and modified:... narrow it; the last word is a prefix
@@ -462,7 +462,7 @@ fn doc_item(doc: &Doc, words: &[String], want_snippet: bool, now: f64) -> Option
     let size = num(&doc.fbytes).trunc() as i64;
     let rel: i64 = doc.relevancyrating.trim().trim_end_matches('%').trim().parse().unwrap_or(0);
     let lname = name.to_lowercase();
-    // Spotlight ranks names that start with what you typed first.
+    // Search ranks names that start with what you typed first.
     let mut score = rel as f64;
     let mut is_float = false;
     if !words.is_empty() {
@@ -660,7 +660,7 @@ fn calc_expr(text: &str) -> Option<String> {
     let t = text.trim();
     if t.is_empty() || (!DIGIT.is_match(t) && !CALC_HINT.is_match(t)) { return None; }
     if BARE_NUMBER.is_match(t) && !SUBTRACTION.is_match(t) { return None; }  // a bare number: nothing to compute
-    // "100 usd in eur": qalc reads "in" as inches; Spotlight means "to".
+    // "100 usd in eur": qalc reads "in" as inches; Search means "to".
     let mut expr = unit_words_to(t);
     expr = PERCENT_OF.replace_all(&expr, "${1}% * ").into_owned();
     if expr != t || expr.contains(" to ") {
@@ -691,7 +691,7 @@ fn fetch_json(url: &str) -> Option<Value> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(2)))
         .build().into();
-    let mut r = agent.get(url).header("User-Agent", "hearth-spotlight").call().ok()?;
+    let mut r = agent.get(url).header("User-Agent", "hearth-search").call().ok()?;
     let body = r.body_mut().read_to_string().ok()?;
     serde_json::from_str(&body).ok()
 }

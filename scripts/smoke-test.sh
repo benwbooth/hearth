@@ -172,6 +172,7 @@ if ((${#fails[@]} == 0)); then
     ipc settings openPane displays; sleep 1
     ipc overview open; sleep 1.5
     ipc overview close; sleep 0.5
+    ipc search open; sleep 1.5; ipc search close; sleep 0.5; ipc settings openPane search; sleep 1
     ipc screenshot screen; sleep 2.5
     if ((reload)); then
       log "restarting arbor in place"

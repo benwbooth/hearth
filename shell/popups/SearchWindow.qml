@@ -6,7 +6,7 @@ import "../widgets"
 import "../services"
 import ".."
 
-// Spotlight (services/Spotlight.qml, README "Spotlight"): a liquid-glass
+// Search (services/Search.qml, README "Search"): a liquid-glass
 // search field centred near the top of the focused screen, results grouped
 // below it (Top Hit, Applications, System Settings, Actions, Documents,
 // Folders, Images, Other, the calculator, web suggestions, Ask hearth) with
@@ -26,17 +26,17 @@ Scope {
     PanelWindow {
         id: win
         // Mapped while open and while the close animation runs.
-        visible: Spotlight.open || stage.opacity > 0.01
+        visible: Search.open || stage.opacity > 0.01
         screen: Compositor.focusedScreen
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.namespace: "hearth-spotlight"
-        WlrLayershell.keyboardFocus: Spotlight.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        WlrLayershell.namespace: "hearth-search"
+        WlrLayershell.keyboardFocus: Search.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
         color: "transparent"
 
         readonly property real pt: Theme.pt
-        // Denser than menus: Spotlight floats over anything, text must read.
+        // Denser than menus: Search floats over anything, text must read.
         readonly property color tint: Theme.glassColor(Theme.dark ? Qt.rgba(0.13, 0.135, 0.15, 1) : Qt.rgba(0.97, 0.97, 0.975, 1), 0.8)
         readonly property int fieldW: Math.round(680 * pt)
         readonly property int fieldH: Math.round(48 * pt)
@@ -45,20 +45,20 @@ Scope {
 
         // --- results ---
         property int sel: 0
-        readonly property string q: Spotlight.query
-        readonly property var c: Spotlight.cfg.categories
-        readonly property var apps: c.apps ? Spotlight.appMatches(q) : []
-        readonly property var settingsHits: c.settings ? Spotlight.paneMatches(q) : []
-        readonly property var actionHits: c.actions ? Spotlight.actionMatches(q) : []
+        readonly property string q: Search.query
+        readonly property var c: Search.cfg.categories
+        readonly property var apps: c.apps ? Search.appMatches(q) : []
+        readonly property var settingsHits: c.settings ? Search.paneMatches(q) : []
+        readonly property var actionHits: c.actions ? Search.actionMatches(q) : []
         readonly property var fileHits: {
-            const fs = Spotlight.files.slice().sort((a, b) => b.score - a.score);
+            const fs = Search.files.slice().sort((a, b) => b.score - a.score);
             return fs.map(f => ({ kind: "file", file: f, title: f.name, key: "file:" + f.path,
                                   subtitle: win.prettyDir(f.dir), icon: win.fileIcon(f), score: f.score }));
         }
-        readonly property var calcHits: c.calculator ? Spotlight.calc.map(x => ({ kind: "calc", title: x.result, result: x.result, expr: x.expr,
+        readonly property var calcHits: c.calculator ? Search.calc.map(x => ({ kind: "calc", title: x.result, result: x.result, expr: x.expr,
                                                                      subtitle: x.kind === "conversion" ? "Conversion" : "Calculator",
                                                                      icon: x.kind === "conversion" ? "accessories-calculator" : "accessories-calculator" })) : []
-        readonly property var webHits: Spotlight.cfg.web ? Spotlight.web.map(w => ({ kind: "web", title: w.text, subtitle: "Search the web", icon: "internet-web-browser" })) : []
+        readonly property var webHits: Search.cfg.web ? Search.web.map(w => ({ kind: "web", title: w.text, subtitle: "Search the web", icon: "internet-web-browser" })) : []
 
         // The best match across groups, shown first (like macOS's Top Hit).
         readonly property var topHit: {
@@ -88,7 +88,7 @@ Scope {
             if (c.images) add("Images", files(["image"], 6));
             if (c.other) add("Other", files(["music", "video", "other"], 4));
             add("Web Suggestions", webHits);
-            if (Spotlight.cfg.ask && q.trim().length > 2 && !filterOnly)
+            if (Search.cfg.ask && q.trim().length > 2 && !filterOnly)
                 add("Ask", [{ kind: "ask", query: q.trim(), title: "Ask hearth “" + q.trim() + "”", subtitle: "Assistant (" + win.assistantName() + ")", icon: "audio-input-microphone" }]);
             return g;
         }
@@ -103,7 +103,7 @@ Scope {
         Timer {
             id: previewTimer
             interval: 90
-            onTriggered: if (win.current && win.current.kind === "file") Spotlight.requestPreview(win.current.file)
+            onTriggered: if (win.current && win.current.kind === "file") Search.requestPreview(win.current.file)
         }
 
         function assistantName() {
@@ -137,14 +137,14 @@ Scope {
         }
 
         Connections {
-            target: Spotlight
+            target: Search
             function onOpenChanged() {
-                if (Spotlight.open) {
-                    field.text = Spotlight.pendingText;
-                    Spotlight.pendingText = "";
+                if (Search.open) {
+                    field.text = Search.pendingText;
+                    Search.pendingText = "";
                     field.selectAll();
                     field.forceActiveFocus();
-                    Spotlight.search(field.text);
+                    Search.search(field.text);
                     win.sel = 0;
                     stage.scale = 0.92;
                     openAnim.restart();
@@ -153,14 +153,14 @@ Scope {
                 }
             }
             function onToggleRequested() {
-                if (Spotlight.pendingText) { field.text = Spotlight.pendingText; Spotlight.pendingText = ""; Spotlight.search(field.text); }
+                if (Search.pendingText) { field.text = Search.pendingText; Search.pendingText = ""; Search.search(field.text); }
             }
         }
 
-        // A click outside the field and results closes Spotlight.
+        // A click outside the field and results closes Search.
         MouseArea {
             anchors.fill: parent
-            onPressed: Spotlight.open = false
+            onPressed: Search.open = false
         }
 
         Item {
@@ -223,7 +223,7 @@ Scope {
                         font.pointSize: Theme.fontSize + 8
                         font.weight: Font.Normal
                         clip: true
-                        onTextEdited: { Spotlight.search(text); win.sel = 0; }
+                        onTextEdited: { Search.search(text); win.sel = 0; }
 
                         Label {
                             anchors.fill: parent
@@ -240,12 +240,12 @@ Scope {
                             else if (e.key === Qt.Key_Tab) { win.jumpGroup(1); e.accepted = true; }
                             else if (e.key === Qt.Key_Backtab) { win.jumpGroup(-1); e.accepted = true; }
                             else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {
-                                if (cmd) { if (!Spotlight.reveal(win.current)) Spotlight.activate(win.current); }
-                                else Spotlight.activate(win.current);
+                                if (cmd) { if (!Search.reveal(win.current)) Search.activate(win.current); }
+                                else Search.activate(win.current);
                                 e.accepted = true;
                             }
                             else if (e.key === Qt.Key_Escape) {
-                                if (field.text) { field.text = ""; Spotlight.search(""); } else Spotlight.open = false;
+                                if (field.text) { field.text = ""; Search.search(""); } else Search.open = false;
                                 e.accepted = true;
                             }
                             else if (cmd && e.key === Qt.Key_C && !field.selectedText) { win.copy(win.current); e.accepted = true; }
@@ -323,7 +323,7 @@ Scope {
                                             height: win.rowH
                                             hoverEnabled: true
                                             onPositionChanged: win.sel = flatIndex
-                                            onClicked: Spotlight.activate(modelData)
+                                            onClicked: Search.activate(modelData)
                                             onOnChanged: if (on) {
                                                 const y = row.mapToItem(rows, 0, 0).y;
                                                 if (y < list.contentY) list.contentY = Math.max(0, y - win.headerH);
@@ -381,14 +381,14 @@ Scope {
                                 }
                             }
                             Label {
-                                visible: !Spotlight.filesDone
+                                visible: !Search.filesDone
                                 x: Math.round(10 * win.pt)
                                 height: win.rowH
                                 text: "Searching files…"
                                 color: Theme.fgSecondary
                             }
                             Label {
-                                visible: Spotlight.filesDone && Spotlight.filesError === "noindex"
+                                visible: Search.filesDone && Search.filesError === "noindex"
                                 x: Math.round(10 * win.pt)
                                 width: rows.width - 2 * x
                                 height: win.rowH
@@ -428,7 +428,7 @@ Scope {
                         clip: true
                         readonly property var r: win.current
                         readonly property var f: r && r.kind === "file" ? r.file : null
-                        readonly property var pv: f && Spotlight.preview.path === f.path ? Spotlight.preview : ({})
+                        readonly property var pv: f && Search.preview.path === f.path ? Search.preview : ({})
 
                         Column {
                             width: parent.width

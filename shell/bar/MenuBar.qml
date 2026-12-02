@@ -226,7 +226,7 @@ PanelWindow {
         "recording": recording, "media": media, "clipboard": clipboard, "zones": zones, "docking": docking, "network": network, "rdp": rdp,
         "camera": camera, "printers": printers, "drives": drives, "weather": weather, "keyboard": keyboard,
         "battery": battery, "bluetooth": bluetooth, "brightness": brightness, "volume": volume, "notifications": bell,
-        "more": tray.chevron, "help": help, "spotlight": spotlight, "controlcenter": controlCenter, "ai": assistant, "clock": clock
+        "more": tray.chevron, "help": help, "search": searchButton, "controlcenter": controlCenter, "ai": assistant, "clock": clock
     })
     function applyOrder() {
         const want = BarItems.order.map(id => itemById[id]).filter(it => !!it);
@@ -551,10 +551,10 @@ PanelWindow {
                     readonly property bool present: BarItems.show("help") !== "hidden"
                     visible: present && !overflowed
                 }
-                SpotlightButton {
-                    id: spotlight
-                    readonly property bool present: BarItems.show("spotlight") !== "hidden"
-                    overflowKey: "spotlight"
+                SearchButton {
+                    id: searchButton
+                    readonly property bool present: BarItems.show("search") !== "hidden"
+                    overflowKey: "search"
                     visible: present && !overflowed
                 }
                 ControlCenter { id: controlCenter }

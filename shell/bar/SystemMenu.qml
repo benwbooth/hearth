@@ -48,8 +48,8 @@ BarButton {
             }
             MenuItem {
                 text: "Search…"
-                shortcut: Binds.menuShortcut(/"spotlight" "toggle"/)
-                onTriggered: { menu.close(); Spotlight.open = true; }
+                shortcut: Binds.menuShortcut(/"search" "toggle"/)
+                onTriggered: { menu.close(); Search.open = true; }
             }
             MenuSeparator {}
             MenuItem { text: "Sleep"; onTriggered: { menu.close(); Session.run("suspend"); } }

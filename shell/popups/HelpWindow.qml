@@ -314,7 +314,7 @@ Scope {
             Title { text: "App requests" }
             Para { text: "Some apps (Flatpak apps above all, but also browsers and many others) don't reach into the desktop themselves: they ask it, and hearth answers. Most answers need nothing from you: whether you use light or dark mode and your accent colour (so apps match Settings › Appearance and switch with it), and notifications, which show up like any other." }
             Para { text: "Some need a yes from you, so hearth shows a sheet in the middle of the screen. Nothing reaches the app until you press the blue button; Esc or Cancel always says no." }
-            Para { text: "• \"Allow … ?\": an app wants the camera, the microphone, your location, to keep running in the background, or similar. \"Remember\" keeps your answer for that app.\n• \"Share your name with … ?\": an app wants your account's name and picture (Settings › Users & Accounts), for example to fill in a profile. Untick the picture to send only the name.\n• \"Open … With…\": pick which app opens a file or link. Double-click an app to open it straight away.\n• \"Add Web App?\": a browser or app wants to add a website or shortcut as an app. It shows up in Launchpad and Spotlight; you can rename it here first.\n• \"Print\": pick the printer, copies, pages and two-sided printing. Printers are set up in Settings › Printers." }
+            Para { text: "• \"Allow … ?\": an app wants the camera, the microphone, your location, to keep running in the background, or similar. \"Remember\" keeps your answer for that app.\n• \"Share your name with … ?\": an app wants your account's name and picture (Settings › Users & Accounts), for example to fill in a profile. Untick the picture to send only the name.\n• \"Open … With…\": pick which app opens a file or link. Double-click an app to open it straight away.\n• \"Add Web App?\": a browser or app wants to add a website or shortcut as an app. It shows up in Launchpad and Search; you can rename it here first.\n• \"Print\": pick the printer, copies, pages and two-sided printing. Printers are set up in Settings › Printers." }
             Para { text: "When an app wants to write an email for you (\"Send by email\"), it opens in Almanac, or in your default mail app if Almanac can't take it. Open and save dialogs are Grove's; screen sharing and screenshots are arbor's." }
             Item { Layout.fillHeight: true }
         }
@@ -570,7 +570,7 @@ Scope {
             Label { anchors.centerIn: parent; text: "→"; font.pointSize: Theme.fontSize + 8; color: Theme.accent }
         }
 
-        // Spotlight field + microphone.
+        // Search field + microphone.
         Rectangle {
             visible: art.kind === "search"
             anchors.centerIn: parent

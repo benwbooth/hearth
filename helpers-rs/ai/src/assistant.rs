@@ -1,4 +1,4 @@
-//! The assistant (voice and Spotlight's "Ask"): a model calling tools in a
+//! The assistant (voice and Search's "Ask"): a model calling tools in a
 //! loop. hearth's own tools run here or in the shell (launch_app,
 //! desktop_action, get_weather go to the shell as {"type": "tool"} and come
 //! back as toolResult); computer use, Turbine and shell commands ask the user
@@ -666,7 +666,7 @@ impl Assistant {
         }
         let su = self.setup(cfg, p, fast);
         if !was_loaded {
-            // Typed questions (Spotlight) get the saved prompt too.
+            // Typed questions (Search) get the saved prompt too.
             if let Err(e) = self.prime(p, model, &su.tools, &su.system, cfg) { log(&format!("prime: {e:#}")); }
         }
         let mut computer_ok = gs(cfg, "computerUse", "ask") == "allow";

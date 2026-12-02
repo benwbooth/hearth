@@ -909,7 +909,7 @@ Scope {
                 }
                 readonly property var group: app ? TaskGroups.groups.find(g => g.key === app.key) : null
                 readonly property int windows: group ? group.windows.length : 0
-                readonly property int opens: app ? (Spotlight.usage["app:" + app.key] || 0) : 0
+                readonly property int opens: app ? (Search.usage["app:" + app.key] || 0) : 0
                 function row(label, value) { return value ? [{ l: label, v: value }] : []; }
                 readonly property var rows: !e ? [] : [].concat(
                     row("Kind", Launchpad.sectionTitle(app.section)),

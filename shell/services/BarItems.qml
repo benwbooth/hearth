@@ -94,7 +94,7 @@ Singleton {
           dropdown: false, canMove: false, fixed: true, opts: {} },
         { id: "help", label: "Help", icon: "help-contextual", group: "System",
           note: "Find a shortcut, setting or action by typing what you want to do.", dropdown: true, canMove: true, opts: {} },
-        { id: "spotlight", label: "Spotlight", icon: "search", group: "System",
+        { id: "search", label: "Search", icon: "search", group: "System",
           note: "Search apps, files and settings, and calculate (also Super+Space).", dropdown: true, canMove: false, opts: {} },
         { id: "controlcenter", label: "Control Center", icon: "preferences-system", group: "System",
           note: "Wi-Fi, Bluetooth, sound, brightness and Do Not Disturb in one place.", dropdown: true, canMove: false, opts: {} },
@@ -113,7 +113,7 @@ Singleton {
     // left). Items not listed go after these.
     readonly property var overflowOrder: ["treetop.temp", "treetop.net", "treetop.disk", "treetop.vram", "treetop.gpu", "treetop.mem", "treetop.cpu",
         "workspaces", "weather", "devapps", "ai", "media", "clipboard", "zones", "docking", "rdp", "printers", "drives", "keyboard",
-        "brightness", "bluetooth", "help", "camera", "recording", "volume", "network", "battery", "notifications", "spotlight",
+        "brightness", "bluetooth", "help", "camera", "recording", "volume", "network", "battery", "notifications", "search",
         "controlcenter", "clock"]
 
     // ---- the list -------------------------------------------------------
