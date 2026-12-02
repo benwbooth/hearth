@@ -778,8 +778,9 @@ extension store and browser-extension features (tabs, history).
   across the top, rows with what each result is on the right (Application,
   Command, Folder…), and a footer with where you are, what Enter does and
   Ctrl+K Actions. An empty field lists Favorites, then every app. Modes
-  with text or pictures (clip, emoji, snip, font, calc, media) get a detail
-  pane beside the list. Opens with a quick fade and grow from 97% (180 ms),
+  with text or pictures (clip, emoji, snip, font, calc, media) and any
+  search that found files get a detail pane beside the list (Finder-style
+  file details, thumbnails, text). Opens with a quick fade and grow from 97% (180 ms),
   closes in 120 ms.
 
 ## AI

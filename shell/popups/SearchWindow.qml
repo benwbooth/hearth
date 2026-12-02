@@ -310,8 +310,11 @@ Scope {
             return "";
         }
         // Modes whose results need room to show (text, glyphs, previews)
-        // get a detail pane beside the list, like Vicinae's clipboard view.
-        readonly property bool detail: !!mode && ["clip", "emoji", "snip", "font", "calc", "media"].indexOf(mode.mode.key) >= 0
+        // get a detail pane beside the list, like Vicinae's clipboard view;
+        // so does any search that found files (for the whole list, so the
+        // layout doesn't jump as the selection moves between apps and files).
+        readonly property bool detail: mode ? ["clip", "emoji", "snip", "font", "calc", "media"].indexOf(mode.mode.key) >= 0
+                                            : flat.some(r => r.kind === "file")
         readonly property var primary: current ? Search.actionsFor(current)[0] : null
 
         component Keycap: Rectangle {
@@ -638,14 +641,52 @@ Scope {
                                 if (r.kind === "emoji") return r.subtitle;
                                 if (r.kind === "snippet") return (r.snippet.keyword ? "Keyword “" + r.snippet.keyword + "” · " : "") + "Enter " + (Search.cfg.pasteOnEnter ? "pastes" : "copies") + " it";
                                 if (r.kind === "font") return "Ctrl+C copies the name";
+                                if (r.kind === "file") return "";
+                                if (r.kind === "app") return (r.entry.comment || r.entry.genericName || "Application");
+                                if (r.kind === "settings") return "Opens " + r.title + " in Settings";
+                                if (r.kind === "action") return r.item.keys ? "Shortcut: " + r.item.keys : "Runs this action";
+                                if (r.kind === "web") return "Opens a web search in your browser";
+                                if (r.kind === "ask") return "The assistant answers in the voice panel. Change the model in Settings > AI.";
+                                if (r.kind === "mode") return "Lists " + r.title.toLowerCase() + " here; type “" + r.mode + " ” and then what to look for";
+                                if (r.kind === "system") return r.act === "lock" || r.act === "suspend" ? "Right away" : "Asks first";
+                                if (r.kind === "quicklink") return r.query ? "Opens " + Search.qlUrl(r.ql, r.query) : r.ql.url;
+                                if (r.kind === "bookmark") return r.url;
+                                if (r.kind === "script") return r.script.path;
                                 return r.subtitle || "";
                             }
                             visible: text !== ""
                         }
+                        // File details, Finder-style.
+                        Grid {
+                            visible: !!preview.f
+                            columns: 2
+                            columnSpacing: Math.round(8 * win.pt)
+                            rowSpacing: 2
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            Repeater {
+                                model: preview.f ? [
+                                    ["Kind", preview.f.kind === "folder" ? "Folder" : (preview.f.mime || "")],
+                                    ["Size", preview.f.kind === "folder" ? (preview.pv.items !== undefined ? preview.pv.items + (preview.pv.items === 1 ? " item" : " items") : "") : win.size(preview.f.size)],
+                                    ["Modified", preview.f.mtime ? new Date(preview.f.mtime * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) : ""],
+                                    ["Where", win.prettyDir(preview.f.dir)]
+                                ].filter(x => x[1]).reduce((a, x) => a.concat(x), []) : []
+                                Label {
+                                    required property var modelData
+                                    required property int index
+                                    text: modelData
+                                    color: index % 2 === 0 ? Theme.fgSecondary : Theme.fg
+                                    horizontalAlignment: index % 2 === 0 ? Text.AlignRight : Text.AlignLeft
+                                    font.pointSize: Theme.smallFontSize
+                                    width: index % 2 === 0 ? Math.round(60 * win.pt) : preview.width - Math.round(76 * win.pt)
+                                    elide: Text.ElideMiddle
+                                }
+                            }
+                        }
                         Label {
                             width: parent.width
                             visible: text !== ""
-                            text: preview.r && (preview.r.kind === "clip" || preview.r.kind === "emoji") ? (preview.r.body || "")
+                            text: preview.f ? (preview.f.snippet || preview.pv.text || "")
+                                : preview.r && (preview.r.kind === "clip" || preview.r.kind === "emoji") ? (preview.r.body || "")
                                 : preview.r && preview.r.kind === "snippet" ? Search.expand(preview.r.snippet.text) : ""
                             color: Theme.fgDim
                             font.pointSize: Theme.smallFontSize
