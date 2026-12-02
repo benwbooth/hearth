@@ -540,6 +540,7 @@ Scope {
                         }
                     }
                 }
+                ScrollAssist { flickable: list }
 
                 Rectangle {
                     visible: win.detail

@@ -129,6 +129,25 @@ fn image_ext(preview: &str) -> Option<String> {
     RE.captures(preview).map(|c| c[1].to_string())
 }
 
+/// Decode item `id` and write a thumbnail of it to `dest`: vips shrinks it
+/// to fit 480x480; without vips (or if it fails) the picture itself.
+fn make_thumb(db: &Path, id: &str, ext: &str, dest: &Path) {
+    let full = dest.with_extension(format!("full.{ext}"));
+    let Ok(f) = std::fs::File::create(&full) else { return };
+    let _ = ch(db, &["decode", id]).stdin(Stdio::null()).stdout(f).stderr(Stdio::null()).status();
+    let part = dest.with_extension("part.png");
+    let ok = Command::new("vips")
+        .arg("thumbnail").arg(&full).arg(&part).arg("480").args(["--height", "480"])
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().map(|s| s.success()).unwrap_or(false);
+    if ok && std::fs::rename(&part, dest).is_ok() {
+        let _ = std::fs::remove_file(&full);
+    } else {
+        let _ = std::fs::remove_file(&part);
+        let _ = std::fs::rename(&full, dest);
+    }
+}
+
 /// `rm -f "$thumbs/PREFIX"*SUFFIX` (bash's glob: no hidden files).
 fn rm_glob(dir: &Path, prefix: &str) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -231,12 +250,14 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
                     };
                     let mut thumb = String::new();
                     if let Some(ext) = image_ext(prev) {
-                        let name = format!("{kind}-{id}.{ext}");
+                        // A real thumbnail (at most 480 px), not the picture
+                        // itself: a row decoding a full 5120x2160 screenshot
+                        // (~44 MB each, again every time it scrolled back
+                        // into view) stalled scrolling for seconds.
+                        let name = format!("{kind}-{id}.t.png");
                         let path = dbs.thumbs.join(&name);
                         if std::fs::metadata(&path).map(|m| m.len() == 0).unwrap_or(true) {
-                            if let Ok(f) = std::fs::File::create(&path) {
-                                let _ = ch(db, &["decode", id]).stdin(Stdio::null()).stdout(f).stderr(Stdio::null()).status();
-                            }
+                            make_thumb(db, id, &ext, &path);
                         }
                         thumb = path.to_string_lossy().into_owned();
                         keep.insert(name);

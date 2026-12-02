@@ -185,11 +185,15 @@ Indicator {
                 }
             }
 
-            // The items.
-            ListView {
-                id: list
+            // The items (ScrollAssist: a plain ListView moves a few pixels
+            // per wheel notch and doesn't glide on a touchpad).
+            Item {
                 Layout.fillWidth: true
                 visible: view.mode === "list" && view.shown.length > 0
+                implicitHeight: list.implicitHeight
+            ListView {
+                id: list
+                anchors.fill: parent
                 implicitHeight: Math.min(contentHeight, 440)
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
@@ -206,6 +210,8 @@ Indicator {
                 }
                 readonly property var host: view
                 delegate: ClipRow { view: list.host }
+            }
+            ScrollAssist { flickable: list }
             }
 
             Label {
