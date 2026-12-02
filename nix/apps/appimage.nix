@@ -54,8 +54,9 @@ in
     enable = lib.mkEnableOption "AppImages on the Hearth desktop (DwarFS AppImages too)";
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.appimage-run;
-      defaultText = lib.literalExpression "pkgs.appimage-run";
+      # With the libraries AppImages expect from a distro (appimage-libs.nix).
+      default = pkgs.appimage-run.override { extraPkgs = import ./appimage-libs.nix; };
+      defaultText = lib.literalExpression "pkgs.appimage-run with appimage-libs.nix";
       description = "The appimage-run that opens squashfs AppImages.";
     };
   };
