@@ -12,7 +12,8 @@ Item {
     property string tip: ""
     default property alias control: holder.data
     width: parent ? parent.width : 400
-    implicitHeight: Math.max(44, texts.implicitHeight + 16)
+    // Tall controls (a form, a text box) make the row taller.
+    implicitHeight: Math.max(44, texts.implicitHeight + 16, holder.height + 16)
     opacity: enabled ? 1 : 0.5
 
     // Picked in Settings search: scroll into view and flash.

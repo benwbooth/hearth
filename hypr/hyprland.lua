@@ -144,7 +144,6 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("printf 'Xft.dpi: 128\\nXcursor.size: " .. math.floor(cursor_size * 4 / 3 + 0.5) .. "\\nXcursor.theme: " .. cursor_theme .. "\\n' | xrdb -merge")
     hl.exec_cmd("uwsm app -- hearth")
     -- Launcher daemon (also keeps the clipboard history).
-    hl.exec_cmd("uwsm app -- vicinae server")
     -- hypridle runs as its own systemd user unit (services.hypridle).
     -- KWallet: SDDM's PAM module holds the login password until this hands
     -- it to kwalletd (Plasma's startup does the same).
@@ -203,10 +202,10 @@ end
 
 local M = "SUPER"
 
--- Launcher (Vicinae): tap Super (Plasma's "Meta"), Alt+F1 or Alt+Space.
-hl.bind(M .. " + SUPER_L", hl.dsp.exec_cmd("vicinae toggle"), { release = true })
-hl.bind("ALT + F1", hl.dsp.exec_cmd("vicinae toggle"))
-hl.bind("ALT + SPACE", hl.dsp.exec_cmd("vicinae toggle"))
+-- Launcher (hearth's Search): tap Super (Plasma's "Meta"), Alt+F1 or Alt+Space.
+hl.bind(M .. " + SUPER_L", hl.dsp.exec_cmd("hearth-ipc call search toggle"), { release = true })
+hl.bind("ALT + F1", hl.dsp.exec_cmd("hearth-ipc call search toggle"))
+hl.bind("ALT + SPACE", hl.dsp.exec_cmd("hearth-ipc call search toggle"))
 -- Super+1..9: activate task manager entry N (as in Plasma).
 for i = 1, 9 do
     hl.bind(M .. " + " .. i, hl.dsp.exec_cmd(hearth_ipc .. "tasks activate " .. i))
@@ -220,7 +219,7 @@ hl.bind(M .. " + F", hl.dsp.window.fullscreen())
 hl.bind(M .. " + Page_Down", hl.dsp.window.move({ workspace = "special:minimized", follow = false }))
 hl.bind(M .. " + SHIFT + Page_Down", hl.dsp.workspace.toggle_special("minimized"))
 hl.bind(M .. " + V", hl.dsp.exec_cmd("hearth-ipc call clipboard toggle"))
-hl.bind(M .. " + SHIFT + V", hl.dsp.exec_cmd("vicinae cmd launch clipboard:history"))
+hl.bind(M .. " + SHIFT + V", hl.dsp.exec_cmd("hearth-ipc call search mode clip"))
 hl.bind(M .. " + T", hl.dsp.window.float({ action = "toggle" }))
 hl.bind(M .. " + ALT + SPACE", cycle_layout)
 hl.bind(M .. " + J", hl.dsp.layout("togglesplit"))

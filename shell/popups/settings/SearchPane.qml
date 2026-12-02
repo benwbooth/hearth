@@ -7,13 +7,15 @@ import "../../services"
 import "../.."
 
 // Settings > Search (services/Search.qml): what Search shows, which
-// folders the indexer (recoll, hearth-indexer.service) reads, and what it
-// leaves out.
+// folders the indexer (recoll, hearth-indexer.service) reads, what it
+// leaves out, and snippets, quicklinks, aliases and script commands.
 ColumnLayout {
     id: pane
     spacing: 14
 
     readonly property var cfg: Search.cfg
+    property string editingSnippet: ""      // name of the snippet in the form
+    property string editingQuicklink: ""    // keyword of the quicklink in the form
     readonly property string home: Quickshell.env("HOME")
     function tilde(p) { return p.startsWith(home) ? "~" + p.slice(home.length) : p; }
     function localPath(url) { return decodeURIComponent(String(url).replace(/^file:\/\//, "")); }
@@ -217,6 +219,215 @@ ColumnLayout {
                 text: pane.cfg.excludeNames.join(" ")
                 onAccepted: Settings.set("search.excludeNames", text.split(/\s+/).filter(s => s))
                 input.onEditingFinished: Settings.set("search.excludeNames", text.split(/\s+/).filter(s => s))
+            }
+        }
+    }
+
+    // ---- Snippets, quicklinks, aliases, scripts (Search's modes) ----
+    Label { text: "Snippets"; font.weight: Font.DemiBold }
+    Label {
+        Layout.fillWidth: true
+        text: "Text you use often. Find one by its name or keyword in Search (or type “snip ”). {date}, {time}, {datetime} and {isodate} are filled in when you use it."
+        color: Theme.fgDim
+        wrapMode: Text.Wrap
+    }
+    SettingsGroup {
+        SettingsRow {
+            label: "Enter pastes"
+            note: "Enter pastes snippets, clipboard items and emoji into the window you were in. Off: Enter copies, Shift+Enter pastes."
+            Toggle { checked: !!pane.cfg.pasteOnEnter; onToggled: c => Settings.set("search.pasteOnEnter", c) }
+        }
+        Repeater {
+            model: Search.snippets
+            Column {
+                id: sr
+                required property var modelData
+                required property int index
+                width: parent ? parent.width : 0
+                spacing: 0
+                SettingsDivider {}
+                SettingsRow {
+                    label: sr.modelData.name + (sr.modelData.keyword ? "  “" + sr.modelData.keyword + "”" : "")
+                    note: sr.modelData.text.replace(/\s+/g, " ").slice(0, 90)
+                    RowLayout {
+                        PushButton {
+                            text: "Edit"
+                            onClicked: { snipName.text = sr.modelData.name; snipKey.text = sr.modelData.keyword || ""; snipText.text = sr.modelData.text; pane.editingSnippet = sr.modelData.name; }
+                        }
+                        PushButton {
+                            text: "Remove"
+                            destructive: true
+                            onClicked: Settings.set("search.snippets", Search.snippets.filter(x => x.name !== sr.modelData.name))
+                        }
+                    }
+                }
+            }
+        }
+        SettingsDivider {}
+        SettingsRow {
+            label: pane.editingSnippet ? "Edit snippet" : "New snippet"
+            note: "Name, an optional short keyword, and the text."
+            ColumnLayout {
+                spacing: 6
+                RowLayout {
+                    TextBox { id: snipName; implicitWidth: 200; placeholder: "Name (e.g. Home address)" }
+                    TextBox { id: snipKey; implicitWidth: 110; placeholder: "Keyword" }
+                }
+                Rectangle {
+                    implicitWidth: 316
+                    implicitHeight: 84
+                    radius: Theme.radius
+                    color: Theme.bgRaised
+                    border.color: snipText.activeFocus ? Theme.accent : Theme.border
+                    TextEdit {
+                        id: snipText
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        wrapMode: TextEdit.Wrap
+                        renderType: Text.NativeRendering
+                        color: Theme.fg
+                        selectionColor: Theme.accentDim
+                        font.family: Theme.fontFamily
+                        font.pointSize: Theme.fontSize
+                        clip: true
+                        Label { visible: !snipText.text; text: "Text"; color: Theme.fgSecondary }
+                    }
+                }
+                RowLayout {
+                    PushButton {
+                        text: pane.editingSnippet ? "Save" : "Add Snippet"
+                        primary: true
+                        enabled: snipName.text.trim() !== "" && snipText.text !== ""
+                        onClicked: {
+                            const s = { name: snipName.text.trim(), keyword: snipKey.text.trim(), text: snipText.text };
+                            const rest = Search.snippets.filter(x => x.name !== s.name && x.name !== pane.editingSnippet);
+                            Settings.set("search.snippets", rest.concat([s]));
+                            snipName.text = ""; snipKey.text = ""; snipText.text = ""; pane.editingSnippet = "";
+                        }
+                    }
+                    PushButton {
+                        visible: pane.editingSnippet !== ""
+                        text: "Cancel"
+                        onClicked: { snipName.text = ""; snipKey.text = ""; snipText.text = ""; pane.editingSnippet = ""; }
+                    }
+                }
+            }
+        }
+    }
+
+    Label { text: "Quicklinks"; font.weight: Font.DemiBold }
+    Label {
+        Layout.fillWidth: true
+        text: "A keyword, a space and what to look for opens a web page: “gh nixpkgs” searches GitHub. {query} in the address is replaced by what you type. Ones marked “Search With” are offered at the end of every search."
+        color: Theme.fgDim
+        wrapMode: Text.Wrap
+    }
+    SettingsGroup {
+        Repeater {
+            model: Search.quicklinks
+            Column {
+                id: qr
+                required property var modelData
+                required property int index
+                width: parent ? parent.width : 0
+                spacing: 0
+                SettingsDivider { visible: qr.index > 0 }
+                SettingsRow {
+                    label: qr.modelData.name + "  “" + qr.modelData.keyword + "”"
+                    note: qr.modelData.url
+                    RowLayout {
+                        PushButton {
+                            text: qr.modelData.fallback ? "✓ Search With" : "Search With"
+                            tooltip: "Offer it at the end of every search"
+                            onClicked: Settings.set("search.quicklinks", Search.quicklinks.map(x => x.keyword === qr.modelData.keyword ? Object.assign({}, x, { fallback: !x.fallback }) : x))
+                        }
+                        PushButton {
+                            text: "Edit"
+                            onClicked: { qlName.text = qr.modelData.name; qlKey.text = qr.modelData.keyword; qlUrl.text = qr.modelData.url; pane.editingQuicklink = qr.modelData.keyword; }
+                        }
+                        PushButton {
+                            text: "Remove"
+                            destructive: true
+                            onClicked: Settings.set("search.quicklinks", Search.quicklinks.filter(x => x.keyword !== qr.modelData.keyword))
+                        }
+                    }
+                }
+            }
+        }
+        SettingsDivider {}
+        SettingsRow {
+            label: pane.editingQuicklink ? "Edit quicklink" : "New quicklink"
+            note: "Name, keyword and address, e.g. https://crates.io/search?q={query}"
+            ColumnLayout {
+                spacing: 6
+                RowLayout {
+                    TextBox { id: qlName; implicitWidth: 200; placeholder: "Name (e.g. Crates)" }
+                    TextBox { id: qlKey; implicitWidth: 110; placeholder: "Keyword" }
+                }
+                TextBox { id: qlUrl; implicitWidth: 316; placeholder: "https://…{query}" }
+                RowLayout {
+                    PushButton {
+                        text: pane.editingQuicklink ? "Save" : "Add Quicklink"
+                        primary: true
+                        enabled: qlName.text.trim() !== "" && /^\S+$/.test(qlKey.text.trim()) && /^[a-z][a-z0-9+.-]*:/i.test(qlUrl.text.trim())
+                        onClicked: {
+                            const old = Search.quicklinks.find(x => x.keyword === pane.editingQuicklink);
+                            const q = { name: qlName.text.trim(), keyword: qlKey.text.trim(), url: qlUrl.text.trim(), fallback: old ? !!old.fallback : false };
+                            const rest = Search.quicklinks.filter(x => x.keyword !== q.keyword && x.keyword !== pane.editingQuicklink);
+                            Settings.set("search.quicklinks", rest.concat([q]));
+                            qlName.text = ""; qlKey.text = ""; qlUrl.text = ""; pane.editingQuicklink = "";
+                        }
+                    }
+                    PushButton {
+                        visible: pane.editingQuicklink !== ""
+                        text: "Cancel"
+                        onClicked: { qlName.text = ""; qlKey.text = ""; qlUrl.text = ""; pane.editingQuicklink = ""; }
+                    }
+                    PushButton {
+                        text: "Restore Defaults"
+                        tooltip: "DuckDuckGo, Wikipedia, GitHub, YouTube, NixOS packages and options, Maps"
+                        onClicked: Settings.set("search.quicklinks", null)
+                    }
+                }
+            }
+        }
+    }
+
+    Label { text: "Aliases"; font.weight: Font.DemiBold }
+    Label {
+        Layout.fillWidth: true
+        text: "A short word that finds something first: give Firefox the alias “ff”. Set one with Ctrl+K > Set Alias… on any app, file, setting or command in Search."
+        color: Theme.fgDim
+        wrapMode: Text.Wrap
+    }
+    SettingsGroup {
+        Repeater {
+            model: Search.aliases
+            Column {
+                id: ar
+                required property var modelData
+                required property int index
+                width: parent ? parent.width : 0
+                spacing: 0
+                SettingsDivider { visible: ar.index > 0 }
+                SettingsRow {
+                    readonly property var res: Search.resultFor(ar.modelData)
+                    label: "“" + ar.modelData.alias + "”  " + (res ? res.title : ar.modelData.key)
+                    note: res ? (res.subtitle || "") : "Not found any more"
+                    PushButton {
+                        text: "Remove"
+                        onClicked: Settings.set("search.aliases", Search.aliases.filter(x => x.alias !== ar.modelData.alias))
+                    }
+                }
+            }
+        }
+        SettingsDivider { visible: Search.aliases.length > 0 }
+        SettingsRow {
+            label: "Script commands"
+            note: "Programs and scripts in ~/.config/hearth/scripts show up in Search as commands. A line “# title: Name” names one (Raycast's “@raycast.title” works too)."
+            PushButton {
+                text: "Open Folder"
+                onClicked: { Quickshell.execDetached(["mkdir", "-p", Search.scriptsDir]); Launch.open(Search.scriptsDir); }
             }
         }
     }

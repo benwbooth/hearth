@@ -134,7 +134,7 @@ in
   # The shell and the tools the session runs beside it: wallpaper, night
   # light, idle/lock (swaybg, wlsunset, swayidle), X11 apps
   # (xwayland-satellite), the screenshot editor of the Print overlay
-  # (satty) and the launcher (vicinae).
+  # (satty). The launcher is hearth's Search.
   environment.systemPackages = [
     hearth
     # xdg-open, and `open` for short, through hearth-open (GIO: default
@@ -147,7 +147,6 @@ in
     pkgs.swaybg pkgs.wlsunset pkgs.swayidle
     pkgs.xwayland-satellite
     pkgs.satty
-    pkgs.vicinae
   ];
 
   # Services hearth (and grove) use that Plasma used to turn on: UDisks2

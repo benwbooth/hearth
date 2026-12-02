@@ -22,7 +22,8 @@ indicators for everything the Plasma tray did, Settings and Help windows.
 - Clipboard history (like Klipper): the clipboard icon in the menu bar or
   Super+V (`hearth-ipc call clipboard toggle`); kept by cliphist, fed by
   `wl-paste --watch helpers/hearth-clipboard store` (needs the compositor's
-  data-control protocol). Settings > Clipboard. Vicinae's is on Super+Shift+V.
+  data-control protocol). Settings > Clipboard. Search's clipboard mode
+  (`clip `, Super+Shift+V) searches the same history with previews.
 - arbor settings from the GUI (Settings > Displays, Keyboard, Keyboard
   Shortcuts, Window Rules; the arbor config itself is a read-only nix-store
   file): hearth writes `~/.config/hearth/arbor-{displays,keyboard,binds,rules}.kdl`
@@ -635,8 +636,9 @@ screen. Results come grouped: Top Hit, Applications, Commands, System
 Settings, Actions, Documents, Folders, Images, Other, the calculator, web
 suggestions (off by default) and "Ask hearth", with a preview of the
 selected one (thumbnail, kind, size, date, where, a matching snippet). An
-empty field shows your Favorites. It covers what Vicinae did for us
-(Raycast-style launcher), without its extensions.
+empty field shows your Favorites. It replaced Vicinae (a Raycast-style
+launcher) in December 2026: everything we used it for is here, without its
+extension store and browser-extension features (tabs, history).
 
 - Keys: ↑ ↓ choose; Tab, Shift+Tab or ⌘↑ ⌘↓ (Super or Ctrl) jump between
   groups; Return runs the result's first action; ⌘Return shows the file in
@@ -657,9 +659,37 @@ empty field shows your Favorites. It covers what Vicinae did for us
   `win ` open windows (most recent first), `media ` MPRIS players with
   cover art. Typing the keyword or the mode's name offers it under
   Commands; Return types the keyword in.
+- More modes: `emoji ` emoji and symbols (Unicode's emoji-test.txt and
+  CLDR's English words, parsed and filtered in a WorkerScript,
+  `services/emoji-worker.js`; recently used first), `snip ` snippets,
+  `calc ` calculator history (results you copied), `kill ` your processes
+  busiest first (refreshed every 2 s; Quit = SIGTERM, Force Quit = SIGKILL),
+  `font ` fontconfig's families with a preview in the font, `bm ` bookmarks
+  of Chromium-family browsers (Brave, Chrome, Chromium, Vivaldi, Edge; read
+  with jq when the mode opens).
+- Snippets (Settings > Search): name, keyword and text; `{date}`,
+  `{time}`, `{datetime}`, `{isodate}` are filled in. A snippet's keyword
+  makes it the Top Hit.
+- Quicklinks (Settings > Search): a keyword, a space and what to look for
+  opens an address with `{query}` replaced (`gh nixpkgs`). Defaults:
+  DuckDuckGo (ddg), Wikipedia (wiki), GitHub (gh), YouTube (yt), NixOS
+  Packages (nixpkgs), NixOS Options (nixopt), Maps (maps). Ones marked
+  "Search With" (DuckDuckGo, Wikipedia) are offered at the end of every
+  search, like Vicinae's fallback commands.
+- Paste: Copy or Paste into App for clips, snippets and emoji (Enter does
+  one, Shift+Enter the other; Settings > Search > Enter pastes). Pasting
+  sends Ctrl+V (Ctrl+Shift+V in terminals) through `wtype` (the virtual
+  keyboard protocol) once Search has closed.
+- Aliases: Ctrl+K > Set Alias… on an app, file, setting, command, snippet or
+  quicklink; typing the alias makes it the Top Hit. Listed in Settings >
+  Search.
+- Script commands: executables in `~/.config/hearth/scripts` are Commands
+  (`# title: Name`, or Raycast's `@raycast.title`); rescanned whenever Search
+  opens.
 - Commands: Lock Screen, Sleep, Hibernate (where it works), Restart, Shut
-  Down and Log Out (the last ones ask first, like the menu).
-- IPC: `hearth-ipc call search toggle|open|close`, `search "TEXT"`,
+  Down and Log Out (the last ones ask first, like the menu), Open Scripts
+  Folder, and Snippets, Quicklinks & Aliases (Settings).
+- IPC: `hearth-ipc call search toggle|open|close`, `search "TEXT"`, `mode KEY`,
   `showActions` (the panel for the selected result), `action "TITLE"` (run
   one of its actions), `results`.
 - Search words: `kind:pdf|image|folder|document|music|video|spreadsheet`,

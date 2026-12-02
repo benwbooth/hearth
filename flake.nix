@@ -97,7 +97,7 @@
     # Everything the shell's widgets shell out to.
     runtimeDeps = with pkgs; [
       quickshell
-      wl-clipboard cliphist vicinae
+      wl-clipboard cliphist
       ddcutil hyprsunset gammastep
       udisks networkmanager
       curl jq libnotify xdg-utils pciutils cups
@@ -120,6 +120,9 @@
       # Search (hearth-search (helpers-rs), hearth-indexer): the index, the
       # calculator and unit conversions, PDF previews.
       recoll libqalculate poppler-utils
+      # Search's modes: paste into the window you were in (virtual keyboard),
+      # the font list.
+      wtype fontconfig
       # Voice assistant (hearth-voice, hearth-kokoro (helpers-rs)): spoken replies, the
       # listening sounds
       # come from sound-theme-freedesktop (HEARTH_SOUND_DIR below).
@@ -192,12 +195,12 @@
         mkdir -p $out/share/hearth $out/bin
         # arbor/: the arbor config devloop installs live into
         # ~/.config/hearth/arbor/ with each new hearth (no nixos-rebuild).
-        cp -r shell hypr vicinae arbor menus launch $out/share/hearth/
+        cp -r shell hypr arbor menus launch $out/share/hearth/
         # Built-in user pictures (avatars/CREDITS.md), for Settings > Users &
         # Accounts and the login screen: $out/share/hearth/avatars.
         cp -r avatars $out/share/hearth/
         # hearth Settings and About This Computer as apps (Dock, Search,
-        # Vicinae), replacing KDE's System Settings and Info Center.
+        # Launchpad), replacing KDE's System Settings and Info Center.
         mkdir -p $out/share/applications
         cp applications/*.desktop $out/share/applications/
         # The helpers (helpers-rs/), each a link to the one Rust binary.
@@ -236,6 +239,8 @@
           --set-default HEARTH_FONT_DIR ${fontDir} \
           --set-default HEARTH_CLOUD_ICONS ${cloudIcons} \
           --set-default HEARTH_VERSION "${hearthVersion}" \
+          --set-default HEARTH_EMOJI_TEST ${pkgs.unicode-emoji}/share/unicode/emoji/emoji-test.txt \
+          --set-default HEARTH_EMOJI_NAMES ${pkgs.cldr-annotations}/share/unicode/cldr/common/annotations/en.xml \
           --set-default HEARTH_SOUND_DIR ${pkgs.sound-theme-freedesktop}/share/sounds/freedesktop/stereo \
           --set-default HEARTH_XKB_RULES ${pkgs.xkeyboard_config}/share/X11/xkb/rules/evdev.lst \
           --set-default HEARTH_ATSPI_TYPELIB ${pkgs.at-spi2-core}/lib/girepository-1.0:${pkgs.gobject-introspection}/lib/girepository-1.0
@@ -471,7 +476,7 @@
     nixosModules.appearance = import ./nix/appearance.nix self;
     # The time zone from Settings > Date & Time (README "Date & Time").
     nixosModules.datetime = import ./nix/datetime.nix self;
-    # Per-user glue (home-manager): arbor's config include, Vicinae, satty,
+    # Per-user glue (home-manager): arbor's config include, satty,
     # hyprlock, the GTK font.
     homeManagerModules.default = import ./nix/home.nix self;
 

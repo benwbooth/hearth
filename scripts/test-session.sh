@@ -87,7 +87,7 @@ start)
     >"$dir/host-bus.conf"
   daemon "$dir/host-dbus.pid" "$dir/host-dbus.log" dbus-daemon --nofork --config-file="$dir/host-bus.conf"
   for _ in $(seq 50); do [[ -S $dir/host-bus ]] && break; sleep 0.1; done
-  # Ben's config without startup programs (no second hearth, vicinae...).
+  # Ben's config without startup programs (no second hearth...).
   sed -e '/^spawn-/d' -e '/hdr {/,/}/d' -e '/variable-refresh-rate/d' \
     "$repo/arbor/config.kdl" >"$ah/.config/arbor/config.kdl"
   cp "$repo/arbor/hearth-layer-rules.kdl" "$ah/.config/arbor/"

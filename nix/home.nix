@@ -10,8 +10,6 @@ self:
 #   too, which read it from GTK). On Wayland GTK takes it from dconf (also
 #   through the portal), not settings.ini. Light/dark stays with
 #   hearth-color-scheme.
-# - Vicinae (the launcher), themed: our settings live in an imported file so
-#   settings.json stays writable for Vicinae's own settings window.
 # - satty (the screenshot editor hearth's Print overlay pipes captures into):
 #   Enter copies and closes, Ctrl+S saves, Esc quits.
 # - hyprlock (the lock screen fallback, nixosModules.session): Breeze Dark.
@@ -50,16 +48,6 @@ in
         mkdir -p "$d"
         cp ${hearth}/share/hearth/arbor/config.kdl ${hearth}/share/hearth/arbor/hearth-layer-rules.kdl "$d/"
         chmod u+w "$d"/*.kdl
-      fi
-    '';
-
-    xdg.dataFile."vicinae/themes/breeze-dark.toml".source = "${hearth}/share/hearth/vicinae/breeze-dark.toml";
-    xdg.configFile."vicinae/hearth.json".source = "${hearth}/share/hearth/vicinae/hearth.json";
-    home.activation.vicinaeSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      f="$HOME/.config/vicinae/settings.json"
-      if [ ! -e "$f" ]; then
-        mkdir -p "$(dirname "$f")"
-        printf '{\n  "imports": ["./hearth.json"]\n}\n' > "$f"
       fi
     '';
 

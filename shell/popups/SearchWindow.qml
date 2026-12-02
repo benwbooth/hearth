@@ -53,7 +53,9 @@ Scope {
         readonly property string q: Search.query
         readonly property var c: Search.cfg.categories
         readonly property var mode: Search.modeOf(q)
-        readonly property var modeHits: mode ? Search.modeItems(mode.mode.key, mode.rest) : []
+        readonly property var modeHits: mode ? Search.modeItemsFor(mode) : []
+        readonly property var aliasHits: mode ? [] : Search.aliasMatches(q)
+        readonly property var snippetHits: mode ? [] : Search.snippetMatches(q)
         readonly property var apps: c.apps && !mode ? Search.appMatches(q) : []
         readonly property var settingsHits: c.settings && !mode ? Search.paneMatches(q) : []
         readonly property var cmdHits: mode ? [] : Search.commandMatches(q)
@@ -79,6 +81,8 @@ Scope {
         readonly property var topHit: {
             if (calcHits.length) return calcHits[0];
             const cands = [];
+            if (aliasHits.length) cands.push({ r: aliasHits[0], s: aliasHits[0].score });
+            if (snippetHits.length) cands.push({ r: snippetHits[0], s: snippetHits[0].score - 6 });
             if (apps.length) cands.push({ r: apps[0], s: apps[0].score });
             if (cmdHits.length) cands.push({ r: cmdHits[0], s: cmdHits[0].score - 4 });
             if (settingsHits.length) cands.push({ r: settingsHits[0], s: settingsHits[0].score - 8 });
@@ -91,13 +95,16 @@ Scope {
             return without(fileHits).filter(r => kinds.indexOf(r.file.kind) >= 0).slice(0, max);
         }
         readonly property var groups: {
-            if (mode) return [{ title: modeHits.length ? mode.mode.title : mode.mode.title + ": nothing found", items: modeHits }];
+            if (prompt) return [{ title: prompt.title, items: [] }];
+            if (mode) return [{ title: modeHits.length ? mode.mode.title : mode.mode.title + ": " + win.emptyText(mode.mode.key), items: modeHits }];
             if (!q.trim()) return Search.favoriteResults.length ? [{ title: "Favorites", items: Search.favoriteResults }] : [];
             const g = [];
             const add = (title, items) => { if (items.length) g.push({ title: title, items: items }); };
             if (topHit) add("Top Hit", [topHit]);
+            add("Aliases", without(aliasHits));
             add("Applications", without(apps).slice(0, 5));
             add("Commands", without(cmdHits));
+            add("Snippets", without(snippetHits));
             add("System Settings", without(settingsHits));
             const filterOnly = /^(\s*\w+:\S+)+\s*$/.test(q);
             if (!filterOnly) add("Actions", actionHits);
@@ -106,6 +113,7 @@ Scope {
             if (c.images) add("Images", files(["image"], 6));
             if (c.other) add("Other", files(["music", "video", "other"], 4));
             add("Web Suggestions", webHits);
+            if (!filterOnly) add("Search With", Search.fallbackResults(q));
             if (Search.cfg.ask && q.trim().length > 2 && !filterOnly)
                 add("Ask", [{ kind: "ask", query: q.trim(), title: "Ask hearth “" + q.trim() + "”", subtitle: "Assistant (" + win.assistantName() + ")", icon: "audio-input-microphone" }]);
             return g;
@@ -125,6 +133,34 @@ Scope {
         onCurrentChanged: {
             previewTimer.restart();
             if (actsOpen && ident(current) !== ident(actsFor)) actsOpen = false;
+        }
+
+        function emptyText(k) {
+            if (k === "emoji") return Search.emojiError || (Search.emojiReady ? "nothing found" : "loading…");
+            if (k === "kill" && !Search.procs.length) return "loading…";
+            if (k === "font" && !Search.fontFamilies.length) return "loading…";
+            if (k === "bm" && !Search.bookmarks.length) return "none found (Brave, Chrome, Chromium, Vivaldi, Edge)";
+            if (k === "snip" && !Search.snippets.length) return "none yet (Ctrl+K on a result > Snippets… or Settings > Search)";
+            if (k === "calc" && !Search.calcHistory.length) return "empty (results you copy are kept here)";
+            return "nothing found";
+        }
+
+        // --- a line of text asked for in the field (an alias) ---
+        property var prompt: null           // { title, done, saved }
+        function startPrompt(title, initial, done) {
+            actsOpen = false;
+            prompt = { title: title, done: done, saved: field.text };
+            field.text = initial;
+            field.selectAll();
+            field.forceActiveFocus();
+        }
+        function endPrompt(accept) {
+            const p = prompt;
+            if (!p) return;
+            prompt = null;
+            if (accept) p.done(field.text);
+            field.text = p.saved;
+            Search.search(p.saved);
         }
 
         // --- the action panel (Ctrl+K) ---
@@ -176,7 +212,7 @@ Scope {
         // Ctrl+C: the result's own copy action, else its title.
         function copy(r) {
             if (!r) return;
-            const a = Search.actionsFor(r).find(x => x.keys === "Ctrl+C");
+            const a = Search.actionsFor(r).find(x => x.keys === "Ctrl+C") || Search.actionsFor(r).find(x => x.title === "Copy");
             if (a) a.run(); else Quickshell.execDetached(["wl-copy", "--", r.title]);
         }
 
@@ -191,12 +227,14 @@ Scope {
                     Search.search(field.text);
                     win.sel = 0;
                     win.actsOpen = false;
+                    win.prompt = null;
                     stage.scale = 0.92;
                     openAnim.restart();
                 } else {
                     closeAnim.restart();
                 }
             }
+            function onPromptRequested(title, initial, done) { win.startPrompt(title, initial, done); }
             function onActionsRequested() { if (win.current) win.openActions(win.current); }
             function onActionRequested(title) {
                 const r = win.current, a = Search.actionsFor(r).find(x => x.title === title);
@@ -279,18 +317,23 @@ Scope {
                         font.pointSize: Theme.fontSize + 8
                         font.weight: Font.Normal
                         clip: true
-                        onTextEdited: { Search.search(text); win.sel = 0; win.actsOpen = false; }
+                        onTextEdited: { if (win.prompt) return; Search.search(text); win.sel = 0; win.actsOpen = false; }
 
                         Label {
                             anchors.fill: parent
                             visible: !field.text
-                            text: "Search"
+                            text: win.prompt ? "Type, then Enter (Esc cancels)" : "Search"
                             color: Theme.fgSecondary
                             font: field.font
                         }
 
                         Keys.onPressed: e => {
                             const cmd = (e.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
+                            if (win.prompt) {
+                                if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { win.endPrompt(true); e.accepted = true; }
+                                else if (e.key === Qt.Key_Escape) { win.endPrompt(false); e.accepted = true; }
+                                return;
+                            }
                             if (win.actsOpen) {
                                 if (e.key === Qt.Key_Down) win.actSel = Math.min(win.acts.length - 1, win.actSel + 1);
                                 else if (e.key === Qt.Key_Up) win.actSel = Math.max(0, win.actSel - 1);
@@ -305,6 +348,11 @@ Scope {
                             else if (e.key === Qt.Key_Up) { if (cmd) win.jumpGroup(-1); else win.sel = Math.max(0, win.sel - 1); e.accepted = true; }
                             else if (e.key === Qt.Key_Tab) { win.jumpGroup(1); e.accepted = true; }
                             else if (e.key === Qt.Key_Backtab) { win.jumpGroup(-1); e.accepted = true; }
+                            else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && (e.modifiers & Qt.ShiftModifier)) {
+                                const r = win.current, a = Search.actionsFor(r).find(x => x.keys === "Shift+Enter");
+                                if (a) Search.runAction(r, a);
+                                e.accepted = true;
+                            }
                             else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {
                                 if (cmd) { if (!Search.reveal(win.current)) Search.activate(win.current); }
                                 else Search.activate(win.current);
@@ -324,7 +372,7 @@ Scope {
                         anchors.rightMargin: Math.round(14 * win.pt)
                         anchors.verticalCenter: parent.verticalCenter
                         implicitSize: Math.round(26 * win.pt)
-                        visible: !!win.topHit && win.topHit.kind !== "calc"
+                        visible: !!win.topHit && win.topHit.kind !== "calc" && !win.prompt
                         opacity: visible ? 1 : 0
                         name: win.topHit ? win.topHit.icon : ""
                         fallback: "text-x-generic"
@@ -415,7 +463,14 @@ Scope {
                                                     implicitSize: parent.width
                                                     name: row.modelData.icon
                                                     fallback: row.modelData.kind === "file" ? "text-x-generic" : "application-x-executable"
-                                                    visible: !row.modelData.image
+                                                    visible: !row.modelData.image && !row.modelData.glyph
+                                                }
+                                                Label {
+                                                    anchors.centerIn: parent
+                                                    visible: !!row.modelData.glyph
+                                                    text: row.modelData.glyph || ""
+                                                    font.pointSize: Theme.fontSize + 2
+                                                    renderType: Text.QtRendering
                                                 }
                                                 Image {
                                                     anchors.fill: parent
@@ -451,14 +506,14 @@ Scope {
                                 }
                             }
                             Label {
-                                visible: !Search.filesDone
+                                visible: !Search.filesDone && !win.prompt
                                 x: Math.round(10 * win.pt)
                                 height: win.rowH
                                 text: "Searching files…"
                                 color: Theme.fgSecondary
                             }
                             Label {
-                                visible: Search.filesDone && Search.filesError === "noindex"
+                                visible: Search.filesDone && Search.filesError === "noindex" && !win.prompt && !win.mode
                                 x: Math.round(10 * win.pt)
                                 width: rows.width - 2 * x
                                 height: win.rowH
@@ -526,9 +581,23 @@ Scope {
                                           : preview.f.kind === "image" ? "file://" + preview.f.path
                                           : preview.pv.thumb ? "file://" + preview.pv.thumb : ""
                                 }
+                                Label {
+                                    anchors.fill: parent
+                                    visible: !!(preview.r && (preview.r.glyph || preview.r.kind === "font"))
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                    wrapMode: Text.Wrap
+                                    elide: Text.ElideNone
+                                    renderType: Text.QtRendering
+                                    text: !preview.r ? "" : preview.r.glyph ? preview.r.glyph : "Aa Bb Cc\nThe quick brown fox jumps over the lazy dog\n0123456789"
+                                    font.family: preview.r && preview.r.kind === "font" ? preview.r.family : Theme.fontFamily
+                                    font.pointSize: preview.r && preview.r.glyph ? 72 : Theme.fontSize + 6
+                                    fontSizeMode: Text.Fit
+                                    minimumPointSize: 9
+                                }
                                 Icon {
                                     anchors.centerIn: parent
-                                    visible: !bigImg.visible && preview.r && preview.r.kind !== "calc"
+                                    visible: !bigImg.visible && preview.r && preview.r.kind !== "calc" && !preview.r.glyph && preview.r.kind !== "font"
                                     implicitSize: Math.round(96 * win.pt)
                                     name: preview.r ? preview.r.icon : ""
                                     fallback: "text-x-generic"
@@ -575,6 +644,14 @@ Scope {
                                     if (r.kind === "window") return r.subtitle;
                                     if (r.kind === "clip") return r.clip.pinned ? "Pinned · Enter copies it" : "Enter copies it";
                                     if (r.kind === "media") return r.body || r.player.identity;
+                                    if (r.kind === "emoji") return r.subtitle;
+                                    if (r.kind === "snippet") return (r.snippet.keyword ? "Keyword “" + r.snippet.keyword + "” · " : "") + "Enter " + (Search.cfg.pasteOnEnter ? "pastes" : "copies") + " it";
+                                    if (r.kind === "quicklink") return r.query ? "Opens " + Search.qlUrl(r.ql, r.query) : r.ql.url;
+                                    if (r.kind === "process") return r.subtitle + ". Enter asks it to quit; Ctrl+K > Force Quit stops it at once.";
+                                    if (r.kind === "font") return "Ctrl+C copies the name";
+                                    if (r.kind === "bookmark") return r.url;
+                                    if (r.kind === "cmd") return "Command";
+                                    if (r.kind === "script") return r.script.path;
                                     return "";
                                 }
                                 visible: text !== ""
@@ -608,7 +685,9 @@ Scope {
                             Label {
                                 width: parent.width
                                 visible: text !== ""
-                                text: preview.f ? (preview.f.snippet || preview.pv.text || "") : preview.r && preview.r.kind === "clip" ? (preview.r.body || "") : ""
+                                text: preview.f ? (preview.f.snippet || preview.pv.text || "")
+                                    : preview.r && (preview.r.kind === "clip" || preview.r.kind === "emoji") ? (preview.r.body || "")
+                                    : preview.r && preview.r.kind === "snippet" ? Search.expand(preview.r.snippet.text) : ""
                                 color: Theme.fgDim
                                 font.pointSize: Theme.smallFontSize
                                 wrapMode: Text.Wrap

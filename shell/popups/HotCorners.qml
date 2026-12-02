@@ -36,7 +36,7 @@ Scope {
             break;
         case "desktop": showDesktop(); break;
         case "lock": Session.run("lock"); break;
-        case "launcher": Quickshell.execDetached(["vicinae", "toggle"]); break;
+        case "launcher": Search.toggle(); break;
         case "launchpad": Launchpad.toggle(); break;
         case "notifications": Notifications.toggleCenter(); break;
         case "displayoff":

@@ -174,6 +174,8 @@ if ((${#fails[@]} == 0)); then
     ipc overview close; sleep 0.5
     ipc search open; sleep 1.5; ipc search close; sleep 0.5; ipc settings openPane search; sleep 1
     ipc search search "clip "; sleep 1; ipc search showActions; sleep 0.5; ipc search close; sleep 0.5
+    ipc search mode emoji; sleep 1; ipc search search "kill "; sleep 2.5; ipc search search "gh hearth"; sleep 0.5; ipc search close; sleep 0.5
+    ipc settings openPane search; sleep 1
     ipc screenshot screen; sleep 2.5
     if ((reload)); then
       log "restarting arbor in place"

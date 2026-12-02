@@ -56,12 +56,12 @@ Singleton {
         return m === screen.name;
     }
 
-    // The launcher is Vicinae; kept so `hearth-ipc call launcher toggle`
+    // The launcher is Search; kept so `hearth-ipc call launcher toggle`
     // still works.
     IpcHandler {
         target: "launcher"
-        function toggle(): void { Quickshell.execDetached(["vicinae", "toggle"]); }
-        function open(): void { Quickshell.execDetached(["vicinae", "open"]); }
-        function close(): void { Quickshell.execDetached(["vicinae", "close"]); }
+        function toggle(): void { Search.toggle(); }
+        function open(): void { Search.open = true; }
+        function close(): void { Search.open = false; }
     }
 }
