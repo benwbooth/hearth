@@ -441,7 +441,7 @@ Item {
                     visible: Greeter.sessions.length > 0
                     k: root.k
                     flat: true
-                    icon: "preferences-system-windows-symbolic"
+                    icon: "desktop-symbolic"
                     text: (Greeter.session ? Greeter.session.name : "") + (Greeter.sessions.length > 1 ? "  ▾" : "")
                     tip: Greeter.sessions.length > 1 ? "Which desktop to start. Click to choose another." : "The desktop that starts when you log in"
                     onClicked: { a11yMenu.open = false; if (Greeter.sessions.length > 1) sessionMenu.open = !sessionMenu.open; }
