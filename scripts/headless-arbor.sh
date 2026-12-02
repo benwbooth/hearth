@@ -14,7 +14,15 @@ headless_arbor_bin() {
   local bin=${1:-}
   if [[ -z $bin ]]; then
     bin=${XDG_STATE_HOME:-$HOME/.local/state}/devloop/arbor/bin/arbor
-    [[ -x $bin ]] || bin=$(command -v arbor) || { echo "no arbor" >&2; return 1; }
+    # devloop's build from before the running system (a nixpkgs upgrade it
+    # hasn't rebuilt for yet) can't load the new Mesa's EGL ("None of the
+    # following EGL extensions is supported": 26.11, 2026-12-02): the
+    # system's arbor then. Symlink times, not their store targets'.
+    if [[ -x $bin && -L /run/current-system ]] &&
+       (( $(stat -c %Y "$(dirname "$bin")" 2>/dev/null || echo 0) < $(stat -c %Y /run/current-system) )); then
+      bin=
+    fi
+    [[ -n $bin && -x $bin ]] || bin=$(command -v arbor) || { echo "no arbor" >&2; return 1; }
   fi
   grep -qa ARBOR_HEADLESS_OUTPUTS "$(readlink -f "$bin")" || {
     echo "$bin has no headless backend (ARBOR_BACKEND=headless); use a newer arbor (--arbor BIN)" >&2
