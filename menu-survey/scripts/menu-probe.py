@@ -330,7 +330,15 @@ def heavy_build(attr, unfree):
             continue
         if building and l.strip().endswith(".drv"):
             drvs.append(os.path.basename(l.strip())[33:-4])
-    heavy = [d for d in drvs if HEAVY.search(d) or re.search(r"chromium|firefox|webkit|qtwebengine|electron|thunderbird", d, re.I)]
+    # Not heavy: an -env (links to built things) and Electron's prebuilt
+    # binary (electron-41.10.7 from its release zip: insecure ones aren't
+    # cached, but nothing compiles). Electron built from source is
+    # electron-unwrapped.
+    def is_heavy(d):
+        if d.endswith("-env") or re.fullmatch(r"electron-v?[\d.]+(-linux-x64\.zip)?", d):
+            return False
+        return bool(HEAVY.search(d) or re.search(r"chromium|firefox|ladybird|servo|webkit|qtwebengine|electron-unwrapped|thunderbird", d, re.I))
+    heavy = [d for d in drvs if is_heavy(d)]
     return bool(heavy) or len(drvs) > 40, f"{len(drvs)} to build" + (f", heavy: {heavy[:3]}" if heavy else "")
 
 
