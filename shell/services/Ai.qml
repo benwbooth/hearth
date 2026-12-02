@@ -17,7 +17,6 @@ Singleton {
     readonly property var defaults: ({
         allowCloud: false,              // the Claude/Codex/Gemini CLIs may be used
         unloadOnFullscreen: false,      // free VRAM while a game or video is full screen
-        menuBarStats: true,             // GPU busy % and VRAM % next to the AI icon
         // Memory manager (helpers/hearth-ai Arbiter): models unused this
         // many minutes unload (slow loaders get loadTimeFactor x their load
         // time, up to an hour); a full card evicts idle models first.

@@ -22,11 +22,7 @@ Indicator {
     active: popup.open || Voice.visible
     tooltip: Voice.phase === "listening" ? "Listening…" : "Assistant and AI models"
     tooltipSub: Voice.shortcutText + " asks by voice"
-        + (Ai.mainGpu ? `\nGPU ${Ai.mainGpu.busy}% busy · graphics memory ${Ai.mainGpu.percent}% (${Ai.mainGpu.usedText} of ${Ai.mainGpu.totalText})` : "")
         + (Ai.loaded.length ? "\n" + Ai.loaded.map(m => `${m.name} loaded` + (m.vramText ? ` (${m.vramText})` : "")).join("\n") : "")
-    // GPU busy % and graphics memory % next to the icon (Settings > AI).
-    text: Ai.cfg.menuBarStats !== false && Ai.mainGpu && Ai.mainGpu.busy !== null && Ai.mainGpu.busy !== undefined
-          ? `${Ai.mainGpu.busy}% · ${Ai.mainGpu.percent}%` : ""
     onRightClicked: Settings.openRequested("ai")
 
     Connections {

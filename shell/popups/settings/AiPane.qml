@@ -118,12 +118,6 @@ ColumnLayout {
                 onPicked: v => Settings.set("ai.contextSize", v)
             }
         }
-        SettingsDivider {}
-        SettingsRow {
-            label: "Show GPU use in the menu bar"
-            note: "GPU busy % and graphics memory % next to the AI icon."
-            Toggle { checked: pane.cfg.menuBarStats !== false; onToggled: c => Settings.set("ai.menuBarStats", c) }
-        }
     }
 
     // --- assistant ---

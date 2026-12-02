@@ -848,7 +848,7 @@ One hub for every model the desktop uses: `hearth-ai` (`helpers-rs/ai`),
   category (downloaded over HTTP into the Hugging Face cache layout,
   `~/.cache/huggingface/hub/models--org--name`, where other tools find it).
 - Graphics memory: GPU busy % and VRAM used/total per GPU from amdgpu's
-  sysfs (also next to the AI icon), GTT spill, and per process from DRM
+  sysfs, GTT spill, and per process from DRM
   fdinfo (`drm-memory-vram`/`gtt`, `drm-engine-*` for GPU time). Models
   other apps hold are found by the model files they have mapped or open
   (a Whisper app shows as its model, not `python3`).
