@@ -24,6 +24,10 @@ Singleton {
     property var usbIds: ({})
     // "VVVV:PPPP" -> number of wired HID interfaces present.
     property var wired: ({})
+    // Until the saved file is read, stamps are kept only in memory: saving
+    // then would replace the file with just the devices connected at
+    // startup and lose every other device's history.
+    property bool loaded: false
 
     // BlueZ Modalias with a Bluetooth SIG vendor id: that id -> the same
     // company's USB vendor id (only companies whose devices also work wired).
@@ -40,7 +44,10 @@ Singleton {
         const s = Object.assign({}, stamps);
         s[d.address] = Date.now();
         stamps = s;
-        file.setText(JSON.stringify({ lastUsed: stamps }, null, 2));
+        save();
+    }
+    function save() {
+        if (loaded) file.setText(JSON.stringify({ lastUsed: stamps }, null, 2));
     }
     // In use first, then most recently used, then by name.
     function compare(a, b) {
@@ -149,6 +156,9 @@ Singleton {
                 // at startup) over the saved ones.
                 root.stamps = Object.assign(JSON.parse(text()).lastUsed || {}, root.stamps);
             } catch (e) {}
+            root.loaded = true;
+            root.save();
         }
+        onLoadFailed: { root.loaded = true; root.save(); }
     }
 }
