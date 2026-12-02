@@ -777,7 +777,14 @@ pub fn menu_bar(rows: &[Row], k: f64, top: f64) -> Vec<Title> {
             let joined = g.iter().map(|d| d.t.as_str()).collect::<Vec<_>>().join(" ").replace(['&', '_'], "");
             let t = MNEMONIC.replace(&joined, "").trim_matches(crate::electron::py_space).to_owned();
             let cs: Vec<char> = t.chars().collect();
-            if cs.len() < 2 || g.len() > 3 || !(cs[0].is_uppercase() || cs[0].is_numeric())
+            // An all-lowercase bar (Furnace's ImGui "file edit settings
+            // window help"): one that starts with a standard title takes
+            // lowercase titles after it too.
+            let std = STD_TITLES.contains(&t.to_lowercase().as_str());
+            let lower_bar = titles.first().is_some_and(|(f, _)| f.chars().next().is_some_and(|c| c.is_lowercase()));
+            let cased = cs.first().is_some_and(|c| c.is_uppercase() || c.is_numeric())
+                || (cs.first().is_some_and(|c| c.is_lowercase()) && ((titles.is_empty() && std) || lower_bar));
+            if cs.len() < 2 || g.len() > 3 || !cased
                 || ".:?!,%".contains(cs[cs.len() - 1]) || cs[1..].iter().any(|c| c.is_numeric())
             {
                 // An icon read as a stray letter or two before the first
@@ -1169,6 +1176,16 @@ mod tests {
         assert_eq!(bar.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["File", "Edit", "View"]);
         let prose = row(vec![w("Drag", 10.0, 5.0, 30.0, 15.0), w("Drop", 33.0, 5.0, 50.0, 15.0),
                              w("File", 53.0, 5.0, 70.0, 15.0), w("onto", 73.0, 5.0, 90.0, 15.0)]);
+        assert!(menu_bar(&[prose], 1.0, 70.0).is_empty());
+        // Furnace's all-lowercase ImGui bar.
+        let lower = row(vec![w("file", 10.0, 5.0, 30.0, 15.0), w("edit", 45.0, 5.0, 65.0, 15.0),
+                             w("settings", 80.0, 5.0, 120.0, 15.0), w("window", 135.0, 5.0, 165.0, 15.0),
+                             w("help", 180.0, 5.0, 200.0, 15.0)]);
+        assert_eq!(menu_bar(&[lower], 1.0, 70.0).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
+                   ["file", "edit", "settings", "window", "help"]);
+        // Lowercase prose isn't a bar.
+        let prose = row(vec![w("drag", 10.0, 5.0, 30.0, 15.0), w("your", 45.0, 5.0, 65.0, 15.0),
+                             w("file", 80.0, 5.0, 100.0, 15.0), w("here", 115.0, 5.0, 135.0, 15.0)]);
         assert!(menu_bar(&[prose], 1.0, 70.0).is_empty());
     }
 
