@@ -631,15 +631,37 @@ pane):
 
 Super+Space or the magnifier in the menu bar (`hearth-ipc call search
 toggle`, or `search "TEXT"`) opens a liquid-glass field near the top of the
-screen. Results come grouped: Top Hit, Applications, System Settings,
-Actions, Documents, Folders, Images, Other, the calculator, web suggestions
-(off by default) and "Ask hearth", with a preview of the selected one
-(thumbnail, kind, size, date, where, a matching snippet).
+screen. Results come grouped: Top Hit, Applications, Commands, System
+Settings, Actions, Documents, Folders, Images, Other, the calculator, web
+suggestions (off by default) and "Ask hearth", with a preview of the
+selected one (thumbnail, kind, size, date, where, a matching snippet). An
+empty field shows your Favorites. It covers what Vicinae did for us
+(Raycast-style launcher), without its extensions.
 
 - Keys: ↑ ↓ choose; Tab, Shift+Tab or ⌘↑ ⌘↓ (Super or Ctrl) jump between
-  groups; Return opens; ⌘Return shows the file in the file manager (grove,
-  through `org.freedesktop.FileManager1.ShowItems`); ⌘C copies a path or
-  result; Esc clears the field, then closes.
+  groups; Return runs the result's first action; ⌘Return shows the file in
+  the file manager (grove, through `org.freedesktop.FileManager1.ShowItems`);
+  ⌘C copies a path or result; ⌘K (or a right-click) opens the action panel;
+  Esc closes the panel, clears the field, then closes.
+- Action panel (`Search.actionsFor`): everything you can do with the
+  result, the first being Return's. Apps: Open, the app's own desktop
+  actions (New Private Window…), Add to/Remove from Dock, Copy Name. Files:
+  Open, Show in Folder, Copy Path, Copy File, Move to Trash (`gio trash`).
+  Clipboard items: Copy, Open Link/File, Pin/Unpin, Delete. Windows: Switch
+  to, Minimize, Close, Copy Title. Media: Play/Pause, Next, Previous, Show
+  the player. Apps, files, settings, actions and commands can be added to
+  Favorites (and moved up or down); they're kept in
+  `~/.local/state/quickshell/by-shell/<id>/search-favorites.json`.
+- Modes: a keyword and a space lists something else, filtered by the rest
+  of the text: `clip ` clipboard history (hearth's, services/Clipboard.qml),
+  `win ` open windows (most recent first), `media ` MPRIS players with
+  cover art. Typing the keyword or the mode's name offers it under
+  Commands; Return types the keyword in.
+- Commands: Lock Screen, Sleep, Hibernate (where it works), Restart, Shut
+  Down and Log Out (the last ones ask first, like the menu).
+- IPC: `hearth-ipc call search toggle|open|close`, `search "TEXT"`,
+  `showActions` (the panel for the selected result), `action "TITLE"` (run
+  one of its actions), `results`.
 - Search words: `kind:pdf|image|folder|document|music|video|spreadsheet`,
   `date:today|yesterday|week|month|year|2026-11-20`. The last word is a
   prefix, and every word matches file names as well as contents.

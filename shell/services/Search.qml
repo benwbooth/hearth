@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.UPower
+import Quickshell.Services.Mpris
 
 // Search (README "Search"): search apps, files, folders, pictures,
 // settings and actions, calculate and convert, from one field. Super+Space
@@ -68,7 +69,7 @@ Singleton {
         calc = [];
         web = [];
         filesError = "";
-        if (!text.trim()) { filesDone = true; return; }
+        if (!text.trim() || modeOf(text)) { filesDone = true; return; }
         filesDone = false;
         send({ id: qid, q: text, web: !!cfg.web });
     }
@@ -242,21 +243,236 @@ Singleton {
             .slice(0, 4).map(r => ({ kind: "action", item: r, title: r.title, subtitle: r.keys || "Action", icon: "system-run", score: 40, key: "action:" + r.title }));
     }
 
-    // --- running a result ---
-    function activate(r) {
-        if (!r) return;
-        if (r.key) used(r.key);
-        switch (r.kind) {
-        case "app": Launch.app(r.entry); break;
-        case "settings": Settings.openRequested(r.pane); break;
-        case "action": Help.activate(r.item); break;
-        case "file": Launch.open(r.file.path); break;
-        case "calc": Quickshell.execDetached(["wl-copy", r.result]); break;
-        case "web": Launch.open("https://duckduckgo.com/?q=" + encodeURIComponent(r.title)); break;
-        case "ask": Voice.ask(r.query); break;
-        }
-        root.open = false;
+    // --- commands and keyword modes (like Vicinae's) ---
+    // A mode's keyword and a space ("clip ", "win ", "media ") turn the
+    // results into that list, filtered by the rest of the text. Typing the
+    // keyword (or the mode's name) offers the mode as a Command; Enter on
+    // it types the keyword in.
+    readonly property var modes: [
+        { key: "clip", title: "Clipboard History", icon: "klipper-symbolic", words: "clipboard copy paste history pins pinned" },
+        { key: "win", title: "Switch Windows", icon: "preferences-system-windows", words: "windows switch focus open running" },
+        { key: "media", title: "Media Players", icon: "multimedia-player", words: "music player play pause song track next previous" }
+    ]
+    readonly property var modeKeys: modes.map(m => m.key)
+    // { mode, rest } when the text starts with a mode's keyword and a space.
+    function modeOf(text) {
+        const m = /^(\w+) ([\s\S]*)$/.exec(text || "");
+        if (!m || modeKeys.indexOf(m[1].toLowerCase()) < 0) return null;
+        return { mode: modes.find(x => x.key === m[1].toLowerCase()), rest: m[2] };
     }
+    // The window types this into the field.
+    signal fieldTextRequested(string text)
+    signal actionsRequested()
+    signal actionRequested(string title)
+    function enterMode(key) { fieldTextRequested(key + " "); }
+    // From anywhere (Help, a result that closes Search): open Search in a
+    // mode once the current action is done.
+    function openMode(key) {
+        Qt.callLater(() => {
+            if (root.open) { enterMode(key); return; }
+            root.pendingText = key + " ";
+            root.open = true;
+        });
+    }
+
+    readonly property var systemCmds: [
+        { act: "lock", title: "Lock Screen", icon: "system-lock-screen", words: "lock screen" },
+        { act: "suspend", title: "Sleep", icon: "system-suspend", words: "sleep suspend standby" },
+        { act: "hibernate", title: "Hibernate…", icon: "system-suspend-hibernate", words: "hibernate", hibernate: true },
+        { act: "reboot", title: "Restart…", icon: "system-reboot", words: "restart reboot" },
+        { act: "poweroff", title: "Shut Down…", icon: "system-shutdown", words: "shut down shutdown power off turn off" },
+        { act: "logout", title: "Log Out…", icon: "system-log-out", words: "log out logout sign out" }
+    ]
+    function modeResult(m) {
+        return { kind: "mode", mode: m.key, title: m.title, subtitle: "Type “" + m.key + " ”", icon: m.icon, key: "mode:" + m.key };
+    }
+    function systemResult(c) {
+        return { kind: "system", act: c.act, title: c.title, subtitle: "System", icon: c.icon, key: "system:" + c.act };
+    }
+    function commandMatches(text) {
+        const q = text.trim().toLowerCase();
+        if (q.length < 2) return [];
+        const out = [];
+        const words = w => w.split(" ").some(x => x.startsWith(q)) ? 60 : 0;
+        for (const m of modes) {
+            const s = Math.max(m.key.startsWith(q) ? 92 : 0, score(m.title, q), words(m.words));
+            if (s > 0) out.push(Object.assign(modeResult(m), { score: s + boost("mode:" + m.key) }));
+        }
+        for (const c of systemCmds) {
+            if (c.hibernate && !Session.canHibernate) continue;
+            const s = Math.max(score(c.title, q), words(c.words));
+            if (s > 0) out.push(Object.assign(systemResult(c), { score: s + boost("system:" + c.act) }));
+        }
+        return out.sort((a, b) => b.score - a.score).slice(0, 5);
+    }
+
+    function appResult(e) {
+        return { kind: "app", entry: e, title: e.name, subtitle: e.genericName || e.comment || "", icon: e.icon || "application-x-executable", key: "app:" + e.id };
+    }
+    function entryFor(w) { return w.appId ? DesktopEntries.heuristicLookup(w.appId) : null; }
+    function playerIcon(p) {
+        const e = (p.desktopEntry && DesktopEntries.byId(p.desktopEntry)) || DesktopEntries.heuristicLookup(p.desktopEntry || p.identity);
+        return (e && e.icon) || p.desktopEntry || "multimedia-player";
+    }
+    function modeItems(mode, rest) {
+        const q = rest.trim().toLowerCase();
+        const hit = (...xs) => !q || xs.some(x => x && String(x).toLowerCase().indexOf(q) >= 0);
+        if (mode === "clip") {
+            return Clipboard.items.filter(it => hit(it.text)).slice(0, 300).map(it => ({
+                kind: "clip", clip: it, title: it.text.replace(/\s+/g, " ").trim().slice(0, 300) || " ",
+                subtitle: it.pinned ? "Pinned" : it.url ? "Link" : it.path ? "File" : "",
+                icon: it.image ? "image-x-generic" : it.url ? "text-html" : it.path ? "text-x-generic" : "edit-paste",
+                image: it.image && it.thumb ? "file://" + it.thumb : "", body: it.image ? "" : it.text }));
+        }
+        if (mode === "win") {
+            return Compositor.windowsByRecency().map(w => ({ w: w, e: entryFor(w) }))
+                .filter(x => hit(x.w.title, x.w.appId, x.e && x.e.name))
+                .map(x => ({ kind: "window", win: x.w, title: x.w.title || (x.e ? x.e.name : x.w.appId),
+                             subtitle: x.e ? x.e.name : x.w.appId, icon: x.e && x.e.icon ? x.e.icon : x.w.appId || "application-x-executable" }));
+        }
+        if (mode === "media") {
+            return Mpris.players.values.filter(p => hit(p.trackTitle, p.trackArtist, p.trackAlbum, p.identity))
+                .map(p => ({ kind: "media", player: p, title: p.trackTitle || p.identity,
+                             subtitle: [p.trackArtist, p.identity].filter(x => x).join(" — ") + (p.isPlaying ? " · playing" : ""),
+                             icon: playerIcon(p), bigImage: p.trackArtUrl || "",
+                             body: [p.trackArtist, p.trackAlbum].filter(x => x).join(" — ") }));
+        }
+        return [];
+    }
+
+    // --- favorites: shown when the field is empty ---
+    // [{ key, file? }] in the state dir; files keep what they need to show.
+    property var favorites: []
+    FileView {
+        id: favFile
+        path: Quickshell.statePath("search-favorites.json")
+        printErrors: false
+        onLoaded: { try { root.favorites = JSON.parse(text()); } catch (e) {} }
+    }
+    function isFavorite(key) { return !!key && favorites.some(f => f.key === key); }
+    function canFavorite(r) { return !!r && !!r.key && ["app", "settings", "file", "mode", "system", "action"].indexOf(r.kind) >= 0; }
+    function toggleFavorite(r) {
+        const f = isFavorite(r.key) ? favorites.filter(x => x.key !== r.key)
+                : favorites.concat([r.kind === "file" ? { key: r.key, file: r.file } : r.kind === "action" ? { key: r.key, title: r.title } : { key: r.key }]);
+        favorites = f;
+        favFile.setText(JSON.stringify(f));
+    }
+    function moveFavorite(r, d) {
+        const f = favorites.slice();
+        const i = f.findIndex(x => x.key === r.key), j = i + d;
+        if (i < 0 || j < 0 || j >= f.length) return;
+        const t = f[i]; f[i] = f[j]; f[j] = t;
+        favorites = f;
+        favFile.setText(JSON.stringify(f));
+    }
+    // Favorites as results (ones whose app or pane is gone are skipped).
+    readonly property var favoriteResults: {
+        const out = [];
+        for (const f of favorites) {
+            const [kind, ...restParts] = f.key.split(":");
+            const id = restParts.join(":");
+            let r = null;
+            if (kind === "app") { const e = DesktopEntries.byId(id); if (e) r = appResult(e); }
+            else if (kind === "pane") { const p = panes.find(x => x.id === id); if (p) r = { kind: "settings", pane: p.id, title: p.label, subtitle: "Settings", icon: p.icon, key: f.key }; }
+            else if (kind === "mode") { const m = modes.find(x => x.key === id); if (m) r = modeResult(m); }
+            else if (kind === "system") { const c = systemCmds.find(x => x.act === id); if (c) r = systemResult(c); }
+            else if (kind === "file" && f.file) r = { kind: "file", file: f.file, title: f.file.name, subtitle: f.file.dir, key: f.key,
+                                                      icon: f.file.kind === "folder" ? "folder" : (f.file.mime || "text/plain").replace("/", "-"),
+                                                      image: f.file.kind === "image" ? "file://" + f.file.path : "" };
+            else if (kind === "action") { const h = Help.search(f.title || id).find(x => x.title === (f.title || id)); if (h) r = { kind: "action", item: h, title: h.title, subtitle: h.keys || "Action", icon: "system-run", key: f.key }; }
+            if (r) out.push(r);
+        }
+        return out;
+    }
+
+    // --- what you can do with a result (Ctrl+K; the first is Enter's) ---
+    // [{ title, icon, keys, run, keep }]: `keep` leaves Search open.
+    function actionsFor(r) {
+        if (!r) return [];
+        const a = [];
+        const add = (title, icon, run, extra) => a.push(Object.assign({ title: title, icon: icon, run: run, keys: "", keep: false }, extra || {}));
+        const copy = t => Quickshell.execDetached(["wl-copy", "--", String(t)]);
+        switch (r.kind) {
+        case "app": {
+            add("Open", "document-open", () => Launch.app(r.entry));
+            for (const da of (r.entry.actions || []))
+                add(da.name, da.icon || "system-run", () => da.execute());
+            const id = r.entry.id;
+            if (Pins.isPinned(id)) add("Remove from Dock", "list-remove", () => Pins.unpin(id), { keep: true });
+            else add("Add to Dock", "list-add", () => Pins.pin(id), { keep: true });
+            add("Copy Name", "edit-copy", () => copy(r.entry.name), { keys: "Ctrl+C" });
+            break;
+        }
+        case "file": {
+            const f = r.file;
+            add("Open", "document-open", () => Launch.open(f.path));
+            add("Show in Folder", "folder-open", () => reveal(r), { keys: "Ctrl+Enter" });
+            add("Copy Path", "edit-copy", () => copy(f.path), { keys: "Ctrl+C" });
+            add("Copy File", "edit-copy", () => Quickshell.execDetached(["wl-copy", "--type", "text/uri-list", "file://" + f.path]));
+            add("Move to Trash", "user-trash", () => { Quickshell.execDetached(["gio", "trash", "--", f.path]); root.files = root.files.filter(x => x.path !== f.path); },
+                { keep: true, danger: true });
+            break;
+        }
+        case "settings": add("Open in Settings", "preferences-system", () => Settings.openRequested(r.pane)); break;
+        case "action":
+            add("Run", "system-run", () => Help.activate(r.item));
+            if (r.item.keys) add("Copy Shortcut", "edit-copy", () => copy(r.item.keys));
+            break;
+        case "calc":
+            add("Copy Result", "edit-copy", () => copy(r.result), { keys: "Ctrl+C" });
+            add("Copy Expression", "edit-copy", () => copy(r.expr + " = " + r.result));
+            break;
+        case "web":
+            add("Search the Web", "internet-web-browser", () => Launch.open("https://duckduckgo.com/?q=" + encodeURIComponent(r.title)));
+            add("Copy", "edit-copy", () => copy(r.title), { keys: "Ctrl+C" });
+            break;
+        case "ask": add("Ask", "audio-input-microphone", () => Voice.ask(r.query)); break;
+        case "mode": add("Open " + r.title, r.icon, () => enterMode(r.mode), { keep: true }); break;
+        case "system": add(r.title.replace("…", ""), r.icon, () => r.act === "lock" ? Session.run("lock") : Session.request(r.act)); break;
+        case "clip": {
+            const it = r.clip;
+            add("Copy", "edit-copy", () => Clipboard.copy(it), { keys: "Ctrl+C" });
+            if (it.url || it.path) add(it.url ? "Open Link" : "Open File", "document-open", () => Clipboard.open(it));
+            add(it.pinned ? "Unpin" : "Pin", it.pinned ? "window-unpin" : "pin", () => Clipboard.pin(it), { keep: true });
+            add("Delete", "edit-delete", () => Clipboard.remove(it), { keep: true, danger: true });
+            break;
+        }
+        case "window": {
+            const w = r.win;
+            add("Switch to Window", "go-jump", () => Compositor.focusWindow(w.id));
+            add("Minimize", "window-minimize", () => Compositor.minimize(w.id), { keep: true });
+            add("Close Window", "window-close", () => Compositor.closeWindow(w.id), { keep: true, danger: true });
+            add("Copy Title", "edit-copy", () => copy(w.title), { keys: "Ctrl+C" });
+            break;
+        }
+        case "media": {
+            const p = r.player;
+            add(p.isPlaying ? "Pause" : "Play", p.isPlaying ? "media-playback-pause" : "media-playback-start", () => p.togglePlaying(), { keep: true });
+            if (p.canGoNext) add("Next Track", "media-skip-forward", () => p.next(), { keep: true });
+            if (p.canGoPrevious) add("Previous Track", "media-skip-backward", () => p.previous(), { keep: true });
+            if (p.canRaise) add("Show " + p.identity, "go-jump", () => p.raise());
+            if (p.trackTitle) add("Copy Track", "edit-copy", () => copy([p.trackArtist, p.trackTitle].filter(x => x).join(" — ")), { keys: "Ctrl+C" });
+            break;
+        }
+        }
+        if (canFavorite(r)) {
+            if (isFavorite(r.key)) {
+                add("Remove from Favorites", "starred", () => toggleFavorite(r), { keep: true });
+                const i = favorites.findIndex(x => x.key === r.key);
+                if (i > 0) add("Move Up in Favorites", "go-up", () => moveFavorite(r, -1), { keep: true });
+                if (i < favorites.length - 1) add("Move Down in Favorites", "go-down", () => moveFavorite(r, 1), { keep: true });
+            } else add("Add to Favorites", "non-starred", () => toggleFavorite(r), { keep: true });
+        }
+        return a;
+    }
+    function runAction(r, act) {
+        if (!r || !act) return;
+        if (r.key) used(r.key);
+        act.run();
+        if (!act.keep) root.open = false;
+    }
+    // --- running a result: its first action ---
+    function activate(r) { runAction(r, actionsFor(r)[0]); }
     // Cmd+Return / Ctrl+Return: show the file in grove (FileManager1).
     function reveal(r) {
         let path = "";
@@ -278,6 +494,10 @@ Singleton {
             root.pendingText = text;
             if (root.open) root.toggleRequested(); else root.open = true;
         }
+        // Ctrl+K on the selected result (tests and scripts).
+        function showActions(): void { root.actionsRequested(); }
+        // Runs the selected result's action with this title ("Add to Favorites").
+        function action(title: string): void { root.actionRequested(title); }
         function results(): string {
             return JSON.stringify({ query: root.query, files: root.files.map(f => f.name), calc: root.calc, web: root.web.map(w => w.text),
                                     apps: root.appMatches(root.query).map(a => a.title) });

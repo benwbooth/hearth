@@ -14,7 +14,12 @@ import ".."
 //
 // Keys: ↑ ↓ choose, Ctrl+↑ Ctrl+↓ (or Super) jump between groups, Enter opens,
 // Ctrl+Enter shows the file in the file manager, Ctrl+C copies a file's path or a
-// result, Esc clears the field, then closes.
+// result, Ctrl+K (or a right-click) lists everything you can do with the
+// result, Esc closes that list, clears the field, then closes.
+//
+// An empty field shows your Favorites. A mode's keyword and a space
+// ("clip ", "win ", "media ") lists clipboard history, open windows or
+// media players instead (services/Search.qml's `modes`).
 //
 // Motion after macOS 26's Spotlight: the field springs open from 92% with
 // a short overshoot while it fades in (340 ms), the results pane slides
@@ -47,13 +52,23 @@ Scope {
         property int sel: 0
         readonly property string q: Search.query
         readonly property var c: Search.cfg.categories
-        readonly property var apps: c.apps ? Search.appMatches(q) : []
-        readonly property var settingsHits: c.settings ? Search.paneMatches(q) : []
-        readonly property var actionHits: c.actions ? Search.actionMatches(q) : []
+        readonly property var mode: Search.modeOf(q)
+        readonly property var modeHits: mode ? Search.modeItems(mode.mode.key, mode.rest) : []
+        readonly property var apps: c.apps && !mode ? Search.appMatches(q) : []
+        readonly property var settingsHits: c.settings && !mode ? Search.paneMatches(q) : []
+        readonly property var cmdHits: mode ? [] : Search.commandMatches(q)
+        // Help's own power actions ("Shut down…") are Commands already.
+        function plain(t) { return t.toLowerCase().replace(/[:…].*$/, "").trim(); }
+        readonly property var actionHits: {
+            if (!c.actions || mode) return [];
+            const sys = Search.systemCmds.map(x => win.plain(x.title));
+            return Search.actionMatches(q).filter(r => sys.indexOf(win.plain(r.title)) < 0);
+        }
         readonly property var fileHits: {
             const fs = Search.files.slice().sort((a, b) => b.score - a.score);
             return fs.map(f => ({ kind: "file", file: f, title: f.name, key: "file:" + f.path,
-                                  subtitle: win.prettyDir(f.dir), icon: win.fileIcon(f), score: f.score }));
+                                  subtitle: win.prettyDir(f.dir), icon: win.fileIcon(f), score: f.score,
+                                  image: f.kind === "image" ? "file://" + f.path : "" }));
         }
         readonly property var calcHits: c.calculator ? Search.calc.map(x => ({ kind: "calc", title: x.result, result: x.result, expr: x.expr,
                                                                      subtitle: x.kind === "conversion" ? "Conversion" : "Calculator",
@@ -65,6 +80,7 @@ Scope {
             if (calcHits.length) return calcHits[0];
             const cands = [];
             if (apps.length) cands.push({ r: apps[0], s: apps[0].score });
+            if (cmdHits.length) cands.push({ r: cmdHits[0], s: cmdHits[0].score - 4 });
             if (settingsHits.length) cands.push({ r: settingsHits[0], s: settingsHits[0].score - 8 });
             if (fileHits.length) cands.push({ r: fileHits[0], s: Math.min(110, fileHits[0].score * 0.55) });
             if (!cands.length) return null;
@@ -75,11 +91,13 @@ Scope {
             return without(fileHits).filter(r => kinds.indexOf(r.file.kind) >= 0).slice(0, max);
         }
         readonly property var groups: {
-            if (!q.trim()) return [];
+            if (mode) return [{ title: modeHits.length ? mode.mode.title : mode.mode.title + ": nothing found", items: modeHits }];
+            if (!q.trim()) return Search.favoriteResults.length ? [{ title: "Favorites", items: Search.favoriteResults }] : [];
             const g = [];
             const add = (title, items) => { if (items.length) g.push({ title: title, items: items }); };
             if (topHit) add("Top Hit", [topHit]);
             add("Applications", without(apps).slice(0, 5));
+            add("Commands", without(cmdHits));
             add("System Settings", without(settingsHits));
             const filterOnly = /^(\s*\w+:\S+)+\s*$/.test(q);
             if (!filterOnly) add("Actions", actionHits);
@@ -99,7 +117,32 @@ Scope {
         }
         readonly property var current: flat.length ? flat[Math.min(sel, flat.length - 1)] : null
         onFlatChanged: if (sel >= flat.length) sel = Math.max(0, flat.length - 1)
-        onCurrentChanged: previewTimer.restart()
+        // Lists are rebuilt whenever anything in them changes (a window's
+        // title, the clipboard): the panel stays while it's the same result.
+        function ident(r) {
+            return !r ? "" : r.key || (r.win ? "w:" + r.win.id : r.clip ? "c:" + r.clip.key : r.player ? "p:" + r.player.dbusName : r.kind + ":" + r.title);
+        }
+        onCurrentChanged: {
+            previewTimer.restart();
+            if (actsOpen && ident(current) !== ident(actsFor)) actsOpen = false;
+        }
+
+        // --- the action panel (Ctrl+K) ---
+        property bool actsOpen: false
+        property var acts: []
+        property var actsFor: null
+        property int actSel: 0
+        function openActions(r) {
+            acts = Search.actionsFor(r);
+            actsFor = r;
+            actSel = 0;
+            actsOpen = acts.length > 0;
+        }
+        function runAct(i) {
+            const r = actsFor, a = acts[i];
+            actsOpen = false;
+            Search.runAction(r, a);
+        }
         Timer {
             id: previewTimer
             interval: 90
@@ -130,10 +173,11 @@ Scope {
             const next = Math.max(0, Math.min(starts.length - 1, cur + dir));
             if (starts.length) sel = starts[next];
         }
+        // Ctrl+C: the result's own copy action, else its title.
         function copy(r) {
             if (!r) return;
-            const t = r.kind === "file" ? r.file.path : r.kind === "calc" ? r.result : r.title;
-            Quickshell.execDetached(["wl-copy", t]);
+            const a = Search.actionsFor(r).find(x => x.keys === "Ctrl+C");
+            if (a) a.run(); else Quickshell.execDetached(["wl-copy", "--", r.title]);
         }
 
         Connections {
@@ -146,11 +190,23 @@ Scope {
                     field.forceActiveFocus();
                     Search.search(field.text);
                     win.sel = 0;
+                    win.actsOpen = false;
                     stage.scale = 0.92;
                     openAnim.restart();
                 } else {
                     closeAnim.restart();
                 }
+            }
+            function onActionsRequested() { if (win.current) win.openActions(win.current); }
+            function onActionRequested(title) {
+                const r = win.current, a = Search.actionsFor(r).find(x => x.title === title);
+                if (a) { win.actsOpen = false; Search.runAction(r, a); }
+            }
+            function onFieldTextRequested(t) {
+                field.text = t;
+                Search.search(t);
+                win.sel = 0;
+                win.actsOpen = false;
             }
             function onToggleRequested() {
                 if (Search.pendingText) { field.text = Search.pendingText; Search.pendingText = ""; Search.search(field.text); }
@@ -185,7 +241,7 @@ Scope {
             }
 
             // Swallow clicks inside so they don't close it.
-            MouseArea { anchors.fill: parent; onPressed: mouse => mouse.accepted = true }
+            MouseArea { anchors.fill: parent; onPressed: mouse => { mouse.accepted = true; win.actsOpen = false; } }
 
             Column {
                 id: col
@@ -223,7 +279,7 @@ Scope {
                         font.pointSize: Theme.fontSize + 8
                         font.weight: Font.Normal
                         clip: true
-                        onTextEdited: { Search.search(text); win.sel = 0; }
+                        onTextEdited: { Search.search(text); win.sel = 0; win.actsOpen = false; }
 
                         Label {
                             anchors.fill: parent
@@ -235,7 +291,17 @@ Scope {
 
                         Keys.onPressed: e => {
                             const cmd = (e.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
-                            if (e.key === Qt.Key_Down) { if (cmd) win.jumpGroup(1); else win.sel = Math.min(win.flat.length - 1, win.sel + 1); e.accepted = true; }
+                            if (win.actsOpen) {
+                                if (e.key === Qt.Key_Down) win.actSel = Math.min(win.acts.length - 1, win.actSel + 1);
+                                else if (e.key === Qt.Key_Up) win.actSel = Math.max(0, win.actSel - 1);
+                                else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) win.runAct(win.actSel);
+                                else if (e.key === Qt.Key_Escape || (cmd && e.key === Qt.Key_K)) win.actsOpen = false;
+                                else { win.actsOpen = false; return; }
+                                e.accepted = true;
+                                return;
+                            }
+                            if (cmd && e.key === Qt.Key_K) { if (win.current) win.openActions(win.current); e.accepted = true; }
+                            else if (e.key === Qt.Key_Down) { if (cmd) win.jumpGroup(1); else win.sel = Math.min(win.flat.length - 1, win.sel + 1); e.accepted = true; }
                             else if (e.key === Qt.Key_Up) { if (cmd) win.jumpGroup(-1); else win.sel = Math.max(0, win.sel - 1); e.accepted = true; }
                             else if (e.key === Qt.Key_Tab) { win.jumpGroup(1); e.accepted = true; }
                             else if (e.key === Qt.Key_Backtab) { win.jumpGroup(-1); e.accepted = true; }
@@ -322,8 +388,12 @@ Scope {
                                             width: rows.width
                                             height: win.rowH
                                             hoverEnabled: true
-                                            onPositionChanged: win.sel = flatIndex
-                                            onClicked: Search.activate(modelData)
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                            onPositionChanged: if (!win.actsOpen) win.sel = flatIndex
+                                            onClicked: mouse => {
+                                                if (mouse.button === Qt.RightButton) { win.sel = flatIndex; win.openActions(modelData); }
+                                                else Search.activate(modelData);
+                                            }
                                             onOnChanged: if (on) {
                                                 const y = row.mapToItem(rows, 0, 0).y;
                                                 if (y < list.contentY) list.contentY = Math.max(0, y - win.headerH);
@@ -345,12 +415,12 @@ Scope {
                                                     implicitSize: parent.width
                                                     name: row.modelData.icon
                                                     fallback: row.modelData.kind === "file" ? "text-x-generic" : "application-x-executable"
-                                                    visible: !(row.modelData.kind === "file" && row.modelData.file.kind === "image")
+                                                    visible: !row.modelData.image
                                                 }
                                                 Image {
                                                     anchors.fill: parent
-                                                    visible: row.modelData.kind === "file" && row.modelData.file.kind === "image"
-                                                    source: visible ? "file://" + row.modelData.file.path : ""
+                                                    visible: !!row.modelData.image
+                                                    source: row.modelData.image || ""
                                                     sourceSize: Qt.size(64, 64)
                                                     asynchronous: true
                                                     fillMode: Image.PreserveAspectCrop
@@ -412,8 +482,13 @@ Scope {
                         x: preview.x
                         width: preview.width
                         horizontalAlignment: Text.AlignHCenter
-                        text: win.current && win.current.kind === "file" ? "Enter Open   Ctrl+Enter Show in Folder   Ctrl+C Copy Path"
-                            : win.current && win.current.kind === "calc" ? "Enter Copy Result" : "Enter Open   ↑↓ Choose   Esc Close"
+                        visible: !win.actsOpen
+                        text: {
+                            const r = win.current;
+                            if (!r) return "";
+                            const first = Search.actionsFor(r)[0];
+                            return "Enter " + (first ? first.title : "Open") + "   Ctrl+K Actions";
+                        }
                         color: Theme.fgSecondary
                         font.pointSize: Theme.smallFontSize
                     }
@@ -421,6 +496,8 @@ Scope {
                     // --- preview ---
                     Item {
                         id: preview
+                        // The action panel covers it (glass shows what's under).
+                        opacity: win.actsOpen ? 0 : 1
                         x: list.x + list.width + Math.round(14 * win.pt)
                         y: Math.round(14 * win.pt)
                         width: parent.width - x - Math.round(14 * win.pt)
@@ -445,7 +522,7 @@ Scope {
                                     fillMode: Image.PreserveAspectFit
                                     asynchronous: true
                                     sourceSize: Qt.size(640, 640)
-                                    source: !preview.f ? ""
+                                    source: !preview.f ? (preview.r && (preview.r.bigImage || preview.r.image) ? (preview.r.bigImage || preview.r.image) : "")
                                           : preview.f.kind === "image" ? "file://" + preview.f.path
                                           : preview.pv.thumb ? "file://" + preview.pv.thumb : ""
                                 }
@@ -493,6 +570,11 @@ Scope {
                                     if (r.kind === "calc") return "Enter copies the result";
                                     if (r.kind === "web") return "Opens a web search in your browser";
                                     if (r.kind === "ask") return "The assistant answers in the voice panel. Change the model in Settings > AI.";
+                                    if (r.kind === "mode") return "Lists " + r.title.toLowerCase() + " here; type “" + r.mode + " ” and then what to look for";
+                                    if (r.kind === "system") return r.act === "lock" || r.act === "suspend" ? "Right away" : "Asks first";
+                                    if (r.kind === "window") return r.subtitle;
+                                    if (r.kind === "clip") return r.clip.pinned ? "Pinned · Enter copies it" : "Enter copies it";
+                                    if (r.kind === "media") return r.body || r.player.identity;
                                     return "";
                                 }
                                 visible: text !== ""
@@ -526,7 +608,7 @@ Scope {
                             Label {
                                 width: parent.width
                                 visible: text !== ""
-                                text: preview.f ? (preview.f.snippet || preview.pv.text || "") : ""
+                                text: preview.f ? (preview.f.snippet || preview.pv.text || "") : preview.r && preview.r.kind === "clip" ? (preview.r.body || "") : ""
                                 color: Theme.fgDim
                                 font.pointSize: Theme.smallFontSize
                                 wrapMode: Text.Wrap
@@ -538,6 +620,82 @@ Scope {
                     }
                 }
 
+            }
+
+            // --- the action panel (Ctrl+K), over the results' bottom right ---
+            GlassFrame {
+                id: actPanel
+                visible: win.actsOpen
+                // Nearly opaque: it sits over the preview.
+                tint: Theme.glassColor(Theme.dark ? Qt.rgba(0.11, 0.115, 0.13, 1) : Qt.rgba(0.98, 0.98, 0.985, 1), 0.97)
+                width: Math.round(290 * win.pt)
+                height: actCol.implicitHeight + 2 * Math.round(6 * win.pt)
+                radius: Math.round(14 * win.pt)
+                x: stage.width - width - Math.round(10 * win.pt)
+                y: Math.max(fieldGlass.height + Math.round(6 * win.pt), pane.y + pane.height - height - Math.round(34 * win.pt))
+                z: 10
+                MouseArea { anchors.fill: parent; onPressed: mouse => mouse.accepted = true }
+                Column {
+                    id: actCol
+                    x: Math.round(6 * win.pt)
+                    y: Math.round(6 * win.pt)
+                    width: parent.width - 2 * x
+                    Label {
+                        x: Math.round(8 * win.pt)
+                        height: win.headerH
+                        width: parent.width - 2 * x
+                        text: win.actsFor ? win.actsFor.title : ""
+                        color: Theme.fgSecondary
+                        font.pointSize: Theme.smallFontSize
+                        font.weight: Font.DemiBold
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    Repeater {
+                        model: win.acts
+                        MouseArea {
+                            id: actRow
+                            required property var modelData
+                            required property int index
+                            readonly property bool on: index === win.actSel
+                            width: actCol.width
+                            height: win.rowH
+                            hoverEnabled: true
+                            onPositionChanged: win.actSel = index
+                            onClicked: win.runAct(index)
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: Math.round(8 * win.pt)
+                                color: actRow.on ? Theme.accent : "transparent"
+                            }
+                            Icon {
+                                id: actIcon
+                                x: Math.round(8 * win.pt)
+                                anchors.verticalCenter: parent.verticalCenter
+                                implicitSize: Math.round(16 * win.pt)
+                                name: actRow.modelData.icon
+                                fallback: "system-run"
+                            }
+                            Label {
+                                anchors.left: actIcon.right
+                                anchors.leftMargin: Math.round(8 * win.pt)
+                                anchors.right: actKeys.left
+                                anchors.rightMargin: Math.round(6 * win.pt)
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: actRow.modelData.title
+                                color: actRow.on ? Theme.accentText : Theme.fg
+                            }
+                            Label {
+                                id: actKeys
+                                anchors.right: parent.right
+                                anchors.rightMargin: Math.round(10 * win.pt)
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: actRow.index === 0 ? "Enter" : actRow.modelData.keys
+                                color: actRow.on ? Qt.rgba(1, 1, 1, 0.75) : Theme.fgSecondary
+                                font.pointSize: Theme.smallFontSize
+                            }
+                        }
+                    }
+                }
             }
         }
 
