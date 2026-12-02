@@ -30,4 +30,7 @@ headless_arbor_env() {
   [[ -e $gpu ]] && export ARBOR_HEADLESS_RENDER_NODE=$gpu
   # Nothing in a test session may write the real dconf.
   export GSETTINGS_BACKEND=memory
+  # No DDC/CI from a test hearth: the GPU's I2C buses are the real ones
+  # (Brightness.qml).
+  export HEARTH_NO_DDC=1
 }

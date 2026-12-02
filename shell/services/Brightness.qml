@@ -87,26 +87,42 @@ Singleton {
     property var ddcInfo: []       // [{ bus, connector, model }]
     property var backlightInfo: [] // [{ device }]
 
+    // DDC is off in the test rigs (headless arbor, dry-run sessions): their
+    // outputs are fake, but the GPU's I2C buses are the real ones.
+    readonly property bool ddcEnabled: Quickshell.env("HEARTH_NO_DDC") !== "1"
+        && Quickshell.env("ARBOR_BACKEND") !== "headless"
+        && Quickshell.env("HEARTH_SESSION_DRYRUN") !== "1"
+
+    // Each connected connector's own DDC bus (its sysfs `ddc` link) and the
+    // monitor name from its EDID. Never `ddcutil detect`: that probes every
+    // I2C bus on the machine, the GPU's SMU and AUX buses included, and was
+    // running at every 7900 XTX hang (Nov 22 - Dec 1, /var/log/gpu-hang):
+    // each shell restart, devloop's and the test rigs' too, started one.
     Process {
         id: detect
-        command: ["ddcutil", "detect", "--brief"]
-        running: true
+        command: ["sh", "-c", `
+            for c in /sys/class/drm/card*-*; do
+              n=\${c##*/}; n=\${n#card*-}
+              case $n in eDP*|LVDS*|DSI*|Writeback*) continue;; esac
+              [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+              b=$(readlink "$c/ddc" 2>/dev/null) || continue
+              b=\${b##*/i2c-}
+              m=$(od -An -v -tu1 "$c/edid" 2>/dev/null | awk '{for(i=1;i<=NF;i++)e[k++]=$i}
+                END{for(d=54;d<=108;d+=18) if(e[d]==0&&e[d+1]==0&&e[d+3]==252){s="";
+                  for(j=d+5;j<d+18;j++){if(e[j]==10)break;s=s sprintf("%c",e[j])}
+                  sub(/ +$/,"",s);print s;exit}}')
+              printf '%s\\t%s\\t%s\\n' "$b" "$n" "$m"
+            done`]
+        running: root.ddcEnabled
         stdout: StdioCollector {
             onStreamFinished: {
                 const out = [];
-                let cur = null;
-                for (const raw of text.split("\n")) {
-                    const line = raw.trim();
-                    if (/^Display \d+/.test(line)) { cur = { bus: -1, connector: "", model: "" }; out.push(cur); }
-                    else if (/^Invalid display/.test(line) || /^Phantom display/.test(line)) cur = null;
-                    else if (cur) {
-                        let m;
-                        if ((m = line.match(/^I2C bus:\s*\/dev\/i2c-(\d+)/))) cur.bus = parseInt(m[1]);
-                        else if ((m = line.match(/^DRM[ _]connector:\s*(?:card\d+-)?(\S+)/))) cur.connector = m[1];
-                        else if ((m = line.match(/^Monitor:\s*[^:]*:([^:]*):/))) cur.model = m[1].trim();
-                    }
+                for (const line of text.split("\n")) {
+                    const f = line.split("\t");
+                    const bus = parseInt(f[0]);
+                    if (f.length >= 2 && bus >= 0) out.push({ bus: bus, connector: f[1], model: f[2] || "" });
                 }
-                root.ddcInfo = out.filter(d => d.bus >= 0);
+                root.ddcInfo = out;
             }
         }
     }

@@ -186,7 +186,7 @@ json.dump(s, open(p, "w"), indent=2)
 PY
   DISPLAY=$(grep ^DISPLAY= "$R/arbor.env" | cut -d= -f2-) \
     QT_PLUGIN_PATH= QML2_IMPORT_PATH= \
-    HEARTH_SESSION_DRYRUN=1 HEARTH_POLKIT=0 daemon "$R/hearth.pid" "$R/hearth.log" env "${pwenv[@]}" "$H/libexec/hearth-shell"
+    HEARTH_SESSION_DRYRUN=1 HEARTH_POLKIT=0 HEARTH_NO_DDC=1 daemon "$R/hearth.pid" "$R/hearth.log" env "${pwenv[@]}" "$H/libexec/hearth-shell"
   sleep 4
   echo "rig up: WAYLAND_DISPLAY=$WAYLAND_DISPLAY bus=$DBUS_SESSION_BUS_ADDRESS hearth pid=$(hearth_pid)"
   ;;
