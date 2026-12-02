@@ -6,25 +6,24 @@ import "../widgets"
 import "../services"
 import ".."
 
-// Search (services/Search.qml, README "Search"): a liquid-glass
-// search field centred near the top of the focused screen, results grouped
-// below it (Top Hit, Applications, System Settings, Actions, Documents,
-// Folders, Images, Other, the calculator, web suggestions, Ask hearth) with
-// a preview of the selected one.
+// Search (services/Search.qml, README "Search"), laid out like Vicinae: one
+// panel centred on the focused screen, the field across its top, results
+// grouped below it (Top Hit, Applications, Commands, System Settings,
+// Actions, Documents, Folders, Images, Other, the calculator, web
+// suggestions, Ask hearth) with what each one is on its right, and a footer
+// naming where you are, what Enter does and Ctrl+K for the rest.
 //
 // Keys: ↑ ↓ choose, Ctrl+↑ Ctrl+↓ (or Super) jump between groups, Enter opens,
 // Ctrl+Enter shows the file in the file manager, Ctrl+C copies a file's path or a
 // result, Ctrl+K (or a right-click) lists everything you can do with the
 // result, Esc closes that list, clears the field, then closes.
 //
-// An empty field shows your Favorites. A mode's keyword and a space
-// ("clip ", "win ", "media ") lists clipboard history, open windows or
-// media players instead (services/Search.qml's `modes`).
+// An empty field shows your Favorites, then every app. A mode's keyword and
+// a space ("clip ", "win ", "media ") lists clipboard history, open windows
+// or media players instead (services/Search.qml's `modes`); modes with text
+// or pictures to show get a detail pane beside the list.
 //
-// Motion after macOS 26's Spotlight: the field springs open from 92% with
-// a short overshoot while it fades in (340 ms), the results pane slides
-// open under it (220 ms ease-out) and everything fades out quickly (160 ms)
-// when it closes.
+// Motion: a quick fade with a slight grow (180 ms) in, 120 ms out.
 Scope {
     id: root
 
@@ -42,11 +41,13 @@ Scope {
 
         readonly property real pt: Theme.pt
         // Denser than menus: Search floats over anything, text must read.
-        readonly property color tint: Theme.glassColor(Theme.dark ? Qt.rgba(0.13, 0.135, 0.15, 1) : Qt.rgba(0.97, 0.97, 0.975, 1), 0.8)
-        readonly property int fieldW: Math.round(680 * pt)
-        readonly property int fieldH: Math.round(48 * pt)
-        readonly property int rowH: Math.round(28 * pt)
-        readonly property int headerH: Math.round(24 * pt)
+        readonly property color tint: Theme.glassColor(Theme.dark ? Qt.rgba(0.12, 0.125, 0.14, 1) : Qt.rgba(0.97, 0.97, 0.975, 1), 0.9)
+        readonly property int panelW: Math.round(760 * pt)
+        readonly property int panelH: Math.round(470 * pt)
+        readonly property int fieldH: Math.round(54 * pt)
+        readonly property int footerH: Math.round(40 * pt)
+        readonly property int rowH: Math.round(40 * pt)
+        readonly property int headerH: Math.round(28 * pt)
 
         // --- results ---
         property int sel: 0
@@ -97,7 +98,13 @@ Scope {
         readonly property var groups: {
             if (prompt) return [{ title: prompt.title, items: [] }];
             if (mode) return [{ title: modeHits.length ? mode.mode.title : mode.mode.title + ": " + win.emptyText(mode.mode.key), items: modeHits }];
-            if (!q.trim()) return Search.favoriteResults.length ? [{ title: "Favorites", items: Search.favoriteResults }] : [];
+            if (!q.trim()) {
+                const favs = Search.favoriteResults, fk = favs.map(r => r.key);
+                const e = [];
+                if (favs.length) e.push({ title: "Favorites", items: favs });
+                if (c.apps) e.push({ title: "Applications", items: Search.allApps.filter(r => fk.indexOf(r.key) < 0) });
+                return e;
+            }
             const g = [];
             const add = (title, items) => { if (items.length) g.push({ title: title, items: items }); };
             if (topHit) add("Top Hit", [topHit]);
@@ -228,7 +235,7 @@ Scope {
                     win.sel = 0;
                     win.actsOpen = false;
                     win.prompt = null;
-                    stage.scale = 0.92;
+                    stage.scale = 0.97;
                     openAnim.restart();
                 } else {
                     closeAnim.restart();
@@ -251,78 +258,132 @@ Scope {
             }
         }
 
-        // A click outside the field and results closes Search.
+        // A click outside the panel closes Search.
         MouseArea {
             anchors.fill: parent
             onPressed: Search.open = false
         }
 
+        // Rows and their group headers in one list (a ListView only makes
+        // the rows on screen: the empty field lists every app).
+        readonly property var entries: {
+            const out = [];
+            let n = 0;
+            for (const g of groups) {
+                out.push({ header: g.title });
+                for (const r of g.items) out.push({ r: r, i: n++ });
+            }
+            return out;
+        }
+        function entryOf(i) {
+            for (let k = 0; k < entries.length; k++) if (!entries[k].header && entries[k].i === i) return k;
+            return -1;
+        }
+        function reveal() {
+            const k = entryOf(sel);
+            if (k < 0) return;
+            // A group's first row brings its header along.
+            if (k > 0 && entries[k - 1].header) list.positionViewAtIndex(k - 1, ListView.Contain);
+            list.positionViewAtIndex(k, ListView.Contain);
+        }
+        onSelChanged: reveal()
+        onEntriesChanged: Qt.callLater(reveal)
+
+        // What kind of thing a row is, on its right (Vicinae's accessory).
+        function accessory(r) {
+            switch (r.kind) {
+            case "app": return "Application";
+            case "settings": return "Settings";
+            case "action": return r.item && r.item.keys ? r.item.keys : "Action";
+            case "cmd": case "system": case "mode": case "script": return "Command";
+            case "file": return ({ folder: "Folder", image: "Image", document: "Document", pdf: "PDF", music: "Music", video: "Video" })[r.file.kind] || "File";
+            case "calc": return "Calculator";
+            case "web": return "Suggestion";
+            case "ask": return "Assistant";
+            case "quicklink": return "Quicklink";
+            case "snippet": return "Snippet";
+            case "window": return "Window";
+            case "bookmark": return "Bookmark";
+            case "process": return "Process";
+            case "media": return "Media";
+            }
+            return "";
+        }
+        // Modes whose results need room to show (text, glyphs, previews)
+        // get a detail pane beside the list, like Vicinae's clipboard view.
+        readonly property bool detail: !!mode && ["clip", "emoji", "snip", "font", "calc", "media"].indexOf(mode.mode.key) >= 0
+        readonly property var primary: current ? Search.actionsFor(current)[0] : null
+
+        component Keycap: Rectangle {
+            property alias text: capLabel.text
+            implicitWidth: Math.max(implicitHeight, capLabel.implicitWidth + Math.round(10 * win.pt))
+            implicitHeight: Math.round(22 * win.pt)
+            radius: Math.round(5 * win.pt)
+            color: Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0.1)
+            Label {
+                id: capLabel
+                anchors.centerIn: parent
+                color: Theme.fgSecondary
+                font.pointSize: Theme.smallFontSize
+            }
+        }
+
         Item {
             id: stage
-            width: win.fieldW
-            height: col.height
+            width: win.panelW
+            height: win.panelH
             x: Math.round((win.width - width) / 2)
-            y: Math.round(win.height * 0.22)
+            y: Math.round((win.height - height) * 0.42)
             opacity: 0
-            transformOrigin: Item.Top
             transform: Translate { x: 0.001; y: 0.001 }
 
             ParallelAnimation {
                 id: openAnim
-                NumberAnimation { target: stage; property: "opacity"; to: 1; duration: 180; easing.type: Easing.OutCubic }
-                NumberAnimation { target: stage; property: "scale"; from: 0.92; to: 1; duration: 340; easing.type: Easing.OutBack; easing.overshoot: 1.3 }
+                NumberAnimation { target: stage; property: "opacity"; to: 1; duration: 140; easing.type: Easing.OutCubic }
+                NumberAnimation { target: stage; property: "scale"; from: 0.97; to: 1; duration: 180; easing.type: Easing.OutCubic }
             }
             ParallelAnimation {
                 id: closeAnim
-                NumberAnimation { target: stage; property: "opacity"; to: 0; duration: 160; easing.type: Easing.InCubic }
-                NumberAnimation { target: stage; property: "scale"; to: 0.97; duration: 160; easing.type: Easing.InCubic }
+                NumberAnimation { target: stage; property: "opacity"; to: 0; duration: 120; easing.type: Easing.InCubic }
+                NumberAnimation { target: stage; property: "scale"; to: 0.98; duration: 120; easing.type: Easing.InCubic }
             }
 
             // Swallow clicks inside so they don't close it.
             MouseArea { anchors.fill: parent; onPressed: mouse => { mouse.accepted = true; win.actsOpen = false; } }
 
-            Column {
-                id: col
-                width: parent.width
-                spacing: Math.round(10 * win.pt)
+            GlassFrame {
+                id: panel
+                anchors.fill: parent
+                tint: win.tint
+                // Vicinae-solid: the full tint even over arbor's real glass.
+                realGlassTint: 1
+                radius: Math.round(12 * win.pt)
+                clip: true
 
                 // --- the field ---
-                GlassFrame {
-                    id: fieldGlass
-                    tint: win.tint
+                Item {
+                    id: fieldRow
                     width: parent.width
                     height: win.fieldH
-                    radius: height / 2
 
-                    Icon {
-                        id: mag
-                        x: Math.round(16 * win.pt)
-                        anchors.verticalCenter: parent.verticalCenter
-                        implicitSize: Math.round(22 * win.pt)
-                        name: "search"
-                        fallback: "edit-find"
-                    }
                     TextInput {
                         id: field
-                        anchors.left: mag.right
-                        anchors.leftMargin: Math.round(10 * win.pt)
-                        anchors.right: hitIcon.left
-                        anchors.rightMargin: Math.round(10 * win.pt)
+                        x: Math.round(20 * win.pt)
+                        width: parent.width - 2 * x
                         anchors.verticalCenter: parent.verticalCenter
                         renderType: Text.NativeRendering
                         color: Theme.fg
                         selectionColor: Theme.accentDim
                         selectedTextColor: Theme.fg
                         font.family: Theme.fontFamily
-                        font.pointSize: Theme.fontSize + 8
-                        font.weight: Font.Normal
+                        font.pointSize: Theme.fontSize + 4
                         clip: true
                         onTextEdited: { if (win.prompt) return; Search.search(text); win.sel = 0; win.actsOpen = false; }
 
                         Label {
                             anchors.fill: parent
                             visible: !field.text
-                            text: win.prompt ? "Type, then Enter (Esc cancels)" : "Search"
+                            text: win.prompt ? "Type, then Enter (Esc cancels)" : "Search for anything…"
                             color: Theme.fgSecondary
                             font: field.font
                         }
@@ -359,359 +420,314 @@ Scope {
                                 e.accepted = true;
                             }
                             else if (e.key === Qt.Key_Escape) {
-                                if (field.text) { field.text = ""; Search.search(""); } else Search.open = false;
+                                if (field.text) { field.text = ""; Search.search(""); win.sel = 0; } else Search.open = false;
                                 e.accepted = true;
                             }
                             else if (cmd && e.key === Qt.Key_C && !field.selectedText) { win.copy(win.current); e.accepted = true; }
                         }
                     }
-                    // The top hit's icon at the end of the field, like macOS.
-                    Icon {
-                        id: hitIcon
-                        anchors.right: parent.right
-                        anchors.rightMargin: Math.round(14 * win.pt)
-                        anchors.verticalCenter: parent.verticalCenter
-                        implicitSize: Math.round(26 * win.pt)
-                        visible: !!win.topHit && win.topHit.kind !== "calc" && !win.prompt
-                        opacity: visible ? 1 : 0
-                        name: win.topHit ? win.topHit.icon : ""
-                        fallback: "text-x-generic"
-                        Behavior on opacity { NumberAnimation { duration: 120 } }
-                    }
                 }
+                Rectangle { y: fieldRow.height; width: parent.width; height: 1; color: Theme.menuSeparator }
 
-                // --- results and preview ---
-                GlassFrame {
-                    id: pane
-                    tint: win.tint
-                    width: parent.width
-                    // At least tall enough for the preview, at most 440 pt.
-                    readonly property real want: win.groups.length
-                        ? Math.max(Math.round(300 * win.pt), Math.min(Math.round(440 * win.pt), list.contentHeight + 2 * Math.round(6 * win.pt))) : 0
-                    height: want
-                    visible: height > 1
-                    radius: Math.round(22 * win.pt)
-                    opacity: win.groups.length ? 1 : 0
-                    Behavior on height { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-                    Behavior on opacity { NumberAnimation { duration: 120 } }
+                // --- results ---
+                ListView {
+                    id: list
+                    x: Math.round(8 * win.pt)
+                    y: fieldRow.height + 1 + Math.round(6 * win.pt)
+                    width: (win.detail ? Math.round(parent.width * 0.4) : parent.width) - 2 * x
+                    height: footer.y - y - Math.round(6 * win.pt)
                     clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: win.entries
+                    delegate: MouseArea {
+                        id: row
+                        required property var modelData
+                        readonly property bool header: !!modelData.header
+                        readonly property var r: modelData.r || null
+                        readonly property bool on: !header && modelData.i === win.sel
+                        width: list.width
+                        height: header ? win.headerH : win.rowH
+                        hoverEnabled: !header
+                        acceptedButtons: header ? Qt.NoButton : (Qt.LeftButton | Qt.RightButton)
+                        onPositionChanged: if (!header && !win.actsOpen) win.sel = modelData.i
+                        onClicked: mouse => {
+                            if (mouse.button === Qt.RightButton) { win.sel = modelData.i; win.openActions(r); }
+                            else Search.activate(r);
+                        }
 
-                    Flickable {
-                        id: list
-                        x: Math.round(6 * win.pt)
-                        y: Math.round(6 * win.pt)
-                        width: Math.round(parent.width * 0.5) - x
-                        height: parent.height - 2 * y
-                        contentHeight: rows.implicitHeight
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
+                        Label {
+                            visible: row.header
+                            x: Math.round(10 * win.pt)
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: Math.round(4 * win.pt)
+                            text: row.modelData.header || ""
+                            color: Theme.fgSecondary
+                            font.pointSize: Theme.smallFontSize
+                            font.weight: Font.DemiBold
+                        }
 
-                        Column {
-                            id: rows
-                            width: list.width
-                            Repeater {
-                                model: win.groups
-                                Column {
-                                    id: grp
-                                    required property var modelData
-                                    required property int index
-                                    width: rows.width
-                                    readonly property int base: { let n = 0; for (let i = 0; i < index; i++) n += win.groups[i].items.length; return n; }
-                                    Label {
-                                        x: Math.round(10 * win.pt)
-                                        height: win.headerH
-                                        text: grp.modelData.title
-                                        color: Theme.fgSecondary
-                                        font.pointSize: Theme.smallFontSize
-                                        font.weight: Font.DemiBold
-                                    }
-                                    Repeater {
-                                        model: grp.modelData.items
-                                        MouseArea {
-                                            id: row
-                                            required property var modelData
-                                            required property int index
-                                            readonly property int flatIndex: grp.base + index
-                                            readonly property bool on: flatIndex === win.sel
-                                            width: rows.width
-                                            height: win.rowH
-                                            hoverEnabled: true
-                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                            onPositionChanged: if (!win.actsOpen) win.sel = flatIndex
-                                            onClicked: mouse => {
-                                                if (mouse.button === Qt.RightButton) { win.sel = flatIndex; win.openActions(modelData); }
-                                                else Search.activate(modelData);
-                                            }
-                                            onOnChanged: if (on) {
-                                                const y = row.mapToItem(rows, 0, 0).y;
-                                                if (y < list.contentY) list.contentY = Math.max(0, y - win.headerH);
-                                                else if (y + height > list.contentY + list.height) list.contentY = y + height - list.height;
-                                            }
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                radius: Math.round(8 * win.pt)
-                                                color: row.on ? Theme.accent : "transparent"
-                                            }
-                                            Item {
-                                                id: rowIcon
-                                                x: Math.round(8 * win.pt)
-                                                width: Math.round(20 * win.pt)
-                                                height: width
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                Icon {
-                                                    anchors.fill: parent
-                                                    implicitSize: parent.width
-                                                    name: row.modelData.icon
-                                                    fallback: row.modelData.kind === "file" ? "text-x-generic" : "application-x-executable"
-                                                    visible: !row.modelData.image && !row.modelData.glyph
-                                                }
-                                                Label {
-                                                    anchors.centerIn: parent
-                                                    visible: !!row.modelData.glyph
-                                                    text: row.modelData.glyph || ""
-                                                    font.pointSize: Theme.fontSize + 2
-                                                    renderType: Text.QtRendering
-                                                }
-                                                Image {
-                                                    anchors.fill: parent
-                                                    visible: !!row.modelData.image
-                                                    source: row.modelData.image || ""
-                                                    sourceSize: Qt.size(64, 64)
-                                                    asynchronous: true
-                                                    fillMode: Image.PreserveAspectCrop
-                                                }
-                                            }
-                                            Label {
-                                                id: rowTitle
-                                                anchors.left: rowIcon.right
-                                                anchors.leftMargin: Math.round(8 * win.pt)
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: Math.min(implicitWidth, row.width - x - Math.round(12 * win.pt) - Math.min(rowSub.implicitWidth, row.width * 0.35))
-                                                text: row.modelData.title
-                                                color: row.on ? Theme.accentText : Theme.fg
-                                            }
-                                            Label {
-                                                id: rowSub
-                                                anchors.left: rowTitle.right
-                                                anchors.leftMargin: Math.round(6 * win.pt)
-                                                anchors.right: parent.right
-                                                anchors.rightMargin: Math.round(10 * win.pt)
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: row.modelData.kind === "file" ? "— " + row.modelData.subtitle : row.modelData.subtitle ? "— " + row.modelData.subtitle : ""
-                                                elide: Text.ElideMiddle
-                                                color: row.on ? Qt.rgba(1, 1, 1, 0.75) : Theme.fgSecondary
-                                            }
-                                        }
-                                    }
-                                }
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: row.on
+                            radius: Math.round(8 * win.pt)
+                            color: Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, Theme.dark ? 0.1 : 0.08)
+                        }
+                        Item {
+                            id: rowIcon
+                            visible: !row.header
+                            x: Math.round(10 * win.pt)
+                            width: Math.round(24 * win.pt)
+                            height: width
+                            anchors.verticalCenter: parent.verticalCenter
+                            Icon {
+                                anchors.fill: parent
+                                implicitSize: parent.width
+                                name: row.r ? row.r.icon : ""
+                                fallback: row.r && row.r.kind === "file" ? "text-x-generic" : "application-x-executable"
+                                visible: !!row.r && !row.r.image && !row.r.glyph
                             }
                             Label {
-                                visible: !Search.filesDone && !win.prompt
-                                x: Math.round(10 * win.pt)
-                                height: win.rowH
-                                text: "Searching files…"
-                                color: Theme.fgSecondary
+                                anchors.centerIn: parent
+                                visible: !!row.r && !!row.r.glyph
+                                text: row.r && row.r.glyph || ""
+                                font.pointSize: Theme.fontSize + 4
+                                renderType: Text.QtRendering
                             }
-                            Label {
-                                visible: Search.filesDone && Search.filesError === "noindex" && !win.prompt && !win.mode
-                                x: Math.round(10 * win.pt)
-                                width: rows.width - 2 * x
-                                height: win.rowH
-                                text: "Files aren't indexed yet (Settings > Search)."
-                                color: Theme.fgSecondary
+                            Image {
+                                anchors.fill: parent
+                                visible: !!row.r && !!row.r.image
+                                source: row.r && row.r.image || ""
+                                sourceSize: Qt.size(64, 64)
+                                asynchronous: true
+                                fillMode: Image.PreserveAspectCrop
                             }
                         }
-                    }
-
-                    Rectangle {
-                        x: list.x + list.width + Math.round(6 * win.pt)
-                        y: Math.round(14 * win.pt)
-                        width: 1
-                        height: parent.height - 2 * y
-                        color: Theme.menuSeparator
-                    }
-
-                    Label {
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: Math.round(10 * win.pt)
-                        x: preview.x
-                        width: preview.width
-                        horizontalAlignment: Text.AlignHCenter
-                        visible: !win.actsOpen
-                        text: {
-                            const r = win.current;
-                            if (!r) return "";
-                            const first = Search.actionsFor(r)[0];
-                            return "Enter " + (first ? first.title : "Open") + "   Ctrl+K Actions";
+                        Label {
+                            id: rowTitle
+                            visible: !row.header
+                            anchors.left: rowIcon.right
+                            anchors.leftMargin: Math.round(12 * win.pt)
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.min(implicitWidth, rowAcc.x - x - Math.round(12 * win.pt))
+                            text: row.r ? row.r.title : ""
+                            color: Theme.fg
+                            font.pointSize: Theme.fontSize + 1
                         }
-                        color: Theme.fgSecondary
-                        font.pointSize: Theme.smallFontSize
-                    }
-
-                    // --- preview ---
-                    Item {
-                        id: preview
-                        // The action panel covers it (glass shows what's under).
-                        opacity: win.actsOpen ? 0 : 1
-                        x: list.x + list.width + Math.round(14 * win.pt)
-                        y: Math.round(14 * win.pt)
-                        width: parent.width - x - Math.round(14 * win.pt)
-                        height: parent.height - 2 * y - Math.round(24 * win.pt)
-                        clip: true
-                        readonly property var r: win.current
-                        readonly property var f: r && r.kind === "file" ? r.file : null
-                        readonly property var pv: f && Search.preview.path === f.path ? Search.preview : ({})
-
-                        Column {
-                            width: parent.width
-                            spacing: Math.round(8 * win.pt)
-                            visible: !!preview.r
-
-                            Item {
-                                width: parent.width
-                                height: Math.min(Math.round(170 * win.pt), preview.height * 0.5)
-                                Image {
-                                    id: bigImg
-                                    anchors.fill: parent
-                                    visible: status === Image.Ready
-                                    fillMode: Image.PreserveAspectFit
-                                    asynchronous: true
-                                    sourceSize: Qt.size(640, 640)
-                                    source: !preview.f ? (preview.r && (preview.r.bigImage || preview.r.image) ? (preview.r.bigImage || preview.r.image) : "")
-                                          : preview.f.kind === "image" ? "file://" + preview.f.path
-                                          : preview.pv.thumb ? "file://" + preview.pv.thumb : ""
-                                }
-                                Label {
-                                    anchors.fill: parent
-                                    visible: !!(preview.r && (preview.r.glyph || preview.r.kind === "font"))
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                    wrapMode: Text.Wrap
-                                    elide: Text.ElideNone
-                                    renderType: Text.QtRendering
-                                    text: !preview.r ? "" : preview.r.glyph ? preview.r.glyph : "Aa Bb Cc\nThe quick brown fox jumps over the lazy dog\n0123456789"
-                                    font.family: preview.r && preview.r.kind === "font" ? preview.r.family : Theme.fontFamily
-                                    font.pointSize: preview.r && preview.r.glyph ? 72 : Theme.fontSize + 6
-                                    fontSizeMode: Text.Fit
-                                    minimumPointSize: 9
-                                }
-                                Icon {
-                                    anchors.centerIn: parent
-                                    visible: !bigImg.visible && preview.r && preview.r.kind !== "calc" && !preview.r.glyph && preview.r.kind !== "font"
-                                    implicitSize: Math.round(96 * win.pt)
-                                    name: preview.r ? preview.r.icon : ""
-                                    fallback: "text-x-generic"
-                                }
-                                Label {
-                                    anchors.fill: parent
-                                    visible: preview.r && preview.r.kind === "calc"
-                                    horizontalAlignment: Text.AlignHCenter
-                                    wrapMode: Text.Wrap
-                                    elide: Text.ElideNone
-                                    font.pointSize: Theme.fontSize + 14
-                                    font.weight: Font.Light
-                                    text: preview.r && preview.r.kind === "calc" ? preview.r.result : ""
-                                    fontSizeMode: Text.Fit
-                                    minimumPointSize: 10
-                                }
-                            }
-                            Label {
-                                width: parent.width
-                                horizontalAlignment: Text.AlignHCenter
-                                text: preview.r ? (preview.r.kind === "calc" ? preview.r.expr : preview.r.title) : ""
-                                font.weight: Font.DemiBold
-                                font.pointSize: Theme.fontSize + 1
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 2
-                            }
-                            Label {
-                                width: parent.width
-                                horizontalAlignment: Text.AlignHCenter
-                                color: Theme.fgSecondary
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 3
-                                text: {
-                                    const r = preview.r;
-                                    if (!r) return "";
-                                    if (r.kind === "app") return (r.entry.comment || r.entry.genericName || "Application");
-                                    if (r.kind === "settings") return "Opens " + r.title + " in Settings";
-                                    if (r.kind === "action") return r.item.keys ? "Shortcut: " + r.item.keys : "Runs this action";
-                                    if (r.kind === "calc") return "Enter copies the result";
-                                    if (r.kind === "web") return "Opens a web search in your browser";
-                                    if (r.kind === "ask") return "The assistant answers in the voice panel. Change the model in Settings > AI.";
-                                    if (r.kind === "mode") return "Lists " + r.title.toLowerCase() + " here; type “" + r.mode + " ” and then what to look for";
-                                    if (r.kind === "system") return r.act === "lock" || r.act === "suspend" ? "Right away" : "Asks first";
-                                    if (r.kind === "window") return r.subtitle;
-                                    if (r.kind === "clip") return r.clip.pinned ? "Pinned · Enter copies it" : "Enter copies it";
-                                    if (r.kind === "media") return r.body || r.player.identity;
-                                    if (r.kind === "emoji") return r.subtitle;
-                                    if (r.kind === "snippet") return (r.snippet.keyword ? "Keyword “" + r.snippet.keyword + "” · " : "") + "Enter " + (Search.cfg.pasteOnEnter ? "pastes" : "copies") + " it";
-                                    if (r.kind === "quicklink") return r.query ? "Opens " + Search.qlUrl(r.ql, r.query) : r.ql.url;
-                                    if (r.kind === "process") return r.subtitle + ". Enter asks it to quit; Ctrl+K > Force Quit stops it at once.";
-                                    if (r.kind === "font") return "Ctrl+C copies the name";
-                                    if (r.kind === "bookmark") return r.url;
-                                    if (r.kind === "cmd") return "Command";
-                                    if (r.kind === "script") return r.script.path;
-                                    return "";
-                                }
-                                visible: text !== ""
-                            }
-                            // File details, Finder-style.
-                            Grid {
-                                visible: !!preview.f
-                                columns: 2
-                                columnSpacing: Math.round(8 * win.pt)
-                                rowSpacing: 2
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                Repeater {
-                                    model: preview.f ? [
-                                        ["Kind", preview.f.kind === "folder" ? "Folder" : (preview.f.mime || "")],
-                                        ["Size", preview.f.kind === "folder" ? (preview.pv.items !== undefined ? preview.pv.items + (preview.pv.items === 1 ? " item" : " items") : "") : win.size(preview.f.size)],
-                                        ["Modified", preview.f.mtime ? new Date(preview.f.mtime * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) : ""],
-                                        ["Where", win.prettyDir(preview.f.dir)]
-                                    ].filter(x => x[1]).reduce((a, x) => a.concat(x), []) : []
-                                    Label {
-                                        required property var modelData
-                                        required property int index
-                                        text: modelData
-                                        color: index % 2 === 0 ? Theme.fgSecondary : Theme.fg
-                                        horizontalAlignment: index % 2 === 0 ? Text.AlignRight : Text.AlignLeft
-                                        font.pointSize: Theme.smallFontSize
-                                        width: index % 2 === 0 ? Math.round(60 * win.pt) : preview.width - Math.round(76 * win.pt)
-                                        elide: Text.ElideMiddle
-                                    }
-                                }
-                            }
-                            Label {
-                                width: parent.width
-                                visible: text !== ""
-                                text: preview.f ? (preview.f.snippet || preview.pv.text || "")
-                                    : preview.r && (preview.r.kind === "clip" || preview.r.kind === "emoji") ? (preview.r.body || "")
-                                    : preview.r && preview.r.kind === "snippet" ? Search.expand(preview.r.snippet.text) : ""
-                                color: Theme.fgDim
-                                font.pointSize: Theme.smallFontSize
-                                wrapMode: Text.Wrap
-                                elide: Text.ElideRight
-                                maximumLineCount: 8
-                                textFormat: Text.PlainText
-                            }
+                        Label {
+                            visible: !row.header && text !== ""
+                            anchors.left: rowTitle.right
+                            anchors.leftMargin: Math.round(10 * win.pt)
+                            anchors.right: rowAcc.left
+                            anchors.rightMargin: Math.round(12 * win.pt)
+                            anchors.verticalCenter: parent.verticalCenter
+                            // Apps say what they are on the right; their
+                            // comment would only repeat it.
+                            text: row.r && row.r.kind !== "app" ? (row.r.subtitle || "") : ""
+                            elide: Text.ElideMiddle
+                            color: Theme.fgSecondary
+                        }
+                        Label {
+                            id: rowAcc
+                            visible: !row.header
+                            anchors.right: parent.right
+                            anchors.rightMargin: Math.round(12 * win.pt)
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: row.r && !win.detail ? win.accessory(row.r) : ""
+                            color: Theme.fgSecondary
                         }
                     }
                 }
 
+                Rectangle {
+                    visible: win.detail
+                    x: list.x + list.width + Math.round(8 * win.pt)
+                    y: list.y
+                    width: 1
+                    height: list.height
+                    color: Theme.menuSeparator
+                }
+
+                // --- detail (modes only) ---
+                Item {
+                    id: preview
+                    visible: win.detail
+                    x: list.x + list.width + Math.round(24 * win.pt)
+                    y: list.y + Math.round(10 * win.pt)
+                    width: parent.width - x - Math.round(24 * win.pt)
+                    height: list.height - Math.round(20 * win.pt)
+                    clip: true
+                    readonly property var r: win.current
+                    readonly property var f: r && r.kind === "file" ? r.file : null
+                    readonly property var pv: f && Search.preview.path === f.path ? Search.preview : ({})
+
+                    Column {
+                        width: parent.width
+                        spacing: Math.round(8 * win.pt)
+                        visible: !!preview.r
+
+                        Item {
+                            width: parent.width
+                            height: Math.min(Math.round(170 * win.pt), preview.height * 0.5)
+                            Image {
+                                id: bigImg
+                                anchors.fill: parent
+                                visible: status === Image.Ready
+                                fillMode: Image.PreserveAspectFit
+                                asynchronous: true
+                                sourceSize: Qt.size(640, 640)
+                                source: !preview.f ? (preview.r && (preview.r.bigImage || preview.r.image) ? (preview.r.bigImage || preview.r.image) : "")
+                                      : preview.f.kind === "image" ? "file://" + preview.f.path
+                                      : preview.pv.thumb ? "file://" + preview.pv.thumb : ""
+                            }
+                            Label {
+                                anchors.fill: parent
+                                visible: !!(preview.r && (preview.r.glyph || preview.r.kind === "font"))
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                wrapMode: Text.Wrap
+                                elide: Text.ElideNone
+                                renderType: Text.QtRendering
+                                text: !preview.r ? "" : preview.r.glyph ? preview.r.glyph : "Aa Bb Cc\nThe quick brown fox jumps over the lazy dog\n0123456789"
+                                font.family: preview.r && preview.r.kind === "font" ? preview.r.family : Theme.fontFamily
+                                font.pointSize: preview.r && preview.r.glyph ? 72 : Theme.fontSize + 6
+                                fontSizeMode: Text.Fit
+                                minimumPointSize: 9
+                            }
+                            Icon {
+                                anchors.centerIn: parent
+                                visible: !bigImg.visible && preview.r && preview.r.kind !== "calc" && !preview.r.glyph && preview.r.kind !== "font"
+                                implicitSize: Math.round(96 * win.pt)
+                                name: preview.r ? preview.r.icon : ""
+                                fallback: "text-x-generic"
+                            }
+                            Label {
+                                anchors.fill: parent
+                                visible: preview.r && preview.r.kind === "calc"
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                wrapMode: Text.Wrap
+                                elide: Text.ElideNone
+                                font.pointSize: Theme.fontSize + 14
+                                font.weight: Font.Light
+                                text: preview.r && preview.r.kind === "calc" ? preview.r.result : ""
+                                fontSizeMode: Text.Fit
+                                minimumPointSize: 10
+                            }
+                        }
+                        Label {
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            text: preview.r ? (preview.r.kind === "calc" ? preview.r.expr : preview.r.title) : ""
+                            font.weight: Font.DemiBold
+                            font.pointSize: Theme.fontSize + 1
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                        }
+                        Label {
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            color: Theme.fgSecondary
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 3
+                            text: {
+                                const r = preview.r;
+                                if (!r) return "";
+                                if (r.kind === "calc") return "Enter copies the result";
+                                if (r.kind === "clip") return r.clip.pinned ? "Pinned · Enter copies it" : "Enter copies it";
+                                if (r.kind === "media") return r.body || r.player.identity;
+                                if (r.kind === "emoji") return r.subtitle;
+                                if (r.kind === "snippet") return (r.snippet.keyword ? "Keyword “" + r.snippet.keyword + "” · " : "") + "Enter " + (Search.cfg.pasteOnEnter ? "pastes" : "copies") + " it";
+                                if (r.kind === "font") return "Ctrl+C copies the name";
+                                return r.subtitle || "";
+                            }
+                            visible: text !== ""
+                        }
+                        Label {
+                            width: parent.width
+                            visible: text !== ""
+                            text: preview.r && (preview.r.kind === "clip" || preview.r.kind === "emoji") ? (preview.r.body || "")
+                                : preview.r && preview.r.kind === "snippet" ? Search.expand(preview.r.snippet.text) : ""
+                            color: Theme.fgDim
+                            font.pointSize: Theme.smallFontSize
+                            wrapMode: Text.Wrap
+                            elide: Text.ElideRight
+                            maximumLineCount: 12
+                            textFormat: Text.PlainText
+                        }
+                    }
+                }
+
+                // --- footer: where you are, Enter's action, Actions ---
+                Rectangle {
+                    id: footer
+                    y: parent.height - height
+                    width: parent.width
+                    height: win.footerH
+                    color: Qt.rgba(0, 0, 0, Theme.dark ? 0.14 : 0.035)
+                    Rectangle { width: parent.width; height: 1; color: Theme.menuSeparator }
+
+                    Icon {
+                        id: footIcon
+                        x: Math.round(16 * win.pt)
+                        anchors.verticalCenter: parent.verticalCenter
+                        implicitSize: Math.round(18 * win.pt)
+                        name: win.mode ? (win.mode.mode.icon || "search") : "search"
+                        fallback: "edit-find"
+                    }
+                    Label {
+                        anchors.left: footIcon.right
+                        anchors.leftMargin: Math.round(8 * win.pt)
+                        anchors.right: footRight.left
+                        anchors.rightMargin: Math.round(12 * win.pt)
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: Theme.fgSecondary
+                        text: win.prompt ? win.prompt.title
+                            : win.mode ? win.mode.mode.title
+                            : !Search.filesDone ? "Searching files…"
+                            : Search.filesError === "noindex" && win.q.trim() ? "Files aren't indexed yet (Settings > Search)"
+                            : "Search"
+                    }
+                    Row {
+                        id: footRight
+                        anchors.right: parent.right
+                        anchors.rightMargin: Math.round(12 * win.pt)
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Math.round(6 * win.pt)
+                        visible: !!win.current && !win.prompt
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: win.primary ? win.primary.title : "Open"
+                            color: Theme.fg
+                        }
+                        Keycap { anchors.verticalCenter: parent.verticalCenter; text: "↵" }
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 1
+                            height: Math.round(16 * win.pt)
+                            color: Theme.menuSeparator
+                        }
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Actions"
+                            color: Theme.fgSecondary
+                        }
+                        Keycap { anchors.verticalCenter: parent.verticalCenter; text: "Ctrl" }
+                        Keycap { anchors.verticalCenter: parent.verticalCenter; text: "K" }
+                    }
+                }
             }
 
-            // --- the action panel (Ctrl+K), over the results' bottom right ---
+            // --- the action panel (Ctrl+K), bottom right above the footer ---
             GlassFrame {
                 id: actPanel
                 visible: win.actsOpen
-                // Nearly opaque: it sits over the preview.
-                tint: Theme.glassColor(Theme.dark ? Qt.rgba(0.11, 0.115, 0.13, 1) : Qt.rgba(0.98, 0.98, 0.985, 1), 0.97)
-                width: Math.round(290 * win.pt)
+                realGlassTint: 1
+                tint: Theme.glassColor(Theme.dark ? Qt.rgba(0.14, 0.145, 0.16, 1) : Qt.rgba(0.98, 0.98, 0.985, 1), 0.97)
+                width: Math.round(300 * win.pt)
                 height: actCol.implicitHeight + 2 * Math.round(6 * win.pt)
-                radius: Math.round(14 * win.pt)
+                radius: Math.round(10 * win.pt)
                 x: stage.width - width - Math.round(10 * win.pt)
-                y: Math.max(fieldGlass.height + Math.round(6 * win.pt), pane.y + pane.height - height - Math.round(34 * win.pt))
+                y: Math.max(win.fieldH, stage.height - win.footerH - height - Math.round(8 * win.pt))
                 z: 10
                 MouseArea { anchors.fill: parent; onPressed: mouse => mouse.accepted = true }
                 Column {
@@ -737,14 +753,15 @@ Scope {
                             required property int index
                             readonly property bool on: index === win.actSel
                             width: actCol.width
-                            height: win.rowH
+                            height: Math.round(34 * win.pt)
                             hoverEnabled: true
                             onPositionChanged: win.actSel = index
                             onClicked: win.runAct(index)
                             Rectangle {
                                 anchors.fill: parent
-                                radius: Math.round(8 * win.pt)
-                                color: actRow.on ? Theme.accent : "transparent"
+                                radius: Math.round(6 * win.pt)
+                                visible: actRow.on
+                                color: Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, Theme.dark ? 0.1 : 0.08)
                             }
                             Icon {
                                 id: actIcon
@@ -756,21 +773,20 @@ Scope {
                             }
                             Label {
                                 anchors.left: actIcon.right
-                                anchors.leftMargin: Math.round(8 * win.pt)
+                                anchors.leftMargin: Math.round(10 * win.pt)
                                 anchors.right: actKeys.left
                                 anchors.rightMargin: Math.round(6 * win.pt)
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: actRow.modelData.title
-                                color: actRow.on ? Theme.accentText : Theme.fg
+                                color: Theme.fg
                             }
-                            Label {
+                            Keycap {
                                 id: actKeys
+                                visible: text !== ""
                                 anchors.right: parent.right
-                                anchors.rightMargin: Math.round(10 * win.pt)
+                                anchors.rightMargin: Math.round(8 * win.pt)
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: actRow.index === 0 ? "Enter" : actRow.modelData.keys
-                                color: actRow.on ? Qt.rgba(1, 1, 1, 0.75) : Theme.fgSecondary
-                                font.pointSize: Theme.smallFontSize
+                                text: actRow.index === 0 ? "↵" : (actRow.modelData.keys || "")
                             }
                         }
                     }

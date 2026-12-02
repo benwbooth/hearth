@@ -774,10 +774,13 @@ extension store and browser-extension features (tabs, history).
   `~/.config/hearth/recoll/recoll.conf`, written from Settings > Search
   (folders, Privacy exclusions, contents on/off, hidden files); index in
   `~/.cache/hearth/recoll`. recollindex notices config changes by itself.
-- Motion (macOS 26 Spotlight, matched by eye from recordings; est.): the
-  field springs in from 92% with a slight overshoot while it fades in
-  (340 ms OutBack, fade 180 ms). The results pane grows under it (220 ms
-  ease-out). Closing fades and shrinks to 97% (160 ms).
+- Layout after Vicinae: one solid panel centred on the screen, the field
+  across the top, rows with what each result is on the right (Application,
+  Command, Folder…), and a footer with where you are, what Enter does and
+  Ctrl+K Actions. An empty field lists Favorites, then every app. Modes
+  with text or pictures (clip, emoji, snip, font, calc, media) get a detail
+  pane beside the list. Opens with a quick fade and grow from 97% (180 ms),
+  closes in 120 ms.
 
 ## AI
 

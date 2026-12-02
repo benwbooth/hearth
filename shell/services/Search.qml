@@ -192,6 +192,13 @@ Singleton {
     }
     function boost(key) { return Math.min(25, Math.log2(1 + (usage[key] || 0)) * 6); }
 
+    // Every app by name, for the empty field (under Favorites, like Vicinae).
+    readonly property var allApps: DesktopEntries.applications.values
+        .filter(e => !e.noDisplay)
+        .map(e => ({ kind: "app", entry: e, title: e.name, subtitle: e.genericName || e.comment || "", icon: e.icon || "application-x-executable",
+                     score: 0, key: "app:" + e.id }))
+        .sort((a, b) => a.title.localeCompare(b.title))
+
     function appMatches(text) {
         const q = text.trim().toLowerCase();
         if (!q) return [];
