@@ -2,7 +2,9 @@
 # saves screenshots of the GRUB menu, the boot splash and the password
 # prompt to $out. `nix build .#boot-screenshots`.
 # Nothing here touches the host's bootloader.
-{ pkgs, module }:
+# xres/yres: the monitor's preferred mode (default the LG's 5120x2160; this
+# machine's firmware only gets 3440x1440 from it, see README "Boot").
+{ pkgs, module, xres ? 5120, yres ? 2160 }:
 pkgs.testers.runNixOSTest {
   name = "hearth-boot-screenshots";
   nodes.machine = { pkgs, lib, ... }: {
@@ -15,7 +17,7 @@ pkgs.testers.runNixOSTest {
       # The LG's 5120x2160 as the monitor's preferred mode (EDID), so OVMF
       # offers it and GRUB's own "auto" would fall back to 800x600 as on the
       # real machine; select-mode.cfg has to find 5120x2160 itself.
-      qemu.options = [ "-vga none" "-device VGA,edid=on,xres=5120,yres=2160,vgamem_mb=256" ];
+      qemu.options = [ "-vga none" "-device VGA,edid=on,xres=${toString xres},yres=${toString yres},vgamem_mb=256" ];
     };
     boot.loader.efi.canTouchEfiVariables = false;
     boot.loader.timeout = lib.mkForce 60;

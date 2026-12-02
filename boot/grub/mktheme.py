@@ -21,7 +21,7 @@ import textwrap
 import subprocess
 import sys
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 out, snowflake, icon_dir, inter, mono = sys.argv[1:6]
 
@@ -98,6 +98,8 @@ def build(height, tdir):
 
     fonts = {}
     for key, (name, index, size) in SIZES.items():
+        if key == "hint":
+            continue
         fonts[key] = mkfont(name, index, size, inter,
                             f"inter-{key}-{size}.pf2")
     fonts["mono"] = mkfont("DejaVu Sans Mono", None, MONO, mono,
@@ -183,6 +185,22 @@ def build(height, tdir):
     for k, b in parts.items():
         clear.crop(b).save(f"{tdir}/item_{k}.png")
 
+    # --- hint line ----------------------------------------------------------------
+    # GRUB's fonts are 1-bit bitmaps (PF2 has no greys), so fixed text is drawn
+    # here instead, antialiased, and placed as an image. Menu entries and the
+    # countdown change at boot and stay fonts.
+    hint_font = ImageFont.truetype(inter, SIZES["hint"][2], index=0)
+    hint_text = "↑ ↓  choose    ⏎  start    e  edit    c  command line"
+    l, t, r_, b_ = hint_font.getbbox(hint_text)
+    hint_w, hint_h = r_ - l + 2, b_ - t + 2
+    hint = Image.new("RGBA", (hint_w, hint_h), (0x5f, 0x5f, 0x66, 0))
+    hd = ImageDraw.Draw(hint)
+    hd.fontmode = "L"
+    hd.text((1 - l, 1 - t), hint_text, font=hint_font, fill=(0x5f, 0x5f, 0x66, 255))
+    hint.save(f"{tdir}/hint.png")
+    # The glyphs start t px below the line's top (where the label had it).
+    hint_top = px(72) - (t - 1)
+
     # --- theme.txt --------------------------------------------------------------
     row = ITEM_H + 2 * ITEM_PAD + ITEM_SPACE
     theme = f"""\
@@ -230,14 +248,12 @@ def build(height, tdir):
       color = "#8e8e93"
     }}
 
-    + label {{
-      text = "↑ ↓  choose    ⏎  start    e  edit    c  command line"
-      left = 0
-      width = 100%
-      top = 100%-{px(72)}
-      align = "center"
-      font = "{fonts['hint']}"
-      color = "#5f5f66"
+    + image {{
+      file = "hint.png"
+      left = 50%-{hint_w // 2}
+      top = 100%-{hint_top}
+      width = {hint_w}
+      height = {hint_h}
     }}
     """
     with open(f"{tdir}/theme.txt", "w") as f:
