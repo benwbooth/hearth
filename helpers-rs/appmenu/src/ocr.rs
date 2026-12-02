@@ -732,6 +732,22 @@ pub type Title = (String, (f64, f64));
 /// "File(F)"). Not a line of text that happens to hold "File" ("Drag Drop
 /// File onto desktop icon"), nor a header bar's "View s X".
 /// [(title, (x, y))] in the capture's pixels.
+/// A title as OCR misreads it, set right: a speck read as a quote before it
+/// (Xephem's "’Eile"), and a first letter a mnemonic underline turned into
+/// another (Motif's "Eile", "Yiew"): a standard title but for that letter is
+/// it.
+fn fix_title(t: &str) -> String {
+    let t = t.trim_start_matches(|c: char| "'’‘`\"“”.,".contains(c));
+    if t.chars().count() >= 4 && !STD_TITLES.contains(&t.to_lowercase().as_str()) {
+        let rest: String = t.chars().skip(1).collect::<String>().to_lowercase();
+        if let Some(s) = STD_TITLES.iter().find(|s| s.chars().count() == t.chars().count() && s.chars().skip(1).collect::<String>() == rest) {
+            let mut c = s.chars();
+            return c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+        }
+    }
+    t.to_owned()
+}
+
 pub fn menu_bar(rows: &[Row], k: f64, top: f64) -> Vec<Title> {
     static MNEMONIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\(\w\)$").unwrap());
     let mut sorted: Vec<&Row> = rows.iter().collect();
@@ -767,7 +783,14 @@ pub fn menu_bar(rows: &[Row], k: f64, top: f64) -> Vec<Title> {
         // Standard titles read as one group (OmegaT's tight "View Tools"):
         // each its own.
         let groups: Vec<Option<Vec<&Word>>> = groups.into_iter().flat_map(|g| match g {
-            Some(g) if g.len() > 1 && g.iter().all(|d| STD_TITLES.contains(&d.t.trim_matches(|c| c == '&' || c == '_').to_lowercase().as_str())) =>
+            // (Or a group that starts with one and is all capitalised words:
+            // Xephem's close-set "File View Tools Data Preferences Help".)
+            Some(g) if g.len() > 1 && {
+                let f: Vec<String> = g.iter().map(|d| fix_title(d.t.trim_matches(|c| c == '&' || c == '_'))).collect();
+                let std = |t: &String| STD_TITLES.contains(&t.to_lowercase().as_str());
+                f.iter().all(std) || (g.len() >= 3 && std(&f[0])
+                    && f.iter().all(|t| t.chars().count() >= 2 && t.chars().next().is_some_and(|c| c.is_uppercase())))
+            } =>
                 g.into_iter().map(|d| Some(vec![d])).collect::<Vec<_>>(),
             other => vec![other],
         }).collect();
@@ -776,6 +799,7 @@ pub fn menu_bar(rows: &[Row], k: f64, top: f64) -> Vec<Title> {
             let Some(g) = g else { break };
             let joined = g.iter().map(|d| d.t.as_str()).collect::<Vec<_>>().join(" ").replace(['&', '_'], "");
             let t = MNEMONIC.replace(&joined, "").trim_matches(crate::electron::py_space).to_owned();
+            let t = fix_title(&t);
             let cs: Vec<char> = t.chars().collect();
             // An all-lowercase bar (Furnace's ImGui "file edit settings
             // window help"): one that starts with a standard title takes
@@ -810,7 +834,12 @@ pub fn menu_bar(rows: &[Row], k: f64, top: f64) -> Vec<Title> {
         let alone = titles.len() == 1 && ["file", "edit", "view"].contains(&titles[0].0.to_lowercase().as_str())
             && groups.iter().filter(|g| g.is_some()).count() == 1
             && titles[0].1 .0 < 300.0 * k && r.y0 < 40.0 * k;
-        if !((titles.len() >= 3 && std_n > 0) || (titles.len() == 2 && std_n == 2) || alone) {
+        // Two titles ending in Help (ABCalc's "Calculator Help"), or starting
+        // with File at the window's top left (Needly's "File Area").
+        let lc = |i: usize| titles.get(i).map(|t| t.0.to_lowercase()).unwrap_or_default();
+        let pair = titles.len() == 2 && (lc(1) == "help" || lc(0) == "file")
+            && titles[0].1 .0 < 300.0 * k && r.y0 < 40.0 * k;
+        if !((titles.len() >= 3 && std_n > 0) || (titles.len() == 2 && std_n == 2) || alone || pair) {
             continue;
         }
         return titles;
@@ -1168,6 +1197,29 @@ mod tests {
         assert_eq!(items[1], ("Quit".into(), "".into(), ((10.0 + 30.0) / 2.0, 35.0)));
     }
 
+    /// The menu bar this reader finds on saved window strips (the menu
+    /// survey's data/shots/top/*.png, the top 120 px of each window):
+    ///   OCR_STRIPS=dir cargo test -p hearth-appmenu strips -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn strips() {
+        let dir = std::env::var("OCR_STRIPS").expect("OCR_STRIPS");
+        let only: Vec<String> = std::env::var("OCR_ONLY").map(|s| s.split(',').map(str::to_owned).collect()).unwrap_or_default();
+        let mut paths: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for p in paths {
+            let name = p.file_stem().unwrap().to_string_lossy().into_owned();
+            if !only.is_empty() && !only.contains(&name) {
+                continue;
+            }
+            let Ok(g) = read_png(&p) else { continue };
+            let rows = ocr_rows(&p, Some((0, 0, g.w, g.h.min(80)))).unwrap_or_default();
+            let bar: Vec<String> = menu_bar(&rows, 1.0, 80.0).into_iter().map(|t| t.0).collect();
+            let text: Vec<String> = rows.iter().map(|r| r.words.iter().map(|w| w.t.clone()).collect::<Vec<_>>().join(" ")).collect();
+            println!("{name}\t{bar:?}\t{text:?}");
+        }
+    }
+
     #[test]
     fn drawn_bar() {
         let r = row(vec![w("File", 10.0, 5.0, 30.0, 15.0), w("Edit", 45.0, 5.0, 65.0, 15.0),
@@ -1183,6 +1235,13 @@ mod tests {
                              w("help", 180.0, 5.0, 200.0, 15.0)]);
         assert_eq!(menu_bar(&[lower], 1.0, 70.0).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
                    ["file", "edit", "settings", "window", "help"]);
+        // Motif's underlined mnemonics: "’Eile Yiew Tools Data Preferences Help".
+        let motif = row(vec![w("’Eile", 10.0, 5.0, 30.0, 15.0), w("Yiew", 45.0, 5.0, 65.0, 15.0),
+                             w("Tools", 80.0, 5.0, 100.0, 15.0), w("Help", 115.0, 5.0, 135.0, 15.0)]);
+        assert_eq!(menu_bar(&[motif], 1.0, 70.0).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
+                   ["File", "View", "Tools", "Help"]);
+        let calc = row(vec![w("Calculator", 10.0, 5.0, 60.0, 15.0), w("Help", 75.0, 5.0, 95.0, 15.0)]);
+        assert_eq!(menu_bar(&[calc], 1.0, 70.0).len(), 2);
         // Lowercase prose isn't a bar.
         let prose = row(vec![w("drag", 10.0, 5.0, 30.0, 15.0), w("your", 45.0, 5.0, 65.0, 15.0),
                              w("file", 80.0, 5.0, 100.0, 15.0), w("here", 115.0, 5.0, 135.0, 15.0)]);
