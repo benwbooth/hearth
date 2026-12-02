@@ -150,6 +150,10 @@ Singleton {
         path: Quickshell.statePath("bluetooth-recent.json")
         blockLoading: true
         printErrors: false
+        // Pick up edits made outside the shell (a restored or seeded file);
+        // onLoaded merges them with what is in memory.
+        watchChanges: true
+        onFileChanged: reload()
         onLoaded: {
             try {
                 // Keep stamps made before the file loaded (devices connected
