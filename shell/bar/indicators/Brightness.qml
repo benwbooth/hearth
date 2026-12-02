@@ -10,8 +10,9 @@ import "../.."
 Indicator {
     id: root
     shown: Brightness.available
-    icon: Brightness.percent >= 50 ? "brightness-high" : "brightness-low"
-    tooltip: "Brightness " + Brightness.percent + "%"
+    // (The full sun until the level is known: "low" isn't a guess to show.)
+    icon: !Brightness.known || Brightness.percent >= 50 ? "brightness-high" : "brightness-low"
+    tooltip: Brightness.known ? "Brightness " + Brightness.percent + "%" : "Brightness"
     tooltipSub: Brightness.nightLight ? `Night light on (${Brightness.temperature} K)` : ""
 
     closeOnOsd: true

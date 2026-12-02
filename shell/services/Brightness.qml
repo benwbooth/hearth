@@ -26,6 +26,9 @@ Singleton {
     readonly property bool available: displays.length > 0
     // The first display's level, for the bar icon.
     readonly property int percent: available ? displays[0].value : 0
+    // The first display's level has been read (DDC can take a second, or
+    // not answer at all): until then `percent` is only a placeholder.
+    readonly property bool known: available && !!displays[0].ready
     readonly property bool dryRun: Quickshell.env("HEARTH_BRIGHTNESS_DRYRUN") === "1"
 
     property bool nightLight: scheduledNight()
@@ -105,7 +108,12 @@ Singleton {
               n=\${c##*/}; n=\${n#card*-}
               case $n in eDP*|LVDS*|DSI*|Writeback*) continue;; esac
               [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
-              b=$(readlink "$c/ddc" 2>/dev/null) || continue
+              # DisplayPort: DDC/CI goes over the AUX channel, the i2c-N
+              # adapter in the connector's own folder. Its \`ddc\` link names
+              # the DM i2c bus instead, which a DP monitor doesn't answer on
+              # (brightness read 0%, 2026-12-01). HDMI/DVI: the \`ddc\` link.
+              b=$(ls -d "$c"/i2c-* 2>/dev/null | head -n1)
+              [ -n "$b" ] || b=$(readlink "$c/ddc" 2>/dev/null) || continue
               b=\${b##*/i2c-}
               m=$(od -An -v -tu1 "$c/edid" 2>/dev/null | awk '{for(i=1;i<=NF;i++)e[k++]=$i}
                 END{for(d=54;d<=108;d+=18) if(e[d]==0&&e[d+1]==0&&e[d+3]==252){s="";
