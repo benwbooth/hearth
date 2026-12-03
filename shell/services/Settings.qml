@@ -32,6 +32,7 @@ Singleton {
             style: "transparent",       // "transparent" (macOS 26 default) | "glass" | "solid"
             opacity: 0.36,              // glass strip opacity, 0.32 .. 0.95
             monochromeIcons: true,      // status icons in the text colour, like SF Symbols
+            trayClickOpensApp: false,   // apps' tray icons: false = click opens the menu, right-click the app (macOS); true = the other way round
             trayOrder: [],              // apps' tray icons left to right (title or id, lowercased; Ctrl-drag one to change); unlisted apps come first
             colorTrayApps: ["treetop"], // apps' tray icons kept in colour (their title or id, lowercased); the rest go monochrome
             showAppName: true,

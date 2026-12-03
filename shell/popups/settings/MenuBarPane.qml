@@ -43,6 +43,8 @@ ColumnLayout {
             }
         }
         SettingsDivider {}
+        SwitchRow { label: "Click opens the app"; note: "Off (like macOS): clicking an app's icon opens its menu, and right-clicking brings its window to the front. On: the other way round."; key: "trayClickOpensApp" }
+        SettingsDivider {}
         SettingsRow {
             label: "App icon order"
             note: "Hold Ctrl and drag an app's icon in the menu bar to move it; the order is remembered. Apps you haven't placed yet show at the left."

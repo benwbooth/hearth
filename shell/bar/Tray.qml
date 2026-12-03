@@ -342,21 +342,20 @@ Row {
         onReleased: if (dragged) drag.end(true)
         onCanceled: if (dragged) drag.end(false)
 
+        // Like macOS: a click opens the app's menu; a right-click brings
+        // the app's window to the front, or minimizes it when it already is
+        // (services/TrayWindows.qml). Settings > Menu Bar > "Click opens
+        // the app" swaps them. An app with no menu opens on either.
+        function openApp() {
+            TrayWindows.toggle(modelData);
+            if (inMenu) more.popup.close();
+        }
         onClicked: mouse => {
             if (ctrlPress) { ctrlPress = false; return; }
-            if (mouse.button === Qt.LeftButton) {
-                if (modelData.onlyMenu && modelData.hasMenu) showMenu();
-                // Like a dock icon: to the front, or minimized when it
-                // already is (services/TrayWindows.qml).
-                else {
-                    TrayWindows.toggle(modelData);
-                    if (inMenu) more.popup.close();
-                }
-            } else if (mouse.button === Qt.MiddleButton) {
-                modelData.secondaryActivate();
-            } else if (modelData.hasMenu) {
-                showMenu();
-            }
+            if (mouse.button === Qt.MiddleButton) { modelData.secondaryActivate(); return; }
+            const appClick = !!Settings.menubar.trayClickOpensApp === (mouse.button === Qt.LeftButton);
+            if (modelData.hasMenu && (!appClick || modelData.onlyMenu)) showMenu();
+            else openApp();
         }
         onWheel: w => modelData.scroll(w.angleDelta.y !== 0 ? w.angleDelta.y : w.angleDelta.x,
                                        w.angleDelta.y === 0)
