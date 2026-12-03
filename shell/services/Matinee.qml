@@ -97,12 +97,17 @@ Singleton {
         xhr.send();
     }
 
-    function open(titleId) {
-        Quickshell.execDetached(["matinee-desktop", "--title", String(titleId)]);
+    // devloop's build when there is one (always the newest; the installed
+    // package can be older than the last rebuild and not know --title, which
+    // opened a second window on the last page), else the installed one. A
+    // start while Matinee runs hands the title to its window and quits.
+    function run(args) {
+        Quickshell.execDetached(["sh", "-c",
+            'd="${XDG_STATE_HOME:-$HOME/.local/state}/devloop/matinee-desktop/bin/matinee-desktop"; [ -x "$d" ] || d=matinee-desktop; exec "$d" "$@"',
+            "matinee-desktop"].concat(args));
     }
-    function openApp() {
-        Quickshell.execDetached(["matinee-desktop", "--show"]);
-    }
+    function open(titleId) { run(["--title", String(titleId)]); }
+    function openApp() { run(["--show"]); }
 
     // A request that never finishes would leave `loading` on for good.
     Timer {
