@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import Quickshell
 import "../../widgets"
 import "../../services"
 import "../.."
@@ -13,8 +14,10 @@ import "../.."
 Indicator {
     id: root
     shown: Matinee.connected
-    icon: "view-calendar-upcoming-events" + (root.menuBarItem && root.monochrome ? "-symbolic" : "")
-    iconFallback: "view-calendar"
+    // Matinee's film strip (assets/matinee.svg, one colour like the bar's
+    // other icons), so it reads as Matinee rather than a calendar.
+    icon: Quickshell.shellDir + "/assets/matinee.svg"
+    iconFallback: "matinee"
     tooltip: Matinee.error ? "Upcoming: " + Matinee.error
         : Matinee.leftToday.length === 0 ? "Upcoming: nothing more on today"
         : "Upcoming: " + (Matinee.leftToday.length === 1 ? "1 thing" : Matinee.leftToday.length + " things") + " on today"

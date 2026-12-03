@@ -29,7 +29,7 @@ Singleton {
 
     // The drop-down's view (kept between openings) and the day picked
     // (back to today each time it opens).
-    property string view: "week"     // day, week, month
+    property string view: "month"    // day, week, month
     property date pick: new Date()
 
     SystemClock { id: clock; precision: SystemClock.Minutes }

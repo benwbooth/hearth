@@ -77,7 +77,7 @@ Singleton {
           note: "USB sticks, SD cards and other drives: open or eject them.", dropdown: true, canMove: true, opts: {}, when: "a drive is plugged in" },
         { id: "weather", label: "Weather", icon: "weather-few-clouds", group: "Status",
           note: "The temperature and sky outside; click for the forecast.", dropdown: true, canMove: true, opts: {} },
-        { id: "upcoming", label: "Upcoming (Matinee)", icon: "view-calendar-upcoming-events", group: "Status",
+        { id: "upcoming", label: "Upcoming (Matinee)", icon: "matinee", group: "Status",
           note: "New episodes, movie releases and sports coming up in Matinee: click for Day, Week and Month; click one to open it in the Matinee app.",
           dropdown: true, canMove: true, opts: {}, when: "the Matinee app is signed in on this computer" },
         { id: "keyboard", label: "Keyboard layout", icon: "input-keyboard", group: "Control Center",
