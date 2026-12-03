@@ -16,6 +16,7 @@ Row {
     Printers { ipcName: "printers" }
     Drives { ipcName: "drives" }
     Weather { ipcName: "weather" }
+    Upcoming { ipcName: "upcoming" }
     Keyboard { ipcName: "keyboard" }
     InputSources { ipcName: "input" }
     Battery { ipcName: "battery" }

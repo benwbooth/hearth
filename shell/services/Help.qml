@@ -151,6 +151,7 @@ Singleton {
         { title: "Launchpad: rearrange apps by dragging them between others or onto a group's title (switches to your own arrangement)", keys: "F4", run: () => Launchpad.show() },
         { title: "Launchpad groups: right-click a group's title to rename it, add a group or a subgroup, move it up or down, or delete it (its apps stay); click a title to fold it", keys: "Right-click", run: () => Launchpad.show() },
         { title: "Show all windows (overview)", keys: "Super+W", run: () => ShellState.overviewRequested() },
+        { title: "Upcoming (Matinee): new episodes, movie releases and sports coming up, by day, week or month; click one to open it in Matinee (shows once the Matinee app is signed in)", run: () => ShellState.openIndicator("upcoming") },
         { title: "Control Center: Wi-Fi, Bluetooth, Focus, Dark Mode, brightness, sound, now playing", run: () => ShellState.openIndicator("controlcenter") },
         { title: "Volume and brightness slider: appears at the top right when the level changes (keys, or scrolling on the menu bar item); drag or click it to set the level, scroll on it to step; it stays while the pointer is on it" },
         { title: "Volume chime: a pop on every volume change, so you hear the new level (turn off in Settings > Sound)", run: () => Settings.openRequested("sound") },

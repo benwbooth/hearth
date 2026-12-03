@@ -77,6 +77,9 @@ Singleton {
           note: "USB sticks, SD cards and other drives: open or eject them.", dropdown: true, canMove: true, opts: {}, when: "a drive is plugged in" },
         { id: "weather", label: "Weather", icon: "weather-few-clouds", group: "Status",
           note: "The temperature and sky outside; click for the forecast.", dropdown: true, canMove: true, opts: {} },
+        { id: "upcoming", label: "Upcoming (Matinee)", icon: "view-calendar-upcoming-events", group: "Status",
+          note: "New episodes, movie releases and sports coming up in Matinee: click for Day, Week and Month; click one to open it in the Matinee app.",
+          dropdown: true, canMove: true, opts: {}, when: "the Matinee app is signed in on this computer" },
         { id: "keyboard", label: "Keyboard layout", icon: "input-keyboard", group: "Control Center",
           note: "The keyboard layout in use; click to switch.", dropdown: true, canMove: true, opts: {}, when: "you have more than one layout" },
         { id: "input", label: "Input menu", icon: "input-keyboard", group: "Control Center",
@@ -115,7 +118,7 @@ Singleton {
     // least important first; app icons go before all of these, from the
     // left). Items not listed go after these.
     readonly property var overflowOrder: ["treetop.temp", "treetop.net", "treetop.disk", "treetop.vram", "treetop.gpu", "treetop.mem", "treetop.cpu",
-        "workspaces", "weather", "devapps", "ai", "media", "clipboard", "zones", "docking", "rdp", "printers", "drives", "keyboard", "input",
+        "workspaces", "weather", "upcoming", "devapps", "ai", "media", "clipboard", "zones", "docking", "rdp", "printers", "drives", "keyboard", "input",
         "brightness", "bluetooth", "help", "camera", "recording", "volume", "network", "battery", "notifications", "search",
         "controlcenter", "clock"]
 
