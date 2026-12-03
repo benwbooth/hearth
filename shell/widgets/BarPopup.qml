@@ -19,8 +19,8 @@ import ".."
 // drop shadow, which needs room around the pane, so the surface is
 // `shadowPad` larger on each side (only the pane takes input). It fades
 // and scales in from its anchor (Theme.menuInMs), fades out
-// (Theme.menuOutMs); switching between open menu bar menus fades the old
-// one out, then the new one in (Theme.menuSwapMs each).
+// (Theme.menuOutMs); switching between open menu bar menus is instant
+// (the old one goes, the new one shows, never two at once).
 PanelWindow {
     id: popup
     required property Item anchorItem
@@ -147,8 +147,8 @@ PanelWindow {
     mask: Region { x: frame.x; y: frame.y; width: frame.width; height: frame.height }
 
     // Switched to from another open menu bar menu (dragging along the menu
-    // bar): the old one fades out quickly, then this one fades in quickly,
-    // without the grow; never two menus on screen at once. Used once.
+    // bar): the old one goes at once, then this one shows at once, without
+    // the grow; never two menus on screen at once. Used once.
     property bool swapIn: false
     property bool swapOut: false
     // Cleared again on close: the dock stays out while its menu is the
@@ -425,8 +425,10 @@ PanelWindow {
                 fadeAnim.stop();
                 growAnim.stop();
                 fadeAnim.to = s ? 1 : 0;
-                fadeAnim.duration = s ? (popup.swapIn ? Theme.menuSwapMs : Theme.menuInMs)
-                                      : (popup.swapOut ? Theme.menuSwapMs : Theme.menuOutMs);
+                // Switching between menu bar menus is instant, like macOS
+                // (Ben, 2026-12-02): only the first menu fades in.
+                fadeAnim.duration = s ? (popup.swapIn ? 0 : Theme.menuInMs)
+                                      : (popup.swapOut ? 0 : Theme.menuOutMs);
                 fadeAnim.easing.type = s ? Easing.OutCubic : Easing.InOutQuad;
                 fadeAnim.start();
                 // Grows on the way in only; closes at full size, like macOS.

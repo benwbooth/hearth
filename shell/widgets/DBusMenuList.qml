@@ -90,8 +90,11 @@ Item {
         else sub.setSource("DBusMenuList.qml", { itemId: openSub, ownerItem: openSubRow, qsMenu: openSubEntry });
     }
     function showSub(row) {
-        if (!row || !row.modelData.submenu) { openSubRow = null; openSub = -1; return; }
+        if (!row || !row.modelData.submenu) { subSwap = false; openSubRow = null; openSub = -1; return; }
         if (openSub === row.modelData.id) return;
+        // Replacing an open submenu: the new one shows at once (only the
+        // first submenu slides/fades in).
+        subSwap = openSub >= 0;
         openSub = -1;
         openSubRow = row.entryItem;
         openSubY = row.y;
@@ -99,6 +102,7 @@ Item {
         openSub = row.modelData.id;
     }
     property real openSubY: 0
+    property bool subSwap: false
     property var openSubEntry: null
 
     // --- safe triangle ---
@@ -146,8 +150,11 @@ Item {
         pendingRow = row;
         pendingSince = Date.now();
         if (openSub >= 0 && row.modelData.id === openSub) { subTimer.stop(); return; }
-        if (openSub >= 0 && headingToSub()) subTimer.interval = 90;
-        else subTimer.interval = row.modelData.submenu ? Theme.submenuDelayMs : 50;
+        if (openSub >= 0 && headingToSub()) { subTimer.interval = 90; subTimer.restart(); return; }
+        // A submenu already open and the pointer not heading for it: switch
+        // (or close it) at once. Only the first one waits for the hover.
+        if (openSub >= 0) { subTimer.stop(); decide(); return; }
+        subTimer.interval = row.modelData.submenu ? Theme.submenuDelayMs : 50;
         subTimer.restart();
     }
     function decide() {
@@ -246,6 +253,7 @@ Item {
         y: Math.max(0, root.openSubY)
         onLoaded: {
             item.done.connect(root.done);
+            if (root.subSwap) { subIn.stop(); return; }
             item.opacity = 0;
             item.x = -4;
             subIn.restart();
