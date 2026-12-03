@@ -193,23 +193,25 @@ Singleton {
     function boost(key) { return Math.min(25, Math.log2(1 + (usage[key] || 0)) * 6); }
 
     // Every app by name, for the empty field (under Favorites, like Vicinae).
-    readonly property var allApps: DesktopEntries.applications.values
-        .filter(e => !e.noDisplay)
-        .map(e => ({ kind: "app", entry: e, title: e.name, subtitle: e.genericName || e.comment || "", icon: e.icon || "application-x-executable",
-                     score: 0, key: "app:" + e.id }))
+    // From AppIndex's plain objects: reading DesktopEntry properties here
+    // directly froze the shell for seconds (see AppIndex.qml).
+    readonly property var allApps: AppIndex.apps
+        .filter(a => !a.noDisplay)
+        .map(a => ({ kind: "app", entry: a.entry, title: a.name, subtitle: a.genericName || a.comment, icon: a.icon || "application-x-executable",
+                     score: 0, key: "app:" + a.id }))
         .sort((a, b) => a.title.localeCompare(b.title))
 
     function appMatches(text) {
         const q = text.trim().toLowerCase();
         if (!q) return [];
         const out = [];
-        for (const e of DesktopEntries.applications.values) {
-            if (e.noDisplay) continue;
-            let s = score(e.name, q);
-            if (!s) s = Math.max(score(e.genericName, q) * 0.7, (e.keywords || []).some(k => k.toLowerCase().startsWith(q)) ? 45 : 0,
-                                 score(e.id.replace(/\.desktop$/, "").split(".").pop(), q) * 0.8);
-            if (s > 0) out.push({ kind: "app", entry: e, title: e.name, subtitle: e.genericName || e.comment || "", icon: e.icon || "application-x-executable",
-                                  score: s + boost("app:" + e.id), key: "app:" + e.id });
+        for (const a of AppIndex.apps) {
+            if (a.noDisplay) continue;
+            let s = score(a.name, q);
+            if (!s) s = Math.max(score(a.genericName, q) * 0.7, a.keywords.some(k => k.toLowerCase().startsWith(q)) ? 45 : 0,
+                                 score(a.id.replace(/\.desktop$/, "").split(".").pop(), q) * 0.8);
+            if (s > 0) out.push({ kind: "app", entry: a.entry, title: a.name, subtitle: a.genericName || a.comment, icon: a.icon || "application-x-executable",
+                                  score: s + boost("app:" + a.id), key: "app:" + a.id });
         }
         return out.sort((a, b) => b.score - a.score).slice(0, 8);
     }

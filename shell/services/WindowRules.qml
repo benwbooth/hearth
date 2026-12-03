@@ -47,7 +47,9 @@ Singleton {
         if (!choicesWanted) return [];
         const seen = new Set();
         const out = [];
-        const entries = DesktopEntries.applications.values;
+        // AppIndex's plain objects, not DesktopEntry properties: tracking
+        // those in a binding is quadratic (see AppIndex.qml).
+        const entries = AppIndex.apps;
         const byId = id => entries.find(e => e.id === id || (e.startupClass && e.startupClass === id)
                                          || e.id.toLowerCase() === id.toLowerCase());
         for (const w of Compositor.windows) {

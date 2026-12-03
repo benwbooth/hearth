@@ -270,14 +270,14 @@ Singleton {
     function findApp(name) {
         const q = (name || "").toLowerCase().trim();
         if (!q) return null;
-        const apps = DesktopEntries.applications.values.filter(e => !e.noDisplay);
-        return apps.find(e => e.name.toLowerCase() === q)
+        const apps = AppIndex.apps.filter(e => !e.noDisplay);
+        const a = apps.find(e => e.name.toLowerCase() === q)
             || apps.find(e => e.name.toLowerCase().startsWith(q))
             || apps.find(e => e.id.toLowerCase().replace(/\.desktop$/, "").split(".").pop() === q)
             || apps.find(e => e.name.toLowerCase().includes(q))
-            || apps.find(e => (e.genericName || "").toLowerCase().includes(q))
-            || apps.find(e => (e.keywords || []).some(k => k.toLowerCase() === q))
-            || null;
+            || apps.find(e => e.genericName.toLowerCase().includes(q))
+            || apps.find(e => e.keywords.some(k => k.toLowerCase() === q));
+        return a ? a.entry : null;
     }
     function runTool(name, args) {
         switch (name) {
