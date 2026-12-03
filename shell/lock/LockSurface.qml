@@ -561,6 +561,53 @@ Item {
             }
         }
 
+        // ---- About this picture (main screen, bottom right): its title;
+        // click and its story opens in the browser once you unlock
+        // (services/Wallpaper.qml openLink).
+        LockGlass {
+            id: about
+            readonly property var meta: Wallpaper.about(root.view)
+            readonly property bool queued: !!meta && Wallpaper.linkAfterUnlock === meta.link
+            visible: root.isMain && !!meta
+            backdrop: root.revealed ? backdrop : null
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.rightMargin: 30 * root.k
+            anchors.bottomMargin: 30 * root.k
+            width: aboutCol.implicitWidth + 32 * root.k
+            height: aboutCol.implicitHeight + 16 * root.k
+            radius: 16 * root.k
+            Column {
+                id: aboutCol
+                anchors.centerIn: parent
+                spacing: 2 * root.k
+                Label {
+                    width: Math.min(implicitWidth, 420 * root.k)
+                    text: about.meta ? about.meta.title || "About this picture" : ""
+                    color: "white"
+                    font.pointSize: 0.75 * Math.round(13 * root.k)
+                    font.weight: Font.DemiBold
+                }
+                Label {
+                    width: Math.min(implicitWidth, 420 * root.k)
+                    text: about.queued ? "Opens in your browser when you unlock" : "ⓘ Learn about this picture"
+                    color: Qt.rgba(1, 1, 1, aboutMouse.containsMouse ? 0.95 : 0.7)
+                    font.pointSize: 0.75 * Math.round(11.5 * root.k)
+                }
+            }
+            MouseArea {
+                id: aboutMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (about.queued) Wallpaper.linkAfterUnlock = "";
+                    else Wallpaper.openLink(about.meta.link);
+                    Lock.activity();
+                }
+            }
+        }
+
         // ---- Sleep / Restart / Shut Down (main screen)
         Item {
             id: powerRow

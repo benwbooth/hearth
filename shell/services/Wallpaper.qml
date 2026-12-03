@@ -95,6 +95,33 @@ Singleton {
     readonly property string configDir: (Quickshell.env("XDG_CONFIG_HOME") || home + "/.config") + "/hearth"
 
     readonly property var cfg: Settings.wallpaper
+
+    // "About this picture" on the desktop and the lock screen
+    // (desktop/Background.qml, lock/LockSurface.qml): only for pictures with
+    // a story to link to (the picture-of-the-day sources).
+    function about(view) {
+        const m = view && view.meta;
+        return cfg.showAbout !== false && m && m.link ? m : null;
+    }
+    // Clicked on the lock screen: no browser can open there, so it opens
+    // once the screen is unlocked.
+    property string linkAfterUnlock: ""
+    // `link` defaults to the first screen's picture's.
+    function openLink(link) {
+        link = link || root.link;
+        if (!link) return;
+        if (Lock.locked) linkAfterUnlock = link;
+        else Launch.open(link);
+    }
+    Connections {
+        target: Lock
+        function onLockedChanged() {
+            if (Lock.locked || !root.linkAfterUnlock) return;
+            const l = root.linkAfterUnlock;
+            root.linkAfterUnlock = "";
+            Launch.open(l);
+        }
+    }
     readonly property bool stillOnly: !!cfg.stillOnly
 
     // ---------------------------------------------------------------- state
@@ -840,10 +867,6 @@ Singleton {
             + '&& notify-send -a Wallpaper -i image-x-generic "Saved $2" "in ~/Pictures"',
             "sh", src, base]);
     }
-    function openLink() {
-        if (root.link) Launch.open(root.link);
-    }
-
     // ---------------------------------------------------------------- load
 
     property bool historiesLoaded: false

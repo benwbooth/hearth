@@ -154,6 +154,7 @@ Singleton {
             displays: { "*": { type: "potd", source: "bing" } },
             fit: "fill",                // "fill" | "fit" | "center" | "tile"
             smartCrop: true,            // fill: crop around the interesting part (libvips attention)
+            showAbout: true,            // the picture's title on the desktop and the lock screen, linking to its story
             stillOnly: false,           // never animate: videos, shaders and Wallpaper Engine show a still
             fps: 30,                    // shaders and Wallpaper Engine
             shaderScale: 0.5,           // shaders render at this fraction of the screen's pixels

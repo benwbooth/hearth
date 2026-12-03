@@ -235,6 +235,12 @@ ColumnLayout {
         }
         SettingsDivider {}
         SettingsRow {
+            label: "Show what the picture is"
+            note: "For pictures of the day: the title in the top-right corner of the desktop and on the lock screen. Click it to read about the picture in your browser (from the lock screen, once you unlock)."
+            Toggle { checked: pane.cfg.showAbout !== false; onToggled: c => Settings.set("wallpaper.showAbout", c) }
+        }
+        SettingsDivider {}
+        SettingsRow {
             label: "Show on the lock screen and login screen"
             note: Wallpaper.exportStatus === "missing" ? "Saved for the lock screen; the login screen needs /var/lib/hearth/wallpaper (see README)."
                 : Wallpaper.exportStatus === "not-writable" ? "Saved for the lock screen; /var/lib/hearth/wallpaper isn't writable for you (see README)."

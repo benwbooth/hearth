@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import "../services"
+import "../widgets"
 import ".."
 
 // The wallpaper of one screen: a full-screen surface on the compositor's
@@ -35,7 +36,8 @@ PanelWindow {
     color: "transparent"
     // Wallpaper Engine draws its own surface; hide ours once it's running.
     visible: !(kind === "we" && we.up)
-    mask: Region {}
+    // Clicks go through to nothing but the "about this picture" pill.
+    mask: Region { item: about.visible ? about : null }
 
     WallpaperView {
         anchors.fill: parent
@@ -43,6 +45,56 @@ PanelWindow {
         px: win.px
         paused: win.paused
         posters: true
+    }
+
+    // ---- About this picture: its title, top right under the menu bar;
+    // click to read its story in the browser (Settings > Wallpaper >
+    // Show what the picture is). Hidden by any window over that corner.
+    MouseArea {
+        id: about
+        readonly property var meta: Wallpaper.about(win.view)
+        visible: !!meta && win.kind === "still"
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.rightMargin: Math.round(12 * Theme.pt)
+        anchors.topMargin: (Settings.mac ? Theme.menuBarHeight : 0) + Math.round(10 * Theme.pt)
+        width: aboutRow.implicitWidth + Math.round(20 * Theme.pt)
+        height: Math.round(26 * Theme.pt)
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: Wallpaper.openLink(meta.link)
+        transform: Translate { x: 0.001; y: 0.001 }
+        Rectangle {
+            anchors.fill: parent
+            radius: height / 2
+            color: Qt.rgba(0, 0, 0, about.containsMouse ? 0.55 : 0.35)
+            border.color: Qt.rgba(1, 1, 1, 0.18)
+            Behavior on color { ColorAnimation { duration: 120 } }
+        }
+        Row {
+            id: aboutRow
+            anchors.centerIn: parent
+            spacing: Math.round(6 * Theme.pt)
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "ⓘ"
+                color: "white"
+                font.pointSize: Theme.smallFontSize + 1
+            }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, Math.round(360 * Theme.pt))
+                text: about.meta ? about.meta.title || "About this picture" : ""
+                color: "white"
+                font.pointSize: Theme.smallFontSize
+            }
+        }
+        Tooltip {
+            anchorItem: about
+            hovered: about.containsMouse
+            text: "Learn about this picture"
+            subtext: about.meta ? [about.meta.copyright, about.meta.source].filter(x => !!x).join(" · ") + "\nOpens in your browser" : ""
+        }
     }
 
     // ---- Wallpaper Engine (linux-wallpaperengine, its own layer surface) ----
