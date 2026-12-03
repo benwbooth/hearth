@@ -86,6 +86,9 @@ Singleton {
     signal customEvent(string data)
     // arbor: zone-snapping drags (see services/ArborZones.qml).
     signal zoneDrag(var drag)
+    // arbor: a new window opened without focus, behind the one in use
+    // (services/BehindNotice.qml).
+    signal windowOpenedBehind(var id)
     // arbor: a (new) compositor started sending the event stream.
     signal compositorStarted()
     Connections {
@@ -93,6 +96,7 @@ Singleton {
         ignoreUnknownSignals: true
         function onCustomEvent(data) { root.customEvent(data); }
         function onZoneDrag(drag) { root.zoneDrag(drag); }
+        function onWindowOpenedBehind(id) { root.windowOpenedBehind(id); }
         function onCompositorStarted() { root.compositorStarted(); }
     }
 

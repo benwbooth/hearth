@@ -100,6 +100,7 @@ Singleton {
             showOnTop: true,            // position follows the bar
             dnd: false,                 // Do Not Disturb: no banners
             urgentInDnd: true,          // urgent ones still show in Do Not Disturb
+            behind: "new",              // a banner for windows that open behind: "new" | "all" (also apps asking for the front) | "off"
             group: true                 // stack Notification Center by app
         },
         // Hot corners (services/HotCorners.qml): "none" | "overview" |

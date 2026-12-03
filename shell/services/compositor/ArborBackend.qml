@@ -117,6 +117,8 @@ Scope {
     // arbor: a window drag that snaps into zones ({ output, area: [x, y, w, h],
     // zone: index | null }), or null when it ended (services/ArborZones.qml).
     signal zoneDrag(var drag)
+    // arbor: a new window opened without focus (services/BehindNotice.qml).
+    signal windowOpenedBehind(var id)
 
     // --- state from events ---
 
@@ -211,6 +213,9 @@ Scope {
             break;
         case "KeyboardLayoutSwitched":
             root.keyboardLayouts = { names: root.keyboardLayouts.names, current: d.idx || 0 };
+            break;
+        case "WindowOpenedBehind":
+            root.windowOpenedBehind(d.id);
             break;
         case "ModifiersChanged":
             root.modifiers = { ctrl: !!d.ctrl, shift: !!d.shift, alt: !!d.alt, super: !!d.super };

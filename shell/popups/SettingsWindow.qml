@@ -680,6 +680,16 @@ Scope {
                     key: "notifications.timeout"; from: 2; to: 30; step: 1; suffix: " s"
                 }
                 Divider {}
+                Row_ {
+                    label: "Windows that open behind"
+                    note: "A banner when a window opens behind the one you're using (a dialog, a file picker), so it isn't lost; click it to bring the window forward. Every request: also when an app asks to come to the front (otherwise its Dock icon just bounces)."
+                    Segmented {
+                        options: [{ value: "new", label: "New windows" }, { value: "all", label: "Every request" }, { value: "off", label: "Off" }]
+                        value: Settings.notifications.behind || "new"
+                        onPicked: v => Settings.set("notifications.behind", v)
+                    }
+                }
+                Divider {}
                 SwitchRow {
                     label: "Group by app"
                     note: "Notification Center stacks each app's notifications; click a stack to see them all."

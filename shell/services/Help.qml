@@ -163,6 +163,7 @@ Singleton {
         { title: "Settings: monochrome menu bar icons, menu bar style", pane: "menubar" },
         { title: "Settings: Date & Time: time zone, 24-hour time, date format (ISO), show the time zone", pane: "datetime" },
         { title: "Change the menu bar clock's date and time format: 24-hour, ISO 8601 (2026-11-20), seconds, or your own format (also: right-click the clock)", run: () => BarItems.openSettings("clock") },
+        { title: "A window opened behind the one you're using: a banner says so; click it to bring the window to the front (Settings > Notifications > Windows that open behind)", keys: "Click" },
         { title: "Rearrange app icons in the menu bar (tray): hold Ctrl and drag an icon left or right, or around the ⌃ dropdown; the order is remembered", keys: "Ctrl+drag" },
         { title: "Rearrange the menu bar: hold Ctrl (or Super) and drag an item left or right (like Cmd-drag on a Mac); drag it below the bar to hide it", keys: "Ctrl+drag" },
         { title: "Edit Menu Bar: drag menu bar items without holding Ctrl, Done when finished", run: () => BarItems.editing = true },
