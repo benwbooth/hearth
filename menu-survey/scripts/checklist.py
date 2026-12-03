@@ -144,7 +144,7 @@ def gap_of(measured, toolkit, p):
             return ""
         # Why it opened no window in the rig, from its log: most are limits
         # of a private test session, not of hearth.
-        log = " ".join(p.get("log_tail") or []).lower()
+        log = " ".join((p.get("log_tail") or []) + (p.get("log_errors") or [])).lower()
         for pat, gap in (("only supported under gnome", "blocked:gnome-only"),
                          ("cannot open display", "blocked:needs-root"),
                          ("pkexec", "blocked:needs-root"),
@@ -162,6 +162,28 @@ def gap_of(measured, toolkit, p):
                          ("not detected as an appimage", "harness-appimage-tauri"),
                          ("cannot open shared object", "harness-missing-library"),
                          ("version `glibc_", "harness-missing-library"),
+                         ("couldn't find a valid icu", "harness-missing-library"),
+                         # A library version we could ship ("version `CURL_OPENSSL_4'
+                         # not found"): the FHS env's.
+                         ("not found (required by", "harness-missing-library"),
+                         # An AppImage that bundles part of a library stack
+                         # and takes the rest from the host (old libgio with
+                         # a new libgmodule, old FreeType under a new
+                         # fontconfig, old nettle under gnutls): broken on any
+                         # current distro, not only here.
+                         ("symbol lookup error", "blocked:app-packaging"),
+                         ("undefined symbol:", "blocked:app-packaging"),
+                         # .NET apps published framework-dependent: they need
+                         # a system-wide .NET of their exact version.
+                         ("you must install .net", "blocked:app-packaging"),
+                         ("missing_runtime=true", "blocked:app-packaging"),
+                         # Not an x86_64 program, or the AppImage's AppRun
+                         # points at a file it doesn't ship.
+                         ("exec format error", "blocked:app-packaging"),
+                         ("cannot execute: required file not found", "blocked:app-packaging"),
+                         ("not the real appimage payload", "blocked:app-packaging"),
+                         ("unsupported appimage type", "blocked:app-packaging"),
+                         ("unable to spawn a new child process", "blocked:app-packaging"),
                          # A nixpkgs Qt Quick app without a QML module it
                          # imports (KDE apps relying on Plasma's system-wide
                          # Kirigami Addons, QtMultimedia): it fails on this
