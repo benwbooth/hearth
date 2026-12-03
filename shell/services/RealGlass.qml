@@ -134,7 +134,13 @@ layer-rule {
             && a.radius === b.radius && JSON.stringify(a.params) === JSON.stringify(b.params);
     }
 
-    function schedule() { Qt.callLater(root.flush); }
+    // Sent right away, not batched with Qt.callLater: shapes are measured in
+    // afterAnimating and arbor applies them with the surface's next commit.
+    // callLater ran only after the frame's sync, by which time the render
+    // thread could already have committed the frame, so the glass landed a
+    // frame late (a new submenu drew in two frames, Ben 2026-12-02).
+    // flush() only sends windows whose shapes changed.
+    function schedule() { root.flush(); }
 
     // The layer surface (namespace, output) a window's panes belong to:
     // a PanelWindow is its own layer surface; a PopupWindow (tooltips,

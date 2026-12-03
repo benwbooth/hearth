@@ -89,6 +89,8 @@ Item {
         if (openSub < 0) sub.source = "";
         else sub.setSource("DBusMenuList.qml", { itemId: openSub, ownerItem: openSubRow, qsMenu: openSubEntry });
     }
+    // Lay out this level now (see the Loader below).
+    function settle() { col.forceLayout(); }
     function showSub(row) {
         if (!row || !row.modelData.submenu) { openSubRow = null; openSub = -1; return; }
         if (openSub === row.modelData.id) return;
@@ -250,6 +252,10 @@ Item {
         // No slide or fade, like macOS: the submenu is there in one frame.
         // (Animating it also left arbor's glass behind the content by a
         // frame each step: shapes reach arbor over IPC, not with the buffer.)
-        onLoaded: item.done.connect(root.done)
+        // Laid out at once: positioners otherwise place the new rows in the
+        // frame's polish step, after afterAnimating, where the glass shape
+        // for that frame was already measured (at the empty size), so the
+        // submenu took two frames to look right.
+        onLoaded: { item.done.connect(root.done); item.settle(); }
     }
 }
