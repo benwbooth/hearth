@@ -42,4 +42,7 @@ pick [
   # 2026-12-02: the next ones by count (2+ AppImages, then cheap singles)
   "ayatana-ido" "libXdmcp" "libpsl" "xdotool" "sdl3" "openal" "gtk-layer-shell"
   "libwebp" "glfw" "lzo" "libXres" "md4c" "rtmpdump" "fftwFloat" "sndio"
+  # .NET apps (osu!, Duplicati...: 111) load ICU at runtime, "Couldn't find a
+  # valid ICU package"
+  "icu"
 ]
