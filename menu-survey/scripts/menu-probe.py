@@ -929,7 +929,8 @@ def attempt(attr, argv, variant, extra_env, extra_args, wait_win=50, wait_menu=1
         time.sleep(0.5)
     res = dict(attr=attr, variant=variant, argv=argv[:1] + extra_args, t_window=round(time.time() - t0, 1))
     if not win:
-        res.update(result="no-window", log_tail=tail(os.path.join(DISKDIR, "app.log"), n=40))
+        res.update(result="no-window", log_tail=tail(os.path.join(DISKDIR, "app.log"), n=40),
+                   log_errors=error_lines(os.path.join(DISKDIR, "app.log")))
         # A tray-only app (Flameshot, EasyEffects, KTeaTime): no window, its
         # menu is its tray icon's. Nothing for the menu bar to show.
         tray = tray_items(proc.pid)
@@ -1343,6 +1344,28 @@ def tail(fn, n=6, limit=64 * 1024):
         return []
 
 
+ERRLINE = re.compile(r"error|fatal|panic|SIG[A-Z]+:|abort|cannot|can't|couldn't|unable|failed|not found|"
+                     r"no such|denied|exception|traceback|segmentation|undefined symbol", re.I)
+
+
+def error_lines(fn, n=20, limit=1024 * 1024):
+    """Up to n distinct error-looking lines from the log's first `limit`
+    bytes: a Go or Java crash dump pushes the real error (dbus-proxy, ICU,
+    a missing file) far above the tail."""
+    out = []
+    try:
+        with open(fn, "rb") as f:
+            for l in f.read(limit).decode(errors="replace").splitlines():
+                l = l.strip()[:300]
+                if l and ERRLINE.search(l) and l not in out:
+                    out.append(l)
+                    if len(out) >= n:
+                        break
+    except OSError:
+        pass
+    return out
+
+
 def shot(attr):
     grim = tool("grim")
     if not grim:
@@ -1546,6 +1569,10 @@ def sandboxed(argv):
     # desktop the cache is ~/.cache), and this bwrap already confines the
     # app, so WebKit's inner one is off here.
     args += ["--setenv", "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"]
+    # Experiments: MENU_PROBE_SANDBOX_ENV="K=V K2=V2" into every sandboxed app.
+    for kv in os.environ.get("MENU_PROBE_SANDBOX_ENV", "").split():
+        k, _, v = kv.partition("=")
+        args += ["--setenv", k, v]
     return args + ["--"] + argv
 
 
@@ -1915,9 +1942,9 @@ def row_line(r, limit=100_000):
     line = json.dumps(r)
     if len(line) > limit:
         r = dict(r)
-        for k in ("log_tail", "inspect", "error"):
+        for k in ("log_tail", "log_errors", "inspect", "error"):
             if k in r and len(json.dumps(r[k])) > limit // 10:
-                r[k] = ["(cut: over the row size limit)"] if k == "log_tail" else "(cut: over the row size limit)"
+                r[k] = ["(cut: over the row size limit)"] if k in ("log_tail", "log_errors") else "(cut: over the row size limit)"
         line = json.dumps(r)
         if len(line) > limit:
             line = json.dumps({k: r[k] for k in ("attr", "variant", "result") if k in r} | {"note": "row cut: over the size limit"})
