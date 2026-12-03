@@ -102,13 +102,32 @@ Item {
     property var openSubEntry: null
 
     // --- safe triangle ---
+    // While a submenu is open, moving diagonally towards it across other
+    // rows must not swap it out. The triangle runs from where the pointer
+    // was ~50 ms ago (single motion events are a pixel apart: too noisy) to
+    // the submenu's left corners, and only counts while the pointer really
+    // moves right. Moving straight down the menu used to count (on the
+    // triangle's edge), so the next submenu waited until the pointer
+    // stopped (Ben, 2026-12-02: "submenus open too slowly").
     property point lastPos: Qt.point(0, 0)
-    property point prevPos: Qt.point(0, 0)
+    property point anchorPos: Qt.point(0, 0)
+    property var trail: []          // [{ x, y, t }] the last ~150 ms of motion
     property var pendingRow: null
+    property real pendingSince: 0
     Timer {
         id: subTimer
         interval: Theme.submenuDelayMs
         onTriggered: root.decide()
+    }
+    function track(p) {
+        const now = Date.now();
+        const tr = trail.filter(q => now - q.t < 150);
+        tr.push({ x: p.x, y: p.y, t: now });
+        trail = tr;
+        lastPos = p;
+        let a = tr[0];
+        for (const q of tr) if (now - q.t >= 50) a = q;
+        anchorPos = Qt.point(a.x, a.y);
     }
     function sign(p1, p2, p3) { return (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y); }
     function inTriangle(p, a, b, c) {
@@ -116,27 +135,29 @@ Item {
         const neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
         return !(neg && pos);
     }
-    // Heading for the open submenu: still inside the triangle from the
-    // previous pointer position to the submenu's left corners.
     function headingToSub() {
         if (!sub.item) return false;
-        const a = prevPos;
+        const a = anchorPos;
+        if (lastPos.x - a.x < 2) return false;   // not moving towards it
         const tl = Qt.point(sub.x, sub.y - 4), bl = Qt.point(sub.x, sub.y + sub.item.implicitHeight + 4);
-        return lastPos.x > a.x - 0.5 && inTriangle(lastPos, a, tl, bl);
+        return inTriangle(lastPos, a, tl, bl);
     }
     function rowHovered(row) {
         pendingRow = row;
-        if (openSub >= 0 && headingToSub()) { subTimer.interval = 320; subTimer.restart(); }
-        else { subTimer.interval = row.modelData.submenu ? Theme.submenuDelayMs : 60; subTimer.restart(); }
+        pendingSince = Date.now();
+        if (openSub >= 0 && row.modelData.id === openSub) { subTimer.stop(); return; }
+        if (openSub >= 0 && headingToSub()) subTimer.interval = 90;
+        else subTimer.interval = row.modelData.submenu ? Theme.submenuDelayMs : 50;
+        subTimer.restart();
     }
     function decide() {
         const row = pendingRow;
         if (!row) return;
-        // Still moving towards the submenu: wait for the pointer to settle.
+        // Still heading for the open submenu: look again shortly, but never
+        // hold the hovered row back for more than 300 ms in all.
         if (openSub >= 0 && row.modelData.id !== openSub && headingToSub()
-                && (lastPos.x !== prevPos.x || lastPos.y !== prevPos.y)) {
-            prevPos = lastPos;
-            subTimer.interval = 160;
+                && Date.now() - pendingSince < 300) {
+            subTimer.interval = 60;
             subTimer.restart();
             return;
         }
@@ -150,11 +171,7 @@ Item {
         height: col.implicitHeight + 2 * Theme.menuPadding
 
         HoverHandler {
-            onPointChanged: {
-                const p = pane.mapToItem(root, point.position.x, point.position.y);
-                root.prevPos = root.lastPos;
-                root.lastPos = p;
-            }
+            onPointChanged: root.track(pane.mapToItem(root, point.position.x, point.position.y))
         }
 
         Column {
@@ -230,13 +247,13 @@ Item {
         onLoaded: {
             item.done.connect(root.done);
             item.opacity = 0;
-            item.x = -6;
+            item.x = -4;
             subIn.restart();
         }
         ParallelAnimation {
             id: subIn
-            NumberAnimation { target: sub.item; property: "opacity"; to: 1; duration: 120; easing.type: Easing.OutCubic }
-            NumberAnimation { target: sub.item; property: "x"; to: 0; duration: 160; easing.type: Easing.OutCubic }
+            NumberAnimation { target: sub.item; property: "opacity"; to: 1; duration: 80; easing.type: Easing.OutCubic }
+            NumberAnimation { target: sub.item; property: "x"; to: 0; duration: 110; easing.type: Easing.OutCubic }
         }
     }
 }
