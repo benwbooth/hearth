@@ -653,6 +653,7 @@ fn worker_send(obj: &J) -> bool {
         let mut w = w.borrow_mut();
         let dead = match w.child.as_mut() { None => true, Some(c) => !matches!(c.try_wait(), Ok(None)) };
         if dead {
+            accessibility_on();
             let spawned = worker_command().stdin(Stdio::piped()).stdout(Stdio::piped()).spawn();
             let mut child = match spawned {
                 Ok(c) => c,
@@ -713,6 +714,32 @@ fn on_worker(line: &str) {
         if ok {
             AtspiMenu::from_worker(&a, m);
         }
+    }
+}
+
+/// The accessibility bus must say it's on (org.a11y.Status IsEnabled):
+/// Chromium, Electron and CEF register on it only then, and hearth reads the
+/// menus of apps that export none (Claude's ☰, Spotify's ⋯) through it.
+/// The bus launcher takes it from GSettings' toolkit-accessibility, but it
+/// can hold a stale `false` (2026-12-02: true in dconf, false on the bus
+/// from login on; no Electron app registered, their menus showed only
+/// Playback). So hearth sets it itself when it starts, when it starts its
+/// reader, and when the launcher starts again. Never turned off here.
+fn accessibility_on() {
+    let get = rt::call_sync("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties", "Get",
+        ("org.a11y.Status".to_owned(), "IsEnabled".to_owned()), Duration::from_secs(5))
+        .and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedValue>());
+    match get {
+        Ok(v) if menus::v_bool(&v) => return,
+        Ok(_) => {}
+        Err(e) => {
+            err(format!("accessibility bus: {e}"));
+            return;
+        }
+    }
+    if let Err(e) = rt::call_sync("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties", "Set",
+        ("org.a11y.Status".to_owned(), "IsEnabled".to_owned(), zbus::zvariant::Value::from(true)), Duration::from_secs(5)) {
+        err(format!("accessibility bus: turning it on: {e}"));
     }
 }
 
@@ -1143,6 +1170,17 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
         return Ok(0);
     }
     out(&json!({"type": "registrar", "owned": owned}));
+    accessibility_on();
+    // The bus launcher started again (its own restart, a re-login): say it
+    // again, its new instance starts from GSettings.
+    rt::subscribe(Rule::new("org.freedesktop.DBus", "NameOwnerChanged"), |m| {
+        let body = m.body();
+        if let Ok((name, _, new)) = body.deserialize::<(String, String, String)>() {
+            if name == "org.a11y.Bus" && !new.is_empty() {
+                accessibility_on();
+            }
+        }
+    });
 
     let tx = rt::sender();
     std::thread::spawn(move || {
