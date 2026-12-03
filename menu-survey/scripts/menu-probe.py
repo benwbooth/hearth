@@ -792,7 +792,9 @@ def app_services(argv):
         rig("busctl", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig")
 
 
-def attempt(attr, argv, variant, extra_env, extra_args, wait_win=50, wait_menu=16):
+def attempt(attr, argv, variant, extra_env, extra_args, wait_win=None, wait_menu=16):
+    # Experiments: MENU_PROBE_WAIT_WIN=180 for slow starters.
+    wait_win = wait_win or int(os.environ.get("MENU_PROBE_WAIT_WIN", "50"))
     cleanup()
     sync_modules()
     app_services(argv)
