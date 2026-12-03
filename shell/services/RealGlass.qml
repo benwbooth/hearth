@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import Quickshell.Io
 
 // Real liquid glass from arbor: every visible GlassFrame reports its pane
 // (in its window's coordinates, after transforms and with its effective
@@ -210,5 +211,26 @@ layer-rule {
         for (const e of wins) e.frames = [];
         flush();
         wins = [];
+    }
+
+    // What hearth has asked arbor to draw, per window: `hearth-ipc call glass
+    // dump` (JSON). For telling a pane hearth still reports (a hearth bug)
+    // from one arbor kept after hearth dropped it (an arbor bug).
+    IpcHandler {
+        target: "glass"
+        function dump(): string {
+            return JSON.stringify(root.wins.map(e => {
+                const t = e.win ? root.target(e.win) : null;
+                return {
+                    key: "hearth-" + e.key,
+                    namespace: t ? t.namespace : null,
+                    output: t ? t.output : null,
+                    window: e.win ? [e.win.width, e.win.height] : null,
+                    shapes: e.frames.map(f => ({ x: f.shape.x, y: f.shape.y, width: f.shape.width, height: f.shape.height,
+                                                 item: String(f.frame && f.frame.parent ? f.frame.parent : f.frame) })),
+                    sent: e.sent ? JSON.parse(e.sent).shapes.map(sh => [sh.x, sh.y, sh.width, sh.height]) : null
+                };
+            }), null, 1);
+        }
     }
 }
