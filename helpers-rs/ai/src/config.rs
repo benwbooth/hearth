@@ -55,6 +55,7 @@ pub static DEFAULTS: LazyLock<Value> = LazyLock::new(|| json!({
         "claude": {"enabled": false},
         "codex": {"enabled": false},
         "gemini": {"enabled": false},
+        "opencode": {"enabled": false},
     },
     "assistant": {"provider": "ollama", "model": "qwen3.5:4b"},
 }));

@@ -2,7 +2,7 @@
 //! llama-server in router mode, Magnitude, systemd user units that serve one
 //! model such as inkling-2-mini.service, llama-servers started by hand or by
 //! hearth for a lone GGUF, every other runtime found listening) and
-//! coding-agent CLIs (Claude Code, Codex, Gemini). Each reads its state,
+//! coding-agent CLIs (Claude Code, Codex, Gemini, OpenCode). Each reads its state,
 //! loads and unloads, and chats (the assistant's tool loop).
 
 use crate::config::*;
@@ -22,6 +22,7 @@ pub const CLI: &[(&str, Cli)] = &[
     ("claude", Cli { label: "Claude Code", bin: "claude" }),
     ("codex", Cli { label: "Codex", bin: "codex" }),
     ("gemini", Cli { label: "Gemini CLI", bin: "gemini" }),
+    ("opencode", Cli { label: "OpenCode", bin: "opencode" }),
 ];
 
 /// A tool call the model asked for.
@@ -180,6 +181,7 @@ impl Provider {
         match self.id.as_str() {
             "claude" => vec!["default", "sonnet", "opus", "haiku"],
             "codex" => vec!["default"],
+            "opencode" => vec!["default"],
             _ => vec!["default", "gemini-2.5-flash", "gemini-2.5-pro"],
         }
     }
@@ -528,6 +530,12 @@ impl Provider {
             }
             "codex" => {
                 v.extend(["exec", "--skip-git-repo-check", "--sandbox", "read-only"].map(String::from));
+                if !m { v.extend(["-m".into(), model.into()]); }
+                v.push(prompt.into());
+            }
+            // (Its read-only "plan" agent: it answers, it doesn't edit.)
+            "opencode" => {
+                v.extend(["run", "--agent", "plan"].map(String::from));
                 if !m { v.extend(["-m".into(), model.into()]); }
                 v.push(prompt.into());
             }
