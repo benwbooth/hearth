@@ -125,10 +125,14 @@ wireplumber.profiles = {
            monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled }
 }
 WP
+    # No rtkit (system bus) and no raising its own nice: module-rt would
+    # otherwise put the rig's audio at SCHED_RR / nice -11, ahead of Ben's
+    # real desktop (2026-12-02).
     for pw in pipewire wireplumber pipewire-pulse; do
       daemon "$R/$pw.pid" "$R/$pw.log" env -u DISPLAY -u WAYLAND_DISPLAY -u PIPEWIRE_REMOTE -u PULSE_SERVER \
         HOME="$D/home" XDG_CONFIG_HOME="$D/home/.config" XDG_STATE_HOME="$D/home/.local/state" \
-        XDG_RUNTIME_DIR="$R/run" DBUS_SESSION_BUS_ADDRESS="unix:path=$R/bus.sock" "$pw"
+        XDG_RUNTIME_DIR="$R/run" DBUS_SESSION_BUS_ADDRESS="unix:path=$R/bus.sock" \
+        DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent prlimit --nice=1 --rtprio=0 -- "$pw"
       sleep 0.5
     done
   fi

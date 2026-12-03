@@ -533,6 +533,7 @@ def kill_procs(pids):
 
 
 THROTTLED = set()
+IDLED = set()
 
 
 def throttle_flatpak_scopes():
@@ -548,6 +549,9 @@ def throttle_flatpak_scopes():
             THROTTLED.add(cg)
             sh(["systemctl", "--user", "set-property", "--runtime", cg,
                 "CPUWeight=idle", "IOWeight=1", "AllowedCPUs=0-7,12-19"], timeout=20)
+        if cg in THROTTLED and p not in IDLED:
+            IDLED.add(p)
+            idle_pid(p)
 
 
 def own_app_procs():
@@ -1967,7 +1971,32 @@ def own_rss_mb():
     return 0
 
 
+def idle_priority():
+    """SCHED_IDLE for this process and everything it starts (the rig's arbor,
+    hearth, bus and every probed app), and no way back up: RLIMIT_NICE 1 means
+    nothing below can lower its nice value or leave SCHED_IDLE. The desktop's
+    scheduler (scx_bpfland) ignores cgroup CPU weights, so the slice's
+    CPUWeight=idle alone left probed Electron apps at nice -8 (Chromium raises
+    its own threads) competing with Ben's real desktop (2026-12-02)."""
+    import resource
+    try:
+        os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+    except OSError:
+        pass
+    try:
+        resource.setrlimit(resource.RLIMIT_NICE, (1, 1))
+    except (OSError, ValueError):
+        pass
+
+
+def idle_pid(pid):
+    """idle_priority() for a process we didn't start (a Flatpak app's)."""
+    subprocess.run(["chrt", "--idle", "-a", "-p", "0", str(pid)], capture_output=True, timeout=10)
+    subprocess.run(["prlimit", "--nice=1", "-p", str(pid)], capture_output=True, timeout=10)
+
+
 def main():
+    idle_priority()
     ensure_slice()
     # Every run, the workers and one-off test runs alike, in its own scope
     # at idle CPU/IO weight off the desktop's reserved cores: the rig it
