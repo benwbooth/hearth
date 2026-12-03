@@ -1501,7 +1501,17 @@ def appimage_url(how):
     repo = how.get("repo")
     if not repo:
         return ""
-    r = subprocess.run(["gh", "api", f"repos/{repo}/releases?per_page=8"], capture_output=True, text=True, timeout=60)
+    # gh hangs now and then (a minute, then fine): three tries before the
+    # app counts as an error (about 1 in 40 AppImages lost to it, 2026-12-02).
+    for tries_left in (2, 1, 0):
+        try:
+            r = subprocess.run(["gh", "api", f"repos/{repo}/releases?per_page=8"],
+                               capture_output=True, text=True, timeout=45)
+            break
+        except subprocess.TimeoutExpired:
+            if not tries_left:
+                raise
+            time.sleep(5)
     try:
         rels = json.loads(r.stdout)
     except ValueError:
