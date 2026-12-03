@@ -135,8 +135,20 @@ PanelWindow {
     // Stays mapped while it fades out.
     visible: open || frame.opacity > 0.001
     color: "transparent"
-    implicitWidth: Math.max(8, Math.ceil(frame.implicitWidth + padL + padR))
-    implicitHeight: Math.max(8, Math.ceil(frame.implicitHeight + padT + padB))
+    // A top bar's menu bar menus (cascading submenus inside the surface)
+    // get one surface from the pane to the screen's right and bottom edges
+    // for as long as they're open: sized to fit, every submenu resized the
+    // layer surface, a configure round trip during which the submenu
+    // showed clipped or half drawn for a frame or two (Ben, 2026-12-02:
+    // "submenu draw ... non atomic"). The rest is transparent and outside
+    // the input mask.
+    readonly property bool roomy: menuBarMenu && fromTop && !!screen
+    readonly property real roomLeft: Math.max(0, paneX - padL)
+    readonly property real roomTop: (barWindow && !barWindow.autohide ? barWindow.exclusiveZone : 0) + margins.top
+    implicitWidth: roomy ? Math.max(8, Math.floor(screen.width - roomLeft))
+                         : Math.max(8, Math.ceil(frame.implicitWidth + padL + padR))
+    implicitHeight: roomy ? Math.max(8, Math.floor(screen.height - roomTop))
+                          : Math.max(8, Math.ceil(frame.implicitHeight + padT + padB))
     // Only the pane takes the pointer; clicks on its shadow fall through
     // (and close it, like any click outside).
     // The pane's full-size rectangle, not `item: frame`: Quickshell maps an

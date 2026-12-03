@@ -11,7 +11,7 @@ import ".."
 // while open show at once. `done()` fires after an item is activated.
 //
 // Submenus open after Theme.submenuDelayMs of hover (at once by keyboard)
-// and slide/fade in. While the pointer heads for an open submenu (inside
+// in one frame (no animation). While the pointer heads for an open submenu (inside
 // the triangle from where it was to the submenu's near corners, macOS's
 // "safe triangle"), crossing other rows doesn't switch submenus.
 //
@@ -90,11 +90,8 @@ Item {
         else sub.setSource("DBusMenuList.qml", { itemId: openSub, ownerItem: openSubRow, qsMenu: openSubEntry });
     }
     function showSub(row) {
-        if (!row || !row.modelData.submenu) { subSwap = false; openSubRow = null; openSub = -1; return; }
+        if (!row || !row.modelData.submenu) { openSubRow = null; openSub = -1; return; }
         if (openSub === row.modelData.id) return;
-        // Replacing an open submenu: the new one shows at once (only the
-        // first submenu slides/fades in).
-        subSwap = openSub >= 0;
         openSub = -1;
         openSubRow = row.entryItem;
         openSubY = row.y;
@@ -102,7 +99,6 @@ Item {
         openSub = row.modelData.id;
     }
     property real openSubY: 0
-    property bool subSwap: false
     property var openSubEntry: null
 
     // --- safe triangle ---
@@ -251,17 +247,9 @@ Item {
         x: pane.width - root.overlap
         // The submenu's first row level with its parent row.
         y: Math.max(0, root.openSubY)
-        onLoaded: {
-            item.done.connect(root.done);
-            if (root.subSwap) { subIn.stop(); return; }
-            item.opacity = 0;
-            item.x = -4;
-            subIn.restart();
-        }
-        ParallelAnimation {
-            id: subIn
-            NumberAnimation { target: sub.item; property: "opacity"; to: 1; duration: 80; easing.type: Easing.OutCubic }
-            NumberAnimation { target: sub.item; property: "x"; to: 0; duration: 110; easing.type: Easing.OutCubic }
-        }
+        // No slide or fade, like macOS: the submenu is there in one frame.
+        // (Animating it also left arbor's glass behind the content by a
+        // frame each step: shapes reach arbor over IPC, not with the buffer.)
+        onLoaded: item.done.connect(root.done)
     }
 }
