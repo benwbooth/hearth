@@ -124,6 +124,42 @@ reads the popover's list-box rows (hearth b54f20d: Catfish's six entries).
   dialogs drawn inside the window (Pixelorama's splash) aren't separate
   windows and stay: first-window-dialog.
 
+## AppImages (9,622 apps; found 2026-12-02 / 12-03)
+
+Fixed in hearth's AppImage support (nix/apps/appimage*.nix; the desktop
+gets them with the /etc/nixos lock bump):
+
+- **Libraries a distro has and appimage-run's FHS env lacks**: GTK 2 (kept
+  though unstable marks it broken), libsoup 3, GTK 4, libadwaita, ICU (111
+  .NET apps stopped at "Couldn't find a valid ICU package"), SDL3, OpenAL
+  and ~40 more, tallied from the survey's "cannot open shared object" logs.
+- **libcurl.so.4 is the OpenSSL build** (CURL_OPENSSL_4) as on Debian/Ubuntu,
+  not appimageTools' GnuTLS one.
+- **Type 1 (ISO 9660) AppImages** extract from the file: libarchive 3.8.10
+  can't detect ISO 9660 on a pipe, so every type 1 image started empty.
+- **AppImages without the "AI" marker** but with squashfs after the runtime
+  (Feather Wallet's static runtime) open as type 2, not "Not an AppImage".
+- **Legacy AppImageKit integration prompt** ("Would you like to integrate …
+  with your system?", zenity, before every start; No quits): opted out
+  system-wide with /etc/appimagekit/no_desktopintegration.
+
+Survey harness: terminal programs recognized again (Terminal=true in the
+extracted desktop file), WebKit's inner sandbox off inside the rig's
+sandbox (it aborted on the rig's /var/tmp paths), error lines kept from the
+whole log, gh lookups retried, and rows graded newest first (build_db had
+graded 624 apps by whichever probe file sorted last).
+
+Left, with why:
+
+| Group | Apps | Why |
+|---|---:|---|
+| App packaging | ~170 | The AppImage bundles part of a library stack and takes the rest from the host (old libgio + new libgmodule, old FreeType under fontconfig, old libmount under glib, old nettle under gnutls), needs a system .NET, or isn't an x86_64 program. Broken on any current distro. Proposal: impossible (the app's bug) |
+| Electron on Wayland in the rig | 41 | Chromium's GPU process can't import its own buffers on the headless rig (eglCreateImage 0x3009) and no window maps; over X11 the same apps show full menus (needs-switch:x11). Whether they work on the real display is untested here. Decision below |
+| Silent Electron apps | ~150 | Start, never create a window: no renderer process. Ruled out: GPU (software GL, --disable-gpu), the Chromium sandbox, Wayland vs X11, keyring, the portal, the a11y bridge, slow start (3 min). Left: they may wait on the network the rig withholds (untrusted downloads run offline). Proposal: impossible in the rig, unverified on the desktop |
+| Never painted | 70 | The window stayed one flat colour for the whole probe (strip variance 0): nothing to read. Retest later |
+| First-run dialogs | ~100 | Setup or "locate your game files" windows in front of the main one; games recompiled from console dumps need the user's own copy |
+| Not prebuilt | 319 | No x86_64 AppImage in the release (source only, ARM, or other formats) |
+
 ## Where it stands (2026-12-01, ce78d7d)
 
 66.3% of installs have a working global menu, 25.5% need none (91.8%
@@ -139,6 +175,7 @@ Waiting on Ben:
 | /etc/nixos lock bump + rebuild | Brings hearth's global-menu module changes live: X11-only Flatpaks told the session is X11 (d443f6a), JDK_JAVA_OPTIONS blank for Flatpaks (a94640d). Held back while another session's /etc/nixos migration is uncommitted |
 | Electron apps with run-time menus (BlueMail, Mailspring, Mattermost, Google Chat, PicGo) | Their menu exists only over X11 dbusmenu; a per-app X11 launch rule would give it back at the cost of XWayland scaling and title-bar dragging |
 | KDE Qt Quick apps missing QML modules (KHangMan, Calligra, Artikulate, Calindori) | Need Kirigami Addons / QtMultimedia on the session's QML path (KDE libraries) or a nixpkgs fix |
+| Electron AppImages on X11 (41) | Their menus work over X11; hearth could start Electron AppImages on X11 (XWayland scaling and dragging costs as above) or leave them on Wayland, untested on the real display |
 | EFL apps (Terminology, Ephoto) | Need AT-SPI's ScreenReaderEnabled session-wide (CPU and memory in every Chromium/Electron/Firefox) |
 
 Left as is, with why (see data/triaged.tsv): run as root (pkexec), need an
