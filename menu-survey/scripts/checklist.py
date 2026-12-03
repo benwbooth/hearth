@@ -163,8 +163,13 @@ def gap_of(measured, toolkit, p):
                          ("cannot open shared object", "harness-missing-library"),
                          ("version `glibc_", "harness-missing-library"),
                          ("couldn't find a valid icu", "harness-missing-library"),
+                         # A host library needing a newer one than the app
+                         # bundles (KiCad's old libmount under our glib,
+                         # "MOUNT_2_40 ... required by /nix/store/...glib"):
+                         # the app's partial bundle.
+                         ("not found (required by /nix/store", "blocked:app-packaging"),
                          # A library version we could ship ("version `CURL_OPENSSL_4'
-                         # not found"): the FHS env's.
+                         # not found" for the app's own binary): the FHS env's.
                          ("not found (required by", "harness-missing-library"),
                          # An AppImage that bundles part of a library stack
                          # and takes the rest from the host (old libgio with
@@ -366,7 +371,13 @@ def is_game(cats):
 
 def machine_row(r):
     today = r["today"] or "untested"
-    if today == "no-window":
+    if today == "no-window" and r["best"] == "full" and r["lever"] == "x11":
+        # An Electron AppImage whose GPU process dies on Wayland in the rig
+        # and shows full menus on X11 (menu-probe's x11 attempt): the desktop
+        # starts it on Wayland (ELECTRON_OZONE_PLATFORM_HINT=auto), so it
+        # needs that switch (or works there; the rig can't tell).
+        status, solution = "todo", "todo"
+    elif today == "no-window":
         status, solution = "retest", "todo"
     elif today == "full":
         status, solution = "done", f"general:{r['route_today']}"
@@ -417,7 +428,7 @@ def rebuild():
     cats = app_categories()
     lever = {r["attr"]: r["lever"] for r in db.execute("select attr, lever from results where best = 'full'")}
     for r in rows:
-        if r["status"] != "done" and lever.get(r["attr"]) in ("chromium-a11y", "electron+libdbusmenu"):
+        if r["status"] != "done" and lever.get(r["attr"]) in ("chromium-a11y", "electron+libdbusmenu", "x11"):
             r["gap"] = "needs-switch:" + lever[r["attr"]]
         elif r["status"] != "done":
             r["gap"] = gap_of(r["measured"], r["toolkit"], probes.get(r["attr"]))
@@ -604,6 +615,7 @@ def markdown():
 
 GAP_NOTES = {
     "needs-switch:chromium-a11y": "Electron/Chromium: full menus with --force-renderer-accessibility (hearth.lib.globalMenu.electronFlags in its wrapper)",
+    "needs-switch:x11": "Electron AppImage: no window on Wayland in the rig (GPU process dies), full menus on X11",
     "needs-switch:electron+libdbusmenu": "Electron on X11: full menus with libdbusmenu on its library path (its wrapper)",
     "no-a11y:unknown": "No accessibility tree, toolkit not recognized (iced, egui, Slint, Flutter, own engines): menu modules from source (gen-module.py) or the local model",
     "no-a11y:custom-drawn": "Draws its own UI (GPU/canvas): menu modules from its key bindings",

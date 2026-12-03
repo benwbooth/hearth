@@ -1966,7 +1966,9 @@ def ensure_slice():
 
 def row_line(r, limit=100_000):
     """One result row as a JSON line, never over `limit` bytes: bulky
-    fields (logs, inspection dumps) are cut first."""
+    fields (logs, inspection dumps) are cut first. Stamped with the time
+    ("ts"): build_db orders rows by it across the probe files."""
+    r = dict(r, ts=r.get("ts") or round(time.time(), 1))
     line = json.dumps(r)
     if len(line) > limit:
         r = dict(r)
@@ -1975,7 +1977,7 @@ def row_line(r, limit=100_000):
                 r[k] = ["(cut: over the row size limit)"] if k in ("log_tail", "log_errors") else "(cut: over the row size limit)"
         line = json.dumps(r)
         if len(line) > limit:
-            line = json.dumps({k: r[k] for k in ("attr", "variant", "result") if k in r} | {"note": "row cut: over the size limit"})
+            line = json.dumps({k: r[k] for k in ("attr", "variant", "result", "ts") if k in r} | {"note": "row cut: over the size limit"})
     return line + "\n"
 
 

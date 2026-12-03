@@ -32,6 +32,45 @@ PROBE_GLOBS = [os.path.join(ROOT, "data", "probe*.jsonl")] + ([os.path.join(ROOT
 DB = os.path.join(OUTDIR, "survey.sqlite")
 
 
+def row_times(fn):
+    """A time for each line of an append-only probe file without "ts": the
+    checkpoints committed it, so line i falls between the last commit that
+    didn't have it and the first that did; spread evenly in between. Lines
+    no commit has yet fall between the last commit and the file's mtime."""
+    import subprocess
+    rel = os.path.relpath(fn, os.path.join(ROOT, ".."))
+    pts = []
+    try:
+        log = subprocess.run(["git", "-C", os.path.join(ROOT, ".."), "log", "--reverse", "--format=%H %ct", "--", rel],
+                             capture_output=True, text=True, timeout=60).stdout.split("\n")
+        for line in log:
+            if not line.strip():
+                continue
+            h, t = line.split()
+            show = subprocess.run(["git", "-C", os.path.join(ROOT, ".."), "show", f"{h}:{rel}"],
+                                  capture_output=True, timeout=60)
+            n = show.stdout.count(b"\n") if show.returncode == 0 else 0
+            if pts and n < pts[-1][1]:
+                pts = []  # rewritten: count from here
+            pts.append((int(t), n))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pts = []
+    try:
+        pts.append((int(os.path.getmtime(fn)), sum(1 for _ in open(fn, "rb"))))
+    except OSError:
+        pass
+
+    def at(i):
+        prev_t, prev_n = (pts[0][0], 0) if pts else (0, 0)
+        for t, n in pts:
+            if i < n:
+                span = max(n - prev_n, 1)
+                return prev_t + (t - prev_t) * (i - prev_n) / span
+            prev_t, prev_n = t, n
+        return prev_t
+    return at
+
+
 def outcome(r):
     if r.get("result") != "menus":
         return "none" if r.get("result") == "fallback" else r.get("result") or "none"
@@ -101,13 +140,22 @@ def main():
             db.execute("insert or replace into shortcuts values (?,?,?,?,?)",
                        (j["attr"], int(bool(j.get("shortcuts_window"))), j.get("shortcut_items", 0),
                         j.get("accelerators", 0), int(bool(j.get("primary_menu_ui")))))
-    seq = 0
+    # Rows in time order, not file-name order: an old row in probe9.jsonl
+    # used to outrank a newer one in probe12.jsonl for the same app (624
+    # apps graded by whichever file sorted last, 2026-12-03). New rows carry
+    # "ts"; older ones get a time from git history (row_times).
+    rows = []
     for fn in sorted([f for g in PROBE_GLOBS for f in glob.glob(g)]):
-        for l in open(fn):
+        times = row_times(fn)
+        for i, l in enumerate(open(fn)):
             try:
                 r = json.loads(l)
             except ValueError:
                 continue
+            rows.append((r.get("ts") or times(i), fn, i, r))
+    rows.sort(key=lambda x: (x[0], x[1], x[2]))
+    seq = 0
+    for _, _, _, r in rows:
             seq += 1
             w = r.get("window") or {}
             db.execute("insert into probes values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
