@@ -1579,6 +1579,10 @@ def sandboxed(argv):
     # desktop the cache is ~/.cache), and this bwrap already confines the
     # app, so WebKit's inner one is off here.
     args += ["--setenv", "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"]
+    # Old AppImageKit AppRuns' "integrate with your system?" zenity prompt:
+    # the desktop skips it (/etc/appimagekit/no_desktopintegration, hearth's
+    # appimage module); the same opt-out here until the rig's /etc has it.
+    args += ["--setenv", "DESKTOPINTEGRATION", "no"]
     # Experiments: MENU_PROBE_SANDBOX_ENV="K=V K2=V2" into every sandboxed app.
     for kv in os.environ.get("MENU_PROBE_SANDBOX_ENV", "").split():
         k, _, v = kv.partition("=")

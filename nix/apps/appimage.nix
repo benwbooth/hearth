@@ -68,5 +68,10 @@ in
       package = lib.hiPrio launcher;  # over a plain appimage-run in systemPackages
     };
     systemd.tmpfiles.rules = [ "L+ /bin/true - - - - ${pkgs.coreutils}/bin/true" ];
+    # Old AppImageKit AppRuns (electron-builder before 2018: Calculist,
+    # ScienceFair...) ask through zenity "Would you like to integrate ...
+    # with your system?" before every start, and a No quits before the app.
+    # Hearth lists AppImages itself; this file is their documented opt-out.
+    environment.etc."appimagekit/no_desktopintegration".text = "";
   };
 }
