@@ -27,6 +27,11 @@ let
       if v == null then null else builtins.seq v.outPath v);
     in if r.success && r.value != null then [ r.value ] else [ ]) names;
 in
+# libcurl.so.4 as Debian and Ubuntu ship it: the OpenSSL build, versioned
+# CURL_OPENSSL_4. appimageTools' default list carries curlWithGnuTls, whose
+# libcurl.so.4 (CURL_GNUTLS_4) won the FHS merge: "version `CURL_OPENSSL_4'
+# not found" (7 AppImages, 2026-12-02).
+[ (p.lib.hiPrio p.curl.out) ] ++
 pick [
   "libepoxy" "libxshmfence" "zstd" "libxcrypt-legacy" "libva" "elfutils" "lz4"
   "webkitgtk_4_1" "webkitgtk_6_0" "nghttp2" "keybinder3" "gtk2" "glibmm_2_4" "libpng"
