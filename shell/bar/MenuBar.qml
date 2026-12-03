@@ -234,6 +234,7 @@ PanelWindow {
         if (cur.length === want.length && cur.every((it, i) => it === want[i])) return;
         for (const it of want) it.parent = parking;
         for (const it of want) it.parent = statusRow;
+        addShifts();
     }
     Connections {
         target: BarItems
@@ -330,31 +331,66 @@ PanelWindow {
     }
     // The visible item a drop at x goes in front of ("" = the end).
     readonly property string dropBefore: {
-        if (!dragId || !dragMoved) return "";
+        if (!dragId || !dragMoved || !itemById[dragId]) return "";
+        // By the middle of the dragged item (where it shows), not the pointer.
+        const mid = dragX - grabDx + itemById[dragId].width / 2;
         for (const id of shownIds()) {
             if (id === dragId) continue;
             const it = itemById[id];
-            if (dragX < it.x + it.width / 2) return id;
+            if (mid < it.x + it.width / 2) return id;
         }
         return "";
     }
-    readonly property real dropMarkX: {
-        if (!dragId || !dragMoved) return 0;
-        if (dropBefore) return itemById[dropBefore].x;
-        const ids = shownIds().filter(id => id !== dragId);
-        if (!ids.length) return 0;
-        const last = itemById[ids[ids.length - 1]];
-        return last.x + last.width;
+    // While dragging, the other items slide aside to open a gap where the
+    // dragged one would land (it follows the pointer; its old place closes
+    // up). Each item's x offset, in px.
+    readonly property var dragShifts: {
+        const out = {};
+        if (!dragId || !dragMoved || !itemById[dragId]) return out;
+        const order = shownIds();
+        const from = order.indexOf(dragId);
+        if (from < 0) return out;
+        const w = itemById[dragId].width + statusRow.spacing;
+        const others = order.filter(id => id !== dragId);
+        const to = removing ? others.length : (dropBefore ? others.indexOf(dropBefore) : others.length);
+        for (let j = 0; j < others.length; j++) {
+            const i = order.indexOf(others[j]);
+            const final = removing ? (i > from ? i - 1 : i) : (j < to ? j : j + 1);
+            if (final !== i) out[others[j]] = final < i ? -w : w;
+        }
+        return out;
+    }
+    // Off for the frame a drop lands: the row takes the new order at once
+    // and the offsets go to 0 without sliding back.
+    property bool shiftAnim: true
+    // A Translate on each item in the row (created once), following dragShifts.
+    property var shifted: ({})
+    function addShifts() {
+        for (const id in itemById) {
+            const it = itemById[id];
+            if (!it || it.parent !== statusRow || shifted[id] === it) continue;
+            const t = Qt.createQmlObject('import QtQuick; Translate { property bool anim: true; Behavior on x { enabled: anim; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } } }', it);
+            t.x = Qt.binding(() => bar.dragShifts[id] || 0);
+            t.anim = Qt.binding(() => bar.shiftAnim);
+            const tr = [];
+            for (let k = 0; k < it.transform.length; k++) tr.push(it.transform[k]);
+            tr.push(t);
+            it.transform = tr;
+            shifted[id] = it;
+        }
     }
     function endDrag(apply) {
         const id = dragId, it = itemById[id];
         if (it) it.opacity = 1;
+        shiftAnim = false;
         if (apply && id && dragMoved) {
             if (removing) BarItems.setShow(id, "hidden");
             else BarItems.moveBefore(id, dropBefore);
+            applyOrder();
         }
         dragId = "";
         dragMoved = false;
+        Qt.callLater(() => bar.shiftAnim = true);
     }
     property string menuId: ""
     function openItemMenu(id) {
@@ -611,7 +647,10 @@ PanelWindow {
                 bar.dragY = mouse.y;
                 if (!bar.dragMoved && Math.abs(mouse.x - (bar.itemById[bar.dragId].x + bar.grabDx)) + Math.abs(mouse.y - bar.barHeight / 2) > 6) {
                     bar.dragMoved = true;
-                    bar.itemById[bar.dragId].opacity = 0.3;
+                    // Its place stays empty while the others slide aside (the
+                    // ghost below draws it; ShaderEffectSource.hideSource hid the
+                    // whole row).
+                    bar.itemById[bar.dragId].opacity = 0;
                 }
             }
             onReleased: bar.endDrag(true)
@@ -633,16 +672,6 @@ PanelWindow {
                 border.color: Qt.rgba(Theme.barFg.r, Theme.barFg.g, Theme.barFg.b, 0.35)
                 border.width: 1
             }
-        }
-        // Where the dragged item will go.
-        Rectangle {
-            visible: bar.dragMoved && !bar.removing
-            x: statusRow.x + bar.dropMarkX - 1
-            y: 3
-            width: 2
-            height: bar.barHeight - 6
-            radius: 1
-            color: Theme.accent
         }
         // The dragged item, following the pointer.
         ShaderEffectSource {
