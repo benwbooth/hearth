@@ -1653,6 +1653,8 @@ def probe_appimage(attr):
             argv = sandboxed(["env", "APPIMAGE_EXTRACT_AND_RUN=1", fn])
         else:
             argv = sandboxed([os.path.realpath(ar) if os.path.exists(ar) else "/run/current-system/sw/bin/appimage-run", fn])
+        # Experiments: MENU_PROBE_APPIMAGE_ARGS="--disable-gpu ..." after the AppImage.
+        argv += os.environ.get("MENU_PROBE_APPIMAGE_ARGS", "").split()
         rows = [attempt(attr, argv, "session", {}, [])]
         r0 = rows[0]
         r0.update(hearth=HEARTH_PKG or "installed", appimage=url, sandboxed=True)
