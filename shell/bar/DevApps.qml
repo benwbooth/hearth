@@ -493,6 +493,8 @@ Indicator {
                                 Label {
                                     Layout.fillWidth: true
                                     text: row.p.name
+                                    wrapMode: Text.Wrap
+                                    elide: Text.ElideNone
                                     font.weight: Font.DemiBold
                                     color: row.p.paused ? Theme.fgDim : Theme.fg
                                 }
@@ -500,12 +502,17 @@ Indicator {
                                     Layout.fillWidth: true
                                     spacing: 4
                                     Spinner {
+                                        Layout.alignment: Qt.AlignTop
                                         visible: row.p.building || row.p.deploying
                                         size: 14
                                     }
                                     Label {
                                         Layout.fillWidth: true
+                                        Layout.alignment: Qt.AlignTop
                                         text: row.st.text
+                                        // All of it, on as many lines as it takes.
+                                        wrapMode: Text.Wrap
+                                        elide: Text.ElideNone
                                         font.pointSize: Theme.smallFontSize
                                         color: row.st.bad ? Theme.bad
                                              : row.p.deployStale ? Theme.warn
