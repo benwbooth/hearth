@@ -1616,6 +1616,10 @@ def appimage_fs(fn):
     return "dwarfs" if magic == b"DWARFS" else "squashfs" if magic[:4] == b"hsqs" else ""
 
 
+CHROMIUM_GPU_FAIL = re.compile(r"Exiting GPU process|GPU process exited unexpectedly|GPU process isn't usable|"
+                               r"eglCreateImage failed|kTransientFailure")
+
+
 def probe_appimage(attr):
     how = APPIMAGES.get(attr) or {}
     url = appimage_url(how)
@@ -1652,6 +1656,18 @@ def probe_appimage(attr):
         rows = [attempt(attr, argv, "session", {}, [])]
         r0 = rows[0]
         r0.update(hearth=HEARTH_PKG or "installed", appimage=url, sandboxed=True)
+        disp = arbor_display()
+        if r0.get("result") == "no-window" and disp and CHROMIUM_GPU_FAIL.search(
+                "\n".join((r0.get("log_tail") or []) + (r0.get("log_errors") or []))):
+            # Electron on Wayland in the headless rig: Chromium's GPU process
+            # can't import its own native pixmaps (eglCreateImage 0x3009,
+            # "Exiting GPU process") and no window ever maps. The same app
+            # on X11 (the x11 lever the nixpkgs Electron apps get) shows its
+            # window and menus (GitHub Desktop, Deadbolt), so that's measured
+            # too, as its own variant.
+            x = attempt(attr, argv, "x11", {"DISPLAY": disp, "ELECTRON_OZONE_PLATFORM_HINT": "x11"}, [])
+            x.update(hearth=HEARTH_PKG or "installed", appimage=url, sandboxed=True)
+            rows.append(x)
         if r0.get("result") != "no-window" and not (r0.get("inspect") or {}).get("atspi", {}).get("found"):
             r0["inspect"] = r0.get("inspect") or inspect(r0.get("window"))
         late_check(rows)
