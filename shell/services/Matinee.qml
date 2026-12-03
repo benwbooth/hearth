@@ -101,10 +101,13 @@ Singleton {
     // package can be older than the last rebuild and not know --title, which
     // opened a second window on the last page), else the installed one. A
     // start while Matinee runs hands the title to its window and quits.
+    // Through Launch, so arbor hands it an activation token: without one the
+    // running window opened the title but stayed behind the focused one
+    // (clicking a row looked like it did nothing, 2026-12-03).
     function run(args) {
-        Quickshell.execDetached(["sh", "-c",
+        Launch.run(["sh", "-c",
             'd="${XDG_STATE_HOME:-$HOME/.local/state}/devloop/matinee-desktop/bin/matinee-desktop"; [ -x "$d" ] || d=matinee-desktop; exec "$d" "$@"',
-            "matinee-desktop"].concat(args));
+            "matinee-desktop"].concat(args), "matinee-desktop");
     }
     function open(titleId) { run(["--title", String(titleId)]); }
     function openApp() { run(["--show"]); }
