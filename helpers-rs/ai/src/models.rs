@@ -824,6 +824,7 @@ pub static PICKS: LazyLock<Vec<Value>> = LazyLock::new(|| {
         // Language (Ollama)
         p("llm", "ollama", "qwen3.5:4b", "Small, fast assistant with tools and vision"),
         p("llm", "ollama", "qwen3.5:9b", "Stronger all-rounder, still quick"),
+        p("llm", "ollama", "qwen4:35b-a3b", "Big mixture-of-experts model, near-frontier quality at small-model speed"),
         p("llm", "ollama", "gemma3:12b", "Google's open model, good writing"),
         p("llm", "ollama", "llama3.2:3b", "Tiny and fast for simple tasks"),
         p("llm", "ollama", "qwen2.5-coder:14b", "Code completion and edits"),
