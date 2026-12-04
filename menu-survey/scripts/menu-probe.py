@@ -792,9 +792,29 @@ def app_services(argv):
         rig("busctl", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig")
 
 
+def app_args(attr):
+    """Sample arguments for a GUI app that prints its usage instead of a
+    window when started bare (data/app-args.tsv): a file to open, a game.
+    {fixtures} is a copy of data/fixtures on disk, which the sandbox sees."""
+    try:
+        lines = open(os.path.join(ROOT, "data", "app-args.tsv")).read().splitlines()
+    except OSError:
+        return []
+    for l in lines[1:]:
+        a, _, args = l.partition("\t")
+        if a == attr and not l.startswith("#"):
+            fx = os.path.join(os.path.dirname(DISKDIR), "fixtures")
+            if not os.path.isdir(fx):
+                shutil.copytree(os.path.join(ROOT, "data", "fixtures"), fx)
+            return [x.replace("{fixtures}", fx) for x in args.split()]
+    return []
+
+
 def attempt(attr, argv, variant, extra_env, extra_args, wait_win=None, wait_menu=16):
     # Experiments: MENU_PROBE_WAIT_WIN=180 for slow starters.
     wait_win = wait_win or int(os.environ.get("MENU_PROBE_WAIT_WIN", "50"))
+    # The app's sample arguments after any lever's switches, in every variant.
+    extra_args = list(extra_args) + [a for a in app_args(attr) if a not in extra_args]
     cleanup()
     sync_modules()
     app_services(argv)
