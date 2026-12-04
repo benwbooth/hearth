@@ -60,66 +60,17 @@ pub fn watch(mut changed: impl FnMut(&str, &[String])) -> Result<(), String> {
 
 // ------------------------------------------------------------------ GVDB
 
-fn u32_at(b: &[u8], off: usize, swap: bool) -> Option<u32> {
-    let w: [u8; 4] = b.get(off..off + 4)?.try_into().ok()?;
-    Some(if swap { u32::from_be_bytes(w) } else { u32::from_le_bytes(w) })
-}
-
-fn u16_at(b: &[u8], off: usize, swap: bool) -> Option<u16> {
-    let w: [u8; 2] = b.get(off..off + 2)?.try_into().ok()?;
-    Some(if swap { u16::from_be_bytes(w) } else { u16::from_le_bytes(w) })
-}
-
-/// The values ('v' items) of a GVDB file's root hash table, by full name
-/// (glib's gvdb-format.h: header, then the table's bloom filter, buckets
-/// and 24-byte items; names are relative to their parent item).
+/// The user database's values (hearth_common::gvdb), decoded as GVariant.
 fn gvdb_values(b: &[u8]) -> HashMap<String, OwnedValue> {
     let mut out = HashMap::new();
-    let swap = match b.get(0..8) {
-        Some(b"GVariant") => false,
-        Some(b"raVGtnai") => true,
-        _ => return out,
-    };
-    let (Some(start), Some(end)) = (u32_at(b, 16, swap), u32_at(b, 20, swap)) else { return out };
-    let (start, end) = (start as usize, end as usize);
-    if end > b.len() || start + 8 > end { return out; }
-    let n_bloom = (u32_at(b, start, swap).unwrap_or(0) & ((1 << 27) - 1)) as usize;
-    let n_buckets = u32_at(b, start + 4, swap).unwrap_or(0) as usize;
-    let items = start + 8 + 4 * n_bloom + 4 * n_buckets;
-    if items > end { return out; }
-    let n = (end - items) / 24;
-    struct Item { parent: u32, name: String, kind: u8, vs: usize, ve: usize }
-    let mut list = Vec::with_capacity(n);
-    for i in 0..n {
-        let o = items + i * 24;
-        let parent = u32_at(b, o + 4, swap).unwrap_or(u32::MAX);
-        let ks = u32_at(b, o + 8, swap).unwrap_or(0) as usize;
-        let kl = u16_at(b, o + 12, swap).unwrap_or(0) as usize;
-        let name = b.get(ks..ks + kl).map(|s| String::from_utf8_lossy(s).into_owned()).unwrap_or_default();
-        let kind = b.get(o + 14).copied().unwrap_or(0);
-        let vs = u32_at(b, o + 16, swap).unwrap_or(0) as usize;
-        let ve = u32_at(b, o + 20, swap).unwrap_or(0) as usize;
-        list.push(Item { parent, name, kind, vs, ve });
-    }
-    let full = |mut i: usize| -> String {
-        let mut parts = Vec::new();
-        for _ in 0..64 {
-            parts.push(list[i].name.as_str());
-            let p = list[i].parent as usize;
-            if list[i].parent == u32::MAX || p >= list.len() { break; }
-            i = p;
-        }
-        parts.reverse();
-        parts.concat()
-    };
+    let Some((swap, items)) = hearth_common::gvdb::values(b) else { return out };
     let endian = if swap { zvariant::BE } else { zvariant::LE };
-    for (i, it) in list.iter().enumerate() {
-        if it.kind != b'v' || it.ve > b.len() || it.vs > it.ve { continue; }
+    for (name, bytes) in items {
         let ctxt = zvariant::serialized::Context::new_gvariant(endian, 0);
-        let data = zvariant::serialized::Data::new(&b[it.vs..it.ve], ctxt);
+        let data = zvariant::serialized::Data::new(bytes, ctxt);
         let Ok((v, _)) = data.deserialize::<Value>() else { continue };
         let v = match v { Value::Value(inner) => *inner, other => other };
-        if let Ok(owned) = v.try_to_owned() { out.insert(full(i), owned); }
+        if let Ok(owned) = v.try_to_owned() { out.insert(name, owned); }
     }
     out
 }
