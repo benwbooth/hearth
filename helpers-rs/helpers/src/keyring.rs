@@ -21,7 +21,7 @@
 //!
 //! Secret values are only ever written for `secret`, and never logged.
 
-use hearth_common::{bus, emit, json, run_timeout, Value};
+use hearth_common::{bus, emit, json, Value};
 use serde_json::Map;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -231,34 +231,8 @@ fn sort_items(items: &mut [Value]) {
 
 fn ssh_dir() -> std::path::PathBuf { hearth_common::home().join(".ssh") }
 
-/// The fingerprints `ssh-add -l` lists.
-fn agent_fingerprints(text: &str) -> Vec<String> {
-    text.lines().filter_map(|l| {
-        let parts: Vec<&str> = l.split_whitespace().collect();
-        (parts.len() >= 2).then(|| parts[1].to_owned())
-    }).collect()
-}
-
-/// `ssh-keygen -lf` output -> (bits, fingerprint, comment, type).
-fn parse_keygen(text: &str) -> (String, String, String, String) {
-    let mut it = text.trim_start().splitn(3, char::is_whitespace);
-    let bits = it.next().unwrap_or("").to_owned();
-    let rest_all = it.collect::<Vec<_>>();
-    // Python's split(None, 2): runs of whitespace separate fields.
-    let fp_rest = rest_all.join(" ");
-    let fp_rest = fp_rest.trim_start();
-    let (fp, rest) = match fp_rest.split_once(char::is_whitespace) {
-        Some((f, r)) => (f.to_owned(), r.trim_start().to_owned()),
-        None => (fp_rest.to_owned(), String::new()),
-    };
-    let rest = rest.trim();
-    let (comment, ktype) = match rest.rsplit_once(' ') { Some((c, t)) => (c, t), None => ("", rest) };
-    (bits, fp, comment.to_owned(), ktype.trim().trim_matches(|c| c == '(' || c == ')').to_owned())
-}
-
 fn ssh_keys(items: &[Value]) -> Vec<Value> {
-    let agent: Vec<String> = run_timeout(Command::new("ssh-add").arg("-l"), Duration::from_secs(10))
-        .map(|o| agent_fingerprints(&String::from_utf8_lossy(&o))).unwrap_or_default();
+    let agent: Vec<String> = crate::ssh::agent_fingerprints();
     let mut saved: Vec<String> = Vec::new();
     for i in items {
         let a = &i["attributes"];
@@ -276,9 +250,7 @@ fn ssh_keys(items: &[Value]) -> Vec<Value> {
         let priv_path = dir.join(stem);
         if !priv_path.is_file() { continue; }
         let priv_s = priv_path.to_string_lossy().into_owned();
-        let (bits, fp, comment, ktype) = run_timeout(Command::new("ssh-keygen").arg("-lf").arg(dir.join(&n)),
-                                                     Duration::from_secs(10))
-            .map(|o| parse_keygen(&String::from_utf8_lossy(&o))).unwrap_or_default();
+        let (bits, fp, comment, ktype) = crate::ssh::describe(&dir.join(&n).to_string_lossy());
         keys.push(json!({"name": stem, "path": priv_s, "fingerprint": fp, "comment": comment,
                          "type": ktype, "bits": bits, "loaded": agent.contains(&fp),
                          "saved": saved.contains(&priv_s)}));
@@ -429,14 +401,9 @@ fn run(cmd: &str, args: &[String], svc: &Ss) -> anyhow::Result<i32> {
         }
         "ssh-lock" => {
             let pub_key = format!("{}.pub", arg(args, 1)?);
-            let child = Command::new("ssh-add").arg("-d").arg(&pub_key)
-                .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-            let o = child.wait_with_output()?;
-            if o.status.success() {
-                out(json!({}));
-            } else {
-                let err = String::from_utf8_lossy(&o.stderr).into_owned();
-                fail(if err.is_empty() { "ssh-add failed" } else { err.trim() });
+            match crate::ssh::agent_remove(&pub_key) {
+                Ok(()) => out(json!({})),
+                Err(e) => fail(&e),
             }
         }
         other => fail(&format!("unknown command {other}")),
