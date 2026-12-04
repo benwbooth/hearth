@@ -30,6 +30,8 @@
 //!   arbor-config-write PATH TEXT                write if changed, after `arbor validate` accepts it
 //!   greeter-mirror DIR SRC [removed]            copy an arbor config piece for the login screen
 //!   capslock                                    1 or 0
+//!   icon-index                                  Breeze's symbolic icons: "BASE\tdark/\tlight/", then
+//!                                               "name\tcategory\tdarkMask\tlightMask" (16=1 22=2 24=4 32=8)
 //!   ddc-detect | ddc-get BUS | ddc-set BUS N    monitor brightness over DDC/CI (helpers/src/ddc.rs)
 //!   wait-file PATH [MS]                         exit 0 once PATH exists and isn't empty (default 5000 ms)
 //!   save-image SRC OUT png|jpg|webp QUALITY AUTO  save a PNG as OUT (libvips); AUTO=1 picks
@@ -180,6 +182,7 @@ pub fn main(args: Vec<String>) -> Result<i32> {
             (Some(bus), Some(v)) => crate::ddc::set_brightness(bus, v),
             _ => Err("ddc-set BUS VALUE".into()),
         },
+        "icon-index" => { icon_index(); Ok(()) }
         "capslock" => {
             let on = glob::glob("/sys/class/leds/*::capslock/brightness").into_iter().flatten().flatten()
                 .any(|p| std::fs::read_to_string(p).is_ok_and(|t| t.trim() != "0"));
@@ -971,4 +974,43 @@ fn save_image(src: &str, out: &str, fmt: &str, q: u32, auto: bool) -> Result<Str
         other => Err(format!("unknown format {other}")),
     }?;
     Ok(out)
+}
+
+// ------------------------------------------------------------- icons
+
+/// The first data dir with Breeze and Breeze Dark: for each icon name its
+/// first category and which of the 16/22/24/32 px sizes each theme has
+/// (what IconIndex.qml's find + awk produced).
+fn icon_index() {
+    use std::collections::BTreeMap;
+    let dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/run/current-system/sw/share".into());
+    for d in dirs.split(':').filter(|d| !d.is_empty()) {
+        let base = std::path::Path::new(d).join("icons");
+        if !base.join("breeze-dark/actions").is_dir() || !base.join("breeze/actions").is_dir() { continue; }
+        println!("BASE\t{}/icons/breeze-dark/\t{}/icons/breeze/", d, d);
+        // name -> (category, dark mask, light mask)
+        let mut idx: BTreeMap<String, (String, u32, u32)> = BTreeMap::new();
+        for (t, dark) in [("breeze-dark", true), ("breeze", false)] {
+            let theme = base.join(t);
+            let mut cats: Vec<_> = std::fs::read_dir(&theme).into_iter().flatten().flatten().map(|e| e.path()).collect();
+            cats.sort();
+            for cat in cats {
+                let Some(cname) = cat.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+                if cname.contains('@') { continue; }
+                for (size, bit) in [("16", 1u32), ("22", 2), ("24", 4), ("32", 8)] {
+                    let mut files: Vec<_> = std::fs::read_dir(cat.join(size)).into_iter().flatten().flatten().collect();
+                    files.sort_by_key(|e| e.file_name());
+                    for f in files {
+                        let n = f.file_name().to_string_lossy().into_owned();
+                        let Some(name) = n.strip_suffix(".svg") else { continue };
+                        let e = idx.entry(name.to_string()).or_insert_with(|| (cname.clone(), 0, 0));
+                        if e.0 != cname { continue; }
+                        if dark { e.1 |= bit } else { e.2 |= bit }
+                    }
+                }
+            }
+        }
+        for (n, (c, dm, lm)) in idx { println!("{n}\t{c}\t{dm}\t{lm}"); }
+        return;
+    }
 }

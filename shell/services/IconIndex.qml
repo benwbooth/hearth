@@ -52,25 +52,7 @@ Singleton {
         running: true
         // name<TAB>category<TAB>darkMask<TAB>lightMask, one line per name
         // (its first category; @2x/@3x and other sizes skipped).
-        command: ["sh", "-c", `
-            for d in $(echo "\${XDG_DATA_DIRS:-/run/current-system/sw/share}" | tr : ' '); do
-                [ -d "$d/icons/breeze-dark/actions" ] && [ -d "$d/icons/breeze/actions" ] || continue
-                echo "BASE	$d/icons/breeze-dark/	$d/icons/breeze/"
-                for t in breeze-dark breeze; do
-                    ( cd -L "$d/icons/$t" && find -L . -mindepth 3 -maxdepth 3 -path '*@*' -prune -o \\
-                        \\( -path './*/16/*' -o -path './*/22/*' -o -path './*/24/*' -o -path './*/32/*' \\) -name '*.svg' -print |
-                        sed "s|^\\./|$t	|" )
-                done | awk -F'\\t' '{
-                    split($2, p, "/"); n = p[3]; sub(/\\.svg$/, "", n)
-                    b = (p[2] == "16") ? 1 : (p[2] == "22") ? 2 : (p[2] == "24") ? 4 : 8
-                    if (!(n in cat)) cat[n] = p[1]
-                    if (cat[n] != p[1]) next
-                    if ((n, b, $1) in seen) next
-                    seen[n, b, $1] = 1
-                    if ($1 == "breeze-dark") dm[n] += b; else lm[n] += b
-                } END { for (n in cat) print n "\\t" cat[n] "\\t" (dm[n] + 0) "\\t" (lm[n] + 0) }'
-                break
-            done`]
+        command: ["hearth-sys", "icon-index"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const m = {};
