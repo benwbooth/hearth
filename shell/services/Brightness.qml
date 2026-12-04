@@ -5,9 +5,10 @@ import Quickshell.Io
 
 // Display brightness and night light.
 //
-// External monitors go over DDC/CI (ddcutil, VCP 0x10); laptop panels go
-// through /sys/class/backlight, written via logind's SetBrightness so no
-// udev rule is needed. ddcutil takes 0.1-1 s per call, so each display reads
+// External monitors go over DDC/CI (hearth-sys ddc-*, helpers/src/ddc.rs: VCP
+// 0x10 on /dev/i2c-N in process); laptop panels go through
+// /sys/class/backlight, written via logind's SetBrightness so no udev rule
+// is needed. DDC/CI takes 0.1-1 s per call, so each display reads
 // once at startup (and when asked to refresh) and keeps at most one write in
 // flight: dragging a slider only ever sends the latest value.
 //
@@ -97,39 +98,19 @@ Singleton {
         && Quickshell.env("HEARTH_SESSION_DRYRUN") !== "1"
 
     // Each connected connector's own DDC bus (its sysfs `ddc` link) and the
-    // monitor name from its EDID. Never `ddcutil detect`: that probes every
+    // monitor name from its EDID (hearth-sys ddc-detect). Never scan buses
+    // like `ddcutil detect`: that probes every
     // I2C bus on the machine, the GPU's SMU and AUX buses included, and was
     // running at every 7900 XTX hang (Nov 22 - Dec 1, /var/log/gpu-hang):
     // each shell restart, devloop's and the test rigs' too, started one.
     Process {
         id: detect
-        command: ["sh", "-c", `
-            for c in /sys/class/drm/card*-*; do
-              n=\${c##*/}; n=\${n#card*-}
-              case $n in eDP*|LVDS*|DSI*|Writeback*) continue;; esac
-              [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
-              # DisplayPort: DDC/CI goes over the AUX channel, the i2c-N
-              # adapter in the connector's own folder. Its \`ddc\` link names
-              # the DM i2c bus instead, which a DP monitor doesn't answer on
-              # (brightness read 0%, 2026-12-01). HDMI/DVI: the \`ddc\` link.
-              b=$(ls -d "$c"/i2c-* 2>/dev/null | head -n1)
-              [ -n "$b" ] || b=$(readlink "$c/ddc" 2>/dev/null) || continue
-              b=\${b##*/i2c-}
-              m=$(od -An -v -tu1 "$c/edid" 2>/dev/null | awk '{for(i=1;i<=NF;i++)e[k++]=$i}
-                END{for(d=54;d<=108;d+=18) if(e[d]==0&&e[d+1]==0&&e[d+3]==252){s="";
-                  for(j=d+5;j<d+18;j++){if(e[j]==10)break;s=s sprintf("%c",e[j])}
-                  sub(/ +$/,"",s);print s;exit}}')
-              printf '%s\\t%s\\t%s\\n' "$b" "$n" "$m"
-            done`]
+        command: ["hearth-sys", "ddc-detect"]
         running: root.ddcEnabled
         stdout: StdioCollector {
             onStreamFinished: {
-                const out = [];
-                for (const line of text.split("\n")) {
-                    const f = line.split("\t");
-                    const bus = parseInt(f[0]);
-                    if (f.length >= 2 && bus >= 0) out.push({ bus: bus, connector: f[1], model: f[2] || "" });
-                }
+                let out = [];
+                try { out = JSON.parse(text).filter(d => d.bus >= 0); } catch (e) {}
                 root.ddcInfo = out;
             }
         }
@@ -211,13 +192,13 @@ Singleton {
             dev.written = raw;
             let cmd;
             if (dev.kind === "ddc")
-                cmd = ["ddcutil", "--bus", String(dev.bus), "--noverify", "setvcp", "10", String(raw)];
+                cmd = ["hearth-sys", "ddc-set", String(dev.bus), String(raw)];
             else
                 cmd = ["hearth-sys", "call", "--system", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
                        "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", dev.device, String(raw)];
             if (root.dryRun) {
                 console.info("hearth brightness (dry run):", cmd.join(" "));
-                cmd = ["sleep", "0.3"];
+                cmd = ["hearth-sys", "wait-file", "/nonexistent", "300"];
             }
             writer.command = cmd;
             writer.running = true;
@@ -227,7 +208,7 @@ Singleton {
 
         Process {
             id: reader
-            command: ["ddcutil", "--bus", String(dev.bus), "getvcp", "10", "--brief"]
+            command: ["hearth-sys", "ddc-get", String(dev.bus)]
             stdout: StdioCollector {
                 onStreamFinished: {
                     // "VCP 10 C <current> <max>"

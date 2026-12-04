@@ -30,6 +30,7 @@
 //!   arbor-config-write PATH TEXT                write if changed, after `arbor validate` accepts it
 //!   greeter-mirror DIR SRC [removed]            copy an arbor config piece for the login screen
 //!   capslock                                    1 or 0
+//!   ddc-detect | ddc-get BUS | ddc-set BUS N    monitor brightness over DDC/CI (helpers/src/ddc.rs)
 //!   wait-file PATH [MS]                         exit 0 once PATH exists and isn't empty (default 5000 ms)
 //!   save-image SRC OUT png|jpg|webp QUALITY AUTO  save a PNG as OUT (libvips); AUTO=1 picks
 //!                                               name_1, name_2... when OUT is taken; prints where
@@ -171,6 +172,13 @@ pub fn main(args: Vec<String>) -> Result<i32> {
         "save-image" => match a.as_slice() {
             [src, out, fmt, q, auto, ..] => save_image(src, out, fmt, q.parse().unwrap_or(92), auto == "1").map(|p| print!("{p}")),
             _ => Err("save-image SRC OUT FMT QUALITY AUTO".into()),
+        },
+        "ddc-detect" => { emit(&Value::Array(crate::ddc::detect())); Ok(()) }
+        "ddc-get" => a.first().and_then(|b| b.parse().ok()).ok_or_else(|| "ddc-get BUS".to_string())
+            .and_then(crate::ddc::brightness_line).map(|l| println!("{l}")),
+        "ddc-set" => match (a.first().and_then(|b| b.parse().ok()), a.get(1).and_then(|v| v.parse().ok())) {
+            (Some(bus), Some(v)) => crate::ddc::set_brightness(bus, v),
+            _ => Err("ddc-set BUS VALUE".into()),
         },
         "capslock" => {
             let on = glob::glob("/sys/class/leds/*::capslock/brightness").into_iter().flatten().flatten()
