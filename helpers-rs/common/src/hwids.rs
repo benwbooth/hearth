@@ -65,3 +65,52 @@ pub fn usb_names(vendor: &str, product: &str) -> (String, String) {
     }
     (vname, pname)
 }
+
+/// pci.ids parsed once, for listing every device (`lspci -mm`).
+#[derive(Default)]
+pub struct PciDb {
+    vendors: std::collections::HashMap<String, String>,
+    devices: std::collections::HashMap<(String, String), String>,
+    classes: std::collections::HashMap<String, String>,
+    subclasses: std::collections::HashMap<(String, String), String>,
+}
+
+impl PciDb {
+    pub fn load() -> PciDb {
+        let mut db = PciDb::default();
+        let Some(text) = hwdata_file("pci.ids").and_then(|p| std::fs::read_to_string(p).ok()) else { return db };
+        let (mut vendor, mut class) = (String::new(), None::<String>);
+        for line in text.lines() {
+            if line.starts_with('#') || line.is_empty() { continue; }
+            if let Some(rest) = line.strip_prefix("C ") {
+                let (id, name) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+                db.classes.insert(id.to_lowercase(), name.trim().into());
+                class = Some(id.to_lowercase());
+            } else if !line.starts_with('\t') {
+                class = None;
+                vendor = line.get(..4).unwrap_or("").to_lowercase();
+                db.vendors.insert(vendor.clone(), line.get(4..).unwrap_or("").trim().into());
+            } else if !line.starts_with("\t\t") {
+                let rest = &line[1..];
+                let (id, name) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+                match &class {
+                    Some(c) => { db.subclasses.insert((c.clone(), id.to_lowercase()), name.trim().into()); }
+                    None => { db.devices.insert((vendor.clone(), id.to_lowercase()), name.trim().into()); }
+                }
+            }
+        }
+        db
+    }
+    fn h(s: &str) -> String { s.trim().trim_start_matches("0x").to_lowercase() }
+    pub fn vendor(&self, v: &str) -> String { self.vendors.get(&Self::h(v)).cloned().unwrap_or_else(|| format!("Device {}", Self::h(v))) }
+    pub fn device(&self, v: &str, d: &str) -> String {
+        self.devices.get(&(Self::h(v), Self::h(d))).cloned().unwrap_or_else(|| format!("Device {}", Self::h(d)))
+    }
+    /// sysfs's "0x030000" -> "VGA compatible controller" (lspci's class name).
+    pub fn class(&self, class: &str) -> String {
+        let c = Self::h(class);
+        let (cc, sc) = (c.get(..2).unwrap_or(""), c.get(2..4).unwrap_or(""));
+        self.subclasses.get(&(cc.into(), sc.into())).or_else(|| self.classes.get(cc)).cloned()
+            .unwrap_or_else(|| format!("Class {cc}{sc}"))
+    }
+}

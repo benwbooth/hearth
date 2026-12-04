@@ -859,30 +859,10 @@ fn hw() -> Value {
     json!({"gpus": gpus, "cpuTemp": cpu, "net": net})
 }
 
-/// What `df -B1 --output=source,used,size,target -x tmpfs ...` listed:
-/// mounted real filesystems (mountinfo + statvfs), in mount order.
+/// What `df -B1 --output=source,used,size,target -x tmpfs ...` listed.
 fn df() -> Vec<Value> {
-    const SKIP: &[&str] = &["tmpfs", "devtmpfs", "overlay", "squashfs", "efivarfs", "ramfs", "autofs",
-        "proc", "sysfs", "cgroup", "cgroup2", "devpts", "mqueue", "debugfs", "tracefs", "securityfs", "pstore",
-        "bpf", "configfs", "fusectl", "hugetlbfs", "binfmt_misc", "nsfs", "rpc_pipefs", "fuse.portal", "selinuxfs"];
-    let unesc = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\");
-    let mut out = Vec::new();
-    let text = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
-    for line in text.lines() {
-        let Some((pre, post)) = line.split_once(" - ") else { continue };
-        let target = unesc(pre.split(' ').nth(4).unwrap_or(""));
-        let mut p = post.split(' ');
-        let (fstype, source) = (p.next().unwrap_or(""), unesc(p.next().unwrap_or("")));
-        if SKIP.contains(&fstype) { continue; }
-        let Ok(c) = std::ffi::CString::new(target.as_str()) else { continue };
-        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-        if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 { continue; }
-        let size = st.f_blocks as u64 * st.f_frsize as u64;
-        if size == 0 { continue; }
-        let used = size - st.f_bfree as u64 * st.f_frsize as u64;
-        out.push(json!({"source": source, "used": used, "size": size, "target": target}));
-    }
-    out
+    hearth_common::mounts(&["tmpfs", "devtmpfs", "overlay", "squashfs", "efivarfs", "ramfs", "autofs", "fuse.portal"])
+        .into_iter().map(|m| json!({"source": m.source, "used": m.used, "size": m.size, "target": m.target})).collect()
 }
 
 // ------------------------------------------------------------- Search sources

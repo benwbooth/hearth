@@ -237,3 +237,67 @@ impl Drop for Playback {
 pub fn s16_from_le(bytes: &[u8]) -> Vec<i16> {
     bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect()
 }
+
+/// Audio outputs and inputs (sinks and sources) with which one is the
+/// default, as `wpctl status` lists them: (description, default). Asks
+/// PipeWire's registry and the "default" metadata, two round trips.
+pub fn devices() -> anyhow::Result<(Vec<(String, bool)>, Vec<(String, bool)>)> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+    pw::init();
+    let mainloop = pw::main_loop::MainLoopRc::new(None)?;
+    let context = pw::context::ContextRc::new(&mainloop, None)?;
+    let core = context.connect_rc(None)?;
+    let registry = core.get_registry_rc()?;
+    // (media.class, node.name, description)
+    let nodes: Rc<RefCell<Vec<(String, String, String)>>> = Rc::default();
+    let defaults: Rc<RefCell<HashMap<String, String>>> = Rc::default();
+    let metas: Rc<RefCell<Vec<(pw::metadata::Metadata, pw::metadata::MetadataListener)>>> = Rc::default();
+    let _reg = registry.add_listener_local().global({
+        let (nodes, defaults, metas, registry) = (nodes.clone(), defaults.clone(), metas.clone(), registry.clone());
+        move |g| {
+            let Some(p) = g.props else { return };
+            match g.type_ {
+                pw::types::ObjectType::Node => {
+                    let class = p.get("media.class").unwrap_or("");
+                    if class == "Audio/Sink" || class == "Audio/Source" {
+                        let desc = p.get("node.description").or(p.get("node.nick")).or(p.get("node.name")).unwrap_or("");
+                        nodes.borrow_mut().push((class.into(), p.get("node.name").unwrap_or("").into(), desc.into()));
+                    }
+                }
+                pw::types::ObjectType::Metadata if p.get("metadata.name") == Some("default") => {
+                    let Ok(m) = registry.bind::<pw::metadata::Metadata, _>(g) else { return };
+                    let defaults = defaults.clone();
+                    let l = m.add_listener_local().property(move |_, key, _, value| {
+                        if let (Some(k), Some(v)) = (key, value) { defaults.borrow_mut().insert(k.into(), v.into()); }
+                        0
+                    }).register();
+                    metas.borrow_mut().push((m, l));
+                }
+                _ => {}
+            }
+        }
+    }).register();
+    // Two round trips: the globals, then the bound metadata's properties.
+    for _ in 0..2 {
+        let pending = core.sync(0)?;
+        let ml = mainloop.clone();
+        let _done = core.add_listener_local().done(move |id, seq| {
+            if id == pw::core::PW_ID_CORE && seq == pending { ml.quit(); }
+        }).register();
+        mainloop.run();
+    }
+    // {"name": "alsa_output..."} -> the node name.
+    let default_of = |key: &str| -> String {
+        defaults.borrow().get(key).and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
+            .and_then(|v| v.get("name")?.as_str().map(String::from)).unwrap_or_default()
+    };
+    let (sink, source) = (default_of("default.audio.sink"), default_of("default.audio.source"));
+    let mut outs = Vec::new();
+    let mut ins = Vec::new();
+    for (class, name, desc) in nodes.borrow().iter() {
+        if class == "Audio/Sink" { outs.push((desc.clone(), *name == sink)); } else { ins.push((desc.clone(), *name == source)); }
+    }
+    Ok((outs, ins))
+}

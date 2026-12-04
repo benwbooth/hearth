@@ -554,3 +554,32 @@ pub mod py {
         }
     }
 }
+
+/// A mounted filesystem (/proc/self/mountinfo + statvfs), what df lists.
+#[derive(Debug, Clone)]
+pub struct Mount { pub source: String, pub fstype: String, pub target: String, pub size: u64, pub used: u64, pub avail: u64 }
+
+/// Mounted filesystems in mount order, the pseudo ones (proc, sysfs,
+/// cgroups...) and `skip` types left out; statvfs failures and zero-size
+/// ones too. (df without the process.)
+pub fn mounts(skip: &[&str]) -> Vec<Mount> {
+    const PSEUDO: &[&str] = &["proc", "sysfs", "cgroup", "cgroup2", "devpts", "mqueue", "debugfs", "tracefs",
+        "securityfs", "pstore", "bpf", "configfs", "fusectl", "hugetlbfs", "binfmt_misc", "nsfs", "rpc_pipefs", "selinuxfs"];
+    let unesc = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\");
+    let mut out = Vec::new();
+    for line in std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default().lines() {
+        let Some((pre, post)) = line.split_once(" - ") else { continue };
+        let target = unesc(pre.split(' ').nth(4).unwrap_or(""));
+        let mut p = post.split(' ');
+        let (fstype, source) = (p.next().unwrap_or("").to_string(), unesc(p.next().unwrap_or("")));
+        if PSEUDO.contains(&fstype.as_str()) || skip.contains(&fstype.as_str()) { continue; }
+        let Ok(c) = std::ffi::CString::new(target.as_str()) else { continue };
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 { continue; }
+        let f = st.f_frsize as u64;
+        let size = st.f_blocks as u64 * f;
+        if size == 0 { continue; }
+        out.push(Mount { source, fstype, target, size, used: size - st.f_bfree as u64 * f, avail: st.f_bavail as u64 * f });
+    }
+    out
+}

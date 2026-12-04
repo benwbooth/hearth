@@ -1,8 +1,9 @@
 //! hearth-sysinfo: About This Computer's data (shell/services/About.qml):
-//! one JSON object on stdout, built from /proc, /sys and standard tools
-//! (lspci, lsusb, ip, nmcli, wpctl, vulkaninfo, df). Nothing from KDE (it
-//! replaces KDE's Info Center). Each probe has a short timeout; a missing
-//! tool just leaves its section out.
+//! one JSON object on stdout, built in process (CLAUDE.md: no lspci, lsusb,
+//! ip, nmcli, wpctl, vulkaninfo, df): /proc, /sys with hwdata's names,
+//! statvfs, getifaddrs, NetworkManager and PipeWire, the Vulkan loader,
+//! arbor's socket. Nothing from KDE (it replaces KDE's Info Center). A
+//! missing source just leaves its section out.
 //!
 //!   hearth-sysinfo            the summary (About window)
 //!   hearth-sysinfo --full     the summary plus every detail section (More Info…)
@@ -13,23 +14,6 @@ use std::cell::OnceCell;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-fn run(cmd: &[&str], timeout: u64) -> String {
-    if hearth_common::which(cmd[0]).is_none() {
-        return String::new();
-    }
-    let mut c = std::process::Command::new(cmd[0]);
-    c.args(&cmd[1..]);
-    // NixOS keeps the Vulkan drivers here; some environments miss it.
-    if cmd[0] == "vulkaninfo" {
-        let dirs = std::env::var("XDG_DATA_DIRS").ok();
-        if !dirs.as_deref().unwrap_or("").contains("/run/opengl-driver/share") {
-            c.env("XDG_DATA_DIRS", format!("/run/opengl-driver/share:{}",
-                dirs.as_deref().unwrap_or("/run/current-system/sw/share")));
-        }
-    }
-    hearth_common::run_timeout(&mut c, Duration::from_secs(timeout))
-        .map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
-}
 
 fn read(path: &str) -> String {
     std::fs::read_to_string(path).map(|s| s.trim().to_owned()).unwrap_or_default()
@@ -112,19 +96,27 @@ fn cpu(u: &Uname) -> Value {
     json!({"model": model, "cores": cores, "threads": threads, "maxGHz": ghz, "arch": u.machine})
 }
 
-fn quoted(line: &str) -> Vec<String> {
-    re(r#""([^"]*)""#).captures_iter(line).map(|c| c[1].to_owned()).collect()
+
+/// PCI devices from sysfs: (slot as lspci shows it, class, vendor, device ids).
+fn pci_devices() -> Vec<(String, String, String, String)> {
+    let mut v: Vec<(String, String, String, String)> = std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten()
+        .map(|e| {
+            let p = e.path();
+            let r = |f: &str| read(&p.join(f).to_string_lossy());
+            let slot = e.file_name().to_string_lossy().trim_start_matches("0000:").to_string();
+            (slot, r("class"), r("vendor"), r("device"))
+        }).collect();
+    v.sort();
+    v
 }
 
-fn gpus(vk: &dyn Fn() -> String) -> Vec<Value> {
+fn gpus(vk: &dyn Fn() -> Vec<Value>, db: &hearth_common::hwids::PciDb) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
-    let id_tail = re(r"\s*\[[0-9a-f]{4}\]$");
-    for line in run(&["lspci", "-mm", "-nn"], 4).lines() {
-        let parts = quoted(line);
-        if parts.len() < 3 || !re("VGA|3D|Display").is_match(&parts[0]) { continue; }
-        let slot = line.split_whitespace().next().unwrap_or("").to_owned();
-        let vendor = id_tail.replace(&parts[1], "").into_owned();
-        let dev = id_tail.replace(&parts[2], "").into_owned();
+    for (slot, class, vid, did) in pci_devices() {
+        // Display controllers (class 0x03: VGA, 3D, Display).
+        if !class.trim_start_matches("0x").starts_with("03") { continue; }
+        let vendor = db.vendor(&vid);
+        let dev = db.device(&vid, &did);
         let name = re(r"\[(.+)\]").captures(&dev).map(|c| c[1].to_owned()).unwrap_or(dev.clone());
         let vendor = vendor.replace("Advanced Micro Devices, Inc. [AMD/ATI]", "AMD")
             .replace("NVIDIA Corporation", "NVIDIA").replace("Intel Corporation", "Intel");
@@ -149,8 +141,8 @@ fn gpus(vk: &dyn Fn() -> String) -> Vec<Value> {
     let name_of = |g: &Value| g["name"].as_str().unwrap_or("").to_owned();
     if out.iter().any(|g| name_of(g).contains('/')) {
         let paren = re(r"\s*\(.*\)$");
-        let vks: Vec<String> = re(r"deviceName\s*=\s*(.*)").captures_iter(&vk())
-            .map(|c| paren.replace(c[1].trim(), "").into_owned()).collect();
+        let vks: Vec<String> = vk().iter().filter_map(|g| g.get("deviceName")?.as_str())
+            .map(|n| paren.replace(n.trim(), "").into_owned()).collect();
         for g in out.iter_mut() {
             let name = name_of(g);
             if !name.contains('/') { continue; }
@@ -197,30 +189,16 @@ fn installed(total: i64) -> i64 {
     SIZES.iter().copied().find(|g| *g as f64 >= gib * 0.999).unwrap_or(gib as i64 + 1) << 30
 }
 
-/// Python's str.split(None, n): at most n splits, the last part keeps the rest.
-fn split_max(s: &str, n: usize) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = s.trim_start();
-    while !rest.is_empty() {
-        if out.len() == n { out.push(rest); break; }
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        out.push(&rest[..end]);
-        rest = rest[end..].trim_start();
-    }
-    out
-}
 
 fn storage() -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    let df = run(&["df", "-B1", "--output=source,fstype,size,used,avail,target", "-x", "tmpfs", "-x", "devtmpfs",
-                   "-x", "efivarfs", "-x", "overlay", "-x", "squashfs", "-x", "fuse.portal"], 4);
-    for line in df.lines().skip(1) {
-        let f = split_max(line, 5);
-        if f.len() < 6 || !f[0].starts_with("/dev/") { continue; }
+    for m in hearth_common::mounts(&["tmpfs", "devtmpfs", "efivarfs", "overlay", "squashfs", "fuse.portal"]) {
+        let f = [m.source.as_str(), m.fstype.as_str(), "", "", "", m.target.as_str()];
+        if !f[0].starts_with("/dev/") { continue; }
         if seen.contains(f[0]) || ["/nix/store", "/boot", "/efi"].iter().any(|p| f[5].starts_with(p)) { continue; }
         seen.insert(f[0].to_owned());
-        let (Ok(size), Ok(used), Ok(free)) = (f[2].parse::<i64>(), f[3].parse::<i64>(), f[4].parse::<i64>()) else { continue };
+        let (size, used, free) = (m.size as i64, m.used as i64, m.avail as i64);
         if size < 1 << 30 { continue; }
         let base = f[5].rsplit('/').next().unwrap_or("");
         let label = if f[5] == "/" { "System" } else if base.is_empty() { f[5] } else { base };
@@ -238,11 +216,12 @@ fn os_info(u: &Uname) -> Value {
         }
     }
     let get = |k: &str, d: &str| rel.get(k).cloned().unwrap_or_else(|| d.to_owned());
-    let arbor = run(&["arbor", "--version"], 4).trim().to_owned();
+    let arbor = hearth_common::arbor::request(&json!("Version"), Duration::from_secs(4)).ok()
+        .and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
     let uptime = read("/proc/uptime");
     let uptime = uptime.split_whitespace().next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) as i64;
     json!({"name": get("NAME", "Linux"), "pretty": get("PRETTY_NAME", ""), "version": get("VERSION_ID", ""),
-           "codename": get("VERSION_CODENAME", ""), "nixos": run(&["nixos-version"], 4).trim(),
+           "codename": get("VERSION_CODENAME", ""), "nixos": nixos_version(&get("VERSION", "")),
            "kernel": u.release, "arbor": arbor.replace("arbor ", ""),
            "hearth": std::env::var("HEARTH_VERSION").unwrap_or_else(|_| "development checkout".into()),
            "uptime": uptime})
@@ -283,29 +262,35 @@ fn displays_from(data: &Value) -> Vec<Value> {
 }
 
 fn displays() -> Vec<Value> {
-    let txt = run(&["arbor", "msg", "--json", "outputs"], 4);
-    let data = serde_json::from_str(if txt.trim().is_empty() { "{}" } else { &txt }).unwrap_or(json!({}));
+    let data = hearth_common::arbor::request(&json!("Outputs"), Duration::from_secs(4)).unwrap_or(json!({}));
     displays_from(&data)
 }
 
 // --- More Info… --------------------------------------------------------------
 
-fn pci() -> Vec<Value> {
-    run(&["lspci", "-mm"], 4).lines().filter_map(|line| {
-        let p = quoted(line);
-        (p.len() >= 3).then(|| json!({"slot": line.split_whitespace().next().unwrap_or(""),
-            "class": p[0], "vendor": p[1], "device": p[2]}))
-    }).collect()
+fn pci(db: &hearth_common::hwids::PciDb) -> Vec<Value> {
+    pci_devices().into_iter().map(|(slot, class, v, d)| json!({"slot": slot,
+        "class": db.class(&class), "vendor": db.vendor(&v), "device": db.device(&v, &d)})).collect()
 }
 
+/// USB devices from sysfs, named from usb.ids (else the device's own
+/// strings), root hubs left out: what lsusb listed.
 fn usb() -> Vec<Value> {
-    let r = re(r"^Bus (\d+) Device (\d+): ID ([0-9a-f:]+) ?(.*)");
-    run(&["lsusb"], 4).lines().filter_map(|line| {
-        let m = r.captures(line)?;
-        if m[4].to_lowercase().contains("root hub") { return None; }
-        Some(json!({"bus": &m[1], "device": &m[2], "id": &m[3],
-                    "name": if m[4].is_empty() { "Unknown device" } else { &m[4] }}))
-    }).collect()
+    let mut rows: Vec<(u32, u32, Value)> = Vec::new();
+    for e in std::fs::read_dir("/sys/bus/usb/devices").into_iter().flatten().flatten() {
+        let p = e.path();
+        let r = |f: &str| read(&p.join(f).to_string_lossy());
+        let (vid, pid) = (r("idVendor"), r("idProduct"));
+        if vid.is_empty() || vid == "1d6b" { continue; }
+        let (bus, dev): (u32, u32) = (r("busnum").parse().unwrap_or(0), r("devnum").parse().unwrap_or(0));
+        let (vn, pn) = hearth_common::hwids::usb_names(&vid, &pid);
+        let (vn, pn) = (if vn.is_empty() { r("manufacturer") } else { vn }, if pn.is_empty() { r("product") } else { pn });
+        let name = format!("{vn} {pn}").trim().to_string();
+        rows.push((bus, dev, json!({"bus": format!("{bus:03}"), "device": format!("{dev:03}"), "id": format!("{vid}:{pid}"),
+            "name": if name.is_empty() { "Unknown device".to_string() } else { name }})));
+    }
+    rows.sort_by_key(|r| (r.0, r.1));
+    rows.into_iter().map(|r| r.2).collect()
 }
 
 fn inputs_from(text: &str) -> Vec<Value> {
@@ -326,65 +311,122 @@ fn inputs_from(text: &str) -> Vec<Value> {
     out
 }
 
-fn audio_from(text: &str) -> Value {
-    let mut outputs = Vec::new();
-    let mut inputs = Vec::new();
-    let mut section: Option<bool> = None; // Some(true) = outputs
-    let other = re(r"^(Sink endpoints|Source endpoints|Filters|Streams|Devices|Clients|Video|Settings):");
-    let item = re(r"^\*?\s*\d+\.");
-    let entry = re(r"^\*?\s*\d+\.\s*(.*?)(\s*\[vol: ([\d.]+)( MUTED)?\])?$");
-    for line in text.lines() {
-        let s = line.trim_matches(|c| " │├└─".contains(c));
-        if s.starts_with("Sinks:") { section = Some(true); }
-        else if s.starts_with("Sources:") { section = Some(false); }
-        else if other.is_match(s) { section = None; }
-        else if let Some(out) = section.filter(|_| item.is_match(s)) {
-            if let Some(m) = entry.captures(s) {
-                let vol = m.get(3).and_then(|v| v.as_str().parse::<f64>().ok()).map(|v| round_int(v * 100.0));
-                let e = json!({"name": m[1].trim(), "default": s.starts_with('*'), "volume": vol, "muted": m.get(4).is_some()});
-                if out { outputs.push(e) } else { inputs.push(e) }
-            }
-        }
-    }
-    json!({"outputs": outputs, "inputs": inputs})
-}
 
-/// Python's "%s" of a JSON value.
-fn py_str(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Null => "None".into(),
-        Value::Bool(b) => if *b { "True".into() } else { "False".into() },
-        other => other.to_string(),
-    }
-}
 
-fn network_from(addrs: &Value, nmcli: &str) -> Vec<Value> {
-    let mut nm = std::collections::HashMap::new();
-    for line in nmcli.lines() {
-        let f: Vec<&str> = line.split(':').collect();
-        if f.len() >= 4 { nm.insert(f[0].to_owned(), (f[1].to_owned(), f[3].to_owned())); }
-    }
-    let mut out = Vec::new();
-    for a in addrs.as_array().into_iter().flatten() {
-        let name = a.get("ifname").and_then(|n| n.as_str()).unwrap_or("").to_owned();
-        if name == "lo" || ["veth", "br-", "docker", "virbr"].iter().any(|p| name.starts_with(p)) { continue; }
-        let n = nm.get(&name);
-        let addresses: Vec<String> = a.get("addr_info").and_then(|i| i.as_array()).into_iter().flatten()
-            .filter(|i| i.get("scope").and_then(|s| s.as_str()) == Some("global"))
-            .map(|i| format!("{}/{}", py_str(&i["local"]), py_str(&i["prefixlen"]))).collect();
-        out.push(json!({"name": name, "mac": a.get("address").cloned().unwrap_or(json!("")),
-            "state": a.get("operstate").cloned().unwrap_or(json!("")),
-            "type": n.map(|n| n.0.as_str()).unwrap_or(""), "connection": n.map(|n| n.1.as_str()).unwrap_or(""),
-            "addresses": addresses}));
+/// NetworkManager's devices: interface -> (type as nmcli says it, connection).
+fn nm_devices() -> std::collections::HashMap<String, (String, String)> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(conn) = hearth_common::bus::system() else { return out };
+    const NM: &str = "org.freedesktop.NetworkManager";
+    let Ok(mgr) = hearth_common::proxy(&conn, NM, "/org/freedesktop/NetworkManager", NM) else { return out };
+    let Ok(devs) = mgr.call::<_, _, Vec<zbus::zvariant::OwnedObjectPath>>("GetDevices", &()) else { return out };
+    for d in devs {
+        let Ok(p) = hearth_common::proxy(&conn, NM, d.as_str(), "org.freedesktop.NetworkManager.Device") else { continue };
+        let iface: String = p.get_property("Interface").unwrap_or_default();
+        let ty = match p.get_property::<u32>("DeviceType").unwrap_or(0) {
+            1 => "ethernet", 2 => "wifi", 5 => "bt", 8 => "modem", 11 => "vlan", 13 => "bridge", 14 => "loopback",
+            16 => "tun", 20 => "veth", 22 => "wireguard", 29 => "wifi-p2p", 32 => "loopback", _ => "",
+        };
+        let ac: zbus::zvariant::OwnedObjectPath = p.get_property("ActiveConnection")
+            .unwrap_or_else(|_| zbus::zvariant::OwnedObjectPath::try_from("/").unwrap());
+        let id = if ac.as_str() == "/" { String::new() } else {
+            hearth_common::proxy(&conn, NM, ac.as_str(), "org.freedesktop.NetworkManager.Connection.Active").ok()
+                .and_then(|a| a.get_property::<String>("Id").ok()).unwrap_or_default()
+        };
+        out.insert(iface, (ty.to_string(), id));
     }
     out
 }
 
+/// Interfaces with their MAC, state and global addresses (getifaddrs +
+/// sysfs), typed by NetworkManager: what `ip -j addr` + nmcli gave.
 fn network() -> Vec<Value> {
-    let txt = run(&["ip", "-j", "addr"], 4);
-    let addrs = serde_json::from_str(if txt.trim().is_empty() { "[]" } else { &txt }).unwrap_or(json!([]));
-    network_from(&addrs, &run(&["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"], 4))
+    let nm = nm_devices();
+    let mut addrs: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+    let mut names: Vec<String> = Vec::new();
+    unsafe {
+        let mut ifa: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut ifa) == 0 {
+            let mut cur = ifa;
+            while !cur.is_null() {
+                let a = &*cur;
+                let name = std::ffi::CStr::from_ptr(a.ifa_name).to_string_lossy().into_owned();
+                if !names.contains(&name) { names.push(name.clone()); }
+                if !a.ifa_addr.is_null() && !a.ifa_netmask.is_null() {
+                    match (*a.ifa_addr).sa_family as i32 {
+                        libc::AF_INET => {
+                            let ip = std::net::Ipv4Addr::from(u32::from_be((*(a.ifa_addr as *const libc::sockaddr_in)).sin_addr.s_addr));
+                            let mask = u32::from_be((*(a.ifa_netmask as *const libc::sockaddr_in)).sin_addr.s_addr).count_ones();
+                            if !ip.is_loopback() && !ip.is_link_local() { addrs.entry(name).or_default().push(format!("{ip}/{mask}")); }
+                        }
+                        libc::AF_INET6 => {
+                            let ip = std::net::Ipv6Addr::from((*(a.ifa_addr as *const libc::sockaddr_in6)).sin6_addr.s6_addr);
+                            let mask: u32 = (*(a.ifa_netmask as *const libc::sockaddr_in6)).sin6_addr.s6_addr.iter().map(|b| b.count_ones()).sum();
+                            let link_local = (ip.segments()[0] & 0xffc0) == 0xfe80;
+                            if !ip.is_loopback() && !link_local { addrs.entry(name).or_default().push(format!("{ip}/{mask}")); }
+                        }
+                        _ => {}
+                    }
+                }
+                cur = a.ifa_next;
+            }
+            libc::freeifaddrs(ifa);
+        }
+    }
+    let mut out = Vec::new();
+    for name in names {
+        if name == "lo" || ["veth", "br-", "docker", "virbr"].iter().any(|p| name.starts_with(p)) { continue; }
+        let n = nm.get(&name);
+        let sys = |f: &str| read(&format!("/sys/class/net/{name}/{f}"));
+        out.push(json!({"name": name, "mac": sys("address"), "state": sys("operstate").to_uppercase(),
+            "type": n.map(|n| n.0.as_str()).unwrap_or(""), "connection": n.map(|n| n.1.as_str()).unwrap_or(""),
+            "addresses": addrs.get(&name).cloned().unwrap_or_default()}));
+    }
+    out
+}
+
+/// Sinks and sources from PipeWire (names and the default; no volumes).
+fn audio() -> Value {
+    let Ok((outs, ins)) = crate::pw_audio::devices() else { return json!({"outputs": [], "inputs": []}) };
+    let rows = |v: Vec<(String, bool)>| v.into_iter().map(|(n, d)| json!({"name": n, "default": d, "volume": Value::Null, "muted": false}))
+        .collect::<Vec<_>>();
+    json!({"outputs": rows(outs), "inputs": rows(ins)})
+}
+
+/// The Vulkan devices (llvmpipe left out): deviceName, driverName,
+/// driverInfo, apiVersion, from the loader in process (vulkaninfo before).
+fn vulkan() -> Vec<Value> {
+    use ash::vk;
+    // NixOS keeps the drivers' manifests here; some environments miss it.
+    let dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
+    if !dirs.contains("/run/opengl-driver/share") {
+        // SAFETY: hearth-sysinfo is single-threaded here.
+        unsafe { std::env::set_var("XDG_DATA_DIRS", format!("/run/opengl-driver/share:{}",
+            if dirs.is_empty() { "/run/current-system/sw/share" } else { &dirs })); }
+    }
+    let entry = match option_env!("HEARTH_VULKAN_LOADER") {
+        Some(p) => unsafe { ash::Entry::load_from(p) },
+        None => unsafe { ash::Entry::load() },
+    };
+    let Ok(entry) = entry else { return Vec::new() };
+    let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_1);
+    let Ok(inst) = (unsafe { entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&app), None) }) else { return Vec::new() };
+    let mut out = Vec::new();
+    for pd in unsafe { inst.enumerate_physical_devices() }.unwrap_or_default() {
+        let mut drv = vk::PhysicalDeviceDriverProperties::default();
+        let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut drv);
+        unsafe { inst.get_physical_device_properties2(pd, &mut p2) };
+        let p = p2.properties;
+        let name = p.device_name_as_c_str().map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
+        if name.contains("llvmpipe") { continue; }
+        let v = p.api_version;
+        out.push(json!({"deviceName": name,
+            "driverName": drv.driver_name_as_c_str().map(|c| c.to_string_lossy().into_owned()).unwrap_or_default(),
+            "driverInfo": drv.driver_info_as_c_str().map(|c| c.to_string_lossy().into_owned()).unwrap_or_default(),
+            "apiVersion": format!("{}.{}.{}", vk::api_version_major(v), vk::api_version_minor(v), vk::api_version_patch(v))}));
+    }
+    unsafe { inst.destroy_instance(None) };
+    out
 }
 
 fn firmware() -> Value {
@@ -433,36 +475,21 @@ fn energy() -> Vec<Value> {
     out
 }
 
-fn graphics_from(txt: &str) -> Vec<Value> {
-    let mut out = Vec::new();
-    let blocks: Vec<&str> = re(r"\nGPU\d+:").split(txt).skip(1).collect();
-    for block in blocks {
-        let mut g = serde_json::Map::new();
-        for key in ["deviceName", "driverName", "driverInfo", "apiVersion"] {
-            if let Some(m) = re(&format!(r"{key}\s*=\s*(.*)")).captures(block) {
-                g.insert(key.into(), Value::from(m[1].trim()));
-            }
-        }
-        if !g.is_empty() && !g.get("deviceName").and_then(|v| v.as_str()).unwrap_or("").contains("llvmpipe") {
-            out.push(Value::Object(g));
-        }
-    }
-    out
-}
 
 pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
     let full = args.iter().skip(1).any(|a| a == "--full");
     let t0 = Instant::now();
     let u = uname();
-    // vulkaninfo is slow: asked at most once.
+    // The Vulkan drivers: asked at most once.
     let vk_cell = OnceCell::new();
-    let vk = || vk_cell.get_or_init(|| run(&["vulkaninfo", "--summary"], 6)).clone();
-    let mut info = json!({"machine": machine(), "cpu": cpu(&u), "gpus": gpus(&vk), "memory": memory(),
+    let vk = || vk_cell.get_or_init(vulkan).clone();
+    let pci_db = hearth_common::hwids::PciDb::load();
+    let mut info = json!({"machine": machine(), "cpu": cpu(&u), "gpus": gpus(&vk, &pci_db), "memory": memory(),
         "storage": storage(), "os": os_info(&u), "displays": displays()});
     if full {
-        let extra = json!({"pci": pci(), "usb": usb(), "inputs": inputs_from(&read("/proc/bus/input/devices")),
-            "audio": audio_from(&run(&["wpctl", "status"], 4)), "network": network(),
-            "firmware": firmware(), "energy": energy(), "graphics": graphics_from(&vk())});
+        let extra = json!({"pci": pci(&pci_db), "usb": usb(), "inputs": inputs_from(&read("/proc/bus/input/devices")),
+            "audio": audio(), "network": network(),
+            "firmware": firmware(), "energy": energy(), "graphics": vk()});
         for (k, v) in extra.as_object().cloned().unwrap_or_default() { info[k] = v; }
     }
     info["seconds"] = Value::from(round_to(t0.elapsed().as_secs_f64(), 2));
@@ -492,22 +519,7 @@ mod tests {
         assert_eq!(installed(66_458_210_304), 64 << 30);
     }
 
-    #[test]
-    fn splits() {
-        assert_eq!(split_max("  /dev/a ext4 1 2 3 /mnt/my disk ", 5), vec!["/dev/a", "ext4", "1", "2", "3", "/mnt/my disk "]);
-        assert_eq!(split_max("a b", 5), vec!["a", "b"]);
-    }
-
-    #[test]
-    fn audio_lines() {
-        let t = "Audio\n ├─ Sinks:\n │  *   52. Speakers [vol: 0.45]\n │      60. HDMI [vol: 1.00 MUTED]\n │\n ├─ Sources:\n │  *   70. Mic\n ├─ Filters:\n │      80. x\n";
-        assert_eq!(audio_from(t), json!({"outputs": [
-            {"name": "Speakers", "default": true, "volume": 45, "muted": false},
-            {"name": "HDMI", "default": false, "volume": 100, "muted": true}],
-            "inputs": [{"name": "Mic", "default": true, "volume": null, "muted": false}]}));
-    }
-
-    #[test]
+            #[test]
     fn displays_json() {
         let d = json!({"DP-1": {"make": "LG", "model": "OLED", "modes": [{"width": 3840, "height": 2160, "refresh_rate": 119880}],
             "current_mode": 0, "logical": {"scale": 1.5}, "physical_size": [600, 340]}, "X": {"modes": []}});
@@ -522,9 +534,15 @@ mod tests {
         assert_eq!(inputs_from(t), vec![json!({"name": "Kbd", "kind": "Keyboard"}), json!({"name": "Mouse", "kind": "Mouse / touchpad"})]);
     }
 
-    #[test]
-    fn vulkan_blocks() {
-        let t = "Devices:\n========\nGPU0:\n\tapiVersion = 1.4.3\n\tdeviceName = AMD Radeon RX 7900 XTX (RADV NAVI31)\n\tdriverName = radv\nGPU1:\n\tdeviceName = llvmpipe (LLVM)\n";
-        assert_eq!(graphics_from(t), vec![json!({"deviceName": "AMD Radeon RX 7900 XTX (RADV NAVI31)", "driverName": "radv", "apiVersion": "1.4.3"})]);
+    }
+
+/// What `nixos-version` prints: the system's version file plus the
+/// codename os-release has in parentheses ("26.11.2026... (Zokor)").
+fn nixos_version(os_version: &str) -> String {
+    let v = read("/run/current-system/nixos-version").trim().to_owned();
+    if v.is_empty() { return v; }
+    match os_version.find('(') {
+        Some(i) => format!("{v} {}", &os_version[i..]),
+        None => v,
     }
 }

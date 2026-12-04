@@ -65,6 +65,8 @@
       HEARTH_ONNXRUNTIME = "${pkgs.onnxruntime}/lib/libonnxruntime.so";
       # PCI/USB names (hearth_common::hwids), as lspci/lsusb print them.
       HEARTH_HWDATA = "${pkgs.hwdata}/share/hwdata";
+      # hearth-sysinfo loads the Vulkan loader itself (no vulkaninfo).
+      HEARTH_VULKAN_LOADER = "${pkgs.vulkan-loader}/lib/libvulkan.so.1";
       buildPhase = ''
         runHook preBuild
         workDir=$TMPDIR/cargo-nix
@@ -499,6 +501,7 @@
         # The Rust helpers: scripts/build-helpers.sh builds and links them.
         export PATH="$PWD/helpers-rs/target/links:$PATH"
         export HEARTH_HWDATA=${pkgs.hwdata}/share/hwdata
+        export HEARTH_VULKAN_LOADER=${pkgs.vulkan-loader}/lib/libvulkan.so.1
         export HEARTH_FONT_DIR=''${HEARTH_FONT_DIR:-${fontDir}}
         export QML_IMPORT_PATH=${qmlPath}''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}
         export QT_PLUGIN_PATH=${pluginPath}''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}
