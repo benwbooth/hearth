@@ -30,6 +30,10 @@
 //!   arbor-config-write PATH TEXT                write if changed, after `arbor validate` accepts it
 //!   greeter-mirror DIR SRC [removed]            copy an arbor config piece for the login screen
 //!   capslock                                    1 or 0
+//!   bookmarks BROWSER FILE ICON...              JSON [{name, url, browser, icon}] from Chromium-style
+//!                                               Bookmarks files (triplets; unreadable files skipped)
+//!   scripts DIR                                 JSON [{path, title}]: executables, titled by a
+//!                                               "title:" or "@raycast.title" line
 //!   hw                                          JSON {gpus: [{card, dev, temp, display, vramTotal, name}],
 //!                                               cpuTemp, net: [...]} (the menu bar's monitors)
 //!   df                                          JSON [{source, used, size, target}] of real filesystems
@@ -146,6 +150,8 @@ pub fn main(args: Vec<String>) -> Result<i32> {
         "lock-probe" => { lock_probe(a.first().map(String::as_str).unwrap_or("/etc/pam.d")); Ok(()) }
         "hw" => { emit(&hw()); Ok(()) }
         "df" => { emit(&Value::Array(df())); Ok(()) }
+        "bookmarks" => { emit(&Value::Array(bookmarks(&a))); Ok(()) }
+        "scripts" => { emit(&Value::Array(scripts(a.first().map(String::as_str).unwrap_or("")))); Ok(()) }
         "capslock" => {
             let on = glob::glob("/sys/class/leds/*::capslock/brightness").into_iter().flatten().flatten()
                 .any(|p| std::fs::read_to_string(p).is_ok_and(|t| t.trim() != "0"));
@@ -856,4 +862,46 @@ fn df() -> Vec<Value> {
         out.push(json!({"source": source, "used": used, "size": size, "target": target}));
     }
     out
+}
+
+// ------------------------------------------------------------- Search sources
+
+fn bookmarks(a: &[String]) -> Vec<Value> {
+    fn walk(v: &Value, browser: &str, icon: &str, out: &mut Vec<Value>) {
+        match v {
+            Value::Object(m) => {
+                if m.get("type").and_then(|t| t.as_str()) == Some("url") {
+                    out.push(json!({"name": m.get("name").cloned().unwrap_or(Value::Null),
+                                    "url": m.get("url").cloned().unwrap_or(Value::Null), "browser": browser, "icon": icon}));
+                }
+                for x in m.values() { walk(x, browser, icon, out); }
+            }
+            Value::Array(xs) => for x in xs { walk(x, browser, icon, out) },
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for t in a.chunks(3) {
+        let [browser, file, icon] = t else { continue };
+        let Ok(text) = std::fs::read_to_string(file) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+        walk(&v, browser, icon, &mut out);
+    }
+    out
+}
+
+fn scripts(dir: &str) -> Vec<Value> {
+    use std::os::unix::fs::PermissionsExt;
+    let re = regex::Regex::new(r"(@raycast\.title|title:)[ \t]*(.*)").unwrap();
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .map(|e| e.path())
+        .filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
+        .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+        .collect();
+    files.sort();
+    files.into_iter().map(|p| {
+        let text = std::fs::read(&p).map(|b| String::from_utf8_lossy(&b[..b.len().min(64 * 1024)]).into_owned()).unwrap_or_default();
+        let title = text.lines().find_map(|l| re.captures(l).map(|c| c[2].trim().to_string())).unwrap_or_default();
+        json!({"path": p, "title": title})
+    }).collect()
 }

@@ -293,7 +293,7 @@ Singleton {
     onActiveModeChanged: loadMode(activeMode)
     function loadMode(k) {
         if (k === "emoji") loadEmoji();
-        else if (k === "font" && !fontFamilies.length && !fcProc.running) fcProc.running = true;
+        else if (k === "font" && !fontFamilies.length) loadFonts();
         else if (k === "bm" && !bmProc.running) bmProc.running = true;
     }
     // The window types this into the field.
@@ -578,15 +578,9 @@ Singleton {
         procs = procs.filter(x => x.pid !== p.pid);
     }
 
-    // --- fonts (fontconfig) ---
+    // --- fonts (fontconfig, through Qt in process) ---
     property var fontFamilies: []
-    Process {
-        id: fcProc
-        command: ["fc-list", "--format", "%{family[0]}\n"]
-        stdout: StdioCollector {
-            onStreamFinished: root.fontFamilies = Array.from(new Set(text.split("\n").map(s => s.trim()).filter(s => s))).sort((a, b) => a.localeCompare(b))
-        }
-    }
+    function loadFonts() { fontFamilies = Array.from(new Set(Qt.fontFamilies())).sort((a, b) => a.localeCompare(b)); }
 
     // --- bookmarks (Chromium-family browsers keep them as JSON; reread on entry) ---
     readonly property var bookmarkFiles: {
@@ -600,14 +594,9 @@ Singleton {
     property var bookmarks: []
     Process {
         id: bmProc
-        command: ["sh", "-c", 'while [ $# -gt 0 ]; do [ -r "$2" ] && jq -c --arg b "$1" --arg i "$3" \'[.. | objects | select(.type=="url") | {name, url, browser: $b, icon: $i}]\' "$2"; shift 3; done', "sh"]
-            .concat(root.bookmarkFiles.reduce((a, x) => a.concat(x), []))
+        command: ["hearth-sys", "bookmarks"].concat(root.bookmarkFiles.reduce((a, x) => a.concat(x), []))
         stdout: StdioCollector {
-            onStreamFinished: {
-                let out = [];
-                for (const line of text.split("\n")) { try { if (line) out = out.concat(JSON.parse(line)); } catch (e) {} }
-                root.bookmarks = out;
-            }
+            onStreamFinished: { try { root.bookmarks = JSON.parse(text); } catch (e) { root.bookmarks = []; } }
         }
     }
 
@@ -617,17 +606,19 @@ Singleton {
     property var scripts: []
     Process {
         id: scriptScan
-        command: ["sh", "-c", 'd="$1"; [ -d "$d" ] || exit 0; for f in "$d"/*; do [ -f "$f" ] && [ -x "$f" ] || continue; t=$(awk \'match($0, /(@raycast\\.title|title:)[ \\t]*/) { print substr($0, RSTART + RLENGTH); exit }\' "$f"); printf "%s\\t%s\\n" "$f" "$t"; done', "sh", root.scriptsDir]
+        command: ["hearth-sys", "scripts", root.scriptsDir]
         stdout: StdioCollector {
-            onStreamFinished: root.scripts = text.split("\n").filter(l => l).map(l => {
-                const [path, title] = l.split("\t");
-                return { path: path, title: (title || "").trim() || path.split("/").pop().replace(/\.[a-z]+$/, "").replace(/[-_]/g, " ") };
-            })
+            onStreamFinished: {
+                let rows = [];
+                try { rows = JSON.parse(text); } catch (e) {}
+                root.scripts = rows.map(r => ({ path: r.path,
+                    title: (r.title || "").trim() || r.path.split("/").pop().replace(/\.[a-z]+$/, "").replace(/[-_]/g, " ") }));
+            }
         }
     }
     onOpenChanged: if (open && !scriptScan.running) scriptScan.running = true
 
-    // --- pasting into the window you were in (wtype: a virtual keyboard) ---
+    // --- pasting into the window you were in (arbor's SendKeys) ---
     // Terminals paste with Ctrl+Shift+V. While Search has the keyboard no
     // window is focused: the one before it is the most recently used.
     function paste(text, clipItem) {
@@ -635,7 +626,21 @@ Singleton {
         else Quickshell.execDetached(["wl-copy", "--", String(text)]);
         const w = Compositor.focusedWindow || Compositor.windowsByRecency()[0];
         const term = w && /term|tessera|ghostty|konsole|foot|kitty|alacritty|wezterm|tilix/i.test(w.appId || "");
-        Quickshell.execDetached(["sh", "-c", term ? "sleep 0.3; wtype -M ctrl -M shift v -m shift -m ctrl" : "sleep 0.3; wtype -M ctrl v -m ctrl"]);
+        pasteInto.wid = w ? w.id : -1;
+        pasteInto.keys = term ? "Ctrl+Shift+V" : "Ctrl+V";
+        pasteInto.restart();
+    }
+    // After Search has closed: arbor types the paste shortcut into that window
+    // (its SendKeys action focuses it first); no wtype.
+    Timer {
+        id: pasteInto
+        interval: 300
+        property var wid: -1
+        property string keys: ""
+        onTriggered: {
+            if (Compositor.isArbor && wid !== -1) Compositor.arborAction("SendKeys", { id: Number(wid), keys: keys });
+            else if (Compositor.isHyprland) Quickshell.execDetached(["wtype", "-M", "ctrl"].concat(keys.indexOf("Shift") >= 0 ? ["-M", "shift", "v", "-m", "shift"] : ["v"]).concat(["-m", "ctrl"]));
+        }
     }
 
     // --- aliases: a short word that finds a result first (Settings > Search) ---
