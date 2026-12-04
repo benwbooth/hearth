@@ -149,6 +149,19 @@ sandbox (it aborted on the rig's /var/tmp paths), error lines kept from the
 whole log, gh lookups retried, and rows graded newest first (build_db had
 graded 624 apps by whichever probe file sorted last).
 
+Reader fix: a drawn bar of light text touching the window's top edge
+(ImThemes, DeLOG, egui/ImGui bars) read as nothing; the top is read again
+with a white margin when no bar shows (8e09666): 99 -> 117 bars over the
+survey's 1,288 strips, none lost, 11 apps full in the rig.
+
+Open in the reader: tao/wry apps (DomTerm) name a GTK menubar path whose
+model stays empty while their bar is a widget in the window; hearth keeps
+the empty GTK export (only appmenu-gtk-module's empty exports are written
+off, so LibreOffice's filling bar isn't) and never reaches screen reading,
+though the bar reads off the window. A write-off for app-named GTK exports
+still empty after a few seconds is the likely fix; not yet verified in the
+rig, so not shipped.
+
 Left, with why:
 
 | Group | Apps | Why |
