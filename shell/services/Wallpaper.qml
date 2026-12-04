@@ -423,7 +423,7 @@ Singleton {
     // view: { kind: "still"|"video"|"shader"|"we", file (the still: shown
     // for "still", underneath/poster otherwise), fileA + blend (dynamic
     // cross-fade), video, shader (qsb url), shaderPath, wePath, fit, spec,
-    // meta { title, copyright, link, source }, error }
+    // meta { title, copyright, link, description, source }, error }
     function resolve(spec, s) {
         const fit = root.cfg.fit || "fill";
         const v = { kind: "still", file: "", fileA: "", blend: 1, fit: fit, spec: spec, meta: null, error: "" };
@@ -435,7 +435,7 @@ Singleton {
             if (it) {
                 v.fit = it.fit || info.fit || fit;
                 v.file = fitted(it.file, s, v.fit, it.width, it.height);
-                v.meta = { title: it.title, copyright: it.copyright, link: it.link, source: info.name || spec.source, item: it };
+                v.meta = { title: it.title, copyright: it.copyright, link: it.link, description: it.description || "", source: info.name || spec.source, item: it };
             }
             break;
         }
@@ -804,6 +804,7 @@ Singleton {
             title: v.meta ? v.meta.title || "" : "",
             copyright: v.meta ? v.meta.copyright || "" : "",
             link: v.meta ? v.meta.link || "" : "",
+            description: v.meta ? v.meta.description || "" : "",
             source: v.meta ? v.meta.source || "" : ""
         };
     }

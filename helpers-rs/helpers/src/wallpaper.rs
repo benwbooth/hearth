@@ -280,13 +280,14 @@ fn safe_id(s: &str) -> String {
 
 // ---------------------------------------------------------------- providers
 //
-// Each returns a candidate: {id, url, title, copyright, link, date,
-// fallback?, after?, fit?}. `seen` is the set of ids already in the history,
+// Each returns a candidate: {id, url, title, copyright, link, date, desc,
+// fallback?, after?, fit?}. `desc` is the picture's story, shown on the
+// lock screen (no browser opens there). `seen` is the set of ids already in the history,
 // so providers with many pictures (random, top lists) can pick a new one.
 
 #[derive(Default)]
 struct Cand {
-    id: String, url: String, title: String, copyright: String, link: String, date: String,
+    id: String, url: String, title: String, copyright: String, link: String, date: String, desc: String,
     fallback: Option<String>, after: Option<(String, Headers)>, fit: Option<String>,
 }
 
@@ -302,11 +303,17 @@ fn p_bing(c: &Ctx) -> R<Cand> {
     let img = arr(j.get("images")).into_iter().next().unwrap_or(Value::Null);
     let base = s(&img, "urlbase");
     if base.is_empty() { return fail("Bing: no picture"); }
+    let date = s(&img, "startdate");
+    // The archive has no story; the home page's model has the last week's.
+    let desc = get_json(&format!("https://www.bing.com/hp/api/model?mkt={mkt}"), &vec![]).ok()
+        .and_then(|m| arr(m.get("MediaContents")).into_iter().find(|mc| s(mc, "Ssd") == date || base.contains(&format!("OHR.{}_", s(mc, "Name")))))
+        .and_then(|mc| mc.get("ImageContent").map(|ic| s(ic, "Description")))
+        .unwrap_or_default();
     Ok(Cand {
         id: base.rsplit("id=").next().unwrap_or("").to_string(),
         url: format!("https://www.bing.com{base}_UHD.jpg"),
         fallback: Some(format!("https://www.bing.com{}", img.get("url").map(py::str).unwrap_or_default())),
-        title: s(&img, "title"), copyright: s(&img, "copyright"), link: s(&img, "copyrightlink"), date: s(&img, "startdate"),
+        title: s(&img, "title"), copyright: s(&img, "copyright"), link: s(&img, "copyrightlink"), date, desc,
         ..Default::default()
     })
 }
@@ -324,7 +331,9 @@ fn p_apod(c: &Ctx) -> R<Cand> {
         id: format!("apod-{}", or("date", "post_id")), url: or("hdurl", "url"),
         title: strip_html(&s(i, "title")), copyright: strip_html(&or("credit", "copyright")),
         link: if link.is_empty() { "https://apod.nasa.gov/apod/".into() } else { link },
-        date: s(i, "date").replace('-', ""), ..Default::default()
+        date: s(i, "date").replace('-', ""),
+        desc: strip_html(&s(i, "explanation")).trim_start_matches("Explanation:").trim().to_string(),
+        ..Default::default()
     })
 }
 
@@ -382,6 +391,7 @@ fn p_earthobs(c: &Ctx) -> R<Cand> {
     re!(TITLE, r"(?s)<title>(.*?)</title>");
     re!(LINKT, r"(?s)<link>(.*?)</link>");
     re!(DATE, r"(?s)<pubDate>(.*?)</pubDate>");
+    re!(DESC, r"(?s)<description>(.*?)</description>");
     re!(CDATA, r"<!\[CDATA\[|\]\]>");
     re!(IMG, r#"(https://assets\.science\.nasa\.gov/content/dam/[^"' ]+?/iotd/[^"' ]+?\.(?:jpe?g|png))"#);
     re!(THUMB, r"_th\.\w+$");
@@ -393,6 +403,8 @@ fn p_earthobs(c: &Ctx) -> R<Cand> {
         let title = strip_html(&CDATA.replace_all(&grab(&TITLE), ""));
         let link = grab(&LINKT).trim().to_string();
         let date = grab(&DATE).trim().to_string();
+        // The description is escaped HTML (pictures and all): its text.
+        let desc = strip_html(&html_escape::decode_html_entities(&CDATA.replace_all(&grab(&DESC), "")));
         let mut imgs: Vec<String> = Vec::new();
         for u in IMG.captures_iter(it) {
             let u = html_escape::decode_html_entities(&u[1]).into_owned();
@@ -401,14 +413,14 @@ fn p_earthobs(c: &Ctx) -> R<Cand> {
         imgs.retain(|u| !THUMB.is_match(u));
         if imgs.is_empty() { continue; }
         let url = imgs.iter().find(|u| u.contains("_lrg.")).unwrap_or(&imgs[0]).clone();
-        items.push((title, link, date, url));
+        items.push((title, link, date, url, desc));
     }
     if items.is_empty() { return fail("Earth Observatory: no picture in the feed"); }
-    let (title, link, date, url) = items[(c.offset as usize).min(items.len() - 1)].clone();
+    let (title, link, date, url, desc) = items[(c.offset as usize).min(items.len() - 1)].clone();
     let d16: String = date.chars().take(16).collect();
     let d = chrono::NaiveDate::parse_from_str(&d16, "%a, %d %b %Y").map(|d| d.format("%Y%m%d").to_string()).unwrap_or_default();
     Ok(Cand { id: format!("eo-{}", safe_id(basename(&urlsplit(&url).1))), url, title,
-        copyright: "NASA Earth Observatory".into(), link, date: d, ..Default::default() })
+        copyright: "NASA Earth Observatory".into(), link, date: d, desc, ..Default::default() })
 }
 
 fn p_noaa(c: &Ctx) -> R<Cand> {
@@ -750,7 +762,11 @@ fn cmd_fetch(mut args: Vec<String>) -> R<()> {
     let mut hist: Vec<(bool, Value)> = hist.into_iter().map(|h| (false, h)).collect();
     let existing = hist.iter().position(|(_, h)| h.get("id").map(py::str).as_deref() == Some(c.id.as_str()) && file_ok(h));
     if let Some(i) = existing {
-        if let Value::Object(m) = &mut hist[i].1 { m.insert("checked".into(), now_iso().into()); }
+        if let Value::Object(m) = &mut hist[i].1 {
+            m.insert("checked".into(), now_iso().into());
+            // Pictures fetched before stories were kept get theirs now.
+            if !c.desc.is_empty() { m.insert("description".into(), c.desc.clone().into()); }
+        }
         hist[i].0 = true;
     } else {
         let dest = join(&d, &format!("{}{}", safe_id(&c.id), ext_of(&c.url)));
@@ -760,7 +776,7 @@ fn cmd_fetch(mut args: Vec<String>) -> R<()> {
         };
         if let Some((u, hd)) = &c.after { let _ = curl(u, hd, 30); }
         let mut item = Map::new();
-        for (k, v) in [("id", &c.id), ("title", &c.title), ("copyright", &c.copyright), ("link", &c.link), ("date", &c.date)] {
+        for (k, v) in [("id", &c.id), ("title", &c.title), ("copyright", &c.copyright), ("link", &c.link), ("date", &c.date), ("description", &c.desc)] {
             item.insert(k.into(), v.clone().into());
         }
         item.insert("source".into(), source.clone().into());

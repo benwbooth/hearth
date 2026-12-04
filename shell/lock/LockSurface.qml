@@ -258,6 +258,7 @@ Item {
                     Icon {
                         anchors.verticalCenter: parent.verticalCenter
                         name: "notifications-symbolic"
+                        asynchronous: false
                         implicitSize: Math.round(16 * root.k)
                     }
                     Label {
@@ -531,6 +532,7 @@ Item {
                             anchors.horizontalCenterOffset: fpGlyph.shake
                             name: "fingerprint-symbolic"
                             fallback: "fingerprint"
+                            asynchronous: false
                             implicitSize: Math.round(20 * root.k)
                         }
                         SequentialAnimation {
@@ -561,36 +563,67 @@ Item {
             }
         }
 
-        // ---- About this picture (main screen, bottom right): its title;
-        // click and its story opens in the browser once you unlock
-        // (services/Wallpaper.qml openLink).
+        // ---- About this picture (main screen, bottom right): its title,
+        // credit and story (the source's description: Bing, APOD, Earth
+        // Observatory), readable right here; click and its page opens in
+        // the browser once you unlock (services/Wallpaper.qml openLink).
         LockGlass {
             id: about
             readonly property var meta: Wallpaper.about(root.view)
             readonly property bool queued: !!meta && Wallpaper.linkAfterUnlock === meta.link
+            readonly property string story: meta ? meta.description || "" : ""
+            // With a story the card is a fixed column the text wraps in;
+            // without one it hugs the title.
+            readonly property real textW: story !== "" ? Math.round(440 * root.k)
+                : Math.min(Math.max(titleLbl.implicitWidth, linkLbl.implicitWidth), Math.round(440 * root.k))
             visible: root.isMain && !!meta
             backdrop: root.revealed ? backdrop : null
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.rightMargin: 30 * root.k
             anchors.bottomMargin: 30 * root.k
-            width: aboutCol.implicitWidth + 32 * root.k
-            height: aboutCol.implicitHeight + 16 * root.k
+            width: aboutCol.width + 32 * root.k
+            height: aboutCol.implicitHeight + (story !== "" ? 24 : 16) * root.k
             radius: 16 * root.k
             Column {
                 id: aboutCol
                 anchors.centerIn: parent
+                width: about.textW
                 spacing: 2 * root.k
                 Label {
-                    width: Math.min(implicitWidth, 420 * root.k)
+                    id: titleLbl
+                    width: parent.width
+                    wrapMode: Text.Wrap
                     text: about.meta ? about.meta.title || "About this picture" : ""
                     color: "white"
                     font.pointSize: 0.75 * Math.round(13 * root.k)
                     font.weight: Font.DemiBold
                 }
                 Label {
-                    width: Math.min(implicitWidth, 420 * root.k)
-                    text: about.queued ? "Opens in your browser when you unlock" : "ⓘ Learn about this picture"
+                    width: parent.width
+                    visible: about.story !== "" && text !== ""
+                    wrapMode: Text.Wrap
+                    text: about.meta ? about.meta.copyright || "" : ""
+                    color: Qt.rgba(1, 1, 1, 0.65)
+                    font.pointSize: 0.75 * Math.round(11 * root.k)
+                }
+                Item { width: 1; height: 6 * root.k; visible: about.story !== "" }
+                Label {
+                    width: parent.width
+                    visible: about.story !== ""
+                    wrapMode: Text.Wrap
+                    text: about.story
+                    color: Qt.rgba(1, 1, 1, 0.88)
+                    lineHeight: 1.12
+                    font.pointSize: 0.75 * Math.round(12 * root.k)
+                }
+                Item { width: 1; height: 6 * root.k; visible: about.story !== "" }
+                Label {
+                    id: linkLbl
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: about.queued ? "Opens in your browser when you unlock"
+                        : about.story !== "" ? "ⓘ Read more when you unlock" : "ⓘ Learn about this picture"
                     color: Qt.rgba(1, 1, 1, aboutMouse.containsMouse ? 0.95 : 0.7)
                     font.pointSize: 0.75 * Math.round(11.5 * root.k)
                 }

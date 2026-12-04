@@ -57,6 +57,10 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             visible: root.icon !== ""
             name: root.icon
+            // Loaded at once: the image loader thread is busy decoding the
+            // full-size wallpaper first, which left the buttons empty for
+            // about 5 seconds (2026-12-04).
+            asynchronous: false
             implicitSize: Math.round((root.round ? 20 : 16) * root.k)
         }
         Label {
