@@ -403,8 +403,11 @@ fn p_earthobs(c: &Ctx) -> R<Cand> {
         let title = strip_html(&CDATA.replace_all(&grab(&TITLE), ""));
         let link = grab(&LINKT).trim().to_string();
         let date = grab(&DATE).trim().to_string();
-        // The description is escaped HTML (pictures and all): its text.
+        // The description is escaped HTML (pictures and all): its text,
+        // without the feed's "The post … appeared first on NASA Science."
+        re!(POSTED, r"\s*The post .* appeared first on [^.]*\.\s*$");
         let desc = strip_html(&html_escape::decode_html_entities(&CDATA.replace_all(&grab(&DESC), "")));
+        let desc = POSTED.replace(&desc, "").into_owned();
         let mut imgs: Vec<String> = Vec::new();
         for u in IMG.captures_iter(it) {
             let u = html_escape::decode_html_entities(&u[1]).into_owned();
