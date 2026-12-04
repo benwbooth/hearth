@@ -58,6 +58,8 @@ pub fn env_flag(name: &str) -> bool {
     matches!(env(name).map(|s| s.to_ascii_lowercase()).as_deref(), Some("1" | "true" | "yes"))
 }
 
+pub mod systemd;
+
 pub mod bus {
     //! The session and system bus through zbus's blocking API. Every call
     //! times out (25 s, dbus-python's default, unless given): an app that

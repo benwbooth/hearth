@@ -23,9 +23,8 @@ Singleton {
     property bool canHibernate: false
     Process {
         running: true
-        command: ["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1",
-                  "org.freedesktop.login1.Manager", "CanHibernate"]
-        stdout: StdioCollector { onStreamFinished: root.canHibernate = text.trim() === 's "yes"' }
+        command: ["hearth-sys", "can", "CanHibernate"]
+        stdout: StdioCollector { onStreamFinished: root.canHibernate = text.trim() === "yes" }
     }
 
     // Restart, Shut Down, Hibernate and Log Out from the menus ask first, like macOS:

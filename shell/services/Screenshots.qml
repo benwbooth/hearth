@@ -124,7 +124,7 @@ Singleton {
     }
 
     function notify(summary, body, icon) {
-        Quickshell.execDetached(["notify-send", "-a", "Screenshot", "-i", icon || "camera-photo", summary, body || ""]);
+        Quickshell.execDetached(["hearth-sys", "notify", "-a", "Screenshot", "-i", icon || "camera-photo", summary, body || ""]);
     }
 
     // --- captures ---------------------------------------------------------

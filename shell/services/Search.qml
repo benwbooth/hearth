@@ -148,9 +148,9 @@ Singleton {
     Timer { id: gate; interval: 1500; running: true; onTriggered: root.applyGate() }
     function applyGate() {
         if (Quickshell.env("HEARTH_SEARCH_NO_SYSTEMD")) return;
-        Quickshell.execDetached(["systemctl", "--user", indexAllowed ? "thaw" : "freeze", "hearth-indexer.service"]);
+        Quickshell.execDetached(["hearth-sys", "unit", indexAllowed ? "thaw" : "freeze", "hearth-indexer.service"]);
     }
-    Component.onDestruction: Quickshell.execDetached(["systemctl", "--user", "thaw", "hearth-indexer.service"])
+    Component.onDestruction: Quickshell.execDetached(["hearth-sys", "unit", "thaw", "hearth-indexer.service"])
 
     // --- in-memory matches ---
 
@@ -560,16 +560,10 @@ Singleton {
     function memText(kb) { return kb >= 1048576 ? (kb / 1048576).toFixed(1) + " GB" : Math.round(kb / 1024) + " MB"; }
     Process {
         id: psProc
-        command: ["ps", "-u", Quickshell.env("USER") || "", "-o", "pid=,pcpu=,rss=,comm=", "--sort=-pcpu"]
+        // This user's processes, busiest first: [{pid, cpu, rss (KiB), name}].
+        command: ["hearth-sys", "ps"]
         stdout: StdioCollector {
-            onStreamFinished: {
-                const out = [];
-                for (const line of text.split("\n")) {
-                    const m = /^\s*(\d+)\s+([\d.]+)\s+(\d+)\s+(.+)$/.exec(line);
-                    if (m && m[4] !== "ps") out.push({ pid: Number(m[1]), cpu: Number(m[2]), rss: Number(m[3]), name: m[4].trim() });
-                }
-                root.procs = out;
-            }
+            onStreamFinished: { try { root.procs = JSON.parse(text); } catch (e) { root.procs = []; } }
         }
     }
     Timer {
@@ -580,7 +574,7 @@ Singleton {
         onTriggered: if (!psProc.running) psProc.running = true
     }
     function signalProc(p, sig) {
-        Quickshell.execDetached(["kill", "-" + sig, String(p.pid)]);
+        Quickshell.execDetached(["hearth-sys", "kill", "-" + sig, String(p.pid)]);
         procs = procs.filter(x => x.pid !== p.pid);
     }
 
@@ -828,7 +822,7 @@ Singleton {
         case "cmd": add(r.title.replace("…", ""), r.icon, r.cmd.run); break;
         case "script":
             add("Run Script", "system-run", () => Launch.run([r.script.path]));
-            add("Show in Folder", "folder-open", () => { Quickshell.execDetached(["busctl", "--user", "call", "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+            add("Show in Folder", "folder-open", () => { Quickshell.execDetached(["hearth-sys", "call", "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
                                                                               "org.freedesktop.FileManager1", "ShowItems", "ass", "1", "file://" + r.script.path, ""]); });
             add("Copy Path", "edit-copy", () => copy(r.script.path), { keys: "Ctrl+C" });
             break;
@@ -860,7 +854,7 @@ Singleton {
         if (r && r.kind === "file") path = r.file.path;
         else if (r && r.kind === "app" && r.entry) path = "";
         if (!path) return false;
-        Quickshell.execDetached(["busctl", "--user", "call", "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+        Quickshell.execDetached(["hearth-sys", "call", "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
                                  "org.freedesktop.FileManager1", "ShowItems", "ass", "1", "file://" + path, ""]);
         root.open = false;
         return true;

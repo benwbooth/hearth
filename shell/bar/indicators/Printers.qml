@@ -69,7 +69,7 @@ Indicator {
     }
 
     function notify(summary, body, icon) {
-        Quickshell.execDetached(["notify-send", "-a", "Printers", "-i", icon, summary, body]);
+        Quickshell.execDetached(["hearth-sys", "notify", "-a", "Printers", "-i", icon, summary, body]);
     }
 
     // One pass over every queue: "D\tdefault", "P\tname\tstate line",

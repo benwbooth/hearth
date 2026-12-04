@@ -107,11 +107,21 @@ MouseArea {
     // ---- open treetop ----------------------------------------------------
     // Show/hide treetop over D-Bus (works however it was started); if it
     // isn't running, start it (through devloop when that manages it).
-    function toggleTreetop() {
-        Quickshell.execDetached(["sh", "-c",
-            "busctl --user call com.benwbooth.treetop /treetop com.benwbooth.treetop Toggle >/dev/null 2>&1"
-            + " || \"$HOME/.local/bin/devloop\" start treetop >/dev/null 2>&1"
-            + " || exec setsid treetop >/dev/null 2>&1"]);
+    function toggleTreetop() { if (!treetopToggle.running) treetopToggle.running = true; }
+    Process {
+        id: treetopToggle
+        command: ["hearth-sys", "call", "com.benwbooth.treetop", "/treetop", "com.benwbooth.treetop", "Toggle"]
+        onExited: code => {
+            if (code === 0) return;
+            // Not running: start it (launching the app the person asked for).
+            const devloop = Quickshell.env("HOME") + "/.local/bin/devloop";
+            devloopStart.command = [devloop, "start", "treetop"];
+            devloopStart.running = true;
+        }
+    }
+    Process {
+        id: devloopStart
+        onExited: code => { if (code !== 0) Quickshell.execDetached(["treetop"]); }
     }
 
     // ---- formatting --------------------------------------------------------
@@ -398,7 +408,7 @@ MouseArea {
     onContainsMouseChanged: if (!containsMouse) hoverKind = ""
     Process {
         id: topProbe
-        command: ["busctl", "--user", "--json=short", "call", "com.benwbooth.treetop", "/treetop", "com.benwbooth.treetop", "Top"]
+        command: ["hearth-sys", "call", "com.benwbooth.treetop", "/treetop", "com.benwbooth.treetop", "Top"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try { root.topData = JSON.parse(JSON.parse(text).data[0]); }

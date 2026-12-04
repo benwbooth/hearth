@@ -11,7 +11,7 @@ import ".."
 //
 // What hearth keeps where:
 // - the sources: fcitx5's input method group (its profile), read and set
-//   over its D-Bus controller (`busctl`). The group is arbor's first keyboard
+//   over its D-Bus controller (hearth-sys call). The group is arbor's first keyboard
 //   layout (keyboard-<layout>, "typing as usual") plus the input methods
 //   added in Settings; arbor keeps switching layouts itself.
 // - the switch keys and per-window sources: ~/.config/fcitx5/config (fcitx5
@@ -89,7 +89,7 @@ Singleton {
     }
 
     // --- fcitx5's controller ---
-    readonly property var busctl: ["busctl", "--user", "--json=short", "call", "org.fcitx.Fcitx5", "/controller", "org.fcitx.Fcitx.Controller1"]
+    readonly property var busctl: ["hearth-sys", "call", "org.fcitx.Fcitx5", "/controller", "org.fcitx.Fcitx.Controller1"]
     // call(method, [signature, args...], cb(ok, data))
     function call(method, args, cb) {
         const p = callProc.createObject(root, { command: busctl.concat([method]).concat(args || []), cb: cb || null });
@@ -149,7 +149,7 @@ Singleton {
     function setMethods(list) {
         const all = [root.keyboardItem].concat(list.filter(n => !n.startsWith("keyboard-")));
         const layout = (Keyboard.layouts[0] || { layout: "us" }).layout;
-        // busctl: SIGNATURE then the values, an array as its length + items.
+        // hearth-sys call (busctl style): SIGNATURE then the values, an array as its length + items.
         const args = ["ssa(ss)", root.group, layout, String(all.length)];
         for (const n of all) args.push(n, "");
         root.items = all;
@@ -197,12 +197,12 @@ Singleton {
         root.off = !on;
         const unit = "hearth-input-method.service";
         if (on) {
-            Quickshell.execDetached(["sh", "-c", 'rm -f "$1"; if [ "$2" = 1 ]; then systemctl --user start "$3"; else fcitx5 -d --replace; fi',
-                                     "sh", root.offFile, root.hasUnit ? "1" : "0", unit]);
+            Quickshell.execDetached(["hearth-sys", "rm", root.offFile]);
+            Quickshell.execDetached(root.hasUnit ? ["hearth-sys", "unit", "start", unit] : ["fcitx5", "-d", "--replace"]);
             startCheck.restart();
         } else {
-            Quickshell.execDetached(["sh", "-c", 'mkdir -p "$(dirname "$1")" && touch "$1"; if [ "$2" = 1 ]; then systemctl --user stop "$3"; else busctl --user call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 Exit; fi',
-                                     "sh", root.offFile, root.hasUnit ? "1" : "0", unit]);
+            Quickshell.execDetached(["hearth-sys", "touch", root.offFile]);
+            Quickshell.execDetached(root.hasUnit ? ["hearth-sys", "unit", "stop", unit] : busctl.concat(["Exit"]));
             root.running = false;
             root.current = "";
         }
@@ -212,13 +212,15 @@ Singleton {
 
     Process {
         id: probe
-        command: ["sh", "-c", 'command -v fcitx5 >/dev/null && echo installed; [ -e "$1" ] && echo off; systemctl --user cat hearth-input-method.service >/dev/null 2>&1 && echo unit; true', "sh", root.offFile]
+        command: ["hearth-sys", "check", "which:fcitx5", "exists:" + root.offFile, "unit-file:hearth-input-method.service"]
         running: true
         stdout: StdioCollector {
             onStreamFinished: {
-                root.installed = text.indexOf("installed") >= 0;
-                root.off = text.indexOf("off") >= 0;
-                root.hasUnit = text.indexOf("unit") >= 0;
+                let c = {};
+                try { c = JSON.parse(text); } catch (e) {}
+                root.installed = !!c["which:fcitx5"];
+                root.off = !!c["exists:" + root.offFile];
+                root.hasUnit = !!c["unit-file:hearth-input-method.service"];
                 if (root.installed) root.refresh();
             }
         }

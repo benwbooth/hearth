@@ -221,7 +221,7 @@ Singleton {
     // voice reads, and goes when it finishes or is stopped); otherwise 5 s.
     function speakNote(summary, body, stay) {
         // Replaces the previous one (same tag) and leaves no history entry.
-        Quickshell.execDetached(["notify-send", "-a", "Speak Selection", "-i", "audio-speakers", "-e", "-t", stay ? "0" : "5000",
+        Quickshell.execDetached(["hearth-sys", "notify", "-a", "Speak Selection", "-i", "audio-speakers", "-e", "-t", stay ? "0" : "5000",
             "-h", "string:x-canonical-private-synchronous:hearth-speak-selection", summary, body]);
     }
     function closeSpeakNote() {

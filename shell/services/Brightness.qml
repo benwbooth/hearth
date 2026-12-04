@@ -213,7 +213,7 @@ Singleton {
             if (dev.kind === "ddc")
                 cmd = ["ddcutil", "--bus", String(dev.bus), "--noverify", "setvcp", "10", String(raw)];
             else
-                cmd = ["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
+                cmd = ["hearth-sys", "call", "--system", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
                        "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", dev.device, String(raw)];
             if (root.dryRun) {
                 console.info("hearth brightness (dry run):", cmd.join(" "));

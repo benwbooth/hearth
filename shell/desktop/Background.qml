@@ -135,7 +135,7 @@ PanelWindow {
         Timer { id: retry; interval: 15000; onTriggered: if (we.command.length && !proc.running) proc.running = true }
         // Pause = SIGSTOP (it keeps its last frame), resume = SIGCONT.
         readonly property bool stop: win.paused && proc.running
-        onStopChanged: if (proc.processId) Quickshell.execDetached(["kill", stop ? "-STOP" : "-CONT", String(proc.processId)])
-        Component.onDestruction: if (proc.running && proc.processId) Quickshell.execDetached(["kill", "-CONT", String(proc.processId)])
+        onStopChanged: if (proc.processId) Quickshell.execDetached(["hearth-sys", "kill", stop ? "-STOP" : "-CONT", String(proc.processId)])
+        Component.onDestruction: if (proc.running && proc.processId) Quickshell.execDetached(["hearth-sys", "kill", "-CONT", String(proc.processId)])
     }
 }

@@ -669,7 +669,7 @@ MouseArea {
                 visible: pids.length > 0
                 text: "Force Quit"
                 icon: "process-stop"
-                onTriggered: { menu.close(); Quickshell.execDetached(["kill", "-KILL"].concat(pids)); }
+                onTriggered: { menu.close(); Quickshell.execDetached(["hearth-sys", "kill", "-KILL"].concat(pids)); }
             }
         }
     }

@@ -80,7 +80,7 @@ Singleton {
         const title = (w.title || "").trim();
         open[String(w.id)] = noticeComp.createObject(root, {
             wid: w.id,
-            command: ["notify-send", "-a", name, "-i", icon, "-p", "-w",
+            command: ["hearth-sys", "notify", "-a", name, "-i", icon, "-p", "-w",
                       "-A", "default=Show", "-A", "show=Show",
                       name + " opened a window behind",
                       (title && title !== name ? "“" + title + "”. " : "") + "Click to bring it to the front."]

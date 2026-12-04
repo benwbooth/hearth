@@ -1,0 +1,440 @@
+//! hearth-sys: the shell's one-shot system calls, in process (CLAUDE.md: no
+//! systemctl, timedatectl, busctl, notify-send, ps, kill). Each verb prints
+//! its answer (text or one JSON line) and exits 0, or prints a sentence on
+//! stderr and exits 1, so QML keeps reading stdout/stderr as before.
+//!
+//!   unit [--system] start|stop|restart|try-restart|reload|enable|disable|freeze|thaw|is-active UNIT
+//!   unit-show [--system] UNIT [PROP...]        JSON {prop: text}
+//!   unit-status UNIT [PROP...]                 unit-show plus "sockets": the MainPID's TCP sockets [{state, local, peer}]
+//!   power poweroff|reboot|suspend|hibernate    via logind, never prompts
+//!   can CanHibernate|CanSuspend|...            yes / no / challenge / na
+//!   timezone | timezones | set-timezone ZONE
+//!   notify [notify-send flags: -a -i -t -u -e -p -w -A key=label] SUMMARY [BODY]
+//!   call [--system] DEST PATH IFACE METHOD [SIG ARG...]   JSON {"data": [...]}
+//!   get-property [--system] DEST PATH IFACE PROP          JSON {"data": value}
+//!   ps                                          JSON [{pid,cpu,rss,name}] of this user's processes, busiest first
+//!   kill [-SIG] PID...
+//!   touch|rm|mkdir PATH...                     (mkdir makes parents; rm ignores missing; touch makes parents)
+//!   write PATH TEXT                             atomically (temp file + rename), parents made
+//!   ln TARGET LINK                              symlink, replacing LINK, parents made
+//!   check which:CMD exists:PATH unit-file:NAME  JSON {"which:CMD": true, ...}
+
+use std::time::Duration;
+
+use anyhow::{Result, bail};
+use hearth_common::systemd::{Systemd, login, notify, timedate};
+use hearth_common::{bus, emit, json};
+use serde_json::Value;
+
+pub fn main(args: Vec<String>) -> Result<i32> {
+    let mut a: Vec<String> = args.into_iter().skip(1).collect();
+    if a.is_empty() { bail!("usage: hearth-sys VERB ARGS... (see helpers/src/sys.rs)"); }
+    let verb = a.remove(0);
+    let system = take_flag(&mut a, "--system");
+    let r: Result<(), String> = match verb.as_str() {
+        "unit" => unit(system, &a),
+        "unit-show" => {
+            let Some(u) = a.first() else { return usage() };
+            let props: Vec<&str> = a[1..].iter().map(String::as_str).collect();
+            Systemd::new(!system).map(|s| emit(&Value::Object(s.props_text(u, &props))))
+        }
+        "unit-status" => {
+            let Some(u) = a.first() else { return usage() };
+            let props: Vec<&str> = a[1..].iter().map(String::as_str).collect();
+            Systemd::new(!system).map(|s| {
+                let mut m = s.props_text(u, &props);
+                let pid: u32 = s.props_text(u, &["MainPID"]).get("MainPID").and_then(|v| v.as_str()?.parse().ok()).unwrap_or(0);
+                m.insert("sockets".into(), Value::Array(if pid > 0 { tcp_sockets(pid) } else { Vec::new() }));
+                emit(&Value::Object(m));
+            })
+        }
+        "power" => login::power(a.first().map(String::as_str).unwrap_or("")),
+        "can" => { println!("{}", login::can(a.first().map(String::as_str).unwrap_or("CanPowerOff"))); Ok(()) }
+        "timezone" => { println!("{}", timedate::zone()); Ok(()) }
+        "timezones" => { for z in timedate::zones() { println!("{z}"); } Ok(()) }
+        "set-timezone" => timedate::set_zone(a.first().map(String::as_str).unwrap_or("")),
+        "notify" => notify_send(&a),
+        "call" => call(system, &a),
+        "get-property" => get_property(system, &a),
+        "ps" => { emit(&Value::Array(ps())); Ok(()) }
+        "kill" => kill(&a),
+        "touch" | "rm" | "mkdir" => files(&verb, &a),
+        "write" => match a.as_slice() {
+            [path, text, ..] => write_atomic(path, text),
+            _ => Err("write PATH TEXT".into()),
+        },
+        "ln" => match a.as_slice() {
+            [target, link, ..] => symlink(target, link),
+            _ => Err("ln TARGET LINK".into()),
+        },
+        "check" => { emit(&check(&a)); Ok(()) }
+        _ => return usage(),
+    };
+    match r {
+        Ok(()) => Ok(0),
+        Err(e) => { if !e.is_empty() { eprintln!("{e}"); } Ok(1) }
+    }
+}
+
+fn usage() -> Result<i32> {
+    eprintln!("hearth-sys: unknown verb or missing argument (see helpers/src/sys.rs)");
+    Ok(2)
+}
+
+fn take_flag(a: &mut Vec<String>, flag: &str) -> bool {
+    let n = a.len();
+    a.retain(|x| x != flag);
+    a.len() != n
+}
+
+fn unit(system: bool, a: &[String]) -> Result<(), String> {
+    let [verb, unit, ..] = a else { return Err("unit VERB UNIT".into()) };
+    let s = Systemd::new(!system)?;
+    match verb.as_str() {
+        "enable" | "disable" => s.enable(unit, verb == "enable"),
+        "freeze" | "thaw" => s.freeze(unit, verb == "freeze"),
+        "is-active" => {
+            let st = s.active_state(unit);
+            println!("{st}");
+            if st == "active" { Ok(()) } else { Err(String::new()) }
+        }
+        v => s.job(v, unit, Duration::from_secs(300)),
+    }
+}
+
+// ------------------------------------------------------------- notify-send
+
+fn notify_send(a: &[String]) -> Result<(), String> {
+    let (mut app, mut icon, mut expire, mut urgency) = ("hearth".to_string(), String::new(), -1i32, None);
+    let (mut transient, mut print_id, mut wait) = (false, false, false);
+    let mut actions = Vec::new();
+    let mut rest = Vec::new();
+    let mut it = a.iter();
+    while let Some(x) = it.next() {
+        match x.as_str() {
+            "-a" | "--app-name" => app = it.next().cloned().unwrap_or_default(),
+            "-i" | "--icon" => icon = it.next().cloned().unwrap_or_default(),
+            "-t" | "--expire-time" => expire = it.next().and_then(|s| s.parse().ok()).unwrap_or(-1),
+            "-u" | "--urgency" => urgency = match it.next().map(String::as_str) {
+                Some("low") => Some(0), Some("critical") => Some(2), _ => Some(1),
+            },
+            "-e" | "--transient" => transient = true,
+            "-p" | "--print-id" => print_id = true,
+            "-w" | "--wait" => wait = true,
+            "-A" | "--action" => if let Some(s) = it.next() {
+                let (k, l) = s.split_once('=').unwrap_or((s, s));
+                actions.push((k.to_string(), l.to_string()));
+            },
+            "--" => rest.extend(it.by_ref().cloned()),
+            _ => rest.push(x.clone()),
+        }
+    }
+    let summary = rest.first().cloned().unwrap_or_default();
+    let body = rest.get(1).cloned().unwrap_or_default();
+    let n = notify::Note {
+        app: &app, icon: &icon, summary: &summary, body: &body, actions,
+        expire_ms: expire, urgency, transient, replaces: 0,
+    };
+    // Actions only come back to a client that waits (notify-send's rule too).
+    if wait || !n.actions.is_empty() {
+        return notify::send_and_wait(&n,
+            |id| if print_id { println!("{id}"); flush() },
+            |key| { println!("{key}"); flush() });
+    }
+    let conn = bus::session().map_err(|e| e.to_string())?;
+    let id = notify::send(&conn, &n)?;
+    if print_id { println!("{id}"); }
+    Ok(())
+}
+
+fn flush() { use std::io::Write; let _ = std::io::stdout().flush(); }
+
+// ------------------------------------------------------------- generic D-Bus
+
+fn conn(system: bool) -> Result<zbus::blocking::Connection, String> {
+    if system { bus::system() } else { bus::session() }.map_err(|e| e.to_string())
+}
+
+/// busctl-style arguments: a signature, then one word per value (an array
+/// is a count, then its items). Basic types and arrays of them only.
+fn parse_args(sig: &str, words: &[String]) -> Result<Vec<zbus::zvariant::Value<'static>>, String> {
+    use zbus::zvariant::Value as V;
+    fn one(t: char, w: &str) -> Result<V<'static>, String> {
+        let bad = || format!("{w:?} isn't a {t}");
+        Ok(match t {
+            's' => V::from(w.to_string()),
+            'o' => V::from(zbus::zvariant::ObjectPath::try_from(w.to_string()).map_err(|_| bad())?),
+            'b' => V::from(matches!(w, "true" | "yes" | "1")),
+            'y' => V::from(w.parse::<u8>().map_err(|_| bad())?),
+            'n' => V::from(w.parse::<i16>().map_err(|_| bad())?),
+            'q' => V::from(w.parse::<u16>().map_err(|_| bad())?),
+            'i' => V::from(w.parse::<i32>().map_err(|_| bad())?),
+            'u' => V::from(w.parse::<u32>().map_err(|_| bad())?),
+            'x' => V::from(w.parse::<i64>().map_err(|_| bad())?),
+            't' => V::from(w.parse::<u64>().map_err(|_| bad())?),
+            'd' => V::from(w.parse::<f64>().map_err(|_| bad())?),
+            _ => return Err(format!("type {t} isn't supported here")),
+        })
+    }
+    /// The length of the complete type at the start of `s` ("a(ss)s" -> 5).
+    fn type_len(s: &[char]) -> Result<usize, String> {
+        match s.first() {
+            Some('a') => Ok(1 + type_len(&s[1..])?),
+            Some('(') => {
+                let mut i = 1;
+                while s.get(i) != Some(&')') {
+                    if i >= s.len() { return Err("unclosed ( in signature".into()); }
+                    i += type_len(&s[i..])?;
+                }
+                Ok(i + 1)
+            }
+            Some(_) => Ok(1),
+            None => Err("signature ended early".into()),
+        }
+    }
+    /// One value of complete type `t`, taking its words from `w`.
+    fn value(t: &[char], w: &mut std::slice::Iter<'_, String>) -> Result<V<'static>, String> {
+        match t[0] {
+            'a' => {
+                let et: String = t[1..].iter().collect();
+                let n: usize = w.next().and_then(|x| x.parse().ok()).ok_or("array count missing")?;
+                let sig = zbus::zvariant::Signature::try_from(et.as_str()).map_err(|e| e.to_string())?;
+                let mut arr = zbus::zvariant::Array::new(&sig);
+                for _ in 0..n { arr.append(value(&t[1..], w)?).map_err(|e| e.to_string())?; }
+                Ok(V::Array(arr))
+            }
+            '(' => {
+                let mut b = zbus::zvariant::StructureBuilder::new();
+                let mut i = 1;
+                while t[i] != ')' {
+                    let l = type_len(&t[i..])?;
+                    b = b.append_field(value(&t[i..i + l], w)?);
+                    i += l;
+                }
+                Ok(V::Structure(b.build().map_err(|e| e.to_string())?))
+            }
+            c => one(c, w.next().ok_or("too few arguments")?),
+        }
+    }
+    let sig: Vec<char> = sig.chars().collect();
+    let mut out = Vec::new();
+    let mut w = words.iter();
+    let mut i = 0;
+    while i < sig.len() {
+        let l = type_len(&sig[i..])?;
+        out.push(value(&sig[i..i + l], &mut w)?);
+        i += l;
+    }
+    Ok(out)
+}
+
+fn call(system: bool, a: &[String]) -> Result<(), String> {
+    let [dest, path, iface, method, rest @ ..] = a else { return Err("call DEST PATH IFACE METHOD [SIG ARG...]".into()) };
+    let c = conn(system)?;
+    let values = match rest.split_first() {
+        Some((sig, words)) => parse_args(sig, words)?,
+        None => Vec::new(),
+    };
+    let p = hearth_common::proxy(&c, dest, path, iface).map_err(|e| e.to_string())?;
+    let reply = if values.is_empty() {
+        p.call_method(method.as_str(), &())
+    } else {
+        let mut b = zbus::zvariant::StructureBuilder::new();
+        for v in values { b = b.append_field(v); }
+        p.call_method(method.as_str(), &b.build().map_err(|e| e.to_string())?)
+    }.map_err(|e| e.to_string())?;
+    let body = reply.body();
+    let data = if body.signature().to_string().is_empty() {
+        Vec::new()
+    } else {
+        match body.deserialize::<zbus::zvariant::Structure>() {
+            Ok(s) => s.fields().iter().map(bus::to_json).collect(),
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    emit(&json!({"data": data}));
+    Ok(())
+}
+
+fn get_property(system: bool, a: &[String]) -> Result<(), String> {
+    let [dest, path, iface, prop, ..] = a else { return Err("get-property DEST PATH IFACE PROP".into()) };
+    let c = conn(system)?;
+    let p = hearth_common::proxy(&c, dest, path, "org.freedesktop.DBus.Properties").map_err(|e| e.to_string())?;
+    let v: zbus::zvariant::OwnedValue = p.call("Get", &(iface.as_str(), prop.as_str())).map_err(|e| e.to_string())?;
+    emit(&json!({"data": bus::to_json(&v)}));
+    Ok(())
+}
+
+// ------------------------------------------------------------- processes
+
+/// This user's processes from /proc: pid, lifetime CPU % (what `ps -o pcpu`
+/// shows), resident KiB, command name. Busiest first.
+fn ps() -> Vec<Value> {
+    let uid = hearth_common::passwd::uid();
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
+    let page_kb = (unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(4096) / 1024) as u64;
+    let uptime: f64 = std::fs::read_to_string("/proc/uptime").ok()
+        .and_then(|s| s.split_whitespace().next()?.parse().ok()).unwrap_or(0.0);
+    let me = std::process::id();
+    let mut rows: Vec<(f64, Value)> = Vec::new();
+    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+    for ent in dir.flatten() {
+        let Some(pid) = ent.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        if pid == me { continue; }
+        use std::os::unix::fs::MetadataExt;
+        if ent.metadata().map(|m| m.uid()).ok() != Some(uid) { continue; }
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
+        // comm is in parentheses and may hold spaces: split at the last ')'.
+        let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else { continue };
+        let name = stat[open + 1..close].to_string();
+        let f: Vec<&str> = stat[close + 2..].split(' ').collect();
+        // After comm: state(0) ... utime(11) stime(12) ... starttime(19) ... rss(21)
+        let num = |i: usize| f.get(i).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        if f.first() == Some(&"Z") { continue; }
+        let secs = (num(11) + num(12)) as f64 / hz;
+        let age = uptime - num(19) as f64 / hz;
+        let cpu = if age > 0.0 { (secs / age * 1000.0).round() / 10.0 } else { 0.0 };
+        rows.push((cpu, json!({"pid": pid, "cpu": cpu, "rss": num(21) * page_kb, "name": name})));
+    }
+    rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    rows.into_iter().map(|r| r.1).collect()
+}
+
+fn kill(a: &[String]) -> Result<(), String> {
+    let mut sig = libc::SIGTERM;
+    let mut failed = Vec::new();
+    for x in a {
+        if let Some(s) = x.strip_prefix('-') {
+            sig = signal_number(s).ok_or_else(|| format!("unknown signal {s}"))?;
+            continue;
+        }
+        let pid: i32 = x.parse().map_err(|_| format!("{x:?} isn't a process id"))?;
+        if pid <= 0 { return Err("refusing to signal a process group".into()); }
+        if unsafe { libc::kill(pid, sig) } != 0 { failed.push(format!("{pid}: {}", std::io::Error::last_os_error())); }
+    }
+    if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
+}
+
+fn signal_number(s: &str) -> Option<i32> {
+    if let Ok(n) = s.parse() { return Some(n); }
+    Some(match s.trim_start_matches("SIG") {
+        "TERM" => libc::SIGTERM, "KILL" => libc::SIGKILL, "INT" => libc::SIGINT,
+        "HUP" => libc::SIGHUP, "STOP" => libc::SIGSTOP, "CONT" => libc::SIGCONT,
+        "QUIT" => libc::SIGQUIT, "USR1" => libc::SIGUSR1, "USR2" => libc::SIGUSR2,
+        _ => return None,
+    })
+}
+
+// ------------------------------------------------------------- files
+
+fn parent(path: &str) -> Result<(), String> {
+    match std::path::Path::new(path).parent() {
+        Some(d) if !d.as_os_str().is_empty() => std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display())),
+        _ => Ok(()),
+    }
+}
+
+fn files(verb: &str, paths: &[String]) -> Result<(), String> {
+    for p in paths {
+        let r = match verb {
+            "mkdir" => std::fs::create_dir_all(p),
+            "rm" => match std::fs::remove_file(p) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                r => r,
+            },
+            _ => {
+                parent(p)?;
+                std::fs::OpenOptions::new().create(true).append(true).open(p).map(|_| ())
+            }
+        };
+        r.map_err(|e| format!("{p}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn write_atomic(path: &str, text: &str) -> Result<(), String> {
+    parent(path)?;
+    let tmp = format!("{path}.tmp{}", std::process::id());
+    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{path}: {e}")
+    })
+}
+
+fn symlink(target: &str, link: &str) -> Result<(), String> {
+    parent(link)?;
+    let tmp = format!("{link}.tmp{}", std::process::id());
+    let _ = std::fs::remove_file(&tmp);
+    std::os::unix::fs::symlink(target, &tmp).and_then(|_| std::fs::rename(&tmp, link))
+        .map_err(|e| format!("{link}: {e}"))
+}
+
+fn check(items: &[String]) -> Value {
+    let mut out = serde_json::Map::new();
+    let user = std::cell::OnceCell::new();
+    for it in items {
+        let (kind, arg) = it.split_once(':').unwrap_or((it, ""));
+        let v = match kind {
+            "which" => hearth_common::which(arg).is_some(),
+            "exists" => std::path::Path::new(arg).exists(),
+            "unit-file" => user.get_or_init(|| Systemd::user().ok()).as_ref().is_some_and(|s| s.has_unit_file(arg)),
+            _ => false,
+        };
+        out.insert(it.clone(), Value::Bool(v));
+    }
+    Value::Object(out)
+}
+
+// ------------------------------------------------------------- sockets
+
+/// TCP sockets process `pid` holds (what `ss -tanp` shows for it): state
+/// ("LISTEN", "ESTAB", ...), local and peer "addr:port" (IPv6 bracketed,
+/// IPv4-mapped IPv6 shown as plain IPv4).
+fn tcp_sockets(pid: u32) -> Vec<Value> {
+    let mut inodes = std::collections::HashSet::new();
+    if let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) {
+        for fd in fds.flatten() {
+            if let Ok(t) = std::fs::read_link(fd.path()) {
+                let t = t.to_string_lossy();
+                if let Some(n) = t.strip_prefix("socket:[").and_then(|r| r.strip_suffix(']')) {
+                    inodes.insert(n.to_string());
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (file, v6) in [("/proc/net/tcp", false), ("/proc/net/tcp6", true)] {
+        let Ok(text) = std::fs::read_to_string(file) else { continue };
+        for line in text.lines().skip(1) {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            if f.len() < 10 || !inodes.contains(f[9]) { continue; }
+            let state = match f[3] {
+                "01" => "ESTAB", "02" => "SYN-SENT", "03" => "SYN-RECV", "04" => "FIN-WAIT-1",
+                "05" => "FIN-WAIT-2", "06" => "TIME-WAIT", "07" => "UNCONN", "08" => "CLOSE-WAIT",
+                "09" => "LAST-ACK", "0A" => "LISTEN", "0B" => "CLOSING", _ => "UNKNOWN",
+            };
+            let (Some(l), Some(r)) = (hex_addr(f[1], v6), hex_addr(f[2], v6)) else { continue };
+            out.push(json!({"state": state, "local": l, "peer": r}));
+        }
+    }
+    out
+}
+
+fn hex_addr(s: &str, v6: bool) -> Option<String> {
+    let (a, p) = s.split_once(':')?;
+    let port = u16::from_str_radix(p, 16).ok()?;
+    // The kernel prints each 32-bit word in host (little-endian) order.
+    let words: Vec<u32> = (0..a.len() / 8).map(|i| u32::from_str_radix(&a[i * 8..i * 8 + 8], 16).ok())
+        .collect::<Option<_>>()?;
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    if !v6 {
+        let ip = std::net::Ipv4Addr::new(bytes[0], bytes[1], bytes[2], bytes[3]);
+        return Some(format!("{ip}:{port}"));
+    }
+    let arr: [u8; 16] = bytes.try_into().ok()?;
+    let ip = std::net::Ipv6Addr::from(arr);
+    Some(match ip.to_ipv4_mapped() {
+        Some(v4) => format!("{v4}:{port}"),
+        None => format!("[{ip}]:{port}"),
+    })
+}

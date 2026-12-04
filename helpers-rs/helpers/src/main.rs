@@ -34,6 +34,7 @@ mod launch;
 mod wallpaper;
 mod voice;
 mod pw_audio;
+mod sys;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
@@ -71,6 +72,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-appmenu", hearth_appmenu::appmenu::main),
     ("hearth-atspi-menu", hearth_appmenu::atspi_menu::main),
     ("hearth-voice", voice::main),
+    ("hearth-sys", sys::main),
 ];
 
 /// Other names a helper is started as, not linked by nix (`--list` leaves

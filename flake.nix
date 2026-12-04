@@ -489,6 +489,9 @@
     # checkout and hot-reloads on every save.
     devShells.${system}.default = pkgs.mkShell {
       packages = runtimeDeps ++ [ pkgs.kdePackages.qtdeclarative pkgs.cargo pkgs.rustc ];
+      # scripts/build-helpers.sh: what hearth-helpers' own build needs
+      # (pkg-config + libclang for pipewire-sys).
+      inputsFrom = [ hearth-helpers ];
       shellHook = ''
         # The Rust helpers: scripts/build-helpers.sh builds and links them.
         export PATH="$PWD/helpers-rs/target/links:$PATH"

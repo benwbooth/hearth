@@ -37,19 +37,19 @@ ColumnLayout {
     Process {
         id: readZone
         running: true
-        command: ["timedatectl", "show", "-p", "Timezone", "--value"]
+        command: ["hearth-sys", "timezone"]
         stdout: StdioCollector { onStreamFinished: pane.zone = text.trim() }
     }
     Process {
         id: listZones
         running: true
-        command: ["timedatectl", "list-timezones"]
+        command: ["hearth-sys", "timezones"]
         stdout: StdioCollector { onStreamFinished: pane.zones = text.split("\n").filter(z => z) }
     }
     Process {
         id: setZone
         property string want: ""
-        command: ["timedatectl", "set-timezone", want]
+        command: ["hearth-sys", "set-timezone", want]
         stderr: StdioCollector { id: setErr }
         onExited: code => {
             pane.changing = false;

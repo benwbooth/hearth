@@ -5,9 +5,9 @@ import Quickshell.Io
 
 // The arbor-rdp systemd user service (RDP into this arbor session; arbor's
 // NixOS module `programs.arbor.rdp` installs it, with its config passed as
-// `--config` in ExecStart). State comes from `systemctl --user show`; the
-// listening address and the connected clients from `ss`, matched on the
-// service's MainPID (arbor-rdp itself has no status IPC). The unit only runs
+// `--config` in ExecStart). State, the listening address and the connected
+// clients come from `hearth-sys unit-status` (systemd over D-Bus, the
+// MainPID's sockets from /proc) (arbor-rdp itself has no status IPC). The unit only runs
 // inside arbor (ConditionEnvironment=ARBOR_SOCKET); hearth isn't used under
 // Plasma, where KRDP has its own tray icon.
 Singleton {
@@ -44,7 +44,7 @@ Singleton {
     function systemctl(verb) {
         if (act.running) return;   // one systemctl at a time
         root.busy = true;
-        act.command = ["systemctl", "--user", verb, root.unit];
+        act.command = ["hearth-sys", "unit", verb, root.unit];
         act.running = true;
     }
     function start() { systemctl("start"); }
@@ -62,12 +62,8 @@ Singleton {
     }
 
     function parse(text) {
-        const parts = text.split("\n--- ");
-        const props = {};
-        for (const l of parts[0].split("\n")) {
-            const i = l.indexOf("=");
-            if (i > 0) props[l.slice(0, i)] = l.slice(i + 1);
-        }
+        let props = {};
+        try { props = JSON.parse(text); } catch (e) { return; }
         root.installed = props.LoadState !== undefined && props.LoadState !== "not-found";
         root.activeState = props.ActiveState || "inactive";
         root.subState = props.SubState || "";
@@ -78,22 +74,20 @@ Singleton {
 
         let listenAddr = "";
         const peers = [];
-        const sockets = parts.find(p => p.startsWith("ss\n")) || "";
-        if (root.mainPid > 0) {
-            const tag = "pid=" + root.mainPid + ",";
-            const rows = sockets.split("\n").filter(l => l.includes(tag))
-                                .map(l => l.trim().split(/\s+/));
-            const lst = rows.find(r => r[0] === "LISTEN");
-            if (lst) listenAddr = cleanAddr(lst[3]);
-            const port = lst ? portOf(lst[3]) : -1;
-            for (const r of rows)
-                if (r[0] === "ESTAB" && portOf(r[3]) === port) peers.push(cleanAddr(r[4]));
-        }
+        // The MainPID's TCP sockets (hearth-sys reads /proc, like ss).
+        const rows = props.sockets || [];
+        const lst = rows.find(r => r.state === "LISTEN");
+        if (lst) listenAddr = cleanAddr(lst.local);
+        const port = lst ? portOf(lst.local) : -1;
+        for (const r of rows)
+            if (r.state === "ESTAB" && portOf(r.local) === port) peers.push(cleanAddr(r.peer));
         if (!listenAddr) {
             // Not running: what it would listen on. CLI beats config file;
             // arbor-rdp's own default is loopback only.
             const m = (props.ExecStart || "").match(/--bind[= ]([^\s;]+)/);
-            const cfg = (parts.find(p => p.startsWith("cfg\n")) || "").match(/bind\s*=\s*["']([^"']+)["']/);
+            const c = (props.ExecStart || "").match(/--config[= ]([^\s;]+)/);
+            root.configPath = c ? c[1] : (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/arbor-rdp/config.toml";
+            const cfg = root.configText.match(/^\s*bind\s*=\s*["']([^"']+)["']/m);
             listenAddr = m ? m[1] : cfg ? cfg[1] : "127.0.0.1:" + root.defaultPort;
         }
         root.listen = listenAddr;
@@ -102,19 +96,25 @@ Singleton {
 
     Process {
         id: poll
-        command: ["sh", "-c", `
-            systemctl --user show "$1" -p LoadState,ActiveState,SubState,UnitFileState,WantedBy,MainPID,ExecStart 2>/dev/null
-            echo '--- ss'
-            ss -Htanp 2>/dev/null
-            echo '--- cfg'
-            # The config file from ExecStart's --config, else the default.
-            cfg=$(systemctl --user show "$1" -p ExecStart --value 2>/dev/null | grep -oE -- '--config[= ][^ ;]+' | head -n1 | cut -c10-)
-            grep -sE '^[[:space:]]*bind[[:space:]]*=' "\${cfg:-\${XDG_CONFIG_HOME:-$HOME/.config}/arbor-rdp/config.toml}"
-            true`, "sh", root.unit]
+        command: ["hearth-sys", "unit-status", root.unit, "LoadState", "ActiveState", "SubState",
+                  "UnitFileState", "WantedBy", "MainPID", "ExecStart"]
         stdout: StdioCollector {
             onStreamFinished: root.parse(text)
         }
         onExited: if (root.pollAgain) { root.pollAgain = false; poll.running = true; }
+    }
+
+    // arbor-rdp's config (ExecStart's --config, else the default): its
+    // `bind` is where it would listen while stopped.
+    property string configPath: ""
+    property string configText: ""
+    FileView {
+        path: root.configPath
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: { root.configText = text(); root.refresh(); }
+        onLoadFailed: root.configText = ""
     }
 
     Process {

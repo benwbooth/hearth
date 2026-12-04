@@ -212,7 +212,7 @@ Singleton {
     function power(what) {
         if (root.dryRun) { console.log("greeter: would", what); return; }
         powerProc.what = what;
-        powerProc.command = ["systemctl", what];
+        powerProc.command = ["hearth-sys", "power", what];
         powerProc.running = true;
     }
     Process {

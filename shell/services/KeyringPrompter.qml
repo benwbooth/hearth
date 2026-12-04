@@ -103,7 +103,7 @@ Singleton {
     }
     Process {
         id: release
-        command: ["systemctl", "--no-ask-password", "restart", "fprintd.service"]
+        command: ["hearth-sys", "unit", "--system", "restart", "fprintd.service"]
     }
 
     function reply(accept, password, choice) {

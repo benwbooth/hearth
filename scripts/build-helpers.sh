@@ -4,6 +4,8 @@
 # `nix develop` put ahead of helpers/ on PATH. Prints that directory.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
+# pipewire-sys needs pkg-config and libclang: the dev shell has them.
+if [ -z "${IN_NIX_SHELL:-}" ]; then exec nix develop "$repo" -c "$0" "$@"; fi
 cd "$repo/helpers-rs"
 systemd-run --user --scope --quiet -p MemoryMax=16G -- nice cargo build -q >&2
 links=$repo/helpers-rs/target/links

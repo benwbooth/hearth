@@ -212,7 +212,7 @@ Singleton {
 
     // A test notification (Settings > Notifications).
     function sendTest() {
-        Quickshell.execDetached(["notify-send", "-a", "hearth", "-i", "preferences-desktop-notification",
+        Quickshell.execDetached(["hearth-sys", "notify", "-a", "hearth", "-i", "preferences-desktop-notification",
             "-A", "default=Open", "-A", "ok=Looks good",
             "Notifications work", "This is how a notification looks. Click it, or use the buttons."]);
     }

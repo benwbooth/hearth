@@ -97,7 +97,7 @@ Singleton {
             }
             property Process modalias: Process {
                 running: !!dev.modelData.dbusPath
-                command: ["busctl", "--json=short", "get-property", "org.bluez",
+                command: ["hearth-sys", "get-property", "--system", "org.bluez",
                     dev.modelData.dbusPath, "org.bluez.Device1", "Modalias"]
                 stdout: StdioCollector {
                     onStreamFinished: {
