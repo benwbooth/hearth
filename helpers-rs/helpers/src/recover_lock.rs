@@ -70,9 +70,9 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
     let Some(hearth) = hearth else { return Ok(1) };
     // Stop the old hearth (if it hangs rather than died) and mark the session
     // locked so the new one locks again straight away.
-    let _ = Command::new("pkill").args(["-u", &uid.to_string(), "-f",
-        "quickshell -p /nix/store/[^ ]*-hearth-[^ ]*/share/hearth/shell"])
-        .stderr(Stdio::null()).status();
+    let _ = uid;
+    let re = regex::Regex::new("quickshell -p /nix/store/[^ ]*-hearth-[^ ]*/share/hearth/shell").unwrap();
+    hearth_common::procs::signal(&hearth_common::procs::matching(&re), libc::SIGTERM);
     std::thread::sleep(std::time::Duration::from_secs(1));
     {
         use std::os::unix::fs::OpenOptionsExt;

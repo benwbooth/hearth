@@ -62,6 +62,8 @@ pub mod systemd;
 pub mod desktop;
 pub mod secrets;
 pub mod hwids;
+pub mod arbor;
+pub mod procs;
 
 pub mod bus {
     //! The session and system bus through zbus's blocking API. Every call

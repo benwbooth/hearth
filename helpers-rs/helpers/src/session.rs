@@ -17,8 +17,10 @@ fn run(cmd: &[&str]) -> i32 {
     if dry() {
         let line = cmd.join(" ");
         eprintln!("hearth-session: dry run: {line}");
-        let _ = Command::new("logger").args(["-t", "hearth-session", &format!("dry run: {line}")])
-            .stdin(Stdio::null()).stderr(Stdio::null()).status();
+        // The journal, through syslog(3) (no logger).
+        if let Ok(msg) = std::ffi::CString::new(format!("hearth-session: dry run: {line}")) {
+            unsafe { libc::syslog(libc::LOG_USER | libc::LOG_NOTICE, c"%s".as_ptr(), msg.as_ptr()); }
+        }
         return 0;
     }
     exec(cmd)
@@ -93,12 +95,16 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
                 return Ok(0);
             }
             eprintln!("hearth-session: hearth didn't answer, locking with hyprlock");
-            if quiet(&["pidof", "hyprlock"]) { 0 } else { exec(&["hyprlock"]) }
+            if !hearth_common::procs::by_name("hyprlock").is_empty() { 0 } else { exec(&["hyprlock"]) }
         }
-        "suspend" => run(&["systemctl", "suspend"]),
-        "hibernate" => run(&["systemctl", "hibernate"]),
-        "reboot" => run(&["systemctl", "reboot"]),
-        "poweroff" => run(&["systemctl", "poweroff"]),
+        // logind over D-Bus (no systemctl).
+        what @ ("suspend" | "hibernate" | "reboot" | "poweroff") => {
+            if dry() { run(&["power", what]); return Ok(0); }
+            match hearth_common::systemd::login::power(what) {
+                Ok(()) => 0,
+                Err(e) => { eprintln!("hearth-session: {what}: {e}"); 1 }
+            }
+        }
         "logout" => {
             // End the Hyprland session cleanly: through uwsm when it started it (so the
             // graphical-session units stop too), else ask Hyprland to exit.
@@ -111,13 +117,15 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
         "menu" => {
             // Plasma-style logout screen. Already open: leave it be.
             let uid = hearth_common::passwd::uid().to_string();
-            let open = Command::new("pgrep").args(["-u", &uid, "-x", "wlogout"]).stdin(Stdio::null())
-                .stdout(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+            let _ = &uid;
+            let open = !hearth_common::procs::by_name("wlogout").is_empty();
             if open { return Ok(0); }
             // Size the five buttons (bw x bh) by centring them on the focused
             // monitor with margins; wlogout only takes margins.
-            let (w, h) = Command::new("hyprctl").args(["-j", "monitors"]).stdin(Stdio::null()).stderr(Stdio::null())
-                .output().ok().and_then(|o| focused_size(&o.stdout)).unwrap_or((1920, 1080));
+            let (w, h) = arbor_focused_size()
+                .or_else(|| Command::new("hyprctl").args(["-j", "monitors"]).stdin(Stdio::null()).stderr(Stdio::null())
+                    .output().ok().and_then(|o| focused_size(&o.stdout)))
+                .unwrap_or((1920, 1080));
             let (lr, tb) = margins(w, h);
             let here = here();
             let (lr, tb) = (lr.to_string(), tb.to_string());
@@ -147,4 +155,11 @@ mod tests {
         assert_eq!(margins(1920, 1080), (420, 430));
         assert_eq!(margins(800, 100), (0, 0));
     }
+}
+
+/// The focused output's logical size, from arbor's socket.
+fn arbor_focused_size() -> Option<(i64, i64)> {
+    let o = hearth_common::arbor::request(&serde_json::json!("FocusedOutput"), Duration::from_secs(2)).ok()?;
+    let l = o.get("logical")?;
+    Some((l.get("width")?.as_i64()?, l.get("height")?.as_i64()?))
 }
