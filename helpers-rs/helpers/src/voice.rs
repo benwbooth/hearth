@@ -28,10 +28,11 @@ use std::io::{BufRead, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tungstenite::Message;
+use crate::pw_audio;
 
 const VOICE_BASE: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/main/";
 const RATE: u32 = 16000;
@@ -111,16 +112,78 @@ fn spoken(text: &str) -> String {
 }
 
 /// RMS of a chunk of f32 samples and the level the shell shows for it.
-fn rms_level(buf: &[u8]) -> (f64, f64) {
-    let n = buf.len() / 4;
-    let sum: f64 = buf.chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64)
-        .map(|x| x * x).sum();
-    let rms = (sum / n.max(1) as f64).sqrt();
+fn rms_level(samples: &[f32]) -> (f64, f64) {
+    let sum: f64 = samples.iter().map(|x| *x as f64 * *x as f64).sum();
+    let rms = (sum / samples.len().max(1) as f64).sqrt();
     (rms, (rms.sqrt() * 3.0).min(1.0))
 }
 
 fn round3(x: f64) -> f64 { (x * 1000.0).round() / 1000.0 }
+
+// --- microphone -----------------------------------------------------------------
+
+enum Source {
+    Mic { cap: pw_audio::Capture, pending: Vec<f32> },
+    /// HEARTH_VOICE_INPUT: a 16 kHz mono WAV, paced in real time.
+    File { samples: Vec<f32>, pos: usize, t0: Instant },
+}
+
+impl Source {
+    /// The next 0.1 s of samples; None at the end or when `stopped`.
+    fn next_chunk(&mut self, stopped: impl Fn() -> bool) -> Option<Vec<f32>> {
+        match self {
+            Source::Mic { cap, pending } => {
+                let mut waited = 0;
+                while pending.len() < CHUNK {
+                    if stopped() { return None; }
+                    match cap.read(Duration::from_millis(100)) {
+                        Some(s) => { pending.extend(s); waited = 0; }
+                        // No samples for 3 s: the stream is stuck or gone.
+                        None if waited >= 30 => return None,
+                        None => waited += 1,
+                    }
+                }
+                Some(pending.drain(..CHUNK).collect())
+            }
+            Source::File { samples, pos, t0 } => {
+                if *pos >= samples.len() { return None; }
+                let end = (*pos + CHUNK).min(samples.len());
+                let due = *t0 + Duration::from_secs_f64(end as f64 / RATE as f64);
+                if let Some(wait) = due.checked_duration_since(Instant::now()) { std::thread::sleep(wait); }
+                let chunk = samples[*pos..end].to_vec();
+                *pos = end;
+                Some(chunk)
+            }
+        }
+    }
+}
+
+/// Samples of a 16 kHz mono WAV (16-bit or float).
+fn read_wav(path: &Path) -> anyhow::Result<Vec<f32>> {
+    let b = std::fs::read(path)?;
+    anyhow::ensure!(b.len() > 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WAVE", "{} isn't a WAV file", path.display());
+    let (mut fmt, mut i) = (None, 12);
+    while i + 8 <= b.len() {
+        let id = &b[i..i + 4];
+        let len = u32::from_le_bytes(b[i + 4..i + 8].try_into().unwrap()) as usize;
+        let body = &b[i + 8..(i + 8 + len).min(b.len())];
+        if id == b"fmt " && body.len() >= 16 {
+            let u16_at = |o: usize| u16::from_le_bytes([body[o], body[o + 1]]);
+            let rate = u32::from_le_bytes(body[4..8].try_into().unwrap());
+            fmt = Some((u16_at(0), u16_at(2), rate, u16_at(14)));
+        } else if id == b"data" {
+            let Some((tag, channels, rate, bits)) = fmt else { anyhow::bail!("WAV data before its format") };
+            anyhow::ensure!(channels == 1 && rate == RATE, "HEARTH_VOICE_INPUT must be {RATE} Hz mono");
+            return match (tag, bits) {
+                (1, 16) => Ok(body.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect()),
+                (3, 32) => Ok(body.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()),
+                _ => anyhow::bail!("HEARTH_VOICE_INPUT must be 16-bit or float WAV"),
+            };
+        }
+        i += 8 + len + (len & 1);
+    }
+    anyhow::bail!("{}: no audio data", path.display())
+}
 
 // --- WhisperLive -----------------------------------------------------------------
 
@@ -193,26 +256,15 @@ impl Listener {
 
     fn stopped(&self) -> bool { self.stop.load(Ordering::SeqCst) || self.cancel.load(Ordering::SeqCst) }
 
-    fn source() -> std::io::Result<Child> {
+    fn source() -> anyhow::Result<Source> {
         if let Some(test) = hearth_common::env("HEARTH_VOICE_INPUT") {
-            // Real-time paced, like a microphone.
-            return Command::new("ffmpeg")
-                .args(["-v", "quiet", "-re", "-i", &test, "-f", "f32le", "-ac", "1", "-ar", &RATE.to_string(), "-"])
-                .stdin(Stdio::null()).stdout(Stdio::piped()).spawn();
+            return Ok(Source::File { samples: read_wav(Path::new(&test))?, pos: 0, t0: Instant::now() });
         }
-        Command::new("pw-record")
-            .args(["--raw", "--rate", &RATE.to_string(), "--channels", "1", "--format", "f32", "--media-role", "Communication", "-"])
-            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+        Ok(Source::Mic { cap: pw_audio::Capture::open(RATE, "Communication")?, pending: Vec::new() })
     }
 
     fn run(&self, follow: bool) {
         let cfg = settings();
-        let muted = mic_muted();
-        if !muted.is_empty() {
-            emit(&json!({"type": "error", "mic": "muted", "message": muted}));
-            emit(&json!({"type": "state", "state": "idle"}));
-            return;
-        }
         emit(&json!({"type": "state", "state": "connecting"}));
         let url = cfg_str(&cfg, "whisperUrl");
         let ws = match ws_connect(&url, Duration::from_secs(3)) {
@@ -277,7 +329,7 @@ impl Listener {
             let _ = w.close(None);
             let _ = w.flush();
         };
-        let mut proc = match Self::source() {
+        let mut source = match Self::source() {
             Ok(p) => p,
             Err(e) => {
                 emit(&json!({"type": "error", "message": format!("Can't open the microphone: {e}")}));
@@ -298,22 +350,23 @@ impl Listener {
         // to think before they start.
         let wait_for_speech = if follow { 10.0 } else { 6.0 };
         let heard = |transcript: &Mutex<Transcript>| !spoken(&lock(transcript).text).is_empty();
-        let mut out = proc.stdout.take().unwrap();
-        let mut buf = vec![0u8; CHUNK * 4];
+        // Only exact zeros so far: a muted microphone (PipeWire or the
+        // mic's own switch) sends those, a live one never does.
+        let mut all_zero = true;
         while !self.stopped() {
-            // A full chunk, or what's left at the end.
-            let mut got = 0;
-            while got < buf.len() {
-                match out.read(&mut buf[got..]) {
-                    Ok(0) => break,
-                    Ok(n) => got += n,
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                    Err(_) => break,
-                }
+            let Some(samples) = source.next_chunk(|| self.stopped()) else { break };
+            all_zero &= samples.iter().all(|x| *x == 0.0);
+            if all_zero && started.elapsed() > Duration::from_secs(1) {
+                drop(source);
+                done.store(true, Ordering::SeqCst);
+                close(&ws);
+                emit(&json!({"type": "error", "mic": "muted", "message":
+                    "Your microphone is muted. Unmute it (Sound in the menu bar) and try again."}));
+                emit(&json!({"type": "state", "state": "idle"}));
+                return;
             }
-            if got == 0 { break; }
-            let chunk = &buf[..got];
-            let (rms, level) = rms_level(&chunk[..got / 4 * 4]);
+            let (rms, level) = rms_level(&samples);
+            let chunk: Vec<u8> = samples.iter().flat_map(|x| x.to_le_bytes()).collect();
             // Noise floor from the first 0.3 s, then speech = well above it.
             let now = Instant::now();
             if noise.is_none() || (spoke_at.is_none() && now.duration_since(started).as_secs_f64() < 0.3) {
@@ -325,7 +378,7 @@ impl Listener {
                 spoke_at.get_or_insert(now);
             }
             emit(&json!({"type": "level", "level": round3(level)}));
-            if !ws_send(&ws, Message::binary(chunk.to_vec())) { break; }
+            if !ws_send(&ws, Message::binary(chunk)) { break; }
             let quiet_for = |t: Option<Instant>| t.map(|t| now.duration_since(t).as_secs_f64());
             // Quiet after speech ends listening, but only once Whisper
             // has words: the start chime or the end of a spoken answer
@@ -342,8 +395,7 @@ impl Listener {
             }
             if now.duration_since(started).as_secs_f64() > max_seconds { break; }
         }
-        let _ = proc.kill();
-        let _ = proc.wait();
+        drop(source);
         if self.cancel.load(Ordering::SeqCst) {
             done.store(true, Ordering::SeqCst);
             close(&ws);
@@ -378,30 +430,6 @@ impl Listener {
         }
         emit(&json!({"type": "state", "state": "idle"}));
     }
-}
-
-/// Why listening would only hear silence, or "": the default microphone
-/// muted, or its volume at zero (wpctl, PipeWire).
-fn mic_muted() -> String {
-    if hearth_common::env("HEARTH_VOICE_INPUT").is_some() { return String::new(); }
-    let Ok(out) = hearth_common::run_timeout(
-        Command::new("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SOURCE@"]), Duration::from_secs(3)) else {
-        return String::new();
-    };
-    mute_reason(&String::from_utf8_lossy(&out))
-}
-
-fn mute_reason(out: &str) -> String {
-    static VOLUME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Volume:\s*([\d.]+)").unwrap());
-    if out.contains("MUTED") {
-        return "Your microphone is muted. Unmute it (Sound in the menu bar) and try again.".into();
-    }
-    if let Some(m) = VOLUME.captures(out) {
-        if m[1].parse::<f64>().ok() == Some(0.0) {
-            return "Your microphone's volume is at zero. Turn it up (Sound in the menu bar) and try again.".into();
-        }
-    }
-    String::new()
 }
 
 // --- Kokoro ----------------------------------------------------------------------
@@ -484,7 +512,10 @@ fn prepare_speech() {
 // --- speaking ----------------------------------------------------------------------
 
 struct Speaker {
+    /// Piper, while it runs.
     procs: Mutex<Vec<Child>>,
+    /// Bumped by hush: playback of an older reply stops.
+    generation: AtomicU64,
 }
 
 impl Speaker {
@@ -495,6 +526,7 @@ impl Speaker {
         // Without this the shell thought it was still speaking, and every
         // later press of the speak key only stopped again.
         if !quiet { emit(&json!({"type": "speaking", "on": false, "stopped": true})); }
+        self.generation.fetch_add(1, Ordering::SeqCst);
         for p in lock(&self.procs).iter_mut() { let _ = p.kill(); }
     }
 
@@ -538,43 +570,39 @@ impl Speaker {
         });
     }
 
-    fn piper(&self, model: &Path, rate: i64, text: &str) -> std::io::Result<()> {
+    fn piper(&self, model: &Path, rate: i64, text: &str) -> anyhow::Result<()> {
+        let generation = self.generation.load(Ordering::SeqCst);
+        let hushed = || self.generation.load(Ordering::SeqCst) != generation;
+        let play = pw_audio::Playback::open(rate as u32, "Assistant")?;
         let mut tts = Command::new("piper").arg("--model").arg(model).arg("--output-raw")
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-        let pcm = tts.stdout.take().unwrap();
-        let play = Command::new("pw-play")
-            .args(["--raw", "--rate", &rate.to_string(), "--channels", "1", "--format", "s16",
-                   "--media-role", "Assistant", "-"])
-            .stdin(Stdio::from(pcm)).stderr(Stdio::null()).spawn();
-        let play = match play {
-            Ok(p) => p,
-            Err(e) => { let _ = tts.kill(); let _ = tts.wait(); return Err(e); }
-        };
+        let mut pcm = tts.stdout.take().unwrap();
         let mut stdin = tts.stdin.take().unwrap();
         {
             let mut procs = lock(&self.procs);
             for mut p in procs.drain(..) { let _ = p.try_wait(); }
             procs.push(tts);
-            procs.push(play);
         }
+        if hushed() { for p in lock(&self.procs).iter_mut() { let _ = p.kill(); } }
         let _ = stdin.write_all(text.as_bytes());
         drop(stdin);
-        // Wait for the player (hush kills it); reap both.
+        // Piper's raw output is s16 little-endian; hush kills Piper, which
+        // ends this read.
+        let mut buf = vec![0u8; 8192];
+        let mut odd: Option<u8> = None;
         loop {
-            {
-                let mut procs = lock(&self.procs);
-                let pos = procs.len().checked_sub(1);
-                match pos.map(|i| procs[i].try_wait()) {
-                    Some(Ok(None)) => {}
-                    _ => {
-                        for p in procs.iter_mut() { let _ = p.kill(); let _ = p.wait(); }
-                        procs.clear();
-                        break;
-                    }
-                }
-            }
-            std::thread::sleep(Duration::from_millis(50));
+            let n = match pcm.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            if hushed() { break; }
+            let mut bytes: Vec<u8> = odd.take().into_iter().collect();
+            bytes.extend_from_slice(&buf[..n]);
+            if bytes.len() % 2 == 1 { odd = bytes.pop(); }
+            if !play.write(&pw_audio::s16_from_le(&bytes)) { break; }
         }
+        play.finish(hushed);
+        for mut p in lock(&self.procs).drain(..) { let _ = p.kill(); let _ = p.wait(); }
         Ok(())
     }
 }
@@ -688,7 +716,7 @@ fn download(voice: &str) {
 
 pub fn main(_args: Vec<String>) -> anyhow::Result<i32> {
     let listener = Arc::new(Listener { thread: Mutex::new(None), stop: AtomicBool::new(false), cancel: AtomicBool::new(false) });
-    let speaker = Arc::new(Speaker { procs: Mutex::new(Vec::new()) });
+    let speaker = Arc::new(Speaker { procs: Mutex::new(Vec::new()), generation: AtomicU64::new(0) });
     emit(&json!({"type": "state", "state": "idle"}));
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
@@ -729,8 +757,7 @@ mod tests {
 
     #[test]
     fn levels() {
-        let buf: Vec<u8> = [0.5f32, -0.5].iter().flat_map(|x| x.to_le_bytes()).collect();
-        let (rms, level) = rms_level(&buf);
+        let (rms, level) = rms_level(&[0.5, -0.5]);
         assert!((rms - 0.5).abs() < 1e-9);
         assert_eq!(level, 1.0);
         assert_eq!(rms_level(&[]).0, 0.0);
@@ -747,10 +774,26 @@ mod tests {
     }
 
     #[test]
-    fn mute() {
-        assert!(mute_reason("Volume: 0.40 [MUTED]").contains("muted"));
-        assert!(mute_reason("Volume: 0.00").contains("zero"));
-        assert_eq!(mute_reason("Volume: 0.40"), "");
+    fn wav_input() {
+        let dir = std::env::temp_dir().join(format!("hearth-voice-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = |rate: u32, data: &[i16]| {
+            let mut b = Vec::new();
+            let body: Vec<u8> = data.iter().flat_map(|x| x.to_le_bytes()).collect();
+            b.extend(b"RIFF"); b.extend(((36 + body.len()) as u32).to_le_bytes()); b.extend(b"WAVE");
+            b.extend(b"fmt "); b.extend(16u32.to_le_bytes());
+            b.extend(1u16.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(rate.to_le_bytes());
+            b.extend((rate * 2).to_le_bytes()); b.extend(2u16.to_le_bytes()); b.extend(16u16.to_le_bytes());
+            b.extend(b"data"); b.extend((body.len() as u32).to_le_bytes()); b.extend(body);
+            b
+        };
+        let ok = dir.join("ok.wav");
+        std::fs::write(&ok, wav(RATE, &[16384, -32768])).unwrap();
+        assert_eq!(read_wav(&ok).unwrap(), vec![0.5, -1.0]);
+        let bad = dir.join("bad.wav");
+        std::fs::write(&bad, wav(22050, &[0])).unwrap();
+        assert!(read_wav(&bad).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

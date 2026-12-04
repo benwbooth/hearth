@@ -29,9 +29,10 @@ use hearth_common::{emit, json, Value};
 use regex::Regex;
 use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
 use std::time::Duration;
+use crate::pw_audio;
 
 const RATE: u32 = 24000;
 const REPO: &str = "onnx-community/Kokoro-82M-v1.0-ONNX";
@@ -346,6 +347,10 @@ impl Kokoro {
     }
 }
 
+fn to_i16(audio: &[f32]) -> Vec<i16> {
+    audio.iter().map(|x| (x.clamp(-1.0, 1.0) * 32767.0) as i16).collect()
+}
+
 fn to_s16(audio: &[f32]) -> Vec<u8> {
     audio.iter().flat_map(|x| (((x.clamp(-1.0, 1.0)) * 32767.0) as i16).to_le_bytes()).collect()
 }
@@ -371,9 +376,9 @@ fn wav(samples: &[u8]) -> Vec<u8> {
 
 // --- the service -------------------------------------------------------------------
 
+/// Bumped by every stop or new reply: playback of an older one ends.
 struct Current {
     generation: u64,
-    play: Option<Child>,
 }
 
 type Shared = Arc<Mutex<Current>>;
@@ -388,10 +393,6 @@ fn emit_py(v: Value) {
 fn stop(cur: &Shared) {
     let mut c = lock(cur);
     c.generation += 1;
-    if let Some(mut p) = c.play.take() {
-        let _ = p.kill();
-        let _ = p.wait();
-    }
 }
 
 fn reader(cur: Shared, jobs: mpsc::Sender<(u64, Value)>) {
@@ -420,65 +421,25 @@ fn speed_of(req: &Value) -> f32 {
 fn play_one(k: &mut Kokoro, cur: &Shared, generation: u64, req: &Value) -> anyhow::Result<()> {
     let text = req["text"].as_str().unwrap_or_default();
     let voice = req.get("voice").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("af_heart");
-    // --raw: without it pw-play takes "-" for a sound file and exits.
-    let mut play = Command::new("pw-play")
-        .args(["--raw", "--rate", &RATE.to_string(), "--channels", "1", "--format", "s16",
-               "--media-role", "Assistant", "-"])
-        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
-    let mut stdin = play.stdin.take().unwrap();
-    let mut stderr = play.stderr.take().unwrap();
-    let err_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stderr.read_to_string(&mut s);
-        s
-    });
-    {
-        let mut c = lock(cur);
-        if c.generation != generation {
-            let _ = play.kill();
-            let _ = play.wait();
-            return Ok(());
-        }
-        c.play = Some(play);
-    }
+    let stale = || lock(cur).generation != generation;
+    let play = pw_audio::Playback::open(RATE, "Assistant")?;
     let mut started = false;
     let res = k.speak(text, voice, speed_of(req), |audio| {
-        if lock(cur).generation != generation { return false; }
+        if stale() { return false; }
         if !started {
             // "start" = the first sound is about to play.
             started = true;
             emit_py(json!({"type": "start"}));
         }
-        stdin.write_all(&to_s16(&audio)).and_then(|_| stdin.flush()).is_ok()
+        play.write(&to_i16(&audio))
     });
-    drop(stdin);
-    // Wait for pw-play to finish playing (stop() may kill and reap it).
-    let status = loop {
-        {
-            let mut c = lock(cur);
-            if c.generation != generation || c.play.is_none() { break None; }
-            match c.play.as_mut().unwrap().try_wait() {
-                Ok(Some(st)) => { c.play = None; break Some(st); }
-                Ok(None) => {}
-                Err(_) => { c.play = None; break None; }
-            }
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    res?;
-    if let Some(st) = status {
-        use std::os::unix::process::ExitStatusExt;
-        if !st.success() && st.signal() != Some(9) && lock(cur).generation == generation {
-            let err = err_reader.join().unwrap_or_default();
-            let last = err.trim().lines().last().unwrap_or("failed").to_string();
-            emit_py(json!({"type": "error", "message": format!("pw-play: {last}")}));
-        }
-    }
-    Ok(())
+    // Until it has played (a stop ends it at once).
+    play.finish(stale);
+    res
 }
 
 fn serve() -> anyhow::Result<i32> {
-    let cur: Shared = Arc::new(Mutex::new(Current { generation: 0, play: None }));
+    let cur: Shared = Arc::new(Mutex::new(Current { generation: 0 }));
     let (tx, rx) = mpsc::channel();
     // Read commands at once (a stop while the model loads counts).
     { let cur = cur.clone(); std::thread::spawn(move || reader(cur, tx)); }
@@ -501,7 +462,6 @@ fn serve() -> anyhow::Result<i32> {
         let latest = {
             let mut c = lock(&cur);
             let latest = c.generation == generation;
-            if latest { c.play = None; }
             latest
         };
         if latest { emit_py(json!({"type": "done"})); }

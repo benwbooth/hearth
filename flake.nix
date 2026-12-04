@@ -55,7 +55,9 @@
         filter = path: _type: baseNameOf path != "target";
       };
       cargoDeps = helpersCargoDeps;
-      nativeBuildInputs = [ pkgs.rsync pkgs.mold ];
+      # pipewire-sys: bindgen over libpipewire's headers (pw_audio.rs).
+      nativeBuildInputs = [ pkgs.rsync pkgs.mold pkgs.pkg-config pkgs.rustPlatform.bindgenHook ];
+      buildInputs = [ pkgs.pipewire ];
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
       # hearth-kokoro loads onnxruntime at run time (the other helpers never
       # do); the path is built in, which also keeps it in the closure.

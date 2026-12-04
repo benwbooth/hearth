@@ -33,6 +33,7 @@ mod session;
 mod launch;
 mod wallpaper;
 mod voice;
+mod pw_audio;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
