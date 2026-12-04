@@ -408,7 +408,7 @@ Singleton {
                     }
                     // appmenu-gtk-module exports an empty menu for dialogs:
                     // still empty a moment later counts as no menu.
-                    if (!m.menu.children.length) emptyTimer.restart();
+                    if (!m.menu.children.length) { emptyTimer.restart(); emptyLateTimer.restart(); }
                 } else if (m.type === "none") {
                     if (m.key === root.wanted) { root.menuKey = ""; root.menu = null; root.noneKey = m.key; }
                 } else if (m.type === "appactions") {
@@ -447,6 +447,24 @@ Singleton {
                     e[k] = true;
                     root.emptyKeys = e;
                 }
+            }
+        }
+    }
+    // An app's own GTK menu bar export still empty after 6 s: not filling
+    // (LibreOffice's fills in about a second) but empty for good. tao/wry
+    // apps (DomTerm) name a menubar path whose model stays empty while their
+    // bar is a widget drawn in the window: AT-SPI and screen reading below
+    // find it.
+    Timer {
+        id: emptyLateTimer
+        interval: 6000
+        onTriggered: {
+            if (root.menu && root.menuKey === root.wanted && !root.forced
+                    && root.ownRequest && root.menuKey === root.ownRequest.key
+                    && !root.menu.children.length && root.menuKey.startsWith("g\n")) {
+                const e = Object.assign({}, root.emptyKeys);
+                e[root.menuKey] = true;
+                root.emptyKeys = e;
             }
         }
     }
