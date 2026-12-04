@@ -243,18 +243,24 @@ fn x11_props(xid: u32) -> std::collections::HashMap<String, String> {
     X11_PROPS.iter().filter_map(|p| prop_text(xid, p).map(|v| (p.to_string(), v))).collect()
 }
 
-/// _NET_WM_PID of an X11 window; without one (FLTK's ZynAddSubFX, AWT),
-/// the owning client's pid from the X server (XRes QueryClientIds). 0 if
-/// unknown.
+/// The pid of an X11 window's client: the X server's (XRes QueryClientIds,
+/// from the connection's credentials: always this pid namespace's), else
+/// _NET_WM_PID. _NET_WM_PID only second: an app in its own pid namespace
+/// (AppImages under appimage-run, bwrap) sets its namespace's pid there, which
+/// is another process or none out here; FLTK's ZynAddSubFX and AWT set none.
+/// 0 if unknown.
 fn x11_pid(xid: u32) -> i64 {
-    if let Some(p) = prop32(xid, "_NET_WM_PID").first() { return *p as i64; }
     use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ConnectionExt as _};
-    let Some((c, _)) = x11() else { return 0 };
-    let spec = ClientIdSpec { client: xid, mask: ClientIdMask::LOCAL_CLIENT_PID };
-    c.res_query_client_ids(&[spec]).ok().and_then(|r| r.reply().ok())
-        .and_then(|r| r.ids.into_iter().find(|i| i.spec.mask.contains(ClientIdMask::LOCAL_CLIENT_PID))
-            .and_then(|i| i.value.first().copied()))
-        .map(|p| p as i64).unwrap_or(0)
+    let xres = x11().and_then(|(c, _)| {
+        let spec = ClientIdSpec { client: xid, mask: ClientIdMask::LOCAL_CLIENT_PID };
+        c.res_query_client_ids(&[spec]).ok().and_then(|r| r.reply().ok())
+            .and_then(|r| r.ids.into_iter().find(|i| i.spec.mask.contains(ClientIdMask::LOCAL_CLIENT_PID))
+                .and_then(|i| i.value.first().copied()))
+    }).map(|p| p as i64).unwrap_or(0);
+    if xres != 0 {
+        return xres;
+    }
+    prop32(xid, "_NET_WM_PID").first().map(|p| *p as i64).unwrap_or(0)
 }
 
 /// Whether the Wayland client `pid` is xwayland-satellite (X11 windows).
