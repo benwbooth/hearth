@@ -301,7 +301,6 @@ Row {
         readonly property bool keepColor: (Settings.menubar.colorTrayApps || ["treetop"]).indexOf(colorKey) >= 0
         adaptive: Settings.menubar.monochromeIcons !== false && !monochrome && !keepColor
         toneOnly: 1
-        exactMono: true
         tooltip: modelData.tooltipTitle || modelData.title || modelData.id
         tooltipSub: modelData.tooltipDescription
 

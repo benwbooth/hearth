@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 import Quickshell
 import ".."
 import "../services"
@@ -90,11 +89,6 @@ MouseArea {
     // With `adaptive`: colours count as tones too, so a coloured tray
     // picture goes monochrome (shaders/trayicon.frag); 0 keeps its colours.
     property real toneOnly: 0
-    // Monochrome at the icon's own coverage (shaders/monoicon.frag): apps'
-    // tray icons, whose thin gaps and inner detail the bolder default
-    // (every edge pixel full strength) filled in. hearth's own status icons
-    // keep the default: their 1 px strokes read as solid lines with it.
-    property bool exactMono: false
     default property alias overlay: overlayItem.data
 
     hoverEnabled: true
@@ -154,8 +148,12 @@ MouseArea {
             // the text colour (shaders/trayicon.frag), so white "template"
             // icons made for dark panels read on a light bar too.
             layer.enabled: root.menuBarItem && (root.monochrome || root.adaptive)
-            layer.effect: root.monochrome ? (root.exactMono ? exactMonoFx : monoFx) : adaptiveFx
-            Component { id: monoFx; MultiEffect { brightness: Theme.barDark ? 1 : -1; saturation: -1 } }
+            // Monochrome at the icon's own coverage (shaders/monoicon.frag),
+            // every icon alike. MultiEffect's brightness turned every partly
+            // covered edge pixel full strength: bolder strokes, but small
+            // holes and gaps filled in (Matinee's film-strip holes vanished,
+            // 2026-12-03; Ben chose exact for all).
+            layer.effect: root.monochrome ? exactMonoFx : adaptiveFx
             Component {
                 id: exactMonoFx
                 ShaderEffect {
