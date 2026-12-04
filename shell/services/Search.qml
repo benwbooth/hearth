@@ -623,7 +623,7 @@ Singleton {
     // window is focused: the one before it is the most recently used.
     function paste(text, clipItem) {
         if (clipItem) Clipboard.copy(clipItem);
-        else Quickshell.execDetached(["wl-copy", "--", String(text)]);
+        else Quickshell.execDetached(["hearth-clipboard", "copy-text", String(text)]);
         const w = Compositor.focusedWindow || Compositor.windowsByRecency()[0];
         const term = w && /term|tessera|ghostty|konsole|foot|kitty|alacritty|wezterm|tilix/i.test(w.appId || "");
         pasteInto.wid = w ? w.id : -1;
@@ -719,7 +719,7 @@ Singleton {
         if (!r) return [];
         const a = [];
         const add = (title, icon, run, extra) => a.push(Object.assign({ title: title, icon: icon, run: run, keys: "", keep: false }, extra || {}));
-        const copy = t => Quickshell.execDetached(["wl-copy", "--", String(t)]);
+        const copy = t => Quickshell.execDetached(["hearth-clipboard", "copy-text", String(t)]);
         // Copy and Paste for text you insert: Enter does whichever
         // Settings > Search says, Shift+Enter the other.
         const insert = (copyRun, pasteRun) => {
@@ -746,7 +746,7 @@ Singleton {
             add("Open", "document-open", () => Launch.open(f.path));
             add("Show in Folder", "folder-open", () => reveal(r), { keys: "Ctrl+Enter" });
             add("Copy Path", "edit-copy", () => copy(f.path), { keys: "Ctrl+C" });
-            add("Copy File", "edit-copy", () => Quickshell.execDetached(["wl-copy", "--type", "text/uri-list", "file://" + f.path]));
+            add("Copy File", "edit-copy", () => Quickshell.execDetached(["hearth-clipboard", "copy-uri", f.path]));
             add("Move to Trash", "user-trash", () => { Quickshell.execDetached(["hearth-sys", "trash", f.path]); root.files = root.files.filter(x => x.path !== f.path); },
                 { keep: true, danger: true });
             break;

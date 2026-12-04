@@ -133,7 +133,7 @@ Singleton {
             animated: true,             // play video/shader wallpapers on the lock screen
             screenOff: 60               // seconds without input before the locked screens go dark; 0 = never
         },
-        // Clipboard history (services/Clipboard.qml: cliphist + wl-paste).
+        // Clipboard history (services/Clipboard.qml: hearth-clipboard).
         clipboard: {
             enabled: true,
             historySize: 100,           // items kept (pinned ones don't count)

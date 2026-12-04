@@ -102,10 +102,10 @@
     # Everything the shell's widgets shell out to.
     runtimeDeps = with pkgs; [
       quickshell
-      wl-clipboard cliphist
+      wl-clipboard   # satty's copy-command (nix/home.nix); hearth itself copies in process
       ddcutil hyprsunset gammastep
       udisks networkmanager
-      curl jq libnotify xdg-utils pciutils cups
+      curl libnotify xdg-utils pciutils cups
       wlogout hyprpaper grim satty
       wf-recorder vips
       pipewire wireplumber
@@ -491,7 +491,7 @@
     # `nix develop`, then `quickshell -p shell` runs straight from the
     # checkout and hot-reloads on every save.
     devShells.${system}.default = pkgs.mkShell {
-      packages = runtimeDeps ++ [ pkgs.kdePackages.qtdeclarative pkgs.cargo pkgs.rustc ];
+      packages = runtimeDeps ++ [ pkgs.kdePackages.qtdeclarative pkgs.cargo pkgs.rustc pkgs.jq ];
       # scripts/build-helpers.sh: what hearth-helpers' own build needs
       # (pkg-config + libclang for pipewire-sys).
       inputsFrom = [ hearth-helpers ];

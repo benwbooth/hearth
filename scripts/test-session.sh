@@ -51,7 +51,7 @@ daemon() {
   for _ in $(seq 20); do [[ -s $pidfile ]] && break; sleep 0.05; done
 }
 
-# The hearth package's runtime PATH (ddcutil, cliphist, python with dbus...).
+# The hearth package's runtime PATH (ddcutil, python with dbus...).
 runtime_path() {
   local f=$XDG_RUNTIME_DIR/hearth-test/.runtime-path
   if [[ ! -s $f ]]; then

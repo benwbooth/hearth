@@ -4,8 +4,8 @@ import "../../widgets"
 import "../../services"
 import "../.."
 
-// Settings > Clipboard (services/Clipboard.qml keeps the history with
-// cliphist; the menu bar's clipboard icon and Super+V show it).
+// Settings > Clipboard (services/Clipboard.qml keeps the history through
+// hearth-clipboard; the menu bar's clipboard icon and Super+V show it).
 ColumnLayout {
     id: pane
     spacing: 14

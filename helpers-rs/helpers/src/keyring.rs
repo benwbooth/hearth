@@ -24,7 +24,7 @@
 use hearth_common::{bus, emit, json, Value};
 use serde_json::Map;
 use std::collections::HashMap;
-use std::io::{BufRead, Write};
+use std::io::BufRead;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 use zbus::blocking::Connection;
@@ -269,27 +269,19 @@ fn sha256_hex(data: &[u8]) -> String {
     sha2::Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Copy to the clipboard, then clear it in 45 s if nothing else was copied since.
+/// Copy to the clipboard (marked secret for history keepers), then clear
+/// it in 45 s if nothing else was copied since: our own binary waits it out
+/// in the background (`hearth-keyring clear-later DIGEST`).
 fn copy(text: &str, data: &[u8]) {
-    let ok = (|| -> std::io::Result<bool> {
-        let mut c = Command::new("wl-copy").arg("--sensitive")
-            .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
-        c.stdin.take().expect("piped").write_all(text.as_bytes())?;
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        loop {
-            if let Some(st) = c.try_wait()? { return Ok(st.success()); }
-            if std::time::Instant::now() > deadline { let _ = c.kill(); return Ok(false); }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    })().unwrap_or(false);
-    if !ok { fail("Couldn't copy (wl-copy)."); }
-    let clearer = "sleep 45; [ \"$(wl-paste --no-newline 2>/dev/null | sha256sum)\" = \"$1\" ] && wl-copy --clear";
-    let digest = sha256_hex(data) + "  -";
-    let mut cmd = Command::new("sh");
-    cmd.args(["-c", clearer, "sh", &digest]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    use std::os::unix::process::CommandExt;
-    unsafe { cmd.pre_exec(|| { libc::setsid(); Ok(()) }); }
-    let _ = cmd.spawn();
+    if crate::clipboard::copy_text(text, true).is_err() { fail("Couldn't copy to the clipboard."); }
+    let digest = sha256_hex(data);
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cmd = Command::new(exe);
+        cmd.args(["hearth-keyring", "clear-later", &digest]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        use std::os::unix::process::CommandExt;
+        unsafe { cmd.pre_exec(|| { libc::setsid(); Ok(()) }); }
+        let _ = cmd.spawn();
+    }
 }
 
 fn arg(args: &[String], i: usize) -> anyhow::Result<&str> {
@@ -414,6 +406,11 @@ fn run(cmd: &str, args: &[String], svc: &Ss) -> anyhow::Result<i32> {
 pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
     let args = &args[1..];
     let Some(cmd) = args.first() else { fail("no command") };
+    if cmd == "clear-later" {
+        std::thread::sleep(Duration::from_secs(45));
+        crate::clipboard::clear_if(args.get(1).map(String::as_str).unwrap_or(""));
+        return Ok(0);
+    }
     let svc = service();
     match run(cmd, args, &svc) {
         Err(e) => match e.downcast_ref::<zbus::Error>() {

@@ -113,14 +113,12 @@ Singleton {
         const p = procComp.createObject(root, { command: cmd, cb: cb || null });
         p.running = true;
     }
-    function sh(script, args, cb) { run(["sh", "-c", script, "sh"].concat(args || []), cb); }
 
-    Component.onCompleted: run(["mkdir", "-p", root.runDir])
+    Component.onCompleted: run(["hearth-sys", "mkdir", root.runDir])
 
     // Waits until `path` exists and isn't empty (arbor writes it atomically).
     function waitFile(path, cb) {
-        sh('for i in $(seq 100); do [ -s "$1" ] && exit 0; sleep 0.05; done; exit 1', [path],
-           code => cb(code === 0));
+        run(["hearth-sys", "wait-file", path, "5000"], code => cb(code === 0));
     }
 
     function notify(summary, body, icon) {
@@ -195,21 +193,7 @@ Singleton {
         const out = dest || savePathFor(title, fmt);
         const q = Math.max(1, Math.min(100, Number(opt("quality")) || 92));
         // Never overwrite: name_1, name_2 ... when the name is taken (auto names only).
-        const script = `
-src=$1; out=$2; fmt=$3; q=$4; auto=$5
-mkdir -p "$(dirname "$out")" || exit 1
-if [ "$auto" = 1 ] && [ -e "$out" ]; then
-  base=\${out%.*}; ext=\${out##*.}; i=1
-  while [ -e "\${base}_$i.$ext" ]; do i=$((i+1)); done
-  out="\${base}_$i.$ext"
-fi
-case $fmt in
-  png) cp -f "$src" "$out" ;;
-  jpg) vips copy "$src" "$out[Q=$q,strip]" 2>/dev/null || vips copy "$src" "$out[Q=$q]" ;;
-  webp) vips copy "$src" "$out[Q=$q]" ;;
-esac || exit 1
-printf %s "$out"`;
-        sh(script, [src, out, fmt, String(q), dest ? "0" : "1"], (code, o, e) => {
+        run(["hearth-sys", "save-image", src, out, fmt, String(q), dest ? "0" : "1"], (code, o, e) => {
             if (code !== 0) { failed("couldn't save " + out + ": " + e.trim()); return; }
             lastSaved = o;
             if (cb) cb(o);
@@ -217,14 +201,15 @@ printf %s "$out"`;
     }
 
     function copyImage(file) {
-        sh('wl-copy --type image/png < "$1"', [file]);
+        run(["hearth-clipboard", "copy-file", file, "image/png"]);
     }
-    function copyText(text) { run(["wl-copy", "--", text]); }
+    function copyText(text) { run(["hearth-clipboard", "copy-text", text]); }
     // Opens the file manager with `file` selected (or its folder).
     function showInFolder(file) {
         const uri = "file://" + encodeURI(file);
-        sh(`busctl --user call org.freedesktop.FileManager1 /org/freedesktop/FileManager1 org.freedesktop.FileManager1 ShowItems ass 1 "$1" "" >/dev/null 2>&1 || xdg-open "$2"`,
-           [uri, file.replace(/\/[^\/]*$/, "") || "/"]);
+        run(["hearth-sys", "call", "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+             "org.freedesktop.FileManager1", "ShowItems", "ass", "1", uri, ""],
+            code => { if (code !== 0) Launch.open(file.replace(/\/[^\/]*$/, "") || "/"); });
         // Asked over D-Bus, grove gets no activation token, so arbor leaves
         // its window behind the editor: bring it forward once it shows the
         // folder (its newest window, the one titled after the folder first).
@@ -317,8 +302,9 @@ printf %s "$out"`;
             if (webm) args.push("-C", "libopus");
         }
         recorder.file = file;
-        recorder.command = ["sh", "-c", 'mkdir -p "$(dirname "$1")" && shift && exec wf-recorder "$@"', "sh", file].concat(args);
-        recorder.running = true;
+        // wf-recorder: the screen recorder itself (no library does this yet).
+        recorder.command = ["wf-recorder"].concat(args);
+        run(["hearth-sys", "mkdir", file.replace(/\/[^\/]*$/, "") || "/"], () => { recorder.running = true; });
         recordFile = file;
         recordWhat = title || "";
         recordStarted = Date.now();
@@ -335,8 +321,8 @@ printf %s "$out"`;
         onExited: code => {
             root.recording = false;
             const f = recorder.file;
-            root.sh('[ -s "$1" ]', [f], c => {
-                if (c === 0) {
+            root.run(["hearth-sys", "check", "nonempty:" + f], (c, o) => {
+                if (o.indexOf("true") >= 0) {
                     root.lastSaved = f;
                     root.notify("Recording saved", f, "media-record");
                 } else {

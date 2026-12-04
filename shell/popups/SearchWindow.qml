@@ -220,7 +220,7 @@ Scope {
         function copy(r) {
             if (!r) return;
             const a = Search.actionsFor(r).find(x => x.keys === "Ctrl+C") || Search.actionsFor(r).find(x => x.title === "Copy");
-            if (a) a.run(); else Quickshell.execDetached(["wl-copy", "--", r.title]);
+            if (a) a.run(); else Quickshell.execDetached(["hearth-clipboard", "copy-text", r.title]);
         }
 
         Connections {

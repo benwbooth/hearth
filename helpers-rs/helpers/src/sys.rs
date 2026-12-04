@@ -30,6 +30,9 @@
 //!   arbor-config-write PATH TEXT                write if changed, after `arbor validate` accepts it
 //!   greeter-mirror DIR SRC [removed]            copy an arbor config piece for the login screen
 //!   capslock                                    1 or 0
+//!   wait-file PATH [MS]                         exit 0 once PATH exists and isn't empty (default 5000 ms)
+//!   save-image SRC OUT png|jpg|webp QUALITY AUTO  save a PNG as OUT (libvips); AUTO=1 picks
+//!                                               name_1, name_2... when OUT is taken; prints where
 //!   hid-watch                                   JSON lines: {"present": [names in /sys/bus/hid/devices]},
 //!                                               then {"add"|"remove": name} from kernel uevents
 //!   bookmarks BROWSER FILE ICON...              JSON [{name, url, browser, icon}] from Chromium-style
@@ -155,6 +158,20 @@ pub fn main(args: Vec<String>) -> Result<i32> {
         "bookmarks" => { emit(&Value::Array(bookmarks(&a))); Ok(()) }
         "scripts" => { emit(&Value::Array(scripts(a.first().map(String::as_str).unwrap_or("")))); Ok(()) }
         "hid-watch" => hid_watch(),
+        "wait-file" => {
+            let path = a.first().cloned().unwrap_or_default();
+            let ms: u64 = a.get(1).and_then(|m| m.parse().ok()).unwrap_or(5000);
+            let end = std::time::Instant::now() + Duration::from_millis(ms);
+            loop {
+                if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) { break Ok(()); }
+                if std::time::Instant::now() >= end { break Err(String::new()); }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        "save-image" => match a.as_slice() {
+            [src, out, fmt, q, auto, ..] => save_image(src, out, fmt, q.parse().unwrap_or(92), auto == "1").map(|p| print!("{p}")),
+            _ => Err("save-image SRC OUT FMT QUALITY AUTO".into()),
+        },
         "capslock" => {
             let on = glob::glob("/sys/class/leds/*::capslock/brightness").into_iter().flatten().flatten()
                 .any(|p| std::fs::read_to_string(p).is_ok_and(|t| t.trim() != "0"));
@@ -502,6 +519,7 @@ fn check(items: &[String]) -> Value {
         let v = match kind {
             "which" => hearth_common::which(arg).is_some(),
             "exists" => std::path::Path::new(arg).exists(),
+            "nonempty" => std::fs::metadata(arg).is_ok_and(|m| m.len() > 0),
             // A folder under any icon theme base (~/.icons, the data dirs' icons/).
             "icons" => std::iter::once(hearth_common::home().join(".icons"))
                 .chain(data_dirs().into_iter().map(|d| d.join("icons")))
@@ -944,4 +962,25 @@ fn hid_watch() -> Result<(), String> {
         let name = devpath.rsplit('/').next().unwrap_or("").to_string();
         emit(&json!({ action: name }));
     }
+}
+
+// ------------------------------------------------------------- screenshots
+
+fn save_image(src: &str, out: &str, fmt: &str, q: u32, auto: bool) -> Result<String, String> {
+    parent(out)?;
+    let mut out = out.to_string();
+    if auto && std::path::Path::new(&out).exists() {
+        let (base, ext) = out.rsplit_once('.').map(|(b, e)| (b.to_string(), e.to_string())).unwrap_or((out.clone(), String::new()));
+        let mut i = 1;
+        while std::path::Path::new(&format!("{base}_{i}.{ext}")).exists() { i += 1; }
+        out = format!("{base}_{i}.{ext}");
+    }
+    let q = q.clamp(1, 100);
+    match fmt {
+        "png" => std::fs::copy(src, &out).map(|_| ()).map_err(|e| e.to_string()),
+        "jpg" => crate::vips::convert(src, &format!("{out}[Q={q},strip]")),
+        "webp" => crate::vips::convert(src, &format!("{out}[Q={q}]")),
+        other => Err(format!("unknown format {other}")),
+    }?;
+    Ok(out)
 }

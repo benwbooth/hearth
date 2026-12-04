@@ -4,9 +4,9 @@ import Quickshell
 import Quickshell.Io
 
 // Clipboard history, like KDE's Klipper: everything you copy (text and
-// pictures) is kept by cliphist, fed by `wl-paste --watch` (needs the
-// compositor's data-control protocol: arbor and Hyprland have it). Pinned
-// items live in a second database that is never trimmed. All the work runs
+// pictures) is kept by hearth-clipboard, which watches the clipboard over the
+// compositor's data-control protocol (arbor and Hyprland have it). Pinned
+// items live in a second store that is never trimmed. All the work runs
 // in helpers/hearth-clipboard through Process, never on the UI thread.
 //
 // The popover is bar/indicators/Clipboard.qml (Super+V):
@@ -70,7 +70,7 @@ Singleton {
     }
 
     // --- recording ---
-    // wl-paste runs the store hook for every new clipboard (and, if asked,
+    // hearth-clipboard watch stores every new clipboard (and, if asked,
     // every new selection); it prints "stored" so the list refreshes.
     // (An inline component can't see `root`: everything comes in as
     // properties and goes out as signals.)
@@ -84,21 +84,20 @@ Singleton {
         property double startedAt: 0
         signal stored()
         signal failing(string why)
-        // setpriv --pdeathsig: wl-paste goes when hearth does (killed or
-        // crashed), instead of piling up a second watcher per restart.
-        command: ["setpriv", "--pdeathsig", "TERM", "wl-paste"].concat(primary ? ["--primary"] : [])
-                    .concat(textOnly ? ["--type", "text"] : [])
-                    .concat(["--watch", "hearth-clipboard", "store"])
-        environment: Object.assign({ HEARTH_CLIP_PRIMARY: primary ? "1" : "0" }, env)
+        // hearth-clipboard watch speaks wlr-data-control itself; it ends when
+        // the display does, and Quickshell stops it with the shell.
+        command: ["hearth-clipboard", "watch"].concat(primary ? ["--primary"] : [])
+                    .concat(textOnly ? ["--text-only"] : [])
+        environment: env
         stdout: SplitParser { onRead: line => { if (line === "stored") w.stored(); } }
         stderr: StdioCollector { id: err }
         onRunningChanged: if (running) startedAt = Date.now()
         onExited: (code, status) => {
             if (!w.wanted) return;
             // Restart if it dies; one that keeps dying at once (no
-            // data-control protocol, wl-paste missing) is retried slowly.
+            // data-control protocol) is retried slowly.
             w.quickFails = Date.now() - w.startedAt < 3000 ? w.quickFails + 1 : 0;
-            if (w.quickFails >= 3) w.failing(err.text.trim() || "wl-paste stopped (exit " + code + ")");
+            if (w.quickFails >= 3) w.failing(err.text.trim() || "the clipboard watcher stopped (exit " + code + ")");
             restart.interval = w.quickFails >= 3 ? 30000 : 1000;
             restart.restart();
         }
@@ -187,7 +186,7 @@ Singleton {
         }
     }
 
-    function copy(it) { run(["copy", it.kind, it.id].concat(it.image ? [it.fmt] : [])); }
+    function copy(it) { run(["copy", it.kind, it.id]); }
     function remove(it) {
         items = items.filter(x => x.key !== it.key);   // at once; the list catches up
         run(["delete", it.kind, it.id]);
@@ -199,7 +198,7 @@ Singleton {
     }
     // The full text of an item (the list only has a preview); cb(text|null).
     function fullText(it, cb) { run(["decode", it.kind, it.id], cb); }
-    function copyText(text) { Quickshell.execDetached(["wl-copy", "--", text]); }
+    function copyText(text) { Quickshell.execDetached(["hearth-clipboard", "copy-text", text]); }
     function open(it) {
         if (it.url || it.path) Launch.open(it.url || it.path);
     }

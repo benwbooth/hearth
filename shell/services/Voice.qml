@@ -241,7 +241,7 @@ Singleton {
     }
     Process {
         id: selectionReader
-        command: ["wl-paste", "--primary", "--no-newline", "--type", "text"]
+        command: ["hearth-clipboard", "paste", "--primary"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const t = text.trim();
