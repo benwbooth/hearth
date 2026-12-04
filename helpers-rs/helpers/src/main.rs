@@ -37,6 +37,8 @@ mod pw_audio;
 mod sys;
 mod dconf;
 mod vips;
+mod network;
+mod drives;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
@@ -75,6 +77,8 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-atspi-menu", hearth_appmenu::atspi_menu::main),
     ("hearth-voice", voice::main),
     ("hearth-sys", sys::main),
+    ("hearth-network", network::main),
+    ("hearth-drives", drives::main),
 ];
 
 /// Other names a helper is started as, not linked by nix (`--list` leaves

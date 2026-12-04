@@ -8,8 +8,8 @@ import "../.."
 
 // Removable drives (USB sticks, SD cards, external disks): shown only while
 // one with a filesystem is plugged in. The popup mounts, unmounts, opens
-// and safely removes them through udisksctl. The list comes from lsblk and
-// is refreshed whenever `udisksctl monitor` reports a change.
+// and safely removes them through hearth-drives (UDisks2 over D-Bus), which
+// also sends the list again whenever UDisks2 reports a change.
 Indicator {
     id: root
     icon: menuBarItem ? Symbols.eject : "drive-removable-media"
@@ -30,44 +30,6 @@ Indicator {
         return (b >= 100 || i === 0 ? Math.round(b) : b.toFixed(1)) + " " + u[i];
     }
 
-    function parse(json) {
-        const removableTran = ["usb", "mmc", "ieee1394", "memstick"];
-        const out = [];
-        let data;
-        try { data = JSON.parse(json); } catch (e) { return; }
-        for (const d of data.blockdevices || []) {
-            if (d.type !== "disk") continue;
-            if (!(d.hotplug || d.rm || removableTran.indexOf(d.tran) >= 0)) continue;
-            const fss = [];
-            const walk = n => {
-                if (n.fstype && n.fstype !== "swap" && n.fstype !== "crypto_LUKS") {
-                    const mps = (n.mountpoints || []).filter(m => m);
-                    fss.push({
-                        path: n.path,
-                        label: n.label || n.name,
-                        size: n.size,
-                        fstype: n.fstype,
-                        mountpoint: mps.length > 0 ? mps[0] : "",
-                        used: n.fsused || 0,
-                        total: n.fssize || 0
-                    });
-                }
-                for (const c of n.children || []) walk(c);
-            };
-            walk(d);
-            if (fss.length === 0) continue;
-            const model = (d.model || "").trim();
-            out.push({
-                path: d.path,
-                title: model || (fss[0].label) || d.name,
-                size: d.size,
-                tran: d.tran || "",
-                filesystems: fss
-            });
-        }
-        root.devices = out;
-    }
-
     function run(path, cmd) {
         if (action.running) return;
         root.busyPath = path;
@@ -75,48 +37,30 @@ Indicator {
         action.command = cmd;
         action.running = true;
     }
-    function mount(fs) { run(fs.path, ["udisksctl", "mount", "--no-user-interaction", "-b", fs.path]); }
-    function unmount(fs) { run(fs.path, ["udisksctl", "unmount", "--no-user-interaction", "-b", fs.path]); }
+    function mount(fs) { run(fs.path, ["hearth-drives", "mount", fs.path]); }
+    function unmount(fs) { run(fs.path, ["hearth-drives", "unmount", fs.path]); }
     function open(fs) { Launch.open(fs.mountpoint); root.popup.close(); }
     // Unmount everything on the disk, then power it off.
-    function safelyRemove(dev) {
-        const mounted = dev.filesystems.filter(f => f.mountpoint).map(f => f.path);
-        const script = 'set -e; disk=$1; shift; for p in "$@"; do udisksctl unmount --no-user-interaction -b "$p"; done; '
-                     + 'udisksctl power-off --no-user-interaction -b "$disk"';
-        run(dev.path, ["sh", "-c", script, "sh", dev.path].concat(mounted));
-    }
+    function safelyRemove(dev) { run(dev.path, ["hearth-drives", "remove", dev.path]); }
 
+    // The drives now and after every UDisks2 change (hearth-drives: UDisks2
+    // over D-Bus, used space from statvfs).
     Process {
-        id: lsblk
-        command: ["lsblk", "-J", "-b", "-o", "NAME,PATH,LABEL,SIZE,FSTYPE,MOUNTPOINTS,HOTPLUG,RM,TRAN,MODEL,TYPE,FSUSED,FSSIZE"]
-        running: true
-        stdout: StdioCollector {
-            onStreamFinished: root.parse(text)
-        }
-    }
-    function refresh() { if (!lsblk.running) lsblk.running = true; else refreshTimer.restart(); }
-
-    Timer {
-        id: refreshTimer
-        interval: 400
-        onTriggered: root.refresh()
-    }
-
-    Process {
-        id: monitor
-        command: ["udisksctl", "monitor"]
+        id: watch
+        command: ["hearth-drives", "watch"]
         running: true
         stdout: SplitParser {
-            onRead: line => refreshTimer.restart()
+            onRead: line => {
+                try { root.devices = JSON.parse(line).devices || []; } catch (e) {}
+            }
         }
-        onExited: monitorRestart.start()
+        onExited: watchRestart.start()
     }
     Timer {
-        id: monitorRestart
+        id: watchRestart
         interval: 5000
-        onTriggered: monitor.running = true
+        onTriggered: watch.running = true
     }
-
     Process {
         id: action
         stderr: StdioCollector {
@@ -125,13 +69,12 @@ Indicator {
         onExited: (code, status) => {
             if (code !== 0) root.error = actionErr.text.trim() || "Failed (exit " + code + ")";
             root.busyPath = "";
-            root.refresh();
         }
     }
 
     Connections {
         target: root.popup
-        function onOpenChanged() { if (root.popup.open) { root.error = ""; root.refresh(); } }
+        function onOpenChanged() { if (root.popup.open) root.error = ""; }
     }
 
     popupContent: ColumnLayout {

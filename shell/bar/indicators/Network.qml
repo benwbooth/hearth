@@ -9,7 +9,7 @@ import "../.."
 
 // Network: wired link, Wi-Fi (on/off, networks, connect with a password
 // prompt) and VPNs. Devices come from Quickshell.Networking; VPN profiles
-// aren't in that module, so they're listed and toggled with nmcli.
+// aren't in that module: hearth-network lists and toggles them over D-Bus.
 Indicator {
     id: root
 
@@ -22,7 +22,7 @@ Indicator {
     readonly property bool limited: Networking.connectivity === NetworkConnectivity.Limited
                                     || Networking.connectivity === NetworkConnectivity.Portal
 
-    // [{ name, type, active }] from nmcli.
+    // [{ name, type, uuid, active }] from hearth-network.
     property var vpns: []
     readonly property var activeVpns: vpns.filter(v => v.active)
     readonly property bool vpnUp: activeVpns.length > 0
@@ -70,58 +70,30 @@ Indicator {
         return lines.join("\n");
     }
 
-    // --- VPNs via nmcli ---------------------------------------------------
-    function splitTerse(line) {
-        // nmcli -t escapes ':' and '\' inside fields with a backslash.
-        const out = [];
-        let cur = "";
-        for (let i = 0; i < line.length; i++) {
-            const c = line[i];
-            if (c === "\\" && i + 1 < line.length) { cur += line[++i]; continue; }
-            if (c === ":") { out.push(cur); cur = ""; continue; }
-            cur += c;
-        }
-        out.push(cur);
-        return out;
-    }
-    function refreshVpns() { if (!vpnList.running) vpnList.running = true; }
+    // --- VPNs (hearth-network: NetworkManager over D-Bus) -----------------
     function toggleVpn(v) {
-        vpnToggle.command = ["nmcli", "connection", v.active ? "down" : "up", "id", v.name];
+        vpnToggle.command = ["hearth-network", v.active ? "down" : "up", v.uuid];
         vpnToggle.running = true;
     }
-
+    // The VPN list now and after every NetworkManager change.
     Process {
-        id: vpnList
-        command: ["nmcli", "-t", "-f", "NAME,TYPE,ACTIVE", "connection", "show"]
+        id: vpnWatch
+        command: ["hearth-network", "vpns"]
         running: true
-        property var acc: []
         stdout: SplitParser {
             onRead: line => {
-                const f = root.splitTerse(line);
-                if (f.length >= 3 && (f[1] === "vpn" || f[1] === "wireguard"))
-                    vpnList.acc.push({ name: f[0], type: f[1], active: f[2] === "yes" });
+                try { root.vpns = JSON.parse(line).vpns || []; } catch (e) {}
             }
         }
-        onStarted: acc = []
-        onExited: root.vpns = acc
+        onExited: vpnRestart.start()
     }
+    Timer { id: vpnRestart; interval: 10000; onTriggered: vpnWatch.running = true }
     Process {
         id: vpnToggle
         property string error: ""
         stderr: StdioCollector { onStreamFinished: vpnToggle.error = text.trim() }
         onStarted: error = ""
-        onExited: root.refreshVpns()
     }
-    // Any NetworkManager change refreshes the VPN list (debounced).
-    Process {
-        id: monitor
-        command: ["nmcli", "monitor"]
-        running: true
-        stdout: SplitParser { onRead: _ => vpnDebounce.restart() }
-        onExited: monitorRestart.start()
-    }
-    Timer { id: monitorRestart; interval: 10000; onTriggered: monitor.running = true }
-    Timer { id: vpnDebounce; interval: 400; onTriggered: root.refreshVpns() }
 
     // --- popup ------------------------------------------------------------
     popupContent: ColumnLayout {
@@ -131,7 +103,6 @@ Indicator {
         property var pskFor: null
         property string failure: ""
 
-        Component.onCompleted: root.refreshVpns()
 
         // Wired.
         Repeater {
