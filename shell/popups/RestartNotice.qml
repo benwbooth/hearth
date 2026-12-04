@@ -34,7 +34,7 @@ Scope {
     }
     Process {
         id: remover
-        command: ["rm", "-f", root.path]
+        command: ["hearth-sys", "rm", root.path]
     }
     Timer {
         id: announce

@@ -137,7 +137,7 @@ Singleton {
 
     Process {
         id: listBacklights
-        command: ["sh", "-c", "ls /sys/class/backlight 2>/dev/null"]
+        command: ["hearth-sys", "ls", "/sys/class/backlight"]
         running: true
         stdout: StdioCollector {
             onStreamFinished: root.backlightInfo = text.split("\n").filter(s => s).map(s => ({ device: s }))

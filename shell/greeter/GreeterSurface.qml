@@ -110,7 +110,7 @@ Item {
         Timer {
             running: root.isMain && (splashLogo.dir === "" || splashLogo.status !== Image.Loading)
             interval: 300
-            onTriggered: Quickshell.execDetached(["sh", "-c", "touch \"$XDG_RUNTIME_DIR/hearth-greeter-drawn\""])
+            onTriggered: Quickshell.execDetached(["hearth-sys", "touch", Quickshell.env("XDG_RUNTIME_DIR") + "/hearth-greeter-drawn"])
         }
     }
     Timer { id: readyFallback; property bool done: false; interval: 800; running: true; onTriggered: done = true }

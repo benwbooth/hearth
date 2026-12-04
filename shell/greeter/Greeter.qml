@@ -237,7 +237,7 @@ Singleton {
     }
     Process {
         id: caps
-        command: ["sh", "-c", "cat /sys/class/leds/*::capslock/brightness 2>/dev/null"]
+        command: ["hearth-sys", "capslock"]
         stdout: StdioCollector { onStreamFinished: root.capsLock = /[1-9]/.test(text) }
     }
 

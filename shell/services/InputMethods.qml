@@ -394,7 +394,7 @@ Singleton {
     // writeFile(path, text, done): through a temp file, folders made first.
     function writeFile(path, text, done) {
         const p = writeProc.createObject(root, { done: done || null });
-        p.command = ["sh", "-c", 'mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1.tmp" && mv -f "$1.tmp" "$1"', "sh", path, text];
+        p.command = ["hearth-sys", "write", path, text];
         p.running = true;
     }
     Component {

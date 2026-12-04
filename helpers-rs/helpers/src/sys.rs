@@ -16,10 +16,24 @@
 //!   kill [-SIG] PID...
 //!   trash PATH...                               the freedesktop trash (no gio)
 //!   play [--volume 0..1] FILE.oga               a sound effect through PipeWire (pw_audio)
-//!   touch|rm|mkdir PATH...                     (mkdir makes parents; rm ignores missing; touch makes parents)
-//!   write PATH TEXT                             atomically (temp file + rename), parents made
+//!   touch|rm|mkdir [--private] PATH...         (mkdir makes parents; rm ignores missing; touch makes parents)
+//!   write [--private] PATH TEXT                 atomically (temp file + rename), parents made; --private = 0600
+//!   copy SRC DEST                               parents made
+//!   read-glob GLOB                              JSON {path: text} of the matching files
+//!   ls DIR [SUFFIX]                             names in DIR (ending in SUFFIX, which is cut off)
+//!   kill-procs REGEX VAR                        SIGTERM this user's processes whose command line matches
+//!                                               REGEX and whose environment has our value of VAR
+//!   desktop-file ID                             JSON {path, real, modified} of the app's .desktop file
+//!   desktop-file-local ID                       copy the app's .desktop file into ~/.local/share/applications
+//!                                               (if not there yet, made writable) and print its path
+//!   autostart on|off ID                         copy its .desktop file into ~/.config/autostart, or remove it
+//!   arbor-config-write PATH TEXT                write if changed, after `arbor validate` accepts it
+//!   greeter-mirror DIR SRC [removed]            copy an arbor config piece for the login screen
+//!   capslock                                    1 or 0
+//!   lock-probe PAMDIR                           4 lines: password PAM service, fingerprint service,
+//!                                               real name, avatar file (the lock screen's setup)
 //!   ln TARGET LINK                              symlink, replacing LINK, parents made
-//!   check which:CMD exists:PATH unit-file:NAME  JSON {"which:CMD": true, ...}
+//!   check which:CMD exists:PATH unit-file:NAME icons:THEME/cursors  JSON {"which:CMD": true, ...}
 //!   cursor THEME SIZE                           the pointer theme for apps: dconf, GTK settings.ini,
 //!                                               ~/.icons/default, X resources (Xcursor.*)
 //!   dconf-write KEY GVARIANT | dconf-reset KEY | dconf-dump [PREFIX]
@@ -65,11 +79,74 @@ pub fn main(args: Vec<String>) -> Result<i32> {
         "kill" => kill(&a),
         "trash" => a.iter().try_for_each(|p| hearth_common::desktop::trash(p)),
         "play" => play(&a),
-        "touch" | "rm" | "mkdir" => files(&verb, &a),
-        "write" => match a.as_slice() {
-            [path, text, ..] => write_atomic(path, text),
-            _ => Err("write PATH TEXT".into()),
+        "touch" | "rm" | "mkdir" => {
+            let private = take_flag(&mut a, "--private");
+            files(&verb, &a, private)
+        }
+        "write" => {
+            let private = take_flag(&mut a, "--private");
+            match a.as_slice() {
+                [path, text, ..] => write_file(path, text, private),
+                _ => Err("write PATH TEXT".into()),
+            }
+        }
+        "copy" => match a.as_slice() {
+            [src, dest, ..] => parent(dest).and_then(|_| std::fs::copy(src, dest).map(|_| ()).map_err(|e| format!("{dest}: {e}"))),
+            _ => Err("copy SRC DEST".into()),
         },
+        "read-glob" => {
+            let mut m = serde_json::Map::new();
+            for p in glob::glob(a.first().map(String::as_str).unwrap_or("")).into_iter().flatten().flatten() {
+                if let Ok(t) = std::fs::read_to_string(&p) { m.insert(p.to_string_lossy().into_owned(), Value::String(t)); }
+            }
+            emit(&Value::Object(m));
+            Ok(())
+        }
+        "ls" => {
+            let suffix = a.get(1).map(String::as_str).unwrap_or("");
+            let mut names: Vec<String> = std::fs::read_dir(a.first().map(String::as_str).unwrap_or(".")).into_iter().flatten().flatten()
+                .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(suffix)).map(String::from))
+                .filter(|n| !n.starts_with('.')).collect();
+            names.sort();
+            for n in names { println!("{n}"); }
+            Ok(())
+        }
+        "kill-procs" => match a.as_slice() {
+            [re, var, ..] => kill_procs(re, var),
+            _ => Err("kill-procs REGEX VAR".into()),
+        },
+        "desktop-file" => match desktop_file(a.first().map(String::as_str).unwrap_or("")) {
+            Some(p) => {
+                let real = std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+                let modified = if real.starts_with("/nix/store") { String::new() } else {
+                    std::fs::metadata(&real).and_then(|m| m.modified()).ok()
+                        .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
+                };
+                emit(&json!({"path": p, "real": real, "modified": modified}));
+                Ok(())
+            }
+            None => Err("no desktop file".into()),
+        },
+        "desktop-file-local" => desktop_file_local(a.first().map(String::as_str).unwrap_or("")).map(|p| println!("{p}")),
+        "autostart" => match a.as_slice() {
+            [on, id, ..] => autostart(on == "on", id),
+            _ => Err("autostart on|off ID".into()),
+        },
+        "arbor-config-write" => match a.as_slice() {
+            [path, text, ..] => arbor_config_write(path, text),
+            _ => Err("arbor-config-write PATH TEXT".into()),
+        },
+        "greeter-mirror" => match a.as_slice() {
+            [dir, src, rest @ ..] => greeter_mirror(dir, src, rest.first().is_some_and(|r| r == "removed")),
+            _ => Err("greeter-mirror DIR SRC [removed]".into()),
+        },
+        "lock-probe" => { lock_probe(a.first().map(String::as_str).unwrap_or("/etc/pam.d")); Ok(()) }
+        "capslock" => {
+            let on = glob::glob("/sys/class/leds/*::capslock/brightness").into_iter().flatten().flatten()
+                .any(|p| std::fs::read_to_string(p).is_ok_and(|t| t.trim() != "0"));
+            println!("{}", if on { 1 } else { 0 });
+            Ok(())
+        }
         "ln" => match a.as_slice() {
             [target, link, ..] => symlink(target, link),
             _ => Err("ln TARGET LINK".into()),
@@ -357,17 +434,19 @@ fn parent(path: &str) -> Result<(), String> {
     }
 }
 
-fn files(verb: &str, paths: &[String]) -> Result<(), String> {
+fn files(verb: &str, paths: &[String], private: bool) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     for p in paths {
         let r = match verb {
-            "mkdir" => std::fs::create_dir_all(p),
+            "mkdir" => std::fs::DirBuilder::new().recursive(true).mode(if private { 0o700 } else { 0o777 }).create(p),
             "rm" => match std::fs::remove_file(p) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 r => r,
             },
             _ => {
                 parent(p)?;
-                std::fs::OpenOptions::new().create(true).append(true).open(p).map(|_| ())
+                std::fs::OpenOptions::new().create(true).append(true).mode(if private { 0o600 } else { 0o666 })
+                    .open(p).map(|_| ())
             }
         };
         r.map_err(|e| format!("{p}: {e}"))?;
@@ -375,10 +454,19 @@ fn files(verb: &str, paths: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn write_atomic(path: &str, text: &str) -> Result<(), String> {
+fn write_atomic(path: &str, text: &str) -> Result<(), String> { write_file(path, text, false) }
+
+/// Writes `text` to `path` through a temp file + rename; `private` = 0600.
+fn write_file(path: &str, text: &str, private: bool) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
     parent(path)?;
     let tmp = format!("{path}.tmp{}", std::process::id());
-    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)).map_err(|e| {
+    let r = std::fs::OpenOptions::new().create(true).write(true).truncate(true)
+        .mode(if private { 0o600 } else { 0o666 }).open(&tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .and_then(|_| std::fs::rename(&tmp, path));
+    r.map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("{path}: {e}")
     })
@@ -400,6 +488,11 @@ fn check(items: &[String]) -> Value {
         let v = match kind {
             "which" => hearth_common::which(arg).is_some(),
             "exists" => std::path::Path::new(arg).exists(),
+            // A folder under any icon theme base (~/.icons, the data dirs' icons/).
+            "icons" => std::iter::once(hearth_common::home().join(".icons"))
+                .chain(data_dirs().into_iter().map(|d| d.join("icons")))
+                .chain(std::iter::once(std::path::PathBuf::from("/run/current-system/sw/share/icons")))
+                .any(|b| b.join(arg).is_dir()),
             "unit-file" => user.get_or_init(|| Systemd::user().ok()).as_ref().is_some_and(|s| s.has_unit_file(arg)),
             _ => false,
         };
@@ -540,4 +633,154 @@ fn xrdb_merge(set: &[(&str, &str)]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     conn.flush().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+// ------------------------------------------------------------- processes by name
+
+/// SIGTERM this user's processes whose command line (args joined by
+/// spaces) matches `re` and whose environment has our value of `var`
+/// (another session's or test rig's copy is left alone).
+fn kill_procs(re: &str, var: &str) -> Result<(), String> {
+    let re = regex::Regex::new(re).map_err(|e| e.to_string())?;
+    let want = format!("{var}={}", std::env::var(var).unwrap_or_default());
+    let uid = hearth_common::passwd::uid();
+    let me = std::process::id();
+    for ent in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Some(pid) = ent.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        if pid == me { continue; }
+        use std::os::unix::fs::MetadataExt;
+        if ent.metadata().map(|m| m.uid()).ok() != Some(uid) { continue; }
+        let Ok(cmd) = std::fs::read(format!("/proc/{pid}/cmdline")) else { continue };
+        let cmd: String = cmd.split(|&b| b == 0).filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).into_owned()).collect::<Vec<_>>().join(" ");
+        if !re.is_match(&cmd) { continue; }
+        let Ok(env) = std::fs::read(format!("/proc/{pid}/environ")) else { continue };
+        if env.split(|&b| b == 0).any(|e| e == want.as_bytes()) {
+            unsafe { libc::kill(pid as i32, libc::SIGTERM); }
+        }
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------- desktop files
+
+fn data_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs = vec![hearth_common::data_home()];
+    let sys = hearth_common::env("XDG_DATA_DIRS").unwrap_or_else(|| "/run/current-system/sw/share".into());
+    dirs.extend(sys.split(':').filter(|s| !s.is_empty()).map(std::path::PathBuf::from));
+    dirs
+}
+
+/// An app's .desktop file by id ("org.kde.dolphin"; "a-b" also as "a/b.desktop").
+fn desktop_file(id: &str) -> Option<std::path::PathBuf> {
+    if id.is_empty() || id.contains("..") { return None; }
+    for d in data_dirs() {
+        let apps = d.join("applications");
+        for f in [apps.join(format!("{id}.desktop")), apps.join(format!("{}.desktop", id.replace('-', "/")))] {
+            if f.is_file() { return Some(f); }
+        }
+    }
+    None
+}
+
+fn autostart(on: bool, id: &str) -> Result<(), String> {
+    let dir = hearth_common::config_home().join("autostart");
+    let dest = dir.join(format!("{id}.desktop"));
+    if !on {
+        return match std::fs::remove_file(&dest) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    }
+    let src = desktop_file(id).ok_or_else(|| format!("no desktop file for {id}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let text = std::fs::read(&src).map_err(|e| e.to_string())?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(&dest, text).and_then(|_| std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o644)))
+        .map_err(|e| e.to_string())
+}
+
+// ------------------------------------------------------------- arbor config
+
+/// Writes an arbor config piece when it changed, only if `arbor validate`
+/// (arbor's own check; skipped where arbor isn't installed) accepts it.
+/// Exit 1 + arbor's message when it doesn't, 3 when it can't be written.
+fn arbor_config_write(path: &str, text: &str) -> Result<(), String> {
+    let text = format!("{}\n", text.trim_end_matches('\n'));
+    if std::fs::read_to_string(path).is_ok_and(|cur| cur.trim_end_matches('\n') == text.trim_end_matches('\n')) { return Ok(()); }
+    parent(path)?;
+    let tmp = format!("{path}.{}.kdl", std::process::id());
+    std::fs::write(&tmp, &text).map_err(|e| format!("{path}: {e}"))?;
+    if let Some(arbor) = hearth_common::which("arbor") {
+        let out = std::process::Command::new(arbor).args(["validate", "-c", &tmp])
+            .stdin(std::process::Stdio::null()).output();
+        match out {
+            Ok(o) if o.status.success() => {}
+            Ok(o) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!("{}{}", String::from_utf8_lossy(&o.stderr), String::from_utf8_lossy(&o.stdout)).trim().to_string());
+            }
+            Err(e) => { let _ = std::fs::remove_file(&tmp); return Err(e.to_string()); }
+        }
+    }
+    std::fs::rename(&tmp, path).map_err(|e| { let _ = std::fs::remove_file(&tmp); format!("{path}: {e}") })
+}
+
+/// Copies an arbor config piece into the greeter's folder (colour profiles
+/// in a home folder left out: the greeter user can't read them), or removes
+/// it there. Nothing when that folder is missing or not writable.
+fn greeter_mirror(dir: &str, src: &str, removed: bool) -> Result<(), String> {
+    let d = std::path::Path::new(dir);
+    if !d.is_dir() || !hearth_common::access(d, libc::W_OK) { return Ok(()); }
+    let name = std::path::Path::new(src).file_name().ok_or("no file name")?.to_string_lossy().into_owned();
+    match std::fs::read_to_string(src) {
+        Ok(t) => {
+            let kept: String = t.lines().filter(|l| !l.contains("color-profile \"/home/")).map(|l| format!("{l}\n")).collect();
+            let tmp = d.join(format!(".{name}.tmp"));
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&tmp, kept)
+                .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o664)))
+                .and_then(|_| std::fs::rename(&tmp, d.join(&name)))
+                .map_err(|e| e.to_string())
+        }
+        Err(_) if removed => match std::fs::remove_file(d.join(&name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        },
+        Err(_) => Ok(()),
+    }
+}
+
+// ------------------------------------------------------------- lock screen
+
+fn lock_probe(pam: &str) {
+    let d = std::path::Path::new(pam);
+    let pw = ["hearth-lock", "kde", "login"].into_iter().find(|s| d.join(s).exists()).unwrap_or("");
+    let fp_ok = hearth_common::which("fprintd-list").is_some() || hearth_common::env("HEARTH_LOCK_PAM_DIR").is_some();
+    let fp = if fp_ok { ["hearth-lock-fingerprint", "kde-fingerprint"].into_iter().find(|s| d.join(s).exists()).unwrap_or("") } else { "" };
+    let me = hearth_common::passwd::by_uid(hearth_common::passwd::uid());
+    let name = me.as_ref().map(|e| e.gecos.split(',').next().unwrap_or("").to_string()).unwrap_or_default();
+    let user = me.as_ref().map(|e| e.name.clone()).or_else(|| hearth_common::env("USER")).unwrap_or_default();
+    // HEARTH_USER_MOCK_DIR: test runs of Settings > Users & Accounts.
+    let icons = hearth_common::env("HEARTH_USER_MOCK_DIR").map(|m| format!("{m}/icons"))
+        .unwrap_or_else(|| "/var/lib/AccountsService/icons".into());
+    let home = hearth_common::home();
+    let av = [std::path::PathBuf::from(&icons).join(&user), home.join(".face"), home.join(".face.icon")].into_iter()
+        .find(|f| std::fs::metadata(f).is_ok_and(|m| m.len() > 0) && hearth_common::access(f, libc::R_OK))
+        .map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    println!("{pw}\n{fp}\n{name}\n{av}");
+}
+
+fn desktop_file_local(id: &str) -> Result<String, String> {
+    let dir = hearth_common::data_home().join("applications");
+    let dest = dir.join(format!("{id}.desktop"));
+    if !dest.is_file() {
+        let src = desktop_file(id).ok_or_else(|| format!("no desktop file for {id}"))?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::copy(&src, &dest).map_err(|e| e.to_string())?;
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&dest).map(|m| m.permissions().mode()).unwrap_or(0o644) | 0o200;
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
+    }
+    Ok(dest.to_string_lossy().into_owned())
 }

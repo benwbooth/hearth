@@ -269,7 +269,7 @@ Singleton {
     // The config dir may not exist yet; FileView writes atomically after.
     Process {
         id: mkdir
-        command: ["mkdir", "-p", root.dir]
+        command: ["hearth-sys", "mkdir", root.dir]
         onExited: file.setText(JSON.stringify(root.data, null, 2) + "\n")
     }
 

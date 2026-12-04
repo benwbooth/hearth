@@ -129,7 +129,7 @@ ColumnLayout {
     }
 
     // Rendered pictures (crops, monograms) go to the cache before saving.
-    Process { running: true; command: ["mkdir", "-p", Quickshell.cachePath("avatars")] }
+    Process { running: true; command: ["hearth-sys", "mkdir", Quickshell.cachePath("avatars")] }
     function newCachePath() { return Quickshell.cachePath("avatars/avatar-" + Date.now() + ".png"); }
     function saveRendered(item, id, done) {
         // grabToImage multiplies the size by the screen's scale itself.

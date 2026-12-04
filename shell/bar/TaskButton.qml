@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.SystemTray
 import "../widgets"
@@ -648,9 +649,22 @@ MouseArea {
                 visible: !!task.entry
                 text: "Edit Application…"
                 icon: "document-edit"
-                onTriggered: { menu.close(); Quickshell.execDetached(["sh", "-c", 'id="$1"; d="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$d"; '
-                    + '[ -f "$d/$id.desktop" ] || for p in $(echo "${XDG_DATA_DIRS:-/run/current-system/sw/share}" | tr : " "); do [ -f "$p/applications/$id.desktop" ] && cp "$p/applications/$id.desktop" "$d/" && chmod u+w "$d/$id.desktop" && break; done; '
-                    + 'exec tessera --new-window --run "${EDITOR:-nano} \"$d/$id.desktop\""', "sh", task.modelData.key]); }
+                onTriggered: {
+                    menu.close();
+                    editProc.command = ["hearth-sys", "desktop-file-local", task.modelData.key];
+                    editProc.running = true;
+                }
+            }
+            // Your own copy of its .desktop file (made if needed), in $EDITOR in a terminal.
+            Process {
+                id: editProc
+                stdout: StdioCollector {
+                    onStreamFinished: {
+                        const f = text.trim();
+                        if (f) Quickshell.execDetached(["tessera", "--new-window", "--run",
+                                                        (Quickshell.env("EDITOR") || "nano") + " \"" + f + "\""]);
+                    }
+                }
             }
 
             // Quit.

@@ -66,20 +66,6 @@ Singleton {
         }
     }
 
-    // `arbor validate` is skipped when arbor isn't installed (Hyprland).
-    readonly property string script: '
-set -u
-dir=$(dirname "$1"); mkdir -p "$dir" || exit 3
-if [ -f "$1" ] && [ "$(cat "$1")" = "$2" ]; then exit 0; fi
-tmp=$(mktemp "$1.XXXXXX.kdl") || exit 3
-printf "%s\\n" "$2" > "$tmp"
-if command -v arbor >/dev/null 2>&1; then
-  if ! arbor validate -c "$tmp" >"$tmp.out" 2>&1; then
-    cat "$tmp.out" >&2; rm -f "$tmp" "$tmp.out"; exit 1
-  fi
-  rm -f "$tmp.out"
-fi
-mv -f "$tmp" "$1"'
 
     // arbor's real config: devloop installs hearth's arbor/config.kdl into
     // ~/.config/hearth/arbor/ (~/.config/arbor/config.kdl only includes it);
@@ -98,12 +84,13 @@ mv -f "$tmp" "$1"'
 
     function write(name, text, cb) {
         const p = writerComp.createObject(root, { name: name, cb: cb || null });
-        p.command = ["sh", "-c", root.script, "sh", root.path(name), text.replace(/\n+$/, "")];
+        // Written only if `arbor validate` accepts it (skipped where arbor isn't installed).
+        p.command = ["hearth-sys", "arbor-config-write", root.path(name), text.replace(/\n+$/, "")];
         p.running = true;
     }
     function remove(name, cb) {
         const p = writerComp.createObject(root, { name: name, cb: cb || null });
-        p.command = ["rm", "-f", root.path(name)];
+        p.command = ["hearth-sys", "rm", root.path(name)];
         p.running = true;
     }
 
@@ -116,19 +103,10 @@ mv -f "$tmp" "$1"'
     readonly property string greeterDir: Quickshell.env("HEARTH_GREETER_DIR") || "/var/lib/hearth/greeter"
     readonly property bool mirrorForGreeter: Quickshell.env("HEARTH_SESSION_DRYRUN") !== "1"
                                              && Quickshell.env("HEARTH_GREETER") !== "1"
-    readonly property string mirrorScript: '
-d=$1; src=$2; name=$(basename "$src")
-[ -d "$d" ] && [ -w "$d" ] || exit 0
-if [ -f "$src" ]; then
-  # Colour profiles in your home are out of the greeter\'s reach.
-  grep -v "color-profile \"/home/" "$src" > "$d/.$name.tmp" && chmod 664 "$d/.$name.tmp" && mv -f "$d/.$name.tmp" "$d/$name"
-elif [ "$3" = removed ]; then
-  rm -f "$d/$name"
-fi'
     function mirror(name, removed) {
         if (!root.mirrorForGreeter || root.greeterFiles.indexOf(name) < 0) return;
         const p = mirrorComp.createObject(root);
-        p.command = ["sh", "-c", root.mirrorScript, "sh", root.greeterDir, root.path(name), removed ? "removed" : ""];
+        p.command = ["hearth-sys", "greeter-mirror", root.greeterDir, root.path(name), removed ? "removed" : ""];
         p.running = true;
     }
     Component {

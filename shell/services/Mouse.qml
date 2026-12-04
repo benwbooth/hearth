@@ -75,11 +75,13 @@ cursor {
     Process {
         id: findTheme
         running: true
-        command: ["sh", "-c", "for d in \"$HOME/.icons\" \"$HOME/.local/share/icons\" $(echo \"${XDG_DATA_DIRS:-/run/current-system/sw/share}\" | tr : ' ' | sed 's|$|/icons|g') /run/current-system/sw/share/icons; do for t in macOS Adwaita; do [ -d \"$d/$t/cursors\" ] && echo $t; done; done; true"]
+        command: ["hearth-sys", "check", "icons:macOS/cursors", "icons:Adwaita/cursors"]
         stdout: StdioCollector {
             onStreamFinished: {
-                root.macInstalled = text.indexOf("macOS") >= 0;
-                root.adwaitaInstalled = text.indexOf("Adwaita") >= 0;
+                let c = {};
+                try { c = JSON.parse(text); } catch (e) {}
+                root.macInstalled = !!c["icons:macOS/cursors"];
+                root.adwaitaInstalled = !!c["icons:Adwaita/cursors"];
                 root.applyCursor();
             }
         }

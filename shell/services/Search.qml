@@ -326,7 +326,7 @@ Singleton {
         { id: "manage", title: "Snippets, Quicklinks & Aliases…", icon: "preferences-system", words: "snippets quicklinks aliases manage create new add edit",
           run: () => Settings.openRequested("search") },
         { id: "scripts", title: "Open Scripts Folder", icon: "folder", words: "scripts script commands folder",
-          run: () => { Quickshell.execDetached(["mkdir", "-p", root.scriptsDir]); Launch.open(root.scriptsDir); } }
+          run: () => { Quickshell.execDetached(["hearth-sys", "mkdir", root.scriptsDir]); Launch.open(root.scriptsDir); } }
     ]
     function modeResult(m) {
         return { kind: "mode", mode: m.key, title: m.title, subtitle: "Type “" + m.key + " ”", icon: m.icon, key: "mode:" + m.key };

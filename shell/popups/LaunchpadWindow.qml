@@ -883,16 +883,21 @@ Scope {
                         hoverCard.y = win.snap(Math.max(16, Math.min(stage.height - hoverCard.height - 16, p.y)));
                         hoverCard.shown = true;
                         fileProc.running = false;
-                        fileProc.command = ["sh", "-c",
-                            'id="$1"; for d in "${XDG_DATA_HOME:-$HOME/.local/share}" $(echo "${XDG_DATA_DIRS:-/run/current-system/sw/share}" | tr : " "); do '
-                            + 'f="$d/applications/$id.desktop"; if [ -f "$f" ]; then echo "$f"; r=$(readlink -f "$f"); [ "$r" != "$f" ] && echo "$r"; '
-                            + 'case "$r" in /nix/store/*) ;; *) stat -c %y "$r" | cut -c1-16 ;; esac; exit 0; fi; done', "sh", hoverCard.app.key];
+                        fileProc.command = ["hearth-sys", "desktop-file", hoverCard.app.key];
                         fileProc.running = true;
                     }
                 }
                 Process {
                     id: fileProc
-                    stdout: StdioCollector { onStreamFinished: hoverCard.fileInfo = text.trim() }
+                    // The file, where its link leads, and when it changed (not for the Nix store).
+                    stdout: StdioCollector {
+                        onStreamFinished: {
+                            let f = null;
+                            try { f = JSON.parse(text); } catch (e) {}
+                            hoverCard.fileInfo = !f ? "" : [f.path].concat(f.real !== f.path ? [f.real] : [])
+                                .concat(f.modified ? [f.modified] : []).join("\n");
+                        }
+                    }
                 }
                 // The package, from the command: Flatpak, a Nix store path, or the PATH.
                 readonly property string pkg: {

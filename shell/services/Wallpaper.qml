@@ -781,7 +781,7 @@ Singleton {
         interval: 300
         onTriggered: {
             if (!root.file) return;
-            Quickshell.execDetached(["sh", "-c", 'mkdir -p "$(dirname "$2")" && ln -sfn "$1" "$2"', "sh", root.file, root.stableLink]);
+            Quickshell.execDetached(["hearth-sys", "ln", root.file, root.stableLink]);
             exportTimer.restart();
         }
     }
@@ -826,9 +826,7 @@ Singleton {
     function backgroundReady() {
         if (root.surfaceUp) return;
         root.surfaceUp = true;
-        Quickshell.execDetached(["sh", "-c",
-            'for p in $(pgrep -u "$(id -u)" -x swaybg); do '
-            + 'tr "\\0" "\\n" < /proc/$p/environ 2>/dev/null | grep -qx "WAYLAND_DISPLAY=$WAYLAND_DISPLAY" && kill $p; done']);
+        Quickshell.execDetached(["hearth-sys", "kill-procs", "^(\\S*/)?swaybg( |$)", "WAYLAND_DISPLAY"]);
     }
 
     // ---------------------------------------------------------------- IPC
@@ -872,10 +870,17 @@ Singleton {
                           + "." + (root.file.split(".").pop() || "jpg")
                         : root.file.split("/").pop();
         const src = it ? it.file : root.file;
-        Quickshell.execDetached(["sh", "-c",
-            'mkdir -p "$HOME/Pictures" && cp -f "$1" "$HOME/Pictures/$2" '
-            + '&& notify-send -a Wallpaper -i image-x-generic "Saved $2" "in ~/Pictures"',
-            "sh", src, base]);
+        saveProc.base = base;
+        saveProc.command = ["hearth-sys", "copy", src, root.home + "/Pictures/" + base];
+        saveProc.running = true;
+    }
+    Process {
+        id: saveProc
+        property string base: ""
+        onExited: code => {
+            if (code === 0) Quickshell.execDetached(["hearth-sys", "notify", "-a", "Wallpaper", "-i", "image-x-generic",
+                                                     "Saved " + base, "in ~/Pictures"]);
+        }
     }
     // ---------------------------------------------------------------- load
 
@@ -883,15 +888,15 @@ Singleton {
     Process {
         id: histLoad
         running: true
-        command: ["sh", "-c", 'for f in "$1"/*/history.json; do [ -f "$f" ] || continue; '
-                  + 'printf "%s\\t" "$(basename "$(dirname "$f")")"; tr -d "\\n" < "$f"; echo; done', "sh", root.cacheDir]
+        command: ["hearth-sys", "read-glob", root.cacheDir + "/*/history.json"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const h = {};
-                for (const line of text.split("\n")) {
-                    const tab = line.indexOf("\t");
-                    if (tab < 0) continue;
-                    try { h[line.slice(0, tab)] = JSON.parse(line.slice(tab + 1)); } catch (e) {}
+                let files = {};
+                try { files = JSON.parse(text); } catch (e) {}
+                for (const f in files) {
+                    const parts = f.split("/");
+                    try { h[parts[parts.length - 2]] = JSON.parse(files[f]); } catch (e) {}
                 }
                 root.histories = h;
                 root.historiesLoaded = true;

@@ -315,14 +315,24 @@ Singleton {
     }
 
     // Show the app's .desktop file in the file manager (grove, through
-    // FileManager1), found off the UI thread by a small shell lookup over
-    // the data dirs.
+    // FileManager1), found off the UI thread by hearth-sys desktop-file.
     function showInFiles(id) {
-        Quickshell.execDetached(["sh", "-c",
-            'id="$1"; for d in "${XDG_DATA_HOME:-$HOME/.local/share}" $(echo "${XDG_DATA_DIRS:-/run/current-system/sw/share}" | tr : " "); do '
-            + 'f="$d/applications/$id.desktop"; [ -f "$f" ] || f="$d/applications/$(echo "$id" | tr - /).desktop"; '
-            + 'if [ -f "$f" ]; then f=$(readlink -f "$f"); busctl --user call org.freedesktop.FileManager1 /org/freedesktop/FileManager1 '
-            + 'org.freedesktop.FileManager1 ShowItems ass 1 "file://$f" "" >/dev/null 2>&1 || xdg-open "$(dirname "$f")"; exit 0; fi; done', "sh", id]);
+        const p = showProc.createObject(root, { command: ["hearth-sys", "desktop-file", id] });
+        p.running = true;
+    }
+    Component {
+        id: showProc
+        Process {
+            stdout: StdioCollector {
+                onStreamFinished: {
+                    let f = null;
+                    try { f = JSON.parse(text); } catch (e) {}
+                    if (f && f.real) Quickshell.execDetached(["hearth-sys", "call", "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+                                                             "org.freedesktop.FileManager1", "ShowItems", "ass", "1", "file://" + f.real, ""]);
+                }
+            }
+            onExited: Qt.callLater(() => destroy())
+        }
     }
 
     IpcHandler {

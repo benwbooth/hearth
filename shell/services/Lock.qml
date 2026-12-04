@@ -137,7 +137,7 @@ Singleton {
         root.locked = true;
         secureWatch.interval = 4000;
         secureWatch.restart();
-        Quickshell.execDetached(["sh", "-c", 'umask 077; : > "$1"', "sh", root.flagFile]);
+        Quickshell.execDetached(["hearth-sys", "write", "--private", root.flagFile, ""]);
         console.info("hearth lock: locked (" + why + ")");
     }
 
@@ -218,7 +218,7 @@ Singleton {
         root.unlocking = false;
         root.fieldShown = false;
         root.message = "";
-        Quickshell.execDetached(["rm", "-f", root.flagFile]);
+        Quickshell.execDetached(["hearth-sys", "rm", root.flagFile]);
     }
     // The compositor never confirmed the lock, or ended it: ask again a
     // few times (arbor takes a new locker once the old one's client is
@@ -233,8 +233,7 @@ Singleton {
             console.warn("hearth lock: lock not confirmed; asking again in " + d / 1000 + " s (try "
                          + (root.lockAttempt + 1) + " of " + (root.retryDelays.length + 1) + ")");
             root.retrying = true;
-            Quickshell.execDetached(["sh", "-c", 'umask 077; printf "%s\\n" "$2" > "$1"', "sh",
-                                     root.flagFile, String(root.lockAttempt)]);
+            Quickshell.execDetached(["hearth-sys", "write", "--private", root.flagFile, String(root.lockAttempt) + "\n"]);
             // Drop the refused lock object first; locked=true makes a new one.
             root.locked = false;
             lockRetry.interval = d;
@@ -247,7 +246,7 @@ Singleton {
         root.unlocking = false;
         root.buffer = "";
         pending.value = "";
-        Quickshell.execDetached(["rm", "-f", root.flagFile]);
+        Quickshell.execDetached(["hearth-sys", "rm", root.flagFile]);
         fallbackLocker();
     }
     function fallbackLocker() {
@@ -417,17 +416,7 @@ Singleton {
 
     Process {
         id: probe
-        command: ["sh", "-c", `
-d="$1"
-pw=""; for s in hearth-lock kde login; do [ -e "$d/$s" ] && { pw=$s; break; }; done
-fp=""; if command -v fprintd-list >/dev/null 2>&1 || [ -n "$HEARTH_LOCK_PAM_DIR" ]; then
-  for s in hearth-lock-fingerprint kde-fingerprint; do [ -e "$d/$s" ] && { fp=$s; break; }; done
-fi
-name=$(getent passwd "$USER" | cut -d: -f5 | cut -d, -f1)
-# HEARTH_USER_MOCK_DIR: test runs of Settings > Users & Accounts (helpers/hearth-user).
-icons=/var/lib/AccountsService/icons; [ -n "$HEARTH_USER_MOCK_DIR" ] && icons=$HEARTH_USER_MOCK_DIR/icons
-av=""; for f in "$icons/$USER" "$HOME/.face" "$HOME/.face.icon"; do [ -r "$f" ] && [ -s "$f" ] && { av=$f; break; }; done
-printf '%s\\n%s\\n%s\\n%s\\n' "$pw" "$fp" "$name" "$av"`, "sh", root.pamDir]
+        command: ["hearth-sys", "lock-probe", root.pamDir]
         stdout: StdioCollector {
             onStreamFinished: {
                 const l = text.split("\n");
@@ -448,8 +437,8 @@ printf '%s\\n%s\\n%s\\n%s\\n' "$pw" "$fp" "$name" "$av"`, "sh", root.pamDir]
     }
     Process {
         id: caps
-        command: ["sh", "-c", "cat /sys/class/leds/*::capslock/brightness 2>/dev/null"]
-        stdout: StdioCollector { onStreamFinished: root.capsLock = /[1-9]/.test(text) }
+        command: ["hearth-sys", "capslock"]
+        stdout: StdioCollector { onStreamFinished: root.capsLock = text.trim() === "1" }
     }
 
 
@@ -477,11 +466,13 @@ printf '%s\\n%s\\n%s\\n%s\\n' "$pw" "$fp" "$name" "$av"`, "sh", root.pamDir]
     // while asking again (see retryDelays).
     Process {
         id: restoreCheck
-        command: ["sh", "-c", '[ -e "$1" ] && printf "locked %s\\n" "$(cat "$1")"', "sh", root.flagFile]
+        command: ["hearth-sys", "read-glob", root.flagFile]
         stdout: StdioCollector {
             onStreamFinished: {
-                const m = /^locked\s*(\d*)/.exec(text);
-                if (!m) return;
+                let files = {};
+                try { files = JSON.parse(text); } catch (e) { return; }
+                if (!(root.flagFile in files)) return;
+                const m = /^\s*(\d*)/.exec(files[root.flagFile]);
                 root.lock("restore");
                 root.lockAttempt = Math.min(parseInt(m[1]) || 0, root.retryDelays.length);
             }

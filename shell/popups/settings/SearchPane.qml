@@ -427,7 +427,7 @@ ColumnLayout {
             note: "Programs and scripts in ~/.config/hearth/scripts show up in Search as commands. A line “# title: Name” names one (Raycast's “@raycast.title” works too)."
             PushButton {
                 text: "Open Folder"
-                onClicked: { Quickshell.execDetached(["mkdir", "-p", Search.scriptsDir]); Launch.open(Search.scriptsDir); }
+                onClicked: { Quickshell.execDetached(["hearth-sys", "mkdir", Search.scriptsDir]); Launch.open(Search.scriptsDir); }
             }
         }
     }

@@ -511,7 +511,7 @@ Singleton {
             cacheView.setText(JSON.stringify(out));
         }
     }
-    Process { id: cacheMkdir; command: ["mkdir", "-p", root.cacheFile.replace(/\/[^/]*$/, "")] }
+    Process { id: cacheMkdir; command: ["hearth-sys", "mkdir", root.cacheFile.replace(/\/[^/]*$/, "")] }
     FileView {
         id: cacheView
         path: root.cacheFile
