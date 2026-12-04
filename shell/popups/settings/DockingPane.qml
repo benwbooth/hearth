@@ -221,8 +221,8 @@ ColumnLayout {
                 ["Super+Shift+drag", "Zoom to the rectangle you draw (Esc cancels)"],
                 ["Super+Z / Super+X / Super+A", "Zoom out / in / show all"]
             ].concat(Settings.docking.keys ? Docking.keyTable(Settings.docking.fileManager)
-                .filter(k => !/^Ctrl\+Alt\+(Shift\+)?[2-9]$/.test(k[0]) && k[0] !== "Mod+Shift+MouseLeft")
-                .map(k => [k[0].replace("Ctrl+Alt+1", "Ctrl+Alt+1…9").replace("BracketLeft", "[").replace("BracketRight", "]"),
+                .filter(k => !/^Mod\+Ctrl\+Alt\+(Shift\+)?[2-9]$/.test(k[0]) && k[0] !== "Mod+Shift+MouseLeft")
+                .map(k => [k[0].replace("Mod+", "Super+").replace("Ctrl+Alt+1", "Ctrl+Alt+1…9").replace("BracketLeft", "[").replace("BracketRight", "]"),
                            k[1].replace(" (docking)", "").replace(" (docking camera)", "").replace("saved view 1", "saved view 1…9").replace("as 1", "as 1…9")]) : [])
             SettingsRow {
                 required property var modelData

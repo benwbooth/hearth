@@ -73,9 +73,9 @@ Indicator {
             Item { Layout.fillWidth: true }
             RoundButton { iconName: "zoom-out"; enabled: Docking.docked > 0; tip: "Step out a level (Ctrl+Alt+↑)"; onClicked: Docking.zoomOut() }
             RoundButton { iconName: "zoom-in"; enabled: Docking.zoomed; tip: "Step in a level (Ctrl+Alt+↓)"; onClicked: Docking.zoomIn() }
-            RoundButton { iconName: "zoom-fit-best"; on: Docking.showingAll; enabled: Docking.docked > 0; tip: "Show everything docked (Ctrl+Alt+Space)"; onClicked: Docking.showAll() }
+            RoundButton { iconName: "zoom-fit-best"; on: Docking.showingAll; enabled: Docking.docked > 0; tip: "Show everything docked (Super+Ctrl+Alt+Space)"; onClicked: Docking.showAll() }
             RoundButton { iconName: "user-desktop"; on: Docking.desktopHidden; enabled: Docking.floating > 0 && Docking.docked > 0
-                tip: Docking.desktopHidden ? "Show the floating windows again (Ctrl+Alt+D)" : "Hide the floating windows to see the docked ones (Ctrl+Alt+D)"
+                tip: Docking.desktopHidden ? "Show the floating windows again (Super+Ctrl+Alt+D)" : "Hide the floating windows to see the docked ones (Super+Ctrl+Alt+D)"
                 onClicked: Docking.toggleDesktop() }
         }
 
@@ -128,7 +128,7 @@ Indicator {
         MenuItem { text: "Float All Windows"; enabled: Docking.docked > 0; onTriggered: Docking.floatAll() }
         MenuItem { text: "Equal Sizes"; enabled: Docking.docked > 1; onTriggered: Docking.balance() }
         MenuItem { text: "Zoom to a Rectangle…"; shortcut: "Super+Shift+drag"; enabled: Docking.docked > 0; onTriggered: Docking.zoomToRectangle() }
-        MenuItem { text: "Split with New File Manager Window"; shortcut: "Ctrl+Alt+N"; onTriggered: Docking.splitWithFileManager() }
+        MenuItem { text: "Split with New File Manager Window"; shortcut: "Super+Ctrl+Alt+N"; onTriggered: Docking.splitWithFileManager() }
         MenuItem {
             visible: !!root.focused && !!root.focused.appId
             text: root.focused && Docking.isArranged(root.focused.appId)

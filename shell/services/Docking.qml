@@ -10,7 +10,8 @@ import Quickshell.Io
 // (bar/DockingControl.qml) drives the camera.
 //
 // Writes ~/.config/hearth/arbor-docking.kdl (arbor's config includes it):
-// the on/off switch, pinch-anywhere and, when on, the Ctrl+Alt camera keys.
+// the on/off switch, pinch-anywhere and, when on, the Super+Ctrl+Alt camera keys
+// (the window manager's keys all take Super: Ctrl+Alt+arrows stay the apps').
 //
 //   hearth-ipc call docking tutorial | on | off | arrange | floatAll | state
 Singleton {
@@ -107,23 +108,23 @@ Singleton {
     // [keys, title, arbor action] for the camera keys (also listed in Help).
     function keyTable(fm) {
         const t = [
-            ["Ctrl+Alt+Space", "Show everything (docking)", "camera-show-all"],
-            ["Ctrl+Alt+Up", "Step out a level (docking)", "camera-zoom-out"],
-            ["Ctrl+Alt+Down", "Step in a level (docking)", "camera-zoom-in"],
-            ["Ctrl+Alt+Left", "Neighbouring window on the left (docking)", "camera-pan-left"],
-            ["Ctrl+Alt+Right", "Neighbouring window on the right (docking)", "camera-pan-right"],
-            ["Ctrl+Alt+Shift+Up", "Neighbouring window above (docking)", "camera-pan-up"],
-            ["Ctrl+Alt+Shift+Down", "Neighbouring window below (docking)", "camera-pan-down"],
-            ["Ctrl+Alt+BracketLeft", "Back (docking camera)", "camera-back"],
-            ["Ctrl+Alt+BracketRight", "Forward (docking camera)", "camera-forward"],
-            ["Ctrl+Alt+Return", "This window on its own, again to go back (docking)", "camera-frame-window"],
-            ["Ctrl+Alt+D", "Hide or show the floating windows (docking)", "toggle-desktop"],
-            ["Ctrl+Alt+N", "Split with a new file manager window (docking)", "spawn-docked \"" + (fm || "grove") + "\""],
+            ["Mod+Ctrl+Alt+Space", "Show everything (docking)", "camera-show-all"],
+            ["Mod+Ctrl+Alt+Up", "Step out a level (docking)", "camera-zoom-out"],
+            ["Mod+Ctrl+Alt+Down", "Step in a level (docking)", "camera-zoom-in"],
+            ["Mod+Ctrl+Alt+Left", "Neighbouring window on the left (docking)", "camera-pan-left"],
+            ["Mod+Ctrl+Alt+Right", "Neighbouring window on the right (docking)", "camera-pan-right"],
+            ["Mod+Ctrl+Alt+Shift+Up", "Neighbouring window above (docking)", "camera-pan-up"],
+            ["Mod+Ctrl+Alt+Shift+Down", "Neighbouring window below (docking)", "camera-pan-down"],
+            ["Mod+Ctrl+Alt+BracketLeft", "Back (docking camera)", "camera-back"],
+            ["Mod+Ctrl+Alt+BracketRight", "Forward (docking camera)", "camera-forward"],
+            ["Mod+Ctrl+Alt+Return", "This window on its own, again to go back (docking)", "camera-frame-window"],
+            ["Mod+Ctrl+Alt+D", "Hide or show the floating windows (docking)", "toggle-desktop"],
+            ["Mod+Ctrl+Alt+N", "Split with a new file manager window (docking)", "spawn-docked \"" + (fm || "grove") + "\""],
             ["Mod+Shift+MouseLeft", "Drag a rectangle to zoom to it (docking)", "camera-zoom-to-rectangle"]
         ];
         for (let n = 1; n <= 9; n++) {
-            t.push(["Ctrl+Alt+" + n, "Go to saved view " + n + " (docking)", "camera-recall-view " + n]);
-            t.push(["Ctrl+Alt+Shift+" + n, "Save this view as " + n + " (docking)", "camera-save-view " + n]);
+            t.push(["Mod+Ctrl+Alt+" + n, "Go to saved view " + n + " (docking)", "camera-recall-view " + n]);
+            t.push(["Mod+Ctrl+Alt+Shift+" + n, "Save this view as " + n + " (docking)", "camera-save-view " + n]);
         }
         return t;
     }
