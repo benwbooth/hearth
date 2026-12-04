@@ -390,9 +390,7 @@ fn secret_get(account: &str, key: &str) -> Option<String> {
             Value::String(s) => s.clone(), other => other.to_string(),
         });
     }
-    let (ok, out) = run_input(Command::new("secret-tool").args(["lookup", "application", "hearth-accounts", "account", account, "key", key]),
-                              None, Duration::from_secs(20))?;
-    (ok && !out.is_empty()).then_some(out)
+    hearth_common::secrets::get(&[("application", "hearth-accounts"), ("account", account), ("key", key)])
 }
 
 fn secret_set(account: &str, key: &str, value: &str, label: &str) -> bool {
@@ -402,8 +400,7 @@ fn secret_set(account: &str, key: &str, value: &str, label: &str) -> bool {
         d.insert(format!("{account}/{key}"), Value::from(value));
         return std::fs::write(&f, serde_json::to_string(&Value::Object(d)).unwrap_or_default()).is_ok();
     }
-    run_input(Command::new("secret-tool").args(["store", "--label", label, "application", "hearth-accounts", "account", account, "key", key]),
-              Some(value), Duration::from_secs(30)).is_some_and(|(ok, _)| ok)
+    hearth_common::secrets::set(label, &[("application", "hearth-accounts"), ("account", account), ("key", key)], value).is_ok()
 }
 
 fn secret_clear(account: &str, key: Option<&str>) {
@@ -417,9 +414,9 @@ fn secret_clear(account: &str, key: Option<&str>) {
         let _ = std::fs::write(&f, serde_json::to_string(&Value::Object(d)).unwrap_or_default());
         return;
     }
-    let mut args = vec!["clear", "application", "hearth-accounts", "account", account];
-    if let Some(k) = key { args.extend(["key", k]); }
-    let _ = run_input(Command::new("secret-tool").args(&args), None, Duration::from_secs(20));
+    let mut attrs = vec![("application", "hearth-accounts"), ("account", account)];
+    if let Some(k) = key { attrs.push(("key", k)); }
+    let _ = hearth_common::secrets::remove(&attrs);
 }
 
 // ------------------------------------------------------------------ accounts

@@ -37,7 +37,6 @@ use hearth_common::{Value, json};
 use regex::Regex;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 // KDE's Breeze colour schemes (color-schemes/README.md): Breeze's own went
 // with Plasma, and with none found kdeglobals was never written.
@@ -681,30 +680,20 @@ layout {{
     /// (as services/Mouse.qml does): no schemas needed, which hearth's
     /// environment doesn't carry.
     fn apply_gsettings(&mut self) {
-        let Some(dconf) = hearth_common::which("dconf") else { return };
-        let dconf = dconf.to_string_lossy().into_owned();
         let want = [
             ("color-scheme", if self.dark { "prefer-dark" } else { "prefer-light" }.to_string()),
             ("gtk-theme", self.gtk_theme.clone()),
             ("icon-theme", self.icons.to_string()),
         ];
+        // In process: the user database read directly, writes through
+        // dconf-service over D-Bus (no dconf CLI).
         for (k, v) in want {
             let key = format!("/org/gnome/desktop/interface/{k}");
-            let quoted = format!("'{v}'");
-            let five = Duration::from_secs(5);
-            use hearth_common::proc::{Ran, run};
-            match run(&[&dconf, "read", &key], five, None) {
-                Ran::Done { stdout, .. } if stdout.trim() == quoted => continue,
-                Ran::TimedOut => { eprintln!("hearth-color-scheme: dconf {k}: dconf read timed out"); continue }
-                _ => {}
+            if crate::dconf::read(&key).is_some_and(|cur| matches!(&*cur, zbus::zvariant::Value::Str(s) if s.as_str() == v)) {
+                continue;
             }
-            // (dconf write's own complaints go to our stderr, as before.)
-            let wrote = std::process::Command::new(&dconf).args(["write", &key, &quoted])
-                .stdin(std::process::Stdio::inherit()).spawn()
-                .and_then(|mut ch| wait_timeout(&mut ch, five));
-            match wrote {
-                Ok(true) => self.changed.push(format!("gsettings {k}")),
-                Ok(false) => eprintln!("hearth-color-scheme: dconf {k}: dconf write failed"),
+            match crate::dconf::write(&key, Some(zbus::zvariant::Value::from(v.as_str()))) {
+                Ok(()) => self.changed.push(format!("gsettings {k}")),
                 Err(e) => eprintln!("hearth-color-scheme: dconf {k}: {e}"),
             }
         }
@@ -726,20 +715,6 @@ layout {{
         write_atomic(&path, &(py::dumps(&Value::Object(have)) + "\n"))?;
         self.changed.push("portal".into());
         Ok(())
-    }
-}
-
-/// Waits up to `t` for a child; true when it exited 0. Killed when late.
-fn wait_timeout(ch: &mut std::process::Child, t: Duration) -> std::io::Result<bool> {
-    let deadline = std::time::Instant::now() + t;
-    loop {
-        if let Some(st) = ch.try_wait()? { return Ok(st.success()) }
-        if std::time::Instant::now() >= deadline {
-            let _ = ch.kill();
-            let _ = ch.wait();
-            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "dconf write timed out"));
-        }
-        std::thread::sleep(Duration::from_millis(5));
     }
 }
 

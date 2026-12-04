@@ -69,6 +69,46 @@ impl Ty {
         })
     }
 
+    /// One complete type from its signature text ("as", "a{sv}", "ms").
+    pub fn parse(sig: &str) -> Option<Ty> {
+        let mut i = 0;
+        let t = Ty::parse_one(sig.as_bytes(), &mut i)?;
+        (i == sig.len()).then_some(t)
+    }
+}
+
+impl GV {
+    /// A zvariant value (dconf's database, read in process) as a GV.
+    #[allow(deprecated)] // Value::Maybe (zvariant 5's GVariant support)
+    pub fn from_zvariant(v: &Value) -> Option<GV> {
+        Some(match v {
+            Value::Bool(b) => GV::B(*b),
+            Value::U8(n) => GV::Y(*n), Value::I16(n) => GV::N(*n), Value::U16(n) => GV::Q(*n),
+            Value::I32(n) => GV::I(*n), Value::U32(n) => GV::U(*n),
+            Value::I64(n) => GV::X(*n), Value::U64(n) => GV::T(*n), Value::F64(n) => GV::D(*n),
+            Value::Str(t) => GV::S(t.to_string()),
+            Value::ObjectPath(p) => GV::O(p.to_string()),
+            Value::Signature(g) => GV::G(g.to_string()),
+            Value::Value(inner) => GV::V(Box::new(GV::from_zvariant(inner)?)),
+            Value::Array(a) => {
+                let Ty::A(et) = Ty::parse(&a.signature().to_string())? else { return None };
+                GV::A(*et, a.inner().iter().map(GV::from_zvariant).collect::<Option<_>>()?)
+            }
+            Value::Dict(d) => {
+                let Ty::A(et) = Ty::parse(&d.signature().to_string())? else { return None };
+                let items = d.iter().map(|(k, v)| Some(GV::Entry(Box::new(GV::from_zvariant(k)?), Box::new(GV::from_zvariant(v)?))))
+                    .collect::<Option<_>>()?;
+                GV::A(*et, items)
+            }
+            Value::Structure(st) => GV::Tuple(st.fields().iter().map(GV::from_zvariant).collect::<Option<_>>()?),
+            Value::Maybe(m) => {
+                let Ty::M(t) = Ty::parse(&m.signature().to_string())? else { return None };
+                GV::M(*t, match m.inner() { Some(x) => Some(Box::new(GV::from_zvariant(x)?)), None => None })
+            }
+            #[allow(unreachable_patterns)]
+            _ => return None,
+        })
+    }
 }
 
 impl GV {

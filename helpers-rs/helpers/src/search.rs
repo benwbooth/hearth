@@ -200,16 +200,16 @@ fn write_config() -> std::io::Result<bool> {
 
 fn systemctl(args: &[&str]) {
     if hearth_common::env("HEARTH_SEARCH_NO_SYSTEMD").is_some() { return; }
-    let _ = hearth_common::run_timeout(Command::new("systemctl").arg("--user").args(args), Duration::from_secs(10));
+    // In process (systemd over D-Bus); args = [verb, unit].
+    if let (Some(verb), Some(unit), Ok(sd)) = (args.first(), args.get(1), hearth_common::systemd::Systemd::user()) {
+        let _ = sd.job(verb, unit, Duration::from_secs(10));
+    }
 }
 
 fn status() -> Value {
     let mut indexer = "unknown".to_string();
-    if let Ok(out) = hearth_common::run_timeout(
-        Command::new("systemctl").args(["--user", "is-active", UNIT]), Duration::from_secs(5))
-    {
-        let s = String::from_utf8_lossy(&out).trim().to_string();
-        indexer = if s.is_empty() { "inactive".into() } else { s };
+    if let Ok(sd) = hearth_common::systemd::Systemd::user() {
+        indexer = sd.active_state(UNIT);
     }
     let (mut phase, mut files, mut total, mut current) = (String::new(), 0i64, 0i64, String::new());
     // recollindex keeps its progress in idxstatus.txt (key = value).

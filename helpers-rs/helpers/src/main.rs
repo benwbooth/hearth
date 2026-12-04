@@ -35,6 +35,7 @@ mod wallpaper;
 mod voice;
 mod pw_audio;
 mod sys;
+mod dconf;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 

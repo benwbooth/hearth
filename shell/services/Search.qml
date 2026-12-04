@@ -742,7 +742,7 @@ Singleton {
             add("Show in Folder", "folder-open", () => reveal(r), { keys: "Ctrl+Enter" });
             add("Copy Path", "edit-copy", () => copy(f.path), { keys: "Ctrl+C" });
             add("Copy File", "edit-copy", () => Quickshell.execDetached(["wl-copy", "--type", "text/uri-list", "file://" + f.path]));
-            add("Move to Trash", "user-trash", () => { Quickshell.execDetached(["gio", "trash", "--", f.path]); root.files = root.files.filter(x => x.path !== f.path); },
+            add("Move to Trash", "user-trash", () => { Quickshell.execDetached(["hearth-sys", "trash", f.path]); root.files = root.files.filter(x => x.path !== f.path); },
                 { keep: true, danger: true });
             break;
         }

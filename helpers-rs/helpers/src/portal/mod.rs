@@ -35,6 +35,11 @@
 
 mod gio;
 mod gvariant;
+
+/// GVariant text ("'Adwaita'", "uint32 24") as a value (hearth-sys dconf-write).
+pub fn gvariant_value(text: &str) -> Option<zbus::zvariant::Value<'static>> {
+    gvariant::parse(text)?.to_dbus()
+}
 mod print;
 
 use gvariant::GV;
@@ -122,18 +127,21 @@ async fn off_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -
 
 type DconfValues = BTreeMap<String, BTreeMap<String, GV>>;
 
-/// The org.gnome.* keys set in dconf, read with `dconf dump`. Unset keys
-/// are left out: GTK uses its own defaults for them, as with GNOME's
-/// backend minus schema defaults.
+/// The org.gnome.* keys set in dconf, read from its user database in
+/// process (`dconf dump` before). Unset keys are left out: GTK uses its own
+/// defaults for them, as with GNOME's backend minus schema defaults.
 fn dconf_dump() -> DconfValues {
-    let text = match hearth_common::proc::run(&["dconf", "dump", "/org/gnome/"], Duration::from_secs(5), None) {
-        hearth_common::proc::Ran::Done { stdout, .. } => stdout,
-        hearth_common::proc::Ran::NotFound => { log("dconf dump: [Errno 2] No such file or directory: 'dconf'"); return BTreeMap::new() }
-        hearth_common::proc::Ran::TimedOut => { log("dconf dump: timed out"); return BTreeMap::new() }
-    };
-    parse_dconf_dump(&text)
+    let mut out: DconfValues = BTreeMap::new();
+    for (path, v) in crate::dconf::dump("/org/gnome/") {
+        let rel = &path["/org/gnome/".len()..];
+        let (dir, key) = rel.rsplit_once('/').unwrap_or(("", rel));
+        let ns = if dir.is_empty() { "org.gnome".to_owned() } else { format!("org.gnome.{}", dir.replace('/', ".")) };
+        if let Some(g) = GV::from_zvariant(&v) { out.entry(ns).or_default().insert(key.to_owned(), g); }
+    }
+    out
 }
 
+#[cfg(test)]
 fn parse_dconf_dump(text: &str) -> DconfValues {
     let mut out: DconfValues = BTreeMap::new();
     let mut ns: Option<String> = None;
@@ -382,25 +390,16 @@ impl Core {
     fn watch_dconf(self: &Arc<Self>) {
         let core = self.clone();
         std::thread::spawn(move || loop {
-            use std::os::unix::process::CommandExt;
-            let mut cmd = std::process::Command::new("dconf");
-            cmd.args(["watch", "/org/gnome/"]).stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
-            // It goes when we go.
-            unsafe { cmd.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); Ok(()) }); }
-            let mut child = match cmd.spawn() {
-                Ok(c) => c,
-                Err(e) => { log(&format!("no dconf watch: {e}")); return; }
-            };
-            let out = std::io::BufReader::new(child.stdout.take().unwrap());
-            for line in out.split(b'\n') {
-                if line.is_err() { break; }
-                if !core.dconf_timer.swap(true, Ordering::SeqCst) {
+            // dconf-service's Notify signal (what `dconf watch` printed).
+            let r = crate::dconf::watch(|prefix, keys| {
+                let gnome = prefix.starts_with("/org/gnome/") || keys.iter().any(|k| format!("{prefix}{k}").starts_with("/org/gnome/"))
+                    || "/org/gnome/".starts_with(prefix);
+                if gnome && !core.dconf_timer.swap(true, Ordering::SeqCst) {
                     let c = core.clone();
                     std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(200)); c.dconf_reload(); });
                 }
-            }
-            let _ = child.wait();
+            });
+            if let Err(e) = r { log(&format!("no dconf watch: {e}")); }
             std::thread::sleep(Duration::from_secs(5));
         });
     }

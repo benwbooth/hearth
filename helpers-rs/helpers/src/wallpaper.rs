@@ -1526,10 +1526,8 @@ fn secret_file() -> String {
 }
 
 fn secret_get(name: &str) -> String {
-    let r = hearth_common::proc::run(&["secret-tool", "lookup", "application", "hearth", "key", name],
-        std::time::Duration::from_secs(10), None);
-    if let hearth_common::proc::Ran::Done { code: 0, stdout, .. } = r {
-        if !stdout.trim().is_empty() { return stdout.trim().to_string(); }
+    if let Some(v) = hearth_common::secrets::get(&[("application", "hearth"), ("key", name)]) {
+        if !v.trim().is_empty() { return v.trim().to_string(); }
     }
     read_json(&secret_file()).ok().and_then(|j| j.get(name).filter(|v| py::truthy(v)).map(py::str)).unwrap_or_default()
 }
@@ -1545,8 +1543,7 @@ fn cmd_secret(args: Vec<String>) -> R<()> {
     let mut data = match read_json(&path) { Ok(Value::Object(m)) => m, _ => Map::new() };
     let where_;
     if op == "delete" {
-        let _ = Command::new("secret-tool").args(["clear", "application", "hearth", "key", &name])
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let _ = hearth_common::secrets::remove(&[("application", "hearth"), ("key", &name)]);
         data.remove(&name);
         where_ = "removed";
     } else {
@@ -1555,9 +1552,7 @@ fn cmd_secret(args: Vec<String>) -> R<()> {
         std::io::stdin().read_to_string(&mut value)?;
         let value = value.trim().to_string();
         let label = format!("hearth wallpaper: {name} API key");
-        let r = hearth_common::proc::run(&["secret-tool", "store", "--label", &label, "application", "hearth", "key", &name],
-            std::time::Duration::from_secs(20), Some(value.as_bytes()));
-        if let hearth_common::proc::Ran::Done { code: 0, .. } = r {
+        if hearth_common::secrets::set(&label, &[("application", "hearth"), ("key", &name)], &value).is_ok() {
             where_ = "keyring";
             data.remove(&name);
         } else {

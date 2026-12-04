@@ -14,11 +14,15 @@
 //!   get-property [--system] DEST PATH IFACE PROP          JSON {"data": value}
 //!   ps                                          JSON [{pid,cpu,rss,name}] of this user's processes, busiest first
 //!   kill [-SIG] PID...
+//!   trash PATH...                               the freedesktop trash (no gio)
 //!   play [--volume 0..1] FILE.oga               a sound effect through PipeWire (pw_audio)
 //!   touch|rm|mkdir PATH...                     (mkdir makes parents; rm ignores missing; touch makes parents)
 //!   write PATH TEXT                             atomically (temp file + rename), parents made
 //!   ln TARGET LINK                              symlink, replacing LINK, parents made
 //!   check which:CMD exists:PATH unit-file:NAME  JSON {"which:CMD": true, ...}
+//!   cursor THEME SIZE                           the pointer theme for apps: dconf, GTK settings.ini,
+//!                                               ~/.icons/default, X resources (Xcursor.*)
+//!   dconf-write KEY GVARIANT | dconf-reset KEY | dconf-dump [PREFIX]
 
 use std::time::Duration;
 
@@ -59,6 +63,7 @@ pub fn main(args: Vec<String>) -> Result<i32> {
         "get-property" => get_property(system, &a),
         "ps" => { emit(&Value::Array(ps())); Ok(()) }
         "kill" => kill(&a),
+        "trash" => a.iter().try_for_each(|p| hearth_common::desktop::trash(p)),
         "play" => play(&a),
         "touch" | "rm" | "mkdir" => files(&verb, &a),
         "write" => match a.as_slice() {
@@ -70,6 +75,22 @@ pub fn main(args: Vec<String>) -> Result<i32> {
             _ => Err("ln TARGET LINK".into()),
         },
         "check" => { emit(&check(&a)); Ok(()) }
+        "cursor" => match a.as_slice() {
+            [theme, size, ..] => cursor(theme, size),
+            _ => Err("cursor THEME SIZE".into()),
+        },
+        "dconf-write" => match a.as_slice() {
+            [key, text, ..] => crate::portal::gvariant_value(text)
+                .ok_or_else(|| format!("{text:?} isn't a GVariant value"))
+                .and_then(|v| crate::dconf::write(key, Some(v))),
+            _ => Err("dconf-write KEY VALUE".into()),
+        },
+        "dconf-reset" => crate::dconf::write(a.first().map(String::as_str).unwrap_or(""), None),
+        // Debug aid: the user dconf database as dconf dump would see it.
+        "dconf-dump" => {
+            for (k, v) in crate::dconf::dump(a.first().map(String::as_str).unwrap_or("/")) { println!("{k}={}", &*v); }
+            Ok(())
+        }
         _ => return usage(),
     };
     match r {
@@ -465,5 +486,58 @@ fn play(a: &[String]) -> Result<(), String> {
         out.write(&mono);
     }
     out.finish(|| false);
+    Ok(())
+}
+
+// ------------------------------------------------------------- cursor
+
+fn cursor(theme: &str, size: &str) -> Result<(), String> {
+    use zbus::zvariant::Value as V;
+    let size_n: i32 = size.parse().map_err(|_| format!("{size:?} isn't a size"))?;
+    let mut errs = Vec::new();
+    // GTK 4 / libadwaita and the settings portal.
+    if let Err(e) = crate::dconf::write("/org/gnome/desktop/interface/cursor-theme", Some(V::from(theme))) { errs.push(e); }
+    if let Err(e) = crate::dconf::write("/org/gnome/desktop/interface/cursor-size", Some(V::from(size_n))) { errs.push(e); }
+    // GTK 3/4 settings.ini: only the keys already there.
+    for v in ["gtk-3.0", "gtk-4.0"] {
+        let f = hearth_common::config_home().join(v).join("settings.ini");
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let new: String = text.lines().map(|l| {
+            if l.starts_with("gtk-cursor-theme-name=") { format!("gtk-cursor-theme-name={theme}\n") }
+            else if l.starts_with("gtk-cursor-theme-size=") { format!("gtk-cursor-theme-size={size}\n") }
+            else { format!("{l}\n") }
+        }).collect();
+        if new != text { if let Err(e) = write_atomic(&f.to_string_lossy(), &new) { errs.push(e); } }
+    }
+    // Anything that only reads ~/.icons/default.
+    let idx = hearth_common::home().join(".icons/default/index.theme");
+    if let Err(e) = write_atomic(&idx.to_string_lossy(), &format!("[Icon Theme]\nInherits={theme}\n")) { errs.push(e); }
+    // X11 apps: Xcursor.theme/size in the root window's RESOURCE_MANAGER (xrdb -merge).
+    if hearth_common::env("DISPLAY").is_some() {
+        if let Err(e) = xrdb_merge(&[("Xcursor.theme", theme), ("Xcursor.size", size)]) { errs.push(format!("X resources: {e}")); }
+    }
+    if errs.is_empty() { Ok(()) } else { Err(errs.join("\n")) }
+}
+
+/// `xrdb -merge` for a few resources: RESOURCE_MANAGER on the first
+/// screen's root window, with these keys replaced or added.
+fn xrdb_merge(set: &[(&str, &str)]) -> Result<(), String> {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+    let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
+    let root = conn.setup().roots[screen].root;
+    let reply = conn.get_property(false, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, 0, u32::MAX / 4)
+        .map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
+    let old = String::from_utf8_lossy(&reply.value).into_owned();
+    let mut lines: Vec<String> = old.lines().filter(|l| {
+        let k = l.split(':').next().unwrap_or("").trim();
+        !set.iter().any(|(key, _)| *key == k)
+    }).map(String::from).collect();
+    for (k, v) in set { lines.push(format!("{k}:\t{v}")); }
+    let text = lines.join("\n") + "\n";
+    conn.change_property8(PropMode::REPLACE, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, text.as_bytes())
+        .map_err(|e| e.to_string())?;
+    conn.flush().map_err(|e| e.to_string())?;
     Ok(())
 }

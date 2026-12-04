@@ -30,14 +30,12 @@ use std::io::{Read, Write};
 use std::sync::{LazyLock, Mutex, mpsc};
 use std::time::Duration;
 use zbus::blocking::Connection;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 use zeroize::Zeroizing;
 
 const PROMPTER: &str = "org.gnome.keyring.SystemPrompter";
 const PROMPTER_PATH: &str = "/org/gnome/keyring/Prompter";
 const PROMPTER_IFACE: &str = "org.gnome.keyring.internal.Prompter";
-const SS: &str = "org.freedesktop.secrets";
-const SS_PATH: &str = "/org/freedesktop/secrets";
 const GENERIC: &str = "org.freedesktop.Secret.Generic";
 
 // RFC 2409 / 3526 1536-bit MODP group, generator 2 (what GCR and oo7 use).
@@ -261,60 +259,17 @@ fn variant_truth(v: &Value) -> bool {
 
 // ---------------------------------------------------------------- keyring
 
-fn secret_service(bus: &Connection) -> zbus::Result<zbus::blocking::Proxy<'static>> {
-    hearth_common::proxy(bus, SS, SS_PATH, "org.freedesktop.Secret.Service")
-}
-
-fn search(svc: &zbus::blocking::Proxy, attrs: &HashMap<&str, &str>) -> zbus::Result<Vec<OwnedObjectPath>> {
-    let (unlocked, _locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = svc.call("SearchItems", &(attrs,))?;
-    Ok(unlocked)
-}
-
-fn plain_session(svc: &zbus::blocking::Proxy) -> zbus::Result<OwnedObjectPath> {
-    let (_, session): (OwnedValue, OwnedObjectPath) = svc.call("OpenSession", &("plain", Value::from("")))?;
-    Ok(session)
-}
-
 /// Saved passphrase for attrs, or None (never asks to unlock).
 fn keyring_find(bus: &Connection, attrs: &HashMap<&str, &str>) -> Option<Secret> {
-    let svc = secret_service(bus).ok()?;
-    let unlocked = search(&svc, attrs).ok()?;
-    if unlocked.is_empty() { return None }
-    let session = plain_session(&svc).ok()?;
-    let secrets: HashMap<OwnedObjectPath, (OwnedObjectPath, Vec<u8>, Vec<u8>, String)> =
-        svc.call("GetSecrets", &(&unlocked[..1], &session)).ok()?;
-    let (_, (_, _, value, _)) = secrets.into_iter().next()?;
-    let value = Zeroizing::new(value);
-    std::str::from_utf8(&value).ok().map(|s| Zeroizing::new(s.to_string()))
+    hearth_common::secrets::lookup(bus, attrs, false).map(Zeroizing::new)
 }
 
 fn keyring_forget(bus: &Connection, attrs: &HashMap<&str, &str>) {
-    let _ = (|| -> zbus::Result<()> {
-        let svc = secret_service(bus)?;
-        for path in search(&svc, attrs)? {
-            let item = hearth_common::proxy(bus, SS, path.as_str(), "org.freedesktop.Secret.Item")?;
-            let _: OwnedObjectPath = item.call("Delete", &())?;
-        }
-        Ok(())
-    })();
+    let _ = hearth_common::secrets::clear(bus, attrs);
 }
 
 fn keyring_save(bus: &Connection, label: &str, attrs: &HashMap<&str, &str>, value: &str) {
-    let _ = (|| -> zbus::Result<()> {
-        let svc = secret_service(bus)?;
-        let col: OwnedObjectPath = svc.call("ReadAlias", &("default",))?;
-        if col.as_str() == "/" { return Ok(()) }
-        let session = plain_session(&svc)?;
-        let attrs: HashMap<String, String> = attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let mut props: HashMap<&str, Value> = HashMap::new();
-        props.insert("org.freedesktop.Secret.Item.Label", Value::from(label));
-        props.insert("org.freedesktop.Secret.Item.Attributes", Value::from(attrs));
-        let secret = Zeroizing::new(value.as_bytes().to_vec());
-        let collection = hearth_common::proxy(bus, SS, col.as_str(), "org.freedesktop.Secret.Collection")?;
-        let _: (OwnedObjectPath, OwnedObjectPath) = collection.call("CreateItem",
-            &(props, (&session, Vec::<u8>::new(), &secret[..], "text/plain"), true))?;
-        Ok(())
-    })();
+    let _ = hearth_common::secrets::store(bus, label, attrs, value, false);
 }
 
 // ---------------------------------------------------------------- sudo
