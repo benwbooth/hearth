@@ -84,6 +84,27 @@ pub fn write_grey_png(path: &Path, g: &Grey) -> anyhow::Result<()> {
 /// The rows (cropped to box=(x0, y0, x1, y1)) scaled SCALE times: by
 /// linear interpolation for a small area (pixel fonts, DOSBox-X's, read far
 /// better smoothed), by repeating pixels for a large one (faster).
+/// A white margin around what tesseract reads: text touching the image's
+/// edge, light on dark (a window's top row: ImThemes' "File Edit About",
+/// egui and ImGui bars), came back as nothing or "&" without one.
+const PAD: usize = 30;
+
+fn padded(g: &Grey, m: usize) -> Grey {
+    if m == 0 {
+        return g.clone();
+    }
+    let w = g.w + 2 * m;
+    let mut rows = vec![vec![255u8; w]; m];
+    for r in &g.rows {
+        let mut row = vec![255u8; m];
+        row.extend_from_slice(r);
+        row.extend(std::iter::repeat_n(255u8, m));
+        rows.push(row);
+    }
+    rows.extend(std::iter::repeat_n(vec![255u8; w], m));
+    Grey { w, h: g.h + 2 * m, rows }
+}
+
 pub fn upscaled(g: &Grey, bx: Option<(usize, usize, usize, usize)>) -> Grey {
     let (x0, y0, x1, y1) = bx.unwrap_or((0, 0, g.w, g.h));
     let (ww, hh) = (x1 - x0, y1 - y0);
@@ -159,8 +180,26 @@ pub fn ocr_rows(png: &Path, bx: Option<(usize, usize, usize, usize)>) -> anyhow:
 }
 
 fn ocr_rows_of(png: &Path, g: &Grey, bx: Option<(usize, usize, usize, usize)>) -> anyhow::Result<Vec<Row>> {
-    let big = upscaled(g, bx);
-    let (ox, oy) = bx.map(|b| (b.0 as f64, b.1 as f64)).unwrap_or((0.0, 0.0));
+    ocr_rows_pad(png, g, bx, 0)
+}
+
+/// A window's drawn menu bar from its top rows: as read, else read again
+/// with a white margin (PAD), which finds bars the plain read misses and
+/// misses some it finds (2026-12-03, 1,288 strips: 18 gained, 16 lost when
+/// always padded), so only as the second try.
+pub fn drawn_bar(png: &Path, g: &Grey, bx: (usize, usize, usize, usize), k: f64, max_y: f64) -> anyhow::Result<Vec<Title>> {
+    let bar = menu_bar(&ocr_rows_pad(png, g, Some(bx), 0)?, k, max_y);
+    if !bar.is_empty() {
+        return Ok(bar);
+    }
+    Ok(menu_bar(&ocr_rows_pad(png, g, Some(bx), PAD)?, k, max_y))
+}
+
+fn ocr_rows_pad(png: &Path, g: &Grey, bx: Option<(usize, usize, usize, usize)>, pad: usize) -> anyhow::Result<Vec<Row>> {
+    let big = padded(&upscaled(g, bx), pad);
+    // The margin's pixels come off again (rows_from_tsv divides by SCALE).
+    let m = pad as f64 / SCALE as f64;
+    let (ox, oy) = bx.map(|b| (b.0 as f64 - m, b.1 as f64 - m)).unwrap_or((-m, -m));
     let tmp = PathBuf::from(format!("{}.up.png", png.display()));
     write_grey_png(&tmp, &big)?;
     let r = crate::util::run_out(
@@ -1126,8 +1165,7 @@ impl Session {
                 Some((ww, _)) if ww != 0.0 => g.w as f64 / ww,
                 _ => 1.0,
             };
-            let rows = ocr_rows_of(&p, &g, Some((0, 0, g.w, g.h.min((80.0 * k) as usize))))?;
-            let mut bar = menu_bar(&rows, k, 70.0);
+            let mut bar = drawn_bar(&p, &g, (0, 0, g.w, g.h.min((80.0 * k) as usize)), k, 70.0)?;
             self.last_enabled = bar.iter().map(|(_, (cx, cy))| title_contrast(&g, *cx, *cy, k)).collect::<Vec<_>>()
                 .pipe_greyed().into_iter().map(|d| !d).collect();
             if bar.is_empty() {
@@ -1220,7 +1258,8 @@ mod tests {
             }
             let Ok(g) = read_png(&p) else { continue };
             let rows = ocr_rows(&p, Some((0, 0, g.w, g.h.min(80)))).unwrap_or_default();
-            let bar: Vec<String> = menu_bar(&rows, 1.0, 80.0).into_iter().map(|t| t.0).collect();
+            let bar: Vec<String> = super::drawn_bar(&p, &g, (0, 0, g.w, g.h.min(80)), 1.0, 80.0).unwrap_or_default()
+                .into_iter().map(|t| t.0).collect();
             let text: Vec<String> = rows.iter().map(|r| r.words.iter().map(|w| w.t.clone()).collect::<Vec<_>>().join(" ")).collect();
             println!("{name}\t{bar:?}\t{text:?}");
         }
