@@ -115,32 +115,26 @@ Singleton {
         }
     }
 
-    // Wired HID devices present now, then every add/remove after. The monitor
-    // starts first so nothing plugged in between the two is missed.
+    // Wired HID devices present now, then every add/remove after
+    // (hearth-sys hid-watch: kernel uevents, subscribed before the listing
+    // so nothing plugged in between the two is missed).
     Process {
         id: monitor
         running: true
-        command: ["udevadm", "monitor", "--kernel", "--subsystem-match=hid"]
+        command: ["hearth-sys", "hid-watch"]
         stdout: SplitParser {
-            // "KERNEL[123.4] add      /devices/.../0003:05AC:0321.002A (hid)"
             onRead: line => {
-                const m = /^KERNEL\[[^\]]*\]\s+(add|remove)\s+\S*\/([0-9A-Fa-f:.]+)\s+\(hid\)/.exec(line);
-                if (m) root.cableEvent(m[2], m[1] === "add" ? 1 : -1);
-                else if (/^monitor will print/.test(line)) scan.running = true;
-            }
-        }
-    }
-    Process {
-        id: scan
-        command: ["ls", "/sys/bus/hid/devices"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const w = {};
-                for (const n of text.split("\n")) {
-                    const id = root.wiredIdOf(n.trim());
-                    if (id) w[id] = (w[id] ?? 0) + 1;
-                }
-                root.setWired(w);
+                let m = null;
+                try { m = JSON.parse(line); } catch (e) { return; }
+                if (m.present) {
+                    const w = {};
+                    for (const n of m.present) {
+                        const id = root.wiredIdOf(n);
+                        if (id) w[id] = (w[id] ?? 0) + 1;
+                    }
+                    root.setWired(w);
+                } else if (m.add) root.cableEvent(m.add, 1);
+                else if (m.remove) root.cableEvent(m.remove, -1);
             }
         }
     }

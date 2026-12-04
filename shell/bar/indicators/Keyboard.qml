@@ -35,7 +35,8 @@ Indicator {
         return root.names[l.code + (l.variant ? ":" + l.variant : "")]
             || (l.variant ? l.code + " (" + l.variant + ")" : l.code);
     }
-    function refresh() { if (!query.running) query.running = true; }
+    // Hyprland's own layout list (arbor's goes through the Input menu).
+    function refresh() { if (Compositor.isHyprland && !query.running) query.running = true; }
     function switchTo(i) {
         Quickshell.execDetached(["hyprctl", "switchxkblayout", "all", String(i)]);
         root.activeIndex = i;
@@ -51,7 +52,7 @@ Indicator {
     Process {
         id: query
         command: ["hyprctl", "devices", "-j"]
-        running: true
+        running: Compositor.isHyprland
         stdout: StdioCollector {
             onStreamFinished: {
                 let d;

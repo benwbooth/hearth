@@ -30,6 +30,8 @@
 //!   arbor-config-write PATH TEXT                write if changed, after `arbor validate` accepts it
 //!   greeter-mirror DIR SRC [removed]            copy an arbor config piece for the login screen
 //!   capslock                                    1 or 0
+//!   hid-watch                                   JSON lines: {"present": [names in /sys/bus/hid/devices]},
+//!                                               then {"add"|"remove": name} from kernel uevents
 //!   bookmarks BROWSER FILE ICON...              JSON [{name, url, browser, icon}] from Chromium-style
 //!                                               Bookmarks files (triplets; unreadable files skipped)
 //!   scripts DIR                                 JSON [{path, title}]: executables, titled by a
@@ -152,6 +154,7 @@ pub fn main(args: Vec<String>) -> Result<i32> {
         "df" => { emit(&Value::Array(df())); Ok(()) }
         "bookmarks" => { emit(&Value::Array(bookmarks(&a))); Ok(()) }
         "scripts" => { emit(&Value::Array(scripts(a.first().map(String::as_str).unwrap_or("")))); Ok(()) }
+        "hid-watch" => hid_watch(),
         "capslock" => {
             let on = glob::glob("/sys/class/leds/*::capslock/brightness").into_iter().flatten().flatten()
                 .any(|p| std::fs::read_to_string(p).is_ok_and(|t| t.trim() != "0"));
@@ -904,4 +907,41 @@ fn scripts(dir: &str) -> Vec<Value> {
         let title = text.lines().find_map(|l| re.captures(l).map(|c| c[2].trim().to_string())).unwrap_or_default();
         json!({"path": p, "title": title})
     }).collect()
+}
+
+// ------------------------------------------------------------- HID hotplug
+
+/// The kernel's uevents (what `udevadm monitor --kernel` shows) for the hid
+/// subsystem, read from a NETLINK_KOBJECT_UEVENT socket. Subscribes before
+/// listing what's there, so nothing plugged in between is missed.
+fn hid_watch() -> Result<(), String> {
+    let fd = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, libc::NETLINK_KOBJECT_UEVENT) };
+    if fd < 0 { return Err(std::io::Error::last_os_error().to_string()); }
+    let mut sa: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
+    sa.nl_family = libc::AF_NETLINK as u16;
+    sa.nl_groups = 1; // the kernel's own events
+    if unsafe { libc::bind(fd, &sa as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_nl>() as u32) } != 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let mut present: Vec<String> = std::fs::read_dir("/sys/bus/hid/devices").into_iter().flatten().flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    present.sort();
+    emit(&json!({"present": present}));
+    let mut buf = vec![0u8; 16384];
+    loop {
+        let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
+        if n < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted { continue; }
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let msg = &buf[..n as usize];
+        let fields: Vec<&[u8]> = msg.split(|&b| b == 0).collect();
+        let get = |k: &str| fields.iter().find_map(|f| f.strip_prefix(k.as_bytes()).and_then(|r| r.strip_prefix(b"=")))
+            .map(|v| String::from_utf8_lossy(v).into_owned());
+        if get("SUBSYSTEM").as_deref() != Some("hid") { continue; }
+        let (Some(action), Some(devpath)) = (get("ACTION"), get("DEVPATH")) else { continue };
+        if action != "add" && action != "remove" { continue; }
+        let name = devpath.rsplit('/').next().unwrap_or("").to_string();
+        emit(&json!({ action: name }));
+    }
 }
