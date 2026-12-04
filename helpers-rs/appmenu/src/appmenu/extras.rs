@@ -379,6 +379,11 @@ impl ModuleMenu {
 
 // ---------------------------------------------------------------- MPRIS
 
+/// A name compared loosely: lower case, letters and digits only.
+fn norm_name(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
+}
+
 pub fn pid_of(service: &str) -> i64 {
     rt::call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
                   (service.to_owned(),), Duration::from_secs(2))
@@ -405,6 +410,10 @@ pub enum MprisAct {
 /// ("extramenus"), next to whatever else the window has.
 pub struct Mpris {
     pid: i64,
+    // The window's app id and title: an X11 window whose pid is
+    // xwayland-satellite's (its client set a _NET_WM_PID from another pid
+    // namespace: AppImages under appimage-run) has its player found by name.
+    names: Vec<String>,
     alive: bool,
     sink: Weak<RefCell<X11Window>>,
     name: Option<String>,
@@ -416,7 +425,9 @@ pub struct Mpris {
 }
 
 impl Mpris {
-    pub fn new(pid: i64, sink: Weak<RefCell<X11Window>>) -> Rc<RefCell<Mpris>> {
+    pub fn new(pid: i64, appid: &str, title: &str, sink: Weak<RefCell<X11Window>>) -> Rc<RefCell<Mpris>> {
+        let names: Vec<String> = [appid, title.split_whitespace().next().unwrap_or("")]
+            .iter().map(|s| norm_name(s)).filter(|s| s.len() >= 3).collect();
         let me = Rc::new_cyclic(|w: &Weak<RefCell<Mpris>>| {
             let w = w.clone();
             let owner_match = rt::subscribe(Rule::new("org.freedesktop.DBus", "NameOwnerChanged"), move |m| {
@@ -428,7 +439,7 @@ impl Mpris {
                     rt::later(200, move || { if let Some(m) = w.upgrade() { Mpris::find(&m) } });
                 }
             });
-            RefCell::new(Mpris { pid, alive: true, sink, name: None, props: Map::new(), matches: vec![], ids: HashMap::new(), sent: None, owner_match })
+            RefCell::new(Mpris { pid, names, alive: true, sink, name: None, props: Map::new(), matches: vec![], ids: HashMap::new(), sent: None, owner_match })
         });
         let w = Rc::downgrade(&me);
         rt::later(0, move || { if let Some(m) = w.upgrade() { Mpris::find(&m) } });
@@ -445,6 +456,8 @@ impl Mpris {
         };
         let mut mine: Vec<i64> = ancestors(pid);
         mine.extend(flatpak_proxies(pid));
+        let by_name = super::is_satellite(pid);
+        let want = me.borrow().names.clone();
         let names: Vec<String> = rt::call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames", (), Duration::from_secs(2))
             .and_then(|m| m.body().deserialize::<Vec<String>>()).unwrap_or_default();
         let mut names: Vec<String> = names.into_iter().filter(|n| n.starts_with(&format!("{MPRIS_ROOT}."))).collect();
@@ -455,6 +468,15 @@ impl Mpris {
             if p != 0 && (mine.contains(&p) || ancestors(p).contains(&pid)) {
                 found = Some(n);
                 break;
+            }
+            // The window's pid is the X11 bridge's: a player named like the
+            // app (org.mpris.MediaPlayer2.metrolist for "Metrolist").
+            if by_name && p != 0 {
+                let suffix = n[MPRIS_ROOT.len() + 1..].split('.').next().unwrap_or("");
+                if want.iter().any(|w| *w == norm_name(suffix)) {
+                    found = Some(n);
+                    break;
+                }
             }
         }
         if found == me.borrow().name {
@@ -750,18 +772,73 @@ impl Shortcuts {
 
 fn harvest(read_path: &str) -> (Sections, Option<String>) {
     let r = (|| -> Result<Sections, String> {
-        let (_, list) = crate::util::run_out(std::process::Command::new("gresource").args(["list", read_path]), Duration::from_secs(5))
-            .ok_or("gresource list: timed out")?;
-        let ui = list.split_whitespace().find(|f| ["shortcuts-dialog.ui", "help-overlay.ui", "shortcuts.ui", "shortcuts-window.ui"].iter().any(|e| f.ends_with(e)));
-        let Some(f) = ui else { return Ok(vec![]) };
-        let (_, xml) = crate::util::run_out(std::process::Command::new("gresource").args(["extract", read_path, f]), Duration::from_secs(5))
-            .ok_or("gresource extract: timed out")?;
-        parse_shortcuts(&xml)
+        let bin = std::fs::read(read_path).map_err(|e| format!("{read_path}: {e}"))?;
+        for (name, data) in gresources(&bin) {
+            if ["shortcuts-dialog.ui", "help-overlay.ui", "shortcuts.ui", "shortcuts-window.ui"].iter().any(|e| name.ends_with(e)) {
+                return parse_shortcuts(&String::from_utf8_lossy(&data));
+            }
+        }
+        Ok(vec![])
     })();
     match r {
         Ok(s) => (s, None),
         Err(e) => (vec![], Some(e)),
     }
+}
+
+pub fn debug_gresources(path: &str) {
+    let bin = std::fs::read(path).unwrap_or_default();
+    for (name, data) in gresources(&bin) { println!("{name}\t{} bytes", data.len()); }
+    let (sections, err) = harvest(path);
+    println!("shortcut sections: {} {}", sections.len(), err.unwrap_or_default());
+}
+
+/// The files bundled in a program's GResources (`gresource list` +
+/// `extract`, in process): its ELF `.gresource.*` sections, or the file
+/// itself when it is a .gresource bundle. Compressed entries inflated.
+fn gresources(bin: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut blobs: Vec<&[u8]> = Vec::new();
+    if bin.starts_with(b"\x7fELF") && bin.get(4) == Some(&2) && bin.get(5) == Some(&1) {
+        // ELF64 little-endian: the section headers and their names.
+        let u16a = |o: usize| bin.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
+        let u32a = |o: usize| bin.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+        let u64a = |o: usize| bin.get(o..o + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()) as usize);
+        if let (Some(shoff), Some(shent), Some(shnum), Some(shstr)) = (u64a(0x28), u16a(0x3a), u16a(0x3c), u16a(0x3e)) {
+            let sec = |i: usize| -> Option<(usize, usize, usize)> {
+                let o = shoff + i * shent;
+                Some((u32a(o)?, u64a(o + 0x18)?, u64a(o + 0x20)?))
+            };
+            if let Some((_, stroff, _)) = sec(shstr) {
+                for i in 0..shnum {
+                    let Some((name, off, size)) = sec(i) else { continue };
+                    let n = bin.get(stroff + name..).and_then(|b| b.split(|&c| c == 0).next()).unwrap_or(&[]);
+                    if n.starts_with(b".gresource.") { if let Some(b) = bin.get(off..off + size) { blobs.push(b); } }
+                }
+            }
+        }
+    } else {
+        blobs.push(bin);
+    }
+    let mut out = Vec::new();
+    for blob in blobs {
+        let Some((swap, items)) = hearth_common::gvdb::values(blob) else { continue };
+        for (name, v) in items {
+            // A "(uuay)": uncompressed size, flags (1 = zlib), the bytes.
+            let num = |o: usize| v.get(o..o + 4).map(|b| {
+                let a: [u8; 4] = b.try_into().unwrap();
+                (if swap { u32::from_be_bytes(a) } else { u32::from_le_bytes(a) }) as usize
+            });
+            let (Some(size), Some(flags)) = (num(0), num(4)) else { continue };
+            let rest = &v[8.min(v.len())..];
+            let data = if flags & 1 != 0 {
+                match miniz_oxide::inflate::decompress_to_vec_zlib(rest) { Ok(d) => d, Err(_) => continue }
+            } else {
+                rest[..size.min(rest.len())].to_vec()
+            };
+            out.push((name, data));
+        }
+    }
+    out
 }
 
 pub fn parse_shortcuts(xml: &str) -> Result<Sections, String> {

@@ -62,9 +62,8 @@ mod rt;
 use craft::CraftMenu;
 use extras::{ElectronMenus, ModuleMenu, Mpris, Shortcuts, module_for, module_for_pid, pid_of};
 use menus::{AppActions, DbusMenu, GtkMenu, has_menu};
-use crate::util::{ancestors, err, flatpak_proxies, out, run_out};
+use crate::util::{ancestors, err, flatpak_proxies, out};
 use indexmap::IndexMap;
-use regex::Regex;
 use rt::{Ev, Rule};
 use serde_json::{Map, Value as J, json};
 use std::cell::RefCell;
@@ -72,7 +71,7 @@ use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::rc::{Rc, Weak};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const REGISTRAR: &str = "com.canonical.AppMenu.Registrar";
@@ -202,81 +201,64 @@ const X11_PROPS: &[&str] = &["_KDE_NET_WM_APPMENU_SERVICE_NAME", "_KDE_NET_WM_AP
     "_GTK_UNIQUE_BUS_NAME", "_GTK_MENUBAR_OBJECT_PATH", "_GTK_APP_MENU_OBJECT_PATH",
     "_GTK_APPLICATION_OBJECT_PATH", "_GTK_WINDOW_OBJECT_PATH", "_NET_WM_NAME"];
 
-fn xprop(args: &[&str]) -> String {
-    // (titles as UTF-8, not escaped)
-    run_out(Command::new("xprop").args(args).env("LC_ALL", "C.UTF-8"), Duration::from_secs(2)).map(|r| r.1).unwrap_or_default()
+/// One X connection per helper run (DISPLAY: xwayland-satellite).
+fn x11() -> Option<&'static (x11rb::rust_connection::RustConnection, usize)> {
+    static X: std::sync::OnceLock<Option<(x11rb::rust_connection::RustConnection, usize)>> = std::sync::OnceLock::new();
+    X.get_or_init(|| x11rb::connect(None).ok()).as_ref()
+}
+
+fn atom(name: &str) -> Option<u32> {
+    use x11rb::protocol::xproto::ConnectionExt as _;
+    let (c, _) = x11()?;
+    c.intern_atom(true, name.as_bytes()).ok()?.reply().ok().map(|r| r.atom).filter(|a| *a != 0)
+}
+
+/// A window property's 32-bit values (CARDINAL, WINDOW...).
+fn prop32(win: u32, name: &str) -> Vec<u32> {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
+    let (Some((c, _)), Some(a)) = (x11(), atom(name)) else { return Vec::new() };
+    c.get_property(false, win, a, AtomEnum::ANY, 0, 64).ok().and_then(|r| r.reply().ok())
+        .and_then(|r| r.value32().map(|v| v.collect())).unwrap_or_default()
+}
+
+/// A text property (UTF8_STRING or STRING), as xprop printed it unquoted.
+fn prop_text(win: u32, name: &str) -> Option<String> {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
+    let (c, _) = x11()?;
+    let a = atom(name)?;
+    let r = c.get_property(false, win, a, AtomEnum::ANY, 0, 4096).ok()?.reply().ok()?;
+    if r.format != 8 || r.value.is_empty() { return None; }
+    Some(String::from_utf8_lossy(r.value.split(|&b| b == 0).next().unwrap_or(&[])).into_owned())
 }
 
 fn x11_active_window() -> u32 {
-    let o = xprop(&["-root", "-notype", "_NET_ACTIVE_WINDOW"]);
-    let Some((_, rest)) = o.split_once('#') else { return 0 };
-    let h = rest.split(',').next().unwrap_or("").trim();
-    u32::from_str_radix(h.trim_start_matches("0x"), 16).unwrap_or(0)
+    let Some((c, screen)) = x11() else { return 0 };
+    use x11rb::connection::Connection as _;
+    let root = c.setup().roots[*screen].root;
+    prop32(root, "_NET_ACTIVE_WINDOW").first().copied().unwrap_or(0)
 }
 
-fn hex(xid: u32) -> String {
-    format!("{xid:#x}")
-}
-
-pub fn parse_props(o: &str) -> std::collections::HashMap<String, String> {
-    let mut props = std::collections::HashMap::new();
-    for line in o.lines() {
-        let Some((k, v)) = line.split_once(" = ") else { continue };
-        let mut v = v.trim();
-        if v.len() >= 2 && v.starts_with('"') && v.ends_with('"') {
-            v = &v[1..v.len() - 1];
-        }
-        props.insert(k.trim().to_owned(), v.to_owned());
-    }
-    props
-}
-
+/// The menu-related properties of an X11 window (x11rb, no xprop).
 fn x11_props(xid: u32) -> std::collections::HashMap<String, String> {
-    let h = hex(xid);
-    let mut args = vec!["-id", h.as_str(), "-notype"];
-    args.extend(X11_PROPS);
-    parse_props(&xprop(&args))
+    X11_PROPS.iter().filter_map(|p| prop_text(xid, p).map(|v| (p.to_string(), v))).collect()
 }
 
 /// _NET_WM_PID of an X11 window; without one (FLTK's ZynAddSubFX, AWT),
-/// the owning client's pid from the X server (XRes, through xrestop). 0 if
+/// the owning client's pid from the X server (XRes QueryClientIds). 0 if
 /// unknown.
 fn x11_pid(xid: u32) -> i64 {
-    let o = xprop(&["-id", &hex(xid), "-notype", "_NET_WM_PID"]);
-    if let Some(p) = o.split_once('=').and_then(|(_, v)| v.trim().parse().ok()) {
-        return p;
-    }
-    let Some((_, o)) = run_out(Command::new("xrestop").args(["-b", "-m", "1"]), Duration::from_secs(3)) else { return 0 };
-    xrestop_pid(&o, xid)
-}
-
-pub fn xrestop_pid(o: &str, xid: u32) -> i64 {
-    static PID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\( PID:\s*(\d+) \)").unwrap());
-    static BASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*res_base\s*:\s*(0x[0-9a-f]+)").unwrap());
-    static MASK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*res_mask\s*:\s*(0x[0-9a-f]+)").unwrap());
-    let (mut pid, mut base) = (0i64, None::<u64>);
-    let num = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap_or(0);
-    for line in o.lines() {
-        if let Some(m) = PID.captures(line) {
-            pid = m[1].parse().unwrap_or(0);
-            base = None;
-            continue;
-        }
-        if let Some(m) = BASE.captures(line) {
-            base = Some(num(&m[1]));
-            continue;
-        }
-        if let Some(m) = MASK.captures(line) {
-            if pid != 0 && base == Some(xid as u64 & !num(&m[1])) {
-                return pid;
-            }
-        }
-    }
-    0
+    if let Some(p) = prop32(xid, "_NET_WM_PID").first() { return *p as i64; }
+    use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ConnectionExt as _};
+    let Some((c, _)) = x11() else { return 0 };
+    let spec = ClientIdSpec { client: xid, mask: ClientIdMask::LOCAL_CLIENT_PID };
+    c.res_query_client_ids(&[spec]).ok().and_then(|r| r.reply().ok())
+        .and_then(|r| r.ids.into_iter().find(|i| i.spec.mask.contains(ClientIdMask::LOCAL_CLIENT_PID))
+            .and_then(|i| i.value.first().copied()))
+        .map(|p| p as i64).unwrap_or(0)
 }
 
 /// Whether the Wayland client `pid` is xwayland-satellite (X11 windows).
-fn is_satellite(pid: i64) -> bool {
+pub(crate) fn is_satellite(pid: i64) -> bool {
     // NixOS wraps it: ".xwayland-satel" (comm is cut at 15 bytes).
     std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.contains("xwayland-sat"))
 }
@@ -366,7 +348,7 @@ impl X11Window {
                 .then(|| AppActions::new(key, &gbus, &gapp, &gwin, Some(w.clone())));
             // Menus added to whatever else is found: a media player's Playback
             // (MPRIS), the commands of a GTK app's shortcuts window.
-            let mpris = (pid != 0).then(|| Mpris::new(pid, w.clone()));
+            let mpris = (pid != 0).then(|| Mpris::new(pid, appid, title, w.clone()));
             let native = pid != 0 && !is_satellite(pid) && module_for(appid).is_none();
             let shortcuts = native.then(|| Shortcuts::new(pid, window, Some(gtk.clone()), w.clone()));
             let electron = native.then(|| ElectronMenus::new(pid, window, w.clone()));
@@ -1125,6 +1107,12 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
     // global menu until restarted. This one holds the name (replaceable)
     // and records registrations in the state file; hearth's own instance
     // takes the name over, loads them, and this one exits.
+    // Debug aid: `hearth-appmenu --gresources FILE` lists a program's
+    // bundled resources and the shortcut sections found in it.
+    if args.get(1).map(String::as_str) == Some("--gresources") {
+        extras::debug_gresources(args.get(2).map(String::as_str).unwrap_or(""));
+        return Ok(0);
+    }
     let early = args.iter().skip(1).any(|a| a == "--registrar-only");
     let conn = hearth_common::bus::session()?;
     let rx = rt::init(conn.clone());
@@ -1220,22 +1208,4 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn xprop_output() {
-        let o = "_KDE_NET_WM_APPMENU_SERVICE_NAME = \":1.42\"\n_GTK_UNIQUE_BUS_NAME:  not found.\n_NET_WM_NAME = \"a = b\"\n";
-        let p = parse_props(o);
-        assert_eq!(p["_KDE_NET_WM_APPMENU_SERVICE_NAME"], ":1.42");
-        assert_eq!(p["_NET_WM_NAME"], "a = b");
-        assert!(!p.contains_key("_GTK_UNIQUE_BUS_NAME"));
-    }
-
-    #[test]
-    fn xrestop() {
-        let o = "res-base      : 0x1000000\nres-mask: 0x1fffff\n\
-                 0  PID: 1 ( PID: 1234 )\n  res_base : 0x2000000\n  res_mask : 0x1fffff\n\
-                 1  ( PID: 99 )\n  res_base : 0x2200000\n  res_mask : 0x1fffff\n";
-        assert_eq!(xrestop_pid(o, 0x2000123), 1234);
-        assert_eq!(xrestop_pid(o, 0x2200005), 99);
-        assert_eq!(xrestop_pid(o, 0x3000000), 0);
-    }
-}
+        }
