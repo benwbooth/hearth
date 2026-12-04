@@ -196,19 +196,34 @@ fn unquote(s: &str) -> String {
 
 type Headers = Vec<(String, String)>;
 
-/// GET url with curl (follows redirects).
-fn curl(url: &str, headers: &Headers, timeout: u32) -> R<Vec<u8>> {
-    let mut c = Command::new("curl");
-    c.args(["-fsSL", "--max-time", &timeout.to_string(), "--retry", "1", "-A", UA]);
-    for (k, v) in headers { c.arg("-H").arg(format!("{k}: {v}")); }
-    c.arg(url).stdin(Stdio::null());
-    let o = c.output().map_err(Fail::from)?;
-    if !o.status.success() {
-        let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-        let msg = if err.is_empty() { format!("curl exit {}", o.status.code().unwrap_or(-1)) } else { err };
-        return fail(format!("{}: {msg}", urlsplit(url).0));
+/// GET url in process (ureq; follows redirects), one retry like curl
+/// --retry 1. `limit`: the most bytes to take.
+fn http_get(url: &str, headers: &Headers, timeout: u32, retries: u32, limit: u64) -> R<Vec<u8>> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(timeout as u64)))
+        .user_agent(UA)
+        .build().into();
+    let mut last = String::new();
+    for attempt in 0..=retries {
+        if attempt > 0 { std::thread::sleep(std::time::Duration::from_secs(1)); }
+        let mut req = agent.get(url);
+        for (k, v) in headers { req = req.header(k.as_str(), v.as_str()); }
+        match req.call() {
+            Ok(mut resp) => match resp.body_mut().with_config().limit(limit).read_to_vec() {
+                Ok(b) => return Ok(b),
+                Err(e) => last = e.to_string(),
+            },
+            // 4xx won't change on a retry.
+            Err(ureq::Error::StatusCode(code)) if (400..500).contains(&code) => { last = format!("HTTP {code}"); break; }
+            Err(e) => last = e.to_string(),
+        }
     }
-    Ok(o.stdout)
+    fail(format!("{}: {last}", urlsplit(url).0))
+}
+
+/// GET url (follows redirects).
+fn curl(url: &str, headers: &Headers, timeout: u32) -> R<Vec<u8>> {
+    http_get(url, headers, timeout, 1, 64 << 20)
 }
 
 fn curl_text(url: &str) -> R<String> { Ok(String::from_utf8_lossy(&curl(url, &vec![], 30)?).into_owned()) }
@@ -219,26 +234,20 @@ fn get_json(url: &str, headers: &Headers) -> R<Value> {
 }
 
 fn image_size(path: &str) -> (i64, i64) {
-    let one = |f: &str| -> Option<i64> {
-        let o = hearth_common::proc::run(&["vipsheader", "-f", f, path], std::time::Duration::from_secs(30), None);
-        match o { hearth_common::proc::Ran::Done { code: 0, stdout, .. } => stdout.trim().parse().ok(), _ => None }
-    };
-    match (one("width"), one("height")) { (Some(w), Some(h)) => (w, h), _ => (0, 0) }
+    crate::vips::size(path).unwrap_or((0, 0))
 }
 
 /// Download to dest atomically; checks that it really is a picture.
 fn download(url: &str, dest: &str, headers: &Headers) -> R<(i64, i64)> {
     makedirs(dirname(dest))?;
     let part = format!("{dest}.part");
-    let mut c = Command::new("curl");
-    c.args(["-fsSL", "--max-time", "300", "--retry", "2", "-A", UA, "-o", &part]);
-    for (k, v) in headers { c.arg("-H").arg(format!("{k}: {v}")); }
-    c.arg(url).stdin(Stdio::null());
-    let o = c.output()?;
-    if !o.status.success() {
+    let body = match http_get(url, headers, 300, 2, 1 << 30) {
+        Ok(b) => b,
+        Err(Fail(e)) => return fail(format!("download failed: {e}")),
+    };
+    if let Err(e) = std::fs::write(&part, &body) {
         let _ = std::fs::remove_file(&part);
-        let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-        return fail(format!("download failed: {}", if err.is_empty() { url.to_string() } else { err }));
+        return Err(e.into());
     }
     let (w, h) = image_size(&part);
     if w == 0 {
@@ -795,9 +804,9 @@ fn cmd_crop(args: Vec<String>) -> R<()> {
     let (src, w, h, dest) = (a(0)?, int_arg(&a(1)?)?, int_arg(&a(2)?)?, a(3)?);
     makedirs(dirname(&dest))?;
     let part = format!("{dest}.part.jpg");
-    let (code, _, err) = run_cmd(&["vips", "thumbnail", &src, &format!("{part}[Q=92,optimize_coding]"), &w.to_string(),
-        "--height", &h.to_string(), "--crop", "attention", "--size", "both"])?;
-    if code != 0 { return fail(format!("crop failed: {}", err.trim())); }
+    if let Err(e) = crate::vips::thumbnail(&src, &format!("{part}[Q=92,optimize_coding]"), w as i32, Some(h as i32), true) {
+        return fail(format!("crop failed: {e}"));
+    }
     std::fs::rename(&part, &dest)?;
     // Slideshows crop every picture once: keep the newest 200 crops.
     let dir = dirname(&dest);
@@ -819,8 +828,9 @@ fn convert_for_qt(src: &str, cache: &str) -> R<String> {
     let dest = join(&join(cache, "converted"), &format!("{key}.jpg"));
     if !exists(&dest) {
         makedirs(dirname(&dest))?;
-        let (code, _, err) = run_cmd(&["vips", "copy", src, &format!("{dest}.part.jpg[Q=94]")])?;
-        if code != 0 { return fail(format!("can't read {}: {}", basename(src), err.trim())); }
+        if let Err(e) = crate::vips::convert(src, &format!("{dest}.part.jpg[Q=94]")) {
+            return fail(format!("can't read {}: {e}", basename(src)));
+        }
         std::fs::rename(format!("{dest}.part.jpg"), &dest)?;
     }
     Ok(dest)
@@ -954,19 +964,13 @@ fn heic_dynamic(path: &str, cache: &str, lat: f64, lon: f64) -> R<Map<String, Va
     let mut files = frames_in(&d);
     if files.is_empty() {
         makedirs(&d)?;
-        let tool = hearth_common::which("heif-dec").or_else(|| hearth_common::which("heif-convert"))
-            .ok_or_else(|| Fail("macOS dynamic wallpapers need libheif's heif-dec".into()))?;
         // Every top-level image, numbered frame-1.jpg, frame-2.jpg ...
-        let o = Command::new(&tool).args(["-q", "92", path, &join(&d, "frame.jpg")]).stdin(Stdio::null()).output()?;
-        let mut all: Vec<String> = std::fs::read_dir(&d).into_iter().flatten().flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.starts_with("frame") && n.ends_with(".jpg")).map(|n| join(&d, &n)).collect();
-        all.sort();
-        if !o.status.success() && all.is_empty() {
-            return fail(format!("heif-dec: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        // (libvips in process reads HEIC through libheif, as heif-dec did).
+        let n = crate::vips::pages(path).map_err(|e| Fail(format!("{}: {e}", basename(path))))?;
+        for page in 0..n {
+            crate::vips::convert(&format!("{path}[page={page}]"), &format!("{}[Q=92]", join(&d, &format!("frame-{}.jpg", page + 1))))
+                .map_err(|e| Fail(format!("{}: {e}", basename(path))))?;
         }
-        re!(NUMBERED, r"-\d+\.jpg$");
-        if all.len() == 1 && !NUMBERED.is_match(&all[0]) { std::fs::rename(&all[0], join(&d, "frame-1.jpg"))?; }
         files = frames_in(&d);
     }
     if files.is_empty() { return fail(format!("no pictures in {}", basename(path))); }
@@ -1206,9 +1210,8 @@ fn thumb_for(src: &str, cache: Option<&str>) -> String {
     let dest = join(&join(cache, "thumbs"), &format!("{key}.jpg"));
     if !exists(&dest) {
         let _ = makedirs(dirname(&dest));
-        match run_cmd(&["vips", "thumbnail", src, &format!("{dest}.part.jpg[Q=85]"), "480"]) {
-            Ok((0, _, _)) => {}
-            _ => return String::new(),
+        if crate::vips::thumbnail(src, &format!("{dest}.part.jpg[Q=85]"), 480, None, false).is_err() {
+            return String::new();
         }
         if std::fs::rename(format!("{dest}.part.jpg"), &dest).is_err() { return String::new(); }
     }

@@ -36,6 +36,7 @@ mod voice;
 mod pw_audio;
 mod sys;
 mod dconf;
+mod vips;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
