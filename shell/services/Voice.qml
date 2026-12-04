@@ -197,7 +197,7 @@ Singleton {
         if (!cfg.sounds) return;
         const dir = Quickshell.env("HEARTH_SOUND_DIR");
         if (!dir) return;
-        Quickshell.execDetached(["pw-play", "--volume", "0.5", dir + (which === "start" ? "/message-new-instant.oga" : "/complete.oga")]);
+        Quickshell.execDetached(["hearth-sys", "play", "--volume", "0.5", dir + (which === "start" ? "/message-new-instant.oga" : "/complete.oga")]);
     }
 
     function refreshVoices() { send({ cmd: "voices" }); }

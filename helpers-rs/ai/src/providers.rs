@@ -598,11 +598,7 @@ impl Provider {
             Kind::Cli { .. } | Kind::Instance { .. } => {}
             Kind::Magnitude => { hm::magnitude(&["models", "load", model], 900.0)?; }
             Kind::Service { svc, .. } => {
-                let r = run(&["systemctl", "--user", "start", &svc.unit], 600.0)?;
-                if r.code != 0 || r.timed_out {
-                    let e = r.stderr.trim();
-                    bail!("{}", if e.is_empty() { format!("couldn't start {}", svc.unit) } else { e.to_string() });
-                }
+                hm::unit_job("start", &svc.unit, 600.0).map_err(|e| anyhow!(e))?;
             }
             Kind::Gguf { cfg } => gguf_load(cfg, model)?,
             Kind::Runtime(r) => self.runtime_load(r, model)?,
@@ -623,7 +619,7 @@ impl Provider {
             Kind::Service { svc, .. } => stop_unit(&svc.unit)?,
             Kind::Gguf { .. } => {
                 for r in gguf_running() {
-                    if r.path == model { let _ = run(&["systemctl", "--user", "stop", &r.unit], 120.0); }
+                    if r.path == model { let _ = hm::unit_job("stop", &r.unit, 120.0); }
                 }
             }
             Kind::Runtime(r) => self.runtime_unload(r, model)?,
@@ -757,12 +753,7 @@ fn rt_post(url: &str, body: Value, timeout: f64, headers: &[(&str, &str)]) -> Re
 }
 
 pub fn stop_unit(unit: &str) -> Result<()> {
-    let r = run(&["systemctl", "--user", "stop", unit], 120.0)?;
-    if r.code != 0 || r.timed_out {
-        let e = r.stderr.trim();
-        bail!("{}", if e.is_empty() { format!("couldn't stop {unit}") } else { e.to_string() });
-    }
-    Ok(())
+    hm::unit_job("stop", unit, 120.0).map_err(|e| anyhow!(e))
 }
 
 /// A llama.cpp-style OpenAI chat request.
@@ -838,15 +829,15 @@ pub struct GgufServer { pub unit: String, pub path: String, pub port: u16, pub p
 /// The llama-servers GgufRunner started (its units).
 pub fn gguf_running() -> Vec<GgufServer> {
     let pat = format!("{GGUF_PREFIX}*.service");
-    let out = output(&["systemctl", "--user", "list-units", "--plain", "--no-legend", "--all", &pat], 10.0);
+    let Ok(sd) = hearth_common::systemd::Systemd::user() else { return Vec::new() };
     let mut v = Vec::new();
-    for line in out.lines() {
-        let unit = line.split_whitespace().next().unwrap_or("");
+    for (unit, _) in sd.list_units(&[&pat]) {
+        let unit = unit.as_str();
         if !unit.starts_with(GGUF_PREFIX) { continue; }
         let info = hm::unit_info(unit);
         let st = info.get("ActiveState").and_then(|x| x.as_str()).unwrap_or("").to_string();
         if st != "active" && st != "activating" { continue; }
-        let d = output(&["systemctl", "--user", "show", "-p", "Description", "--value", unit], 10.0).trim().to_string();
+        let d = sd.props_text(unit, &["Description"]).get("Description").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
         if let Some(c) = re!(r"^hearth: (.+) on :(\d+)$").captures(&d) {
             v.push(GgufServer { unit: unit.into(), path: c[1].into(), port: c[2].parse().unwrap_or(0),
                                 pid: info.get("MainPID").map(num_i).unwrap_or(0), state: st });
@@ -872,15 +863,22 @@ fn gguf_start(exe: &str, path: &str, extra: &[String]) -> Result<String> {
                                      "--port".into(), port.to_string(), "--jinja".into()];
     args.extend(extra.iter().cloned());
     if model_category(path, &[], "") == "embedding" { args.push("--embeddings".into()); }
-    let since = strftime("%Y-%m-%d %H:%M:%S", now());
-    let mut argv: Vec<String> = ["systemd-run", "--user", "--unit", &unit, "--collect", "--quiet",
-                                 "--description", &format!("hearth: {path} on :{port}"), "-p", "KillMode=mixed"]
-        .iter().map(|s| s.to_string()).collect();
-    argv.extend(args);
-    let r = run_opts(&argv, Opts { timeout: 30.0, ..Default::default() })?;
-    if r.code != 0 {
-        let e = r.stderr.trim();
-        bail!("{}", if e.is_empty() { "couldn't start llama-server" } else { e });
+    // Its output goes to a log file beside hearth's state (read back below
+    // when it dies), not the journal: no journalctl to run.
+    let log_dir = hearth_common::state_home().join("hearth/llama");
+    let _ = std::fs::create_dir_all(&log_dir);
+    let log_path = log_dir.join(format!("{}.log", unit.trim_end_matches(".service")));
+    let _ = std::fs::remove_file(&log_path);
+    let log_s = log_path.to_string_lossy().to_string();
+    {
+        use zbus::zvariant::Value as V;
+        let sd = hearth_common::systemd::Systemd::user().map_err(|e| anyhow!(e))?;
+        sd.run_transient(&unit, &args, vec![
+            ("Description", V::from(format!("hearth: {path} on :{port}"))),
+            ("KillMode", V::from("mixed")),
+            ("StandardOutputFileToAppend", V::from(log_s.clone())),
+            ("StandardErrorFileToAppend", V::from(log_s.clone())),
+        ]).map_err(|e| anyhow!("couldn't start llama-server: {e}"))?;
     }
     let t0 = now();
     while now() - t0 < 900.0 {
@@ -888,7 +886,7 @@ fn gguf_start(exe: &str, path: &str, extra: &[String]) -> Result<String> {
         // is busy loading, which reads as no state at all).
         let st = active_state(&unit);
         if st == "inactive" || st == "failed" {
-            let tail = output(&["journalctl", "--user", "-u", &unit, "--since", &since, "-n", "3", "--no-pager", "-o", "cat"], 10.0);
+            let tail = std::fs::read_to_string(&log_path).unwrap_or_default();
             bail!("llama-server stopped: {}", last_line(&tail, "see its log"));
         }
         if let Ok(h) = http(&format!("http://127.0.0.1:{port}/health"), None, 2.0, None) {
@@ -896,7 +894,7 @@ fn gguf_start(exe: &str, path: &str, extra: &[String]) -> Result<String> {
         }
         std::thread::sleep(Duration::from_secs(1));
     }
-    let _ = run(&["systemctl", "--user", "stop", &unit], 60.0);
+    let _ = hm::unit_job("stop", &unit, 60.0);
     bail!("llama-server didn't come up in 15 minutes")
 }
 
@@ -939,7 +937,7 @@ fn gguf_load(cfg: &Value, path: &str) -> Result<()> {
             note(extra);
             return Ok(());
         }
-        let _ = run(&["systemctl", "--user", "stop", &unit], 120.0);
+        let _ = hm::unit_job("stop", &unit, 120.0);
     }
     // Still spilling at the smallest micro-batch: halve the context it got.
     let mut ctx: i64 = 0;
@@ -953,7 +951,7 @@ fn gguf_load(cfg: &Value, path: &str) -> Result<()> {
             note(&extra);
             return Ok(());
         }
-        let _ = run(&["systemctl", "--user", "stop", &unit], 120.0);
+        let _ = hm::unit_job("stop", &unit, 120.0);
         ctx = 4096.max((if got != 0 { got } else { 32768 }) / 2);
     }
     gguf_start(&exe, path, &[fit, s(&["-ub", "32", "-c", &ctx.to_string()])].concat())?;

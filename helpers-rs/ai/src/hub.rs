@@ -394,11 +394,7 @@ fn server(req: Value) {
     }
     let verb = if req.t("on") { "start" } else { "stop" };
     if verb == "start" { make_room_cli(&unit); }   // free graphics memory first, like the units' own ExecStartPre
-    let err = match run(&["systemctl", "--user", verb, &unit], 360.0) {
-        Ok(r) if r.code == 0 && !r.timed_out => String::new(),
-        Ok(r) => r.stderr.trim().to_string(),
-        Err(e) => e.to_string(),
-    };
+    let err = hm::unit_job(verb, &unit, 360.0).err().unwrap_or_default();
     emit(&json!({"type": "done", "cmd": "server", "provider": pid, "error": err}));
     std::thread::sleep(Duration::from_millis(1500));
     emit(&full_state(watching()));

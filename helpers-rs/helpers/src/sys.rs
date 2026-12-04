@@ -14,6 +14,7 @@
 //!   get-property [--system] DEST PATH IFACE PROP          JSON {"data": value}
 //!   ps                                          JSON [{pid,cpu,rss,name}] of this user's processes, busiest first
 //!   kill [-SIG] PID...
+//!   play [--volume 0..1] FILE.oga               a sound effect through PipeWire (pw_audio)
 //!   touch|rm|mkdir PATH...                     (mkdir makes parents; rm ignores missing; touch makes parents)
 //!   write PATH TEXT                             atomically (temp file + rename), parents made
 //!   ln TARGET LINK                              symlink, replacing LINK, parents made
@@ -58,6 +59,7 @@ pub fn main(args: Vec<String>) -> Result<i32> {
         "get-property" => get_property(system, &a),
         "ps" => { emit(&Value::Array(ps())); Ok(()) }
         "kill" => kill(&a),
+        "play" => play(&a),
         "touch" | "rm" | "mkdir" => files(&verb, &a),
         "write" => match a.as_slice() {
             [path, text, ..] => write_atomic(path, text),
@@ -437,4 +439,31 @@ fn hex_addr(s: &str, v6: bool) -> Option<String> {
         Some(v4) => format!("{v4}:{port}"),
         None => format!("[{ip}]:{port}"),
     })
+}
+
+// ------------------------------------------------------------- sounds
+
+/// Plays an Ogg Vorbis file (the freedesktop sound theme's .oga) to the
+/// default output, mixed down to mono, waiting until it has played.
+fn play(a: &[String]) -> Result<(), String> {
+    let mut volume = 1.0f32;
+    let mut file = None;
+    let mut it = a.iter();
+    while let Some(x) = it.next() {
+        if x == "--volume" { volume = it.next().and_then(|v| v.parse().ok()).unwrap_or(1.0); } else { file = Some(x.clone()); }
+    }
+    let file = file.ok_or("play FILE")?;
+    let f = std::fs::File::open(&file).map_err(|e| format!("{file}: {e}"))?;
+    let mut ogg = lewton::inside_ogg::OggStreamReader::new(std::io::BufReader::new(f)).map_err(|e| format!("{file}: {e}"))?;
+    let rate = ogg.ident_hdr.audio_sample_rate;
+    let channels = ogg.ident_hdr.audio_channels.max(1) as usize;
+    let out = crate::pw_audio::Playback::open(rate, "Notification").map_err(|e| e.to_string())?;
+    while let Some(packet) = ogg.read_dec_packet_itl().map_err(|e| format!("{file}: {e}"))? {
+        let mono: Vec<i16> = packet.chunks(channels)
+            .map(|fr| (fr.iter().map(|&s| s as f32).sum::<f32>() / channels as f32 * volume).clamp(-32768.0, 32767.0) as i16)
+            .collect();
+        out.write(&mono);
+    }
+    out.finish(|| false);
+    Ok(())
 }

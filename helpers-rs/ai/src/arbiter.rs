@@ -90,10 +90,7 @@ pub fn main_gpu(gs: &[Value]) -> Option<Value> {
 }
 
 pub fn unit_active(unit: &str) -> String {
-    match run(&["systemctl", "--user", "is-active", unit], 5.0) {
-        Ok(r) if !r.timed_out => r.stdout.trim().to_string(),
-        _ => "unknown".into(),
-    }
+    hm::unit_state(unit)
 }
 
 const HIDDEN_APPS: &[&str] = &["hearth", "arbor (compositor)", "Xwayland"];
@@ -918,7 +915,7 @@ pub fn provider_unit(pid: &str) -> String {
         let now = now();
         let mut m = MAGNITUDE_UNIT.lock().unwrap();
         if now - m.1 > 60.0 {
-            let ok = run(&["systemctl", "--user", "cat", "magnitude.service"], 5.0).map(|r| r.code == 0 && !r.timed_out).unwrap_or(false);
+            let ok = hearth_common::systemd::Systemd::user().is_ok_and(|s| s.has_unit_file("magnitude.service"));
             *m = (if ok { "magnitude.service".into() } else { String::new() }, now);
         }
         return m.0.clone();

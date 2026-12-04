@@ -227,57 +227,62 @@ fn title(s: &str) -> String {
     out
 }
 
-/// playerctl for the media tool. A player that isn't running is started
-/// first (Spotify registers on the bus a few seconds in).
+/// The media tool, over MPRIS in process (no playerctl). A player that
+/// isn't running is started first (Spotify registers on the bus a few
+/// seconds in).
 pub fn media(action: &str, player: &str) -> String {
+    use hearth_common::desktop::mpris;
     let player = player.trim().to_lowercase();
-    let ctl = |a: &[&str]| -> (i32, String) {
-        let mut argv = vec!["playerctl".to_string()];
-        if !player.is_empty() { argv.extend(["-p".into(), player.clone()]); }
-        argv.extend(a.iter().map(|s| s.to_string()));
-        match run_opts(&argv, Opts { timeout: 5.0, ..Default::default() }) {
-            Ok(r) => (r.code, (if !r.stdout.is_empty() { r.stdout } else { r.stderr }).trim().to_string()),
-            Err(e) => (1, e.to_string()),
-        }
-    };
-    let list = || -> Vec<String> { output(&["playerctl", "-l"], 5.0).split_whitespace().map(String::from).collect() };
-    let mut running = list();
-    let has = |r: &[String]| r.iter().any(|p| p.split('.').next().unwrap_or("").to_lowercase() == player);
-    if !player.is_empty() && !has(&running) {
+    let Ok(conn) = hearth_common::bus::session() else { return "The session bus isn't reachable.".into() };
+    let mut found = mpris::find(&conn, &player);
+    if !player.is_empty() && found.is_none() {
         if action != "play" { return format!("{} isn't running.", title(&player)); }
         let Some(exe) = which(&player) else {
             return format!("{} isn't running; open it with launch_app, then call media play.", title(&player));
         };
-        if !dry() { let _ = spawn_detached(&["systemd-run", "--user", "--collect", "--", &exe], true); }
-        let mut ok = false;
+        if !dry() {
+            let unit = format!("app-hearth-{player}-{}.service", std::process::id());
+            let _ = hearth_common::systemd::Systemd::user()
+                .and_then(|s| s.run_transient(&unit, &[exe.clone()], Vec::new()));
+        }
         for _ in 0..30 {
             std::thread::sleep(Duration::from_millis(500));
-            running = list();
-            if has(&running) {
+            found = mpris::find(&conn, &player);
+            if found.is_some() {
                 std::thread::sleep(Duration::from_millis(1500));   // Spotify answers before it has loaded its last song
-                ok = true;
                 break;
             }
         }
-        if !ok { return format!("Started {}, but it isn't ready to play yet.", title(&player)); }
+        if found.is_none() { return format!("Started {}, but it isn't ready to play yet.", title(&player)); }
     }
-    if running.is_empty() && player.is_empty() {
+    let Some(p) = found else {
         return "No music or video player is running. Open one (for example Spotify) with media play and player.".into();
-    }
+    };
+    let line = |with_status: bool| {
+        let (artist, song) = mpris::now(&conn, &p);
+        let what = format!("{artist} - {song}");
+        if with_status { format!("{}: {what}", mpris::status(&conn, &p)) } else { what }
+    };
     if action == "now_playing" {
-        let (code, out) = ctl(&["metadata", "--format", "{{status}}: {{artist}} - {{title}} ({{playerName}})"]);
-        return if code == 0 { out } else { "Nothing is playing.".into() };
+        let st = mpris::status(&conn, &p);
+        return if st.is_empty() { "Nothing is playing.".into() } else { format!("{} ({})", line(true), p.name) };
     }
-    let verb = if action == "toggle" { "play-pause" } else { action };
     if dry() {
-        let (_, now) = ctl(&["metadata", "--format", "{{artist}} - {{title}}"]);
-        return if action == "play" || action == "toggle" { format!("Playing: {now}") } else { "Done.".into() };
+        return if action == "play" || action == "toggle" { format!("Playing: {}", line(false)) } else { "Done.".into() };
     }
-    let (code, out) = ctl(&[verb]);
-    if code != 0 { return format!("Couldn't {action}: {}", if out.is_empty() { "no player" } else { &out }); }
+    let method = match action {
+        "toggle" | "play-pause" => "PlayPause",
+        "play" => "Play",
+        "pause" => "Pause",
+        "next" => "Next",
+        "previous" => "Previous",
+        "stop" => "Stop",
+        other => return format!("Couldn't {other}: unknown action"),
+    };
+    if let Err(e) = mpris::command(&conn, &p, method) { return format!("Couldn't {action}: {e}"); }
     std::thread::sleep(Duration::from_millis(600));
-    let (_, now) = ctl(&["metadata", "--format", "{{status}}: {{artist}} - {{title}}"]);
-    if now.is_empty() { "Done.".into() } else { now }
+    let now = line(true);
+    if now.trim_matches([':', ' ', '-']).is_empty() { "Done.".into() } else { now }
 }
 
 /// Commands Claude may run itself as the assistant (Bash prefixes): what
@@ -349,27 +354,26 @@ impl Assistant {
             "reveal_file" => {
                 let p = expanduser(args.s("path"));
                 let uri = format!("file://{p}");
-                spawn_detached(&["busctl", "--user", "call", "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
-                                 "org.freedesktop.FileManager1", "ShowItems", "ass", "1", &uri, ""], false)?;
+                hearth_common::desktop::show_items(&[&uri]).map_err(|e| anyhow::anyhow!(e))?;
                 "Showing it in the file manager.".into()
             }
             "set_volume" | "change_volume" | "mute" => {
+                // The shell owns the default output (Quickshell's PipeWire):
+                // its `volume` IPC target, no wpctl.
                 let (cmd, done): (Vec<String>, String) = if name == "set_volume" {
                     let v = (if args.has("percent") { args.f("percent") } else { 50.0 }).clamp(0.0, 150.0);
-                    (["wpctl", "set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@"].iter().map(|s| s.to_string())
-                        .chain([format!("{:.2}", v / 100.0)]).collect(), format!("Volume set to {}%.", v as i64))
+                    (vec!["set".into(), format!("{}", v.round() as i64)], format!("Volume set to {}%.", v as i64))
                 } else if name == "change_volume" {
                     let d = if args.has("delta") { args.f("delta") } else { 10.0 };
-                    (["wpctl", "set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@"].iter().map(|s| s.to_string())
-                        .chain([format!("{:.0}%{}", d.abs(), if d >= 0.0 { "+" } else { "-" })]).collect(),
+                    (vec!["change".into(), format!("{}", d.round() as i64)],
                      format!("Volume turned {}.", if d >= 0.0 { "up" } else { "down" }))
                 } else {
                     let muted = if args.has("muted") { args.t("muted") } else { true };
-                    (["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", if muted { "1" } else { "0" }].iter().map(|s| s.to_string()).collect(),
-                     if muted { "Muted.".into() } else { "Unmuted.".into() })
+                    (vec!["mute".into(), muted.to_string()], if muted { "Muted.".into() } else { "Unmuted.".into() })
                 };
                 if dry() { return Ok(format!("{done} (dry run)")); }
-                let r = run_opts(&cmd, Opts { timeout: 5.0, ..Default::default() })?;
+                let argv: Vec<String> = ["hearth-ipc", "call", "volume"].iter().map(|s| s.to_string()).chain(cmd).collect();
+                let r = run_opts(&argv, Opts { timeout: 5.0, ..Default::default() })?;
                 if r.code == 0 { done } else { format!("Couldn't change the volume: {}", r.stderr.trim()) }
             }
             "media" => media(if args.has("action") { args.s("action") } else { "play" }, args.s("player")),

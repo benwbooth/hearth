@@ -59,6 +59,7 @@ pub fn env_flag(name: &str) -> bool {
 }
 
 pub mod systemd;
+pub mod desktop;
 
 pub mod bus {
     //! The session and system bus through zbus's blocking API. Every call

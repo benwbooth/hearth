@@ -548,10 +548,15 @@ fn add_model_path(p: &str, hub: &str, found: &mut std::collections::BTreeSet<Str
 
 fn unit_dirs() -> Vec<String> { vec![format!("{}/systemd/user", config_home())] }
 
-pub fn systemctl(args: &[&str], timeout: f64) -> String {
-    let mut a = vec!["systemctl", "--user"];
-    a.extend_from_slice(args);
-    output(&a, timeout)
+/// A user unit job (start/stop/restart), waited for like `systemctl`
+/// (systemd over D-Bus, in process). Err is the reason, as a sentence.
+pub fn unit_job(verb: &str, unit: &str, timeout: f64) -> Result<(), String> {
+    hearth_common::systemd::Systemd::user()?.job(verb, unit, std::time::Duration::from_secs_f64(timeout))
+}
+
+/// A user unit's ActiveState ("unknown" when systemd won't say).
+pub fn unit_state(unit: &str) -> String {
+    hearth_common::systemd::Systemd::user().map(|s| s.active_state(unit)).unwrap_or_else(|_| "unknown".into())
 }
 
 #[derive(Clone, Debug, Default)]
@@ -693,15 +698,9 @@ pub fn service_model_path(svc: &Svc) -> String {
 }
 
 pub fn unit_info(unit: &str) -> Map<String, Value> {
-    let mut out = Map::new();
-    let txt = systemctl(&["show", unit, "-p", "ActiveState", "-p", "MainPID", "-p", "ExecMainStartTimestampMonotonic",
-                          "-p", "ActiveEnterTimestampMonotonic", "-p", "InactiveExitTimestampMonotonic",
-                          "-p", "UnitFileState"], 5.0);
-    for line in txt.lines() {
-        let (k, v) = line.split_once('=').unwrap_or((line, ""));
-        out.insert(k.to_string(), Value::from(v));
-    }
-    out
+    hearth_common::systemd::Systemd::user().map(|s| s.props_text(unit, &[
+        "ActiveState", "MainPID", "ExecMainStartTimestampMonotonic", "ActiveEnterTimestampMonotonic",
+        "InactiveExitTimestampMonotonic", "UnitFileState"])).unwrap_or_default()
 }
 
 /// The split parts of a model unit's GGUF (`-00001-of-N.gguf` -> every part).
@@ -948,14 +947,10 @@ pub fn hf_search(query: &str, category: &str, limit: usize) -> Vec<Value> {
     out
 }
 
-/// Move to the trash (gio), never delete outright.
+/// Move to the trash (the freedesktop trash, in process), never delete outright.
 pub fn trash(paths: &[String]) -> anyhow::Result<()> {
     for p in paths {
-        let r = run(&["gio", "trash", p], 120.0)?;
-        if r.code != 0 {
-            let e = r.stderr.trim();
-            anyhow::bail!("{}", if e.is_empty() { "couldn't move to the trash" } else { e });
-        }
+        hearth_common::desktop::trash(p).map_err(|e| anyhow::anyhow!(e))?;
     }
     Ok(())
 }

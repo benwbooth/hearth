@@ -1,6 +1,7 @@
 pragma Singleton
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Services.Pipewire
 
 // The macOS volume chime: a short pop each time the output volume changes,
@@ -46,6 +47,24 @@ Singleton {
     function play() {
         const dir = Quickshell.env("HEARTH_SOUND_DIR");
         if (!dir) return;
-        Quickshell.execDetached(["pw-play", dir + "/audio-volume-change.oga"]);
+        Quickshell.execDetached(["hearth-sys", "play", dir + "/audio-volume-change.oga"]);
+    }
+
+    // `hearth-ipc call volume set 40 | change -10 | mute true` (the AI
+    // assistant's volume tools; up to 150%).
+    IpcHandler {
+        target: "volume"
+        function set(percent: int): void {
+            if (root.sink?.audio) root.sink.audio.volume = Math.max(0, Math.min(150, percent)) / 100;
+        }
+        function change(delta: int): void {
+            if (root.sink?.audio) root.sink.audio.volume = Math.max(0, Math.min(1.5, root.sink.audio.volume + delta / 100));
+        }
+        function mute(on: bool): void {
+            if (root.sink?.audio) root.sink.audio.muted = on;
+        }
+        function get(): string {
+            return JSON.stringify({ volume: Math.round(root.volume * 100), muted: !!root.sink?.audio?.muted });
+        }
     }
 }
