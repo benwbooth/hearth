@@ -1375,6 +1375,9 @@ def shot(attr):
     os.makedirs(SHOTS, exist_ok=True)
     fn = os.path.join(SHOTS, attr.replace("/", "_") + ".png")
     rig("run", f"{grim}/bin/grim", "-s", "0.5", fn, timeout=20)
+    if os.environ.get("MENU_PROBE_FULLSHOT"):
+        # Experiments: the screen at full scale too, as hearth's reader sees it.
+        rig("run", f"{grim}/bin/grim", fn[:-4] + ".full.png", timeout=20)
     return os.path.relpath(fn, ROOT) if os.path.exists(fn) else ""
 
 
