@@ -31,39 +31,13 @@ Singleton {
     Process {
         id: discover
         running: true
-        command: ["sh", "-c", `
-for c in /sys/class/drm/card[0-9]*; do
-  case \${c##*/} in *-*) continue;; esac
-  d=$(readlink -f $c/device)
-  [ -r $d/gpu_busy_percent ] || continue
-  h=$(ls -d $d/hwmon/hwmon* 2>/dev/null | head -n1)
-  t=""
-  for l in $h/temp*_label; do [ -r "$l" ] && [ "$(cat $l)" = edge ] && t=\${l%_label}_input; done
-  [ -z "$t" ] && [ -n "$h" ] && t=$h/temp1_input
-  conn=0; grep -qx connected $c-*/status 2>/dev/null && conn=1
-  name=""
-  if command -v lspci >/dev/null; then
-    name=$(lspci -vmm -s \${d##*/} 2>/dev/null | awk -F'\\t' '/^Device:/{d=$2} /^SDevice:/{s=$2} END{printf "%s", d; if (s!="") printf " (%s)", s}')
-  fi
-  printf 'gpu\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "\${c##*/card}" "$d" "$t" "$conn" "$(cat $d/mem_info_vram_total 2>/dev/null || echo 0)" "$name"
-done
-for h in /sys/class/hwmon/hwmon*; do
-  case $(cat $h/name) in k10temp|coretemp|zenpower|cpu_thermal) printf 'cpu\\t%s\\n' $h/temp1_input; break;; esac
-done
-for n in /sys/class/net/*; do
-  case $(readlink -f $n) in */virtual/*) continue;; esac
-  printf 'net\\t%s\\n' \${n##*/}
-done`]
+        command: ["hearth-sys", "hw"]
         stdout: StdioCollector {
             onStreamFinished: {
-                const gpus = [], ifaces = [];
-                let cpu = "";
-                for (const line of text.split("\n")) {
-                    const f = line.split("\t");
-                    if (f[0] === "gpu") gpus.push({ card: Number(f[1]), dev: f[2], temp: f[3], display: f[4] === "1", vramTotal: Number(f[5]) || 0, name: f[6] || "" });
-                    else if (f[0] === "cpu") cpu = f[1];
-                    else if (f[0] === "net") ifaces.push(f[1]);
-                }
+                let h = {};
+                try { h = JSON.parse(text); } catch (e) { return; }
+                const gpus = h.gpus || [], ifaces = h.net || [];
+                const cpu = h.cpuTemp || "";
                 // Like the treetop app: the one driving the display first,
                 // then by VRAM, so "GPU1" is the same card everywhere.
                 gpus.sort((a, b) => (b.display - a.display) || (b.vramTotal - a.vramTotal));
@@ -194,18 +168,17 @@ done`]
     Process {
         id: diskProbe
         // Real filesystems only (no tmpfs, overlays, snaps); "/" first.
-        command: ["df", "-B1", "--output=source,used,size,target",
-            "-x", "tmpfs", "-x", "devtmpfs", "-x", "overlay", "-x", "squashfs",
-            "-x", "efivarfs", "-x", "ramfs", "-x", "autofs"]
+        command: ["hearth-sys", "df"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const seen = {};
                 const vols = [];
-                for (const line of text.trim().split("\n").slice(1)) {
-                    const f = line.trim().split(/\s+/);
-                    if (f.length < 4) continue;
-                    const used = Number(f[1]), size = Number(f[2]);
-                    const mount = f.slice(3).join(" ");
+                let rows = [];
+                try { rows = JSON.parse(text); } catch (e) {}
+                for (const r of rows) {
+                    const used = Number(r.used), size = Number(r.size);
+                    const mount = r.target;
+                    const f = [r.source];
                     if (!(size > 0)) continue;
                     if (mount === "/") {
                         root.diskUsed = used;

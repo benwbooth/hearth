@@ -30,6 +30,9 @@
 //!   arbor-config-write PATH TEXT                write if changed, after `arbor validate` accepts it
 //!   greeter-mirror DIR SRC [removed]            copy an arbor config piece for the login screen
 //!   capslock                                    1 or 0
+//!   hw                                          JSON {gpus: [{card, dev, temp, display, vramTotal, name}],
+//!                                               cpuTemp, net: [...]} (the menu bar's monitors)
+//!   df                                          JSON [{source, used, size, target}] of real filesystems
 //!   lock-probe PAMDIR                           4 lines: password PAM service, fingerprint service,
 //!                                               real name, avatar file (the lock screen's setup)
 //!   ln TARGET LINK                              symlink, replacing LINK, parents made
@@ -141,6 +144,8 @@ pub fn main(args: Vec<String>) -> Result<i32> {
             _ => Err("greeter-mirror DIR SRC [removed]".into()),
         },
         "lock-probe" => { lock_probe(a.first().map(String::as_str).unwrap_or("/etc/pam.d")); Ok(()) }
+        "hw" => { emit(&hw()); Ok(()) }
+        "df" => { emit(&Value::Array(df())); Ok(()) }
         "capslock" => {
             let on = glob::glob("/sys/class/leds/*::capslock/brightness").into_iter().flatten().flatten()
                 .any(|p| std::fs::read_to_string(p).is_ok_and(|t| t.trim() != "0"));
@@ -783,4 +788,72 @@ fn desktop_file_local(id: &str) -> Result<String, String> {
         std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
     }
     Ok(dest.to_string_lossy().into_owned())
+}
+
+// ------------------------------------------------------------- hardware, disks
+
+fn read_trim(p: impl AsRef<std::path::Path>) -> String {
+    std::fs::read_to_string(p).map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+/// GPUs (amdgpu's gpu_busy_percent: the ones treetop shows), the CPU's
+/// temperature sensor, the physical network interfaces.
+fn hw() -> Value {
+    let mut gpus = Vec::new();
+    for c in glob::glob("/sys/class/drm/card[0-9]*").into_iter().flatten().flatten() {
+        let name = c.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if name.contains('-') { continue; }
+        let Ok(d) = std::fs::canonicalize(c.join("device")) else { continue };
+        if !d.join("gpu_busy_percent").exists() { continue; }
+        let hwmon = glob::glob(&format!("{}/hwmon/hwmon*", d.display())).into_iter().flatten().flatten().next();
+        let mut temp = String::new();
+        if let Some(h) = &hwmon {
+            for l in glob::glob(&format!("{}/temp*_label", h.display())).into_iter().flatten().flatten() {
+                if read_trim(&l) == "edge" { temp = l.to_string_lossy().replace("_label", "_input"); }
+            }
+            if temp.is_empty() { temp = h.join("temp1_input").to_string_lossy().into_owned(); }
+        }
+        let display = glob::glob(&format!("{}-*/status", c.display())).into_iter().flatten().flatten()
+            .any(|s| read_trim(s) == "connected");
+        let vram: u64 = read_trim(d.join("mem_info_vram_total")).parse().unwrap_or(0);
+        let (dev, sub) = hearth_common::hwids::pci_names(&read_trim(d.join("vendor")), &read_trim(d.join("device")),
+            &read_trim(d.join("subsystem_vendor")), &read_trim(d.join("subsystem_device")));
+        let label = if sub.is_empty() { dev } else { format!("{dev} ({sub})") };
+        gpus.push(json!({"card": name.trim_start_matches("card").parse::<u32>().unwrap_or(0), "dev": d,
+            "temp": temp, "display": display, "vramTotal": vram, "name": label}));
+    }
+    let cpu = glob::glob("/sys/class/hwmon/hwmon*").into_iter().flatten().flatten()
+        .find(|h| ["k10temp", "coretemp", "zenpower", "cpu_thermal"].contains(&read_trim(h.join("name")).as_str()))
+        .map(|h| h.join("temp1_input").to_string_lossy().into_owned()).unwrap_or_default();
+    let mut net: Vec<String> = std::fs::read_dir("/sys/class/net").into_iter().flatten().flatten()
+        .filter(|n| !std::fs::canonicalize(n.path()).is_ok_and(|p| p.to_string_lossy().contains("/virtual/")))
+        .map(|n| n.file_name().to_string_lossy().into_owned()).collect();
+    net.sort();
+    json!({"gpus": gpus, "cpuTemp": cpu, "net": net})
+}
+
+/// What `df -B1 --output=source,used,size,target -x tmpfs ...` listed:
+/// mounted real filesystems (mountinfo + statvfs), in mount order.
+fn df() -> Vec<Value> {
+    const SKIP: &[&str] = &["tmpfs", "devtmpfs", "overlay", "squashfs", "efivarfs", "ramfs", "autofs",
+        "proc", "sysfs", "cgroup", "cgroup2", "devpts", "mqueue", "debugfs", "tracefs", "securityfs", "pstore",
+        "bpf", "configfs", "fusectl", "hugetlbfs", "binfmt_misc", "nsfs", "rpc_pipefs", "fuse.portal", "selinuxfs"];
+    let unesc = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\");
+    let mut out = Vec::new();
+    let text = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    for line in text.lines() {
+        let Some((pre, post)) = line.split_once(" - ") else { continue };
+        let target = unesc(pre.split(' ').nth(4).unwrap_or(""));
+        let mut p = post.split(' ');
+        let (fstype, source) = (p.next().unwrap_or(""), unesc(p.next().unwrap_or("")));
+        if SKIP.contains(&fstype) { continue; }
+        let Ok(c) = std::ffi::CString::new(target.as_str()) else { continue };
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 { continue; }
+        let size = st.f_blocks as u64 * st.f_frsize as u64;
+        if size == 0 { continue; }
+        let used = size - st.f_bfree as u64 * st.f_frsize as u64;
+        out.push(json!({"source": source, "used": used, "size": size, "target": target}));
+    }
+    out
 }

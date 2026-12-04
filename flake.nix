@@ -63,6 +63,8 @@
       # hearth-kokoro loads onnxruntime at run time (the other helpers never
       # do); the path is built in, which also keeps it in the closure.
       HEARTH_ONNXRUNTIME = "${pkgs.onnxruntime}/lib/libonnxruntime.so";
+      # PCI/USB names (hearth_common::hwids), as lspci/lsusb print them.
+      HEARTH_HWDATA = "${pkgs.hwdata}/share/hwdata";
       buildPhase = ''
         runHook preBuild
         workDir=$TMPDIR/cargo-nix
@@ -496,6 +498,7 @@
       shellHook = ''
         # The Rust helpers: scripts/build-helpers.sh builds and links them.
         export PATH="$PWD/helpers-rs/target/links:$PATH"
+        export HEARTH_HWDATA=${pkgs.hwdata}/share/hwdata
         export HEARTH_FONT_DIR=''${HEARTH_FONT_DIR:-${fontDir}}
         export QML_IMPORT_PATH=${qmlPath}''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}
         export QT_PLUGIN_PATH=${pluginPath}''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}
