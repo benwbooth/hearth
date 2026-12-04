@@ -154,13 +154,10 @@ Reader fix: a drawn bar of light text touching the window's top edge
 with a white margin when no bar shows (8e09666): 99 -> 117 bars over the
 survey's 1,288 strips, none lost, 11 apps full in the rig.
 
-Open in the reader: tao/wry apps (DomTerm) name a GTK menubar path whose
-model stays empty while their bar is a widget in the window; hearth keeps
-the empty GTK export (only appmenu-gtk-module's empty exports are written
-off, so LibreOffice's filling bar isn't) and never reaches screen reading,
-though the bar reads off the window. A write-off for app-named GTK exports
-still empty after a few seconds is the likely fix; not yet verified in the
-rig, so not shipped.
+tao/wry apps (DomTerm) name a GTK menubar path whose model stays empty
+while their bar is a widget in the window: an app's own empty GTK export is
+now written off after 6 s and the window read over AT-SPI (fcdff28; DomTerm
+none -> full in the rig).
 
 Left, with why:
 
