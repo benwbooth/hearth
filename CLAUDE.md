@@ -24,8 +24,13 @@ README.md first.
   or visibility per frame: animate content inside a fixed-size surface.
 - Hyprland dispatches go through `services/Hypr.qml` (the Lua config means
   `hyprctl dispatch` takes Lua expressions such as `hl.dsp.focus({ workspace = 3 })`).
-- Quickshell has no generic DBus. Shell out with `Process` (nmcli, udisksctl,
-  busctl, ddcutil...) or add a helper that prints JSON lines. Helpers are
+- No external command-line tools (Ben, 2026-12-04): don't shell out to
+  nmcli, udisksctl, busctl, wpctl, pw-record... Their output formats break
+  quietly (pw-record's stdout was big-endian .au and voice input heard
+  nothing). Quickshell has no generic DBus, so talk to services from a
+  helper in process (zbus, the pipewire crate, libraries) that prints JSON
+  lines; special cases only (a program the user asked to launch, a model
+  runner). Existing `Process` calls are being moved off. Helpers are
   Rust, never Python: modules of the multicall binary in `helpers-rs/`
   (zbus for D-Bus, `hearth_common::emit` for JSON lines), registered in
   `helpers-rs/helpers/src/main.rs`'s `HELPERS` under the name the shell runs;
