@@ -116,6 +116,16 @@ Singleton {
     Connections {
         target: Lock
         function onLockedChanged() {
+            if (!Lock.locked && root.linkAfterUnlock) unlockOpen.restart();
+        }
+    }
+    // Lock.locked turns false before arbor has handled the unlock, and arbor
+    // drops a Spawn that arrives while it is still locked (the link never
+    // opened, 2026-12-03); give it a moment first.
+    Timer {
+        id: unlockOpen
+        interval: 600
+        onTriggered: {
             if (Lock.locked || !root.linkAfterUnlock) return;
             const l = root.linkAfterUnlock;
             root.linkAfterUnlock = "";
