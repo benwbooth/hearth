@@ -120,23 +120,6 @@ fn rms_level(buf: &[u8]) -> (f64, f64) {
     (rms, (rms.sqrt() * 3.0).min(1.0))
 }
 
-/// Most a quiet mic is boosted: room noise stays under the speech threshold.
-const MAX_GAIN: f64 = 25.0;
-
-fn chunk_peak(buf: &[u8]) -> f64 {
-    buf.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]).abs() as f64)
-        .fold(0.0, f64::max)
-}
-
-/// Scale f32 samples in place, clipped to ±1.
-fn apply_gain(buf: &mut [u8], gain: f64) {
-    if gain == 1.0 { return; }
-    for b in buf.chunks_exact_mut(4) {
-        let x = f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64 * gain;
-        b.copy_from_slice(&(x.clamp(-1.0, 1.0) as f32).to_le_bytes());
-    }
-}
-
 fn round3(x: f64) -> f64 { (x * 1000.0).round() / 1000.0 }
 
 // --- WhisperLive -----------------------------------------------------------------
@@ -218,7 +201,7 @@ impl Listener {
                 .stdin(Stdio::null()).stdout(Stdio::piped()).spawn();
         }
         Command::new("pw-record")
-            .args(["--rate", &RATE.to_string(), "--channels", "1", "--format", "f32", "--media-role", "Communication", "-"])
+            .args(["--raw", "--rate", &RATE.to_string(), "--channels", "1", "--format", "f32", "--media-role", "Communication", "-"])
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
     }
 
@@ -307,7 +290,6 @@ impl Listener {
         emit(&json!({"type": "state", "state": "listening"}));
         let started = Instant::now();
         let mut noise: Option<f64> = None;
-        let mut peak_hold = 0.01f64;
         let mut spoke_at: Option<Instant> = None;
         let mut last_loud: Option<Instant> = None;
         let silence = cfg_num(&cfg, "silenceMs", 1000.0) / 1000.0;
@@ -330,24 +312,14 @@ impl Listener {
                 }
             }
             if got == 0 { break; }
-            let got = got / 4 * 4;
-            let (raw_rms, _) = rms_level(&buf[..got]);
-            // Quiet mics (a dynamic mic like the MV7+ peaks near -40 dB)
-            // never reached the speech threshold or Whisper's VAD; browsers
-            // hide this with auto gain. Boost up to MAX_GAIN, less once
-            // louder speech shows the mic doesn't need it.
-            peak_hold = peak_hold.max(chunk_peak(&buf[..got]));
-            let gain = (0.25 / peak_hold).clamp(1.0, MAX_GAIN);
-            apply_gain(&mut buf[..got], gain);
             let chunk = &buf[..got];
-            let (rms, level) = rms_level(chunk);
+            let (rms, level) = rms_level(&chunk[..got / 4 * 4]);
             // Noise floor from the first 0.3 s, then speech = well above it.
             let now = Instant::now();
             if noise.is_none() || (spoke_at.is_none() && now.duration_since(started).as_secs_f64() < 0.3) {
-                noise = Some(match noise { None => raw_rms, Some(n) => n * 0.7 + raw_rms * 0.3 });
+                noise = Some(match noise { None => rms, Some(n) => n * 0.7 + rms * 0.3 });
             }
-            // Noise floor in raw terms, since the gain moves.
-            let loud = rms > 0.012 && raw_rms > noise.unwrap_or(0.0) * 3.0;
+            let loud = rms > 0.012f64.max(noise.unwrap_or(0.0) * 3.0);
             if loud {
                 last_loud = Some(now);
                 spoke_at.get_or_insert(now);
@@ -753,16 +725,6 @@ mod tests {
     fn sound_labels() {
         assert_eq!(spoken("(chimes) [MUSIC PLAYING] *beep*"), "");
         assert_eq!(spoken(" hello (laughs) there "), "hello there");
-    }
-
-    #[test]
-    fn gain_boosts_and_clips() {
-        let mut buf: Vec<u8> = [0.01f32, -0.5].iter().flat_map(|x| x.to_le_bytes()).collect();
-        assert_eq!(chunk_peak(&buf), 0.5);
-        apply_gain(&mut buf, 25.0);
-        let out: Vec<f32> = buf.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-        assert!((out[0] - 0.25).abs() < 1e-6);
-        assert_eq!(out[1], -1.0);
     }
 
     #[test]
