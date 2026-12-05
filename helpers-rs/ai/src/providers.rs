@@ -863,21 +863,13 @@ fn gguf_start(exe: &str, path: &str, extra: &[String]) -> Result<String> {
                                      "--port".into(), port.to_string(), "--jinja".into()];
     args.extend(extra.iter().cloned());
     if model_category(path, &[], "") == "embedding" { args.push("--embeddings".into()); }
-    // Its output goes to a log file beside hearth's state (read back below
-    // when it dies), not the journal: no journalctl to run.
-    let log_dir = hearth_common::state_home().join("hearth/llama");
-    let _ = std::fs::create_dir_all(&log_dir);
-    let log_path = log_dir.join(format!("{}.log", unit.trim_end_matches(".service")));
-    let _ = std::fs::remove_file(&log_path);
-    let log_s = log_path.to_string_lossy().to_string();
+    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as u64).unwrap_or(0);
     {
         use zbus::zvariant::Value as V;
         let sd = hearth_common::systemd::Systemd::user().map_err(|e| anyhow!(e))?;
         sd.run_transient(&unit, &args, vec![
             ("Description", V::from(format!("hearth: {path} on :{port}"))),
             ("KillMode", V::from("mixed")),
-            ("StandardOutputFileToAppend", V::from(log_s.clone())),
-            ("StandardErrorFileToAppend", V::from(log_s.clone())),
         ]).map_err(|e| anyhow!("couldn't start llama-server: {e}"))?;
     }
     let t0 = now();
@@ -886,7 +878,8 @@ fn gguf_start(exe: &str, path: &str, extra: &[String]) -> Result<String> {
         // is busy loading, which reads as no state at all).
         let st = active_state(&unit);
         if st == "inactive" || st == "failed" {
-            let tail = std::fs::read_to_string(&log_path).unwrap_or_default();
+            // Its last lines from the journal (libsystemd, no journalctl).
+            let tail = journal_tail(&unit, started, 3);
             bail!("llama-server stopped: {}", last_line(&tail, "see its log"));
         }
         if let Ok(h) = http(&format!("http://127.0.0.1:{port}/health"), None, 2.0, None) {
@@ -896,6 +889,20 @@ fn gguf_start(exe: &str, path: &str, extra: &[String]) -> Result<String> {
     }
     let _ = hm::unit_job("stop", &unit, 60.0);
     bail!("llama-server didn't come up in 15 minutes")
+}
+
+/// The last `n` messages user unit `unit` logged since `since_usec`.
+fn journal_tail(unit: &str, since_usec: u64, n: usize) -> String {
+    let Ok(mut j) = systemd::journal::OpenOptions::default().current_user(true).system(false).local_only(true).open() else { return String::new() };
+    if j.match_add("_SYSTEMD_USER_UNIT", unit).is_err() || j.seek_tail().is_err() { return String::new(); }
+    let mut lines = Vec::new();
+    while lines.len() < n {
+        let Ok(Some(rec)) = j.previous_entry() else { break };
+        if rec.get("__REALTIME_TIMESTAMP").and_then(|t| t.parse::<u64>().ok()).unwrap_or(0) < since_usec { break; }
+        if let Some(m) = rec.get("MESSAGE") { lines.push(m.clone()); }
+    }
+    lines.reverse();
+    lines.join("\n")
 }
 
 /// Bytes it holds in system RAM through the GPU (GTT): a buffer that didn't
@@ -1073,5 +1080,17 @@ mod tests {
         assert_eq!(p.cli_command("opus", "hi")[6..], ["--model", "opus", "hi"]);
         assert_eq!(port_of("http://127.0.0.1:8181/v1"), 8181);
         assert_eq!(port_of(""), 0);
+    }
+}
+
+#[cfg(test)]
+mod journal_tests {
+    /// HEARTH_TEST_UNIT=<a user unit that logged> cargo test -p hearth-ai -- --ignored journal_tail
+    #[test]
+    #[ignore]
+    fn journal_tail() {
+        let u = std::env::var("HEARTH_TEST_UNIT").expect("HEARTH_TEST_UNIT");
+        let t = super::journal_tail(&u, 0, 3);
+        assert!(t.contains("hearth journal test"), "{t:?}");
     }
 }
