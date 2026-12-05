@@ -32,6 +32,17 @@ in
 # libcurl.so.4 (CURL_GNUTLS_4) won the FHS merge: "version `CURL_OPENSSL_4'
 # not found" (7 AppImages, 2026-12-02).
 [ (p.lib.hiPrio p.curl.out) ] ++
+# Debian's library names where nixpkgs' SONAME differs: the FHS env's
+# ld.so.cache (ldconfig at start) indexes libraries by SONAME, so a link named
+# libbz2.so.1.0 to nixpkgs' libbz2 (SONAME libbz2.so.1) is never found ("cannot
+# open shared object", 5 AppImages, 2026-12-04). A copy carrying Debian's
+# SONAME is.
+[ (p.lib.hiPrio (p.runCommand "debian-sonames" { nativeBuildInputs = [ p.patchelf ]; } ''
+    mkdir -p $out/lib
+    cp -L ${p.bzip2.out}/lib/libbz2.so.1 $out/lib/libbz2.so.1.0
+    chmod u+w $out/lib/libbz2.so.1.0
+    patchelf --set-soname libbz2.so.1.0 $out/lib/libbz2.so.1.0
+  '')) ] ++
 pick [
   "libepoxy" "libxshmfence" "zstd" "libxcrypt-legacy" "libva" "elfutils" "lz4"
   "webkitgtk_4_1" "webkitgtk_6_0" "nghttp2" "keybinder3" "gtk2" "glibmm_2_4" "libpng"
@@ -50,4 +61,7 @@ pick [
   # .NET apps (osu!, Duplicati...: 111) load ICU at runtime, "Couldn't find a
   # valid ICU package"
   "icu"
+  # 2026-12-04: the last ones more than one AppImage or a common stack asks for
+  "json-glib" "gtksourceview5" "libmd" "libXpm" "libsndfile" "sane-backends" "pcsclite"
+  "gtk4-layer-shell" "sdl3-image" "fftw" "taglib" "libusb-compat-0_1" "libopus"
 ]
