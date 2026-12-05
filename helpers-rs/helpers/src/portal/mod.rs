@@ -725,59 +725,19 @@ fn mailto_uri(o: &Json) -> String {
     uri
 }
 
-/// `gio mime x-scheme-handler/mailto`: (default, registered apps).
-fn parse_gio_mime(text: &str) -> (Option<String>, Vec<String>) {
-    let mut default = None;
-    let mut registered = Vec::new();
-    let mut section = "";
-    for line in text.lines() {
-        if let Some(app) = line.strip_prefix('\t') {
-            if section == "registered" { registered.push(app.trim().to_owned()); }
-            continue;
-        }
-        if line.starts_with("Default application") {
-            default = line.rsplit_once(": ").map(|(_, a)| a.trim().to_owned());
-        } else if line.starts_with("Registered applications") {
-            section = "registered";
-        } else {
-            section = "";
-        }
-    }
-    (default, registered)
-}
-
-/// almanac when it handles mailto:, else the default mail app.
+/// almanac when it handles mailto:, else the default mail app (mimeapps.list
+/// and the desktop entries, in process: no gio mime).
 fn mail_app() -> Option<String> {
-    let out = std::process::Command::new("gio").args(["mime", "x-scheme-handler/mailto"])
-        .env("LC_ALL", "C").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
-    let (default, apps) = parse_gio_mime(&String::from_utf8_lossy(&out.stdout));
+    let (default, apps) = hearth_common::apps::apps_for("x-scheme-handler/mailto");
     apps.iter().find(|a| a.to_lowercase().contains("almanac")).cloned()
         .or(default).or_else(|| apps.first().cloned())
 }
 
-/// Start a program in its own systemd scope, so it outlives this service.
-fn spawn_detached(argv: &[String]) -> bool {
-    use std::os::unix::process::CommandExt;
-    let start = |argv: &[String]| {
-        let mut c = std::process::Command::new(&argv[0]);
-        c.args(&argv[1..]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
-        unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); }
-        c.spawn().map(|mut ch| { std::thread::spawn(move || { let _ = ch.wait(); }); })
-    };
-    let mut scoped: Vec<String> = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--"].map(String::from).to_vec();
-    scoped.extend_from_slice(argv);
-    if start(&scoped).is_ok() { return true; }
-    match start(argv) {
-        Ok(()) => true,
-        Err(e) => { log(&format!("launch: {e}")); false }
-    }
-}
-
 fn open_mailto(uri: &str) -> bool {
     let Some(app) = mail_app() else { log(&format!("no mail app for {uri}")); return false };
-    match gio::app_info_for_desktop_id(&app) {
-        Some(info) => spawn_detached(&["gio".into(), "launch".into(), info.path.to_string_lossy().into_owned(), uri.into()]),
-        None => spawn_detached(&["xdg-open".into(), uri.into()]),
+    match hearth_common::apps::launch(&app, &[uri.to_string()]) {
+        Ok(()) => true,
+        Err(e) => { log(&format!("launch: {e}")); false }
     }
 }
 
@@ -1387,14 +1347,7 @@ mod tests {
         assert_eq!(mailto_uri(&o), "mailto:a@b.c,d%20e@f?cc=x%40y%2Cz%40w&subject=Hi%20%26%20bye&attach=%2Ftmp%2Fa%20b.pdf");
     }
 
-    #[test]
-    fn gio_mime() {
-        let t = "Default application for “x-scheme-handler/mailto”: almanac.desktop\nRegistered applications:\n\tbrave.desktop\n\talmanac.desktop\nRecommended applications:\n\tother.desktop\n";
-        assert_eq!(parse_gio_mime(t), (Some("almanac.desktop".into()), vec!["brave.desktop".into(), "almanac.desktop".into()]));
-        assert_eq!(parse_gio_mime("No default applications for “x”\n"), (None, vec![]));
-    }
-
-    #[test]
+        #[test]
     fn kde_groups() {
         let tmp = std::env::temp_dir().join(format!("hearth-portal-test-{}", std::process::id()));
         std::fs::create_dir_all(&tmp).unwrap();

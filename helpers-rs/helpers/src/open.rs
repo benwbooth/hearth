@@ -4,16 +4,16 @@
 //!
 //! xdg-utils' xdg-open chooses by the desktop's name, and arbor says
 //! "arbor:KDE" (for KDE apps' sake), so it went looking for KDE's tools.
-//! This opens through GIO instead: the default apps (mimeapps.list) and the
-//! desktop entries, hearth-launch's among them, so what opens gets its launch
-//! rules (launch/rules.yaml) like a launch from the dock. If GIO can't open
-//! something, xdg-utils' xdg-open gets a go.
+//! This opens in process instead (hearth_common::apps): the default apps
+//! (mimeapps.list) and the desktop entries, hearth-launch's among them, so
+//! what opens gets its launch rules (launch/rules.yaml) like a launch from
+//! the dock.
 //!
 //! nix links xdg-open and open to the wrapper ($out/bin/hearth-open), which
 //! execs this binary as `xdg-open`/`open`: main.rs's ALIASES send those here.
 
 use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 /// The hearth hearth's dev loop builds from the checkout, when there is one
 /// (hearth-launch hands over the same way): its copy, without a rebuild.
@@ -40,33 +40,29 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
     hand_over("hearth-open", "HEARTH_OPEN_HANDED_OVER", &args);
     // SAFETY: single-threaded here, before anything else runs.
     unsafe { std::env::remove_var("HEARTH_OPEN_HANDED_OVER"); } // (not for what it opens)
-    let gio = hearth_common::env("HEARTH_GIO").unwrap_or_else(|| "gio".into());
-    let fallback = hearth_common::env("HEARTH_XDG_OPEN");
     match args.get(1).map(String::as_str).unwrap_or("") {
         "" | "-h" | "--help" | "--manual" => {
             print!("{HELP}");
             return Ok(if args.get(1).is_some_and(|a| !a.is_empty()) { 0 } else { 1 });
         }
         "--version" => { println!("hearth-open 1"); return Ok(0); }
+        // What would open it, without opening it: TYPE and the app's desktop id.
+        "--which" => {
+            for a in &args[2..] {
+                let (mime, _) = hearth_common::apps::classify(a);
+                let (default, _) = hearth_common::apps::apps_for(&mime);
+                println!("{a}\t{mime}\t{}", default.unwrap_or_default());
+            }
+            return Ok(0);
+        }
         _ => {}
     }
     let mut status = 0;
     for a in &args[1..] {
-        let ok = Command::new(&gio).arg("open").arg(a).stderr(Stdio::null())
-            .status().map(|s| s.success()).unwrap_or(false);
-        if ok { continue; }
-        match &fallback {
-            Some(f) if hearth_common::access(std::path::Path::new(f), libc::X_OK) => {
-                match Command::new(f).arg(a).status() {
-                    Ok(s) if s.success() => {}
-                    Ok(s) => status = s.code().unwrap_or(1),
-                    Err(_) => status = 126,
-                }
-            }
-            _ => {
-                eprintln!("xdg-open: can't open {a}");
-                status = 4;
-            }
+        // The default app, found and started in process (hearth_common::apps).
+        if let Err(e) = hearth_common::apps::open(a) {
+            eprintln!("xdg-open: {a}: {e}");
+            status = 4;
         }
     }
     Ok(status)

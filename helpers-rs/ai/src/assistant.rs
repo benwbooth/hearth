@@ -348,7 +348,7 @@ impl Assistant {
                 let p = expanduser(args.s("path"));
                 if !exists(&p) { return Ok("That file doesn't exist.".into()); }
                 if dry() { return Ok(format!("Opened {} (dry run).", basename(&p))); }
-                spawn_detached(&["xdg-open", &p], true)?;
+                hearth_common::apps::open(&p).map_err(|e| anyhow::anyhow!(e))?;
                 format!("Opened {}.", basename(&p))
             }
             "reveal_file" => {
@@ -387,7 +387,7 @@ impl Assistant {
                               else { format!("https://duckduckgo.com/?q={}", quote(args.s("query"), "/")) };
                 if !re!(r"^https?://").is_match(&url) { url = format!("https://{url}"); }
                 if dry() { return Ok("Opened the browser (dry run).".into()); }
-                spawn_detached(&["xdg-open", &url], true)?;
+                hearth_common::apps::open(&url).map_err(|e| anyhow::anyhow!(e))?;
                 "Opened the browser.".into()
             }
             _ => "Unknown tool.".into(),
