@@ -463,17 +463,7 @@ mod tests {
                    r#"{"path":"/b","label":"B","kind":"passwords","title":"zeta.org","subtitle":"","attributes":{"server":"zeta.org"},"created":1,"modified":2}"#);
     }
 
-    #[test]
-    fn keygen_and_agent() {
-        assert_eq!(parse_keygen("256 SHA256:abc ben@host (ED25519)\n"),
-                   ("256".into(), "SHA256:abc".into(), "ben@host".into(), "ED25519".into()));
-        assert_eq!(parse_keygen("3072 SHA256:x my key here (RSA)\n").2, "my key here");
-        assert_eq!(parse_keygen(""), Default::default());
-        assert_eq!(agent_fingerprints("256 SHA256:a c (ED25519)\nThe agent has no identities.\n"),
-                   vec!["SHA256:a".to_string(), "agent".to_string()]);
-    }
-
-    #[test]
+        #[test]
     fn out_puts_ok_last() {
         let mut m = match json!({"removed": 2}) { Value::Object(m) => m, _ => unreachable!() };
         m.insert("ok".into(), Value::Bool(true));

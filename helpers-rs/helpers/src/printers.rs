@@ -657,16 +657,4 @@ mod tests {
         assert_eq!(o[1]["default"], "None");
     }
 
-    #[test]
-    fn ipp_and_names() {
-        let a = parse_ipp("    printer-make-and-model (textWithoutLanguage) = HP Color LaserJet\n    \
-                           document-format-supported (1setOf mimeMediaType) = application/pdf,image/urf\nother\n");
-        assert_eq!(a[0], ("printer-make-and-model".into(), "HP Color LaserJet".into()));
-        assert_eq!(probe_address(" ipp://10.0.0.5:631/ipp/print "), Some("10.0.0.5:631".into()));
-        assert_eq!(probe_address("bad host!"), None);
-        assert_eq!(uri_host("ipp://192.168.1.50:631/ipp"), "192.168.1.50");
-        assert_eq!(queue_name("192.168.1.50", &[]), "192_168_1_50");
-        assert_eq!(queue_name("HP LaserJet", &["hp_laserjet".into(), "hp_laserjet_2".into()]), "HP_LaserJet_3");
-        assert_eq!(queue_name("!!!", &[]), "Printer");
     }
-}

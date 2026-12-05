@@ -484,11 +484,11 @@ fn elf_end(path: &str) -> Option<u64> {
 /// An AppImage's toolkit from its squashfs listing (never by running it:
 /// binfmt would launch it).
 fn toolkit_of_appimage(path: &str) -> Option<&'static str> {
-    let us = hearth_common::which("unsquashfs")?;
-    let off = elf_end(path).map(|o| o.to_string()).unwrap_or_else(|| "None".into());
-    let out = hearth_common::run_timeout(Command::new(us).args(["-o", &off, "-l", "-d", "", path]),
-        std::time::Duration::from_secs(20)).ok()?;
-    let names = String::from_utf8_lossy(&out);
+    // The squashfs after the ELF runtime, listed in process (backhand).
+    let off = elf_end(path)?;
+    let f = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let fs = backhand::FilesystemReader::from_reader_with_offset(f, off).ok()?;
+    let names: String = fs.files().map(|n| format!("{}\n", n.fullpath.display())).collect();
     re!(ASAR, r"(?m)/resources/(app|default_app)\.asar$");
     re!(PAK, r"(?m)/chrome_100_percent\.pak$");
     if ASAR.is_match(&names) { return Some("electron"); }
@@ -1145,3 +1145,15 @@ mod tests {
 
 /// os.path.normpath of a path given as text.
 pub(crate) fn normpath_str(s: &str) -> String { normpath(Path::new(s)).to_string_lossy().into_owned() }
+
+#[cfg(test)]
+mod appimage_tests {
+    /// HEARTH_TEST_APPIMAGE=path cargo test -- --ignored appimage_toolkit
+    #[test]
+    #[ignore]
+    fn appimage_toolkit() {
+        let p = std::env::var("HEARTH_TEST_APPIMAGE").expect("HEARTH_TEST_APPIMAGE");
+        let want = std::env::var("HEARTH_TEST_TOOLKIT").ok();
+        assert_eq!(super::toolkit_of_appimage(&p), want.as_deref());
+    }
+}
