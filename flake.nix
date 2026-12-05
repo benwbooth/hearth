@@ -58,7 +58,9 @@
       # pipewire-sys: bindgen over libpipewire's headers (pw_audio.rs).
       nativeBuildInputs = [ pkgs.rsync pkgs.mold pkgs.pkg-config pkgs.rustPlatform.bindgenHook ];
       # libvips in process (helpers/src/vips.rs): wallpaper crops, thumbnails.
-      buildInputs = [ pkgs.pipewire pkgs.vips pkgs.glib ];
+      # zstd + xz: backhand (AppImages' squashfs); NixOS 26.11's cargo hook makes
+      # zstd-sys use the system library.
+      buildInputs = [ pkgs.pipewire pkgs.vips pkgs.glib pkgs.zstd pkgs.xz ];
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
       # hearth-kokoro loads onnxruntime at run time (the other helpers never
       # do); the path is built in, which also keeps it in the closure.
