@@ -60,7 +60,7 @@
       # libvips in process (helpers/src/vips.rs): wallpaper crops, thumbnails.
       # zstd + xz: backhand (AppImages' squashfs); NixOS 26.11's cargo hook makes
       # zstd-sys use the system library.
-      buildInputs = [ pkgs.pipewire pkgs.vips pkgs.glib pkgs.zstd pkgs.xz pkgs.systemd pkgs.ffmpeg-headless ];
+      buildInputs = [ pkgs.pipewire pkgs.vips pkgs.glib pkgs.zstd pkgs.xz pkgs.systemd pkgs.ffmpeg-headless pkgs.tesseract pkgs.leptonica ];
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
       # hearth-kokoro loads onnxruntime at run time (the other helpers never
       # do); the path is built in, which also keeps it in the closure.
@@ -71,6 +71,9 @@
       HEARTH_VULKAN_LOADER = "${pkgs.vulkan-loader}/lib/libvulkan.so.1";
       buildPhase = ''
         runHook preBuild
+        # leptonica 1.87's headers (tesseract crate): plain int for l_atomic,
+        # bindgen's clang doesn't see C11 atomics (same size, same ABI).
+        export BINDGEN_EXTRA_CLANG_ARGS="''${BINDGEN_EXTRA_CLANG_ARGS:-} -D__STDC_NO_ATOMICS__"
         workDir=$TMPDIR/cargo-nix
         if [ -w /var/tmp/cargo-nix ]; then workDir=/var/tmp/cargo-nix/hearth-helpers; fi
         # The store vendor copy only changes with Cargo.lock; a per-build copy
@@ -495,6 +498,7 @@
       shellHook = ''
         # The Rust helpers: scripts/build-helpers.sh builds and links them.
         export PATH="$PWD/helpers-rs/target/links:$PATH"
+        export BINDGEN_EXTRA_CLANG_ARGS="''${BINDGEN_EXTRA_CLANG_ARGS:-} -D__STDC_NO_ATOMICS__"
         export HEARTH_HWDATA=${pkgs.hwdata}/share/hwdata
         export HEARTH_VULKAN_LOADER=${pkgs.vulkan-loader}/lib/libvulkan.so.1
         export HEARTH_FONT_DIR=''${HEARTH_FONT_DIR:-${fontDir}}

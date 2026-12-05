@@ -35,3 +35,38 @@ pub fn action(name: &str, args: Value) -> Result<(), String> {
     a.insert(name.into(), args);
     request(&serde_json::json!({"Action": a}), Duration::from_secs(5)).map(|_| ())
 }
+
+/// An action written as `arbor msg action` takes it (`["click-window",
+/// "--id", "3", "--x", "10", "--geometry"]`), sent over the socket: the name
+/// in CamelCase, `--key value` as fields (numbers and true/false typed), a
+/// flag with no value as true.
+pub fn action_args(args: &[&str]) -> Result<(), String> {
+    let (name, rest) = args.split_first().ok_or("no action")?;
+    let camel: String = name.split('-').map(|w| {
+        let mut c = w.chars();
+        c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+    }).collect();
+    let mut fields = serde_json::Map::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let Some(key) = rest[i].strip_prefix("--") else { i += 1; continue };
+        let key = key.replace('-', "_");
+        let next = rest.get(i + 1).filter(|v| !v.starts_with("--"));
+        let value = match next {
+            None => Value::Bool(true),
+            Some(v) => {
+                i += 1;
+                match *v {
+                    "true" => Value::Bool(true),
+                    "false" => Value::Bool(false),
+                    _ if key != "keys" && v.parse::<i64>().is_ok() => Value::from(v.parse::<i64>().unwrap()),
+                    _ if key != "keys" && v.parse::<f64>().is_ok() => Value::from(v.parse::<f64>().unwrap()),
+                    _ => Value::String(v.to_string()),
+                }
+            }
+        };
+        fields.insert(key, value);
+        i += 1;
+    }
+    action(&camel, Value::Object(fields))
+}

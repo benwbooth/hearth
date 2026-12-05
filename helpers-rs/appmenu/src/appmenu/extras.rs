@@ -22,7 +22,7 @@ use zbus::zvariant::OwnedValue;
 /// closed and given the keyboard back.
 pub fn send_keys_later(window: i64, keys: String) {
     rt::later(120, move || {
-        spawn_quiet(&["arbor", "msg", "action", "send-keys", "--id", &window.to_string(), "--keys", &keys]);
+        let _ = hearth_common::arbor::action("SendKeys", serde_json::json!({"id": window, "keys": keys}));
     });
 }
 
@@ -364,7 +364,7 @@ impl ModuleMenu {
                     g.activate(act, None);
                 }
             }
-            "open_help" => spawn_quiet(&["xdg-open", arg]),
+            "open_help" => { let _ = hearth_common::apps::open(arg); }
             _ => {}
         }
     }

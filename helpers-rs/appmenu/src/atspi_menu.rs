@@ -188,11 +188,10 @@ fn save_cache(c: &Map<String, Value>) {
     })();
 }
 
-/// `arbor msg action ...` (ClickWindow, ClosePopups, ProbeWindow).
+/// An arbor action, written as `arbor msg action` takes it (ClickWindow,
+/// ClosePopups, ProbeWindow, SendKeys), over arbor's socket in process.
 fn arbor(args: &[&str]) -> bool {
-    let mut c = std::process::Command::new("arbor");
-    c.args(["msg", "action"]).args(args);
-    matches!(crate::util::run_out(&mut c, Duration::from_secs(3)), Some((true, _)))
+    hearth_common::arbor::action_args(args).is_ok()
 }
 
 const SKIP_ROLES: &[u32] = &[R::DOCUMENT_WEB, R::DOCUMENT_FRAME, R::TERMINAL, R::TABLE, R::TREE_TABLE,

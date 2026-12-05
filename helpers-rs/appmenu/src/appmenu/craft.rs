@@ -726,7 +726,7 @@ impl CraftMenu {
             }
             Run::Url(u) => {
                 if u.starts_with("https://") {
-                    spawn_quiet(&["xdg-open", &u]);
+                    let _ = hearth_common::apps::open(&u);
                 }
             }
             Run::Method(method, params) => {

@@ -138,11 +138,10 @@ pub fn upscaled(g: &Grey, bx: Option<(usize, usize, usize, usize)>) -> Grey {
 // --------------------------------------------------------------------- OCR
 
 pub fn capture(window: i64, path: &Path) -> bool {
-    let r = crate::util::run_out(
-        Command::new("arbor").args(["msg", "action", "screenshot-window", "--id", &window.to_string(),
-            "--clipboard", "false", "--shadow", "false", "--path"]).arg(path),
-        Duration::from_secs(5));
-    let Some((ok, _)) = r else { return false };
+    let ok = hearth_common::arbor::action("ScreenshotWindow", serde_json::json!({
+        "id": window, "write_to_disk": true, "show_pointer": false, "path": path.to_string_lossy(),
+        "clipboard": false, "shadow": false})).is_ok();
+    if !ok { return false; }
     for _ in 0..30 {
         // written by the compositor after it answers
         if std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false) {
@@ -202,12 +201,20 @@ fn ocr_rows_pad(png: &Path, g: &Grey, bx: Option<(usize, usize, usize, usize)>, 
     let (ox, oy) = bx.map(|b| (b.0 as f64 - m, b.1 as f64 - m)).unwrap_or((-m, -m));
     let tmp = PathBuf::from(format!("{}.up.png", png.display()));
     write_grey_png(&tmp, &big)?;
-    let r = crate::util::run_out(
-        Command::new("tesseract").arg(&tmp).args(["-", "--psm", "11", "tsv"]),
-        Duration::from_secs(20));
+    let tsv = tesseract_tsv(&tmp);
     let _ = std::fs::remove_file(&tmp);
-    let Some((_, tsv)) = r else { return Ok(vec![]) };
+    let Some(tsv) = tsv else { return Ok(vec![]) };
     Ok(rows_from_tsv(&tsv, ox, oy))
+}
+
+/// libtesseract in process: sparse text (psm 11), its TSV as the CLI
+/// (`tesseract IMG - --psm 11 tsv`) printed it.
+pub fn tesseract_tsv(img: &Path) -> Option<String> {
+    let t = tesseract::Tesseract::new(None, Some("eng")).ok()?
+        .set_variable("tessedit_pageseg_mode", "11").ok()?
+        .set_image(&img.to_string_lossy()).ok()?;
+    let mut t = t.recognize().ok()?;
+    t.get_tsv_text(0).ok()
 }
 
 /// tesseract's TSV words (confidence 30 and up) grouped into rows.
@@ -987,8 +994,7 @@ pub fn find_burger(g: &Grey, k: f64, top: f64) -> Option<(f64, f64)> {
 
 /// The window's logical size from arbor (no accessibility to ask).
 pub fn window_size(window: i64) -> Option<(f64, f64)> {
-    let (_, out) = crate::util::run_out(Command::new("arbor").args(["msg", "-j", "windows"]), Duration::from_secs(5))?;
-    let v: serde_json::Value = serde_json::from_str(&out).ok()?;
+    let v = hearth_common::arbor::request(&serde_json::json!("Windows"), Duration::from_secs(5)).ok()?;
     for w in v.as_array()? {
         if w.get("id").and_then(|i| i.as_i64()) == Some(window) {
             let ws = w.get("layout")?.get("window_size")?.as_array()?;
@@ -1334,5 +1340,18 @@ mod tests {
         let up = upscaled(&g, None);
         assert_eq!((up.w, up.h), (9, 6));
         assert_eq!(up.rows[0][..4], [0, 42, 85, 128]);
+    }
+}
+
+#[cfg(test)]
+mod tess_tests {
+    /// HEARTH_TEST_OCR_IMAGE=png cargo test -p hearth-appmenu -- --ignored ocr_words
+    #[test]
+    #[ignore]
+    fn ocr_words() {
+        let p = std::env::var("HEARTH_TEST_OCR_IMAGE").expect("HEARTH_TEST_OCR_IMAGE");
+        let tsv = super::tesseract_tsv(std::path::Path::new(&p)).expect("tesseract");
+        println!("{tsv}");
+        assert!(tsv.lines().count() > 3);
     }
 }
