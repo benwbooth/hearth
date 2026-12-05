@@ -3,7 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// Shell-wide UI state, also reachable from Hyprland binds through
+// Shell-wide UI state, also reachable from key binds through
 // `hearth-ipc call <target> <function>`.
 Singleton {
     id: root
@@ -48,7 +48,7 @@ Singleton {
     signal overviewRequested()
 
     // Per-screen bar pieces (IPC targets) act only on the
-    // focused monitor, so a second screen (e.g. hypr-rdp's virtual one)
+    // focused monitor, so a second screen (e.g. an RDP session's virtual one)
     // doesn't register duplicate targets.
     function isActiveScreen(screen) {
         const m = Compositor.focusedOutput;

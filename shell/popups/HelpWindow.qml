@@ -29,8 +29,7 @@ Scope {
     // First run: the welcome tour, once.
     Timer {
         interval: 2500
-        // arbor gets its own tour once (the Hyprland one was different).
-        readonly property string key: Compositor.isArbor ? "welcomeShownArbor" : "welcomeShown"
+        readonly property string key: "welcomeShownArbor"
         running: Settings.loaded && !Settings.get(key)
         onTriggered: {
             Settings.set(key, true);
@@ -381,7 +380,7 @@ Scope {
         Item {
             id: tour
             focus: true
-            readonly property var steps: Compositor.isArbor ? arborSteps : hyprSteps
+            readonly property var steps: arborSteps
             readonly property int last: steps.length - 1
             readonly property var s: steps[Math.max(0, Math.min(root.welcomeStep, last))]
             Keys.onRightPressed: if (root.welcomeStep < last) root.welcomeStep++
@@ -417,13 +416,6 @@ Scope {
                 { art: "settings", title: "Settings and help",
                   text: "System Settings (logo menu) changes the look, the Dock, zones, Search, the voice assistant and more. Super+/ lists every shortcut, and the ? in the menu bar searches for what you want to do.",
                   keys: [["Super", "/"]] }
-            ]
-            readonly property var hyprSteps: [
-                { art: "hello", title: "Welcome to hearth", text: "This short tour shows where things are. Open it again any time from the ? in the menu bar → Getting Started.", keys: [] },
-                arborSteps[1], arborSteps[2], arborSteps[3],
-                { art: "docking", title: "Moving windows", text: "Drag a window by its title bar; hold Shift while dragging to snap it into place. Super+Arrow keys move it.", keys: [["Super", "←→↑↓"]] },
-                { art: "camera", title: "Seeing all your windows", text: "Super+W shows every window at once; Alt+Tab switches between apps.", keys: [["Super", "W"], ["Alt", "Tab"]] },
-                arborSteps[7]
             ]
 
             ColumnLayout {

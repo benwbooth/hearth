@@ -13,10 +13,8 @@ import Quickshell.Io
 // flight: dragging a slider only ever sends the latest value.
 //
 // Night light: 4500 K from 19:00 to 07:00, like KDE's Night Color.
-// Hyprland: the hyprsunset daemon keeps that schedule itself; the toggle and
-// slider override it live through `hyprctl hyprsunset`.
-// arbor: hearth runs it — gammastep holds the temperature (wlr gamma
-// control) while night light is on; the schedule timer below flips it.
+// hearth runs it: hearth-gamma holds the temperature (wlr gamma control)
+// while night light is on; the schedule timer below flips it.
 //
 // HEARTH_BRIGHTNESS_DRYRUN=1 logs DDC/backlight writes instead of sending them.
 Singleton {
@@ -301,17 +299,12 @@ Singleton {
     property bool stateRead: false
 
     function applyNightLight() {
-        if (Compositor.isArbor) {
-            // Restart with the new temperature (or stop).
-            gammastep.running = false;
-            // hearth-gamma holds the ramps (wlr-gamma-control) while it runs.
-            gammastep.command = ["hearth-gamma", String(root.temperature)];
-            gammastep.running = root.nightLight;
-            return;
-        }
-        Quickshell.execDetached(root.nightLight
-            ? ["hearth-sys", "hypr", "hyprsunset", "temperature", String(root.temperature)]
-            : ["hearth-sys", "hypr", "hyprsunset", "identity"]);
+        if (!Compositor.isArbor) return;
+        // Restart with the new temperature (or stop).
+        gammastep.running = false;
+        // hearth-gamma holds the ramps (wlr-gamma-control) while it runs.
+        gammastep.command = ["hearth-gamma", String(root.temperature)];
+        gammastep.running = root.nightLight;
     }
     Process { id: gammastep }
     function stateReady() {

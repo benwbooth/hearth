@@ -566,9 +566,8 @@ MouseArea {
             }
             MenuItem {
                 id: wsItem
-                readonly property var spaces: Compositor.workspaces.filter(ws => !ws.special
-                                               && (!task.QsWindow.window || !task.QsWindow.window.screen
-                                                   || ws.output === "" || ws.output === task.QsWindow.window.screen.name))
+                readonly property var spaces: Compositor.workspaces.filter(ws => !task.QsWindow.window || !task.QsWindow.window.screen
+                                               || ws.output === "" || ws.output === task.QsWindow.window.screen.name)
                 visible: task.running && spaces.length > 1
                 text: (task.wsOpen ? "▾  " : "▸  ") + (task.windows.length > 1 ? "Move All to Workspace" : "Move to Workspace")
                 icon: "virtual-desktops"
@@ -628,7 +627,7 @@ MouseArea {
             // window rule, Settings > Window Rules).
             MenuItem {
                 id: assignItem
-                readonly property var named: Compositor.workspaces.filter(ws => !ws.special && ws.name && ws.name !== String(ws.idx))
+                readonly property var named: Compositor.workspaces.filter(ws => ws.name && ws.name !== String(ws.idx))
                                                 .map(ws => ws.name).filter((n, i, a) => a.indexOf(n) === i)
                 visible: Compositor.isArbor && named.length > 0
                 text: (task.assignOpen ? "▾  " : "▸  ") + "Assign To" + (task.assigned ? ": " + task.assigned : "")

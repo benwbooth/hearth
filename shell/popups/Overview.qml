@@ -33,17 +33,6 @@ Scope {
         target: ShellState
         function onOverviewRequested() { root.open = true; }
     }
-    Connections {
-        target: Compositor
-        function onCustomEvent(data) {
-            if (!data.startsWith("hearth-overview ")) return;
-            switch (data.split(" ")[1]) {
-            case "toggle": root.toggle(); break;
-            case "open": root.open = true; break;
-            case "close": root.open = false; break;
-            }
-        }
-    }
 
     PanelWindow {
         id: ov
@@ -72,22 +61,15 @@ Scope {
             return [t.title, klass(t), e ? e.name : ""].join(" ").toLowerCase().includes(q);
         }
 
-        // Hyprland: normal workspaces by id, plus an empty tile for "new
-        // workspace". niri: this output's workspaces; its trailing empty one
-        // already is the new workspace.
+        // This output's workspaces; arbor's trailing empty one already is
+        // the new workspace.
         readonly property var workspaces: {
-            if (Compositor.isArbor) {
-                const ws = Compositor.workspacesOn(Compositor.focusedOutput);
-                const used = new Set(Compositor.windows.map(w => w.workspaceId));
-                return ws.map((w, i) => ({ id: w.id, name: w.name, ws: w,
-                                           fresh: i === ws.length - 1 && !used.has(w.id) }));
-            }
-            const ws = Compositor.workspacesOn("").filter(w => w.id > 0).sort((a, b) => a.id - b.id);
-            const next = ws.length ? ws[ws.length - 1].id + 1 : 1;
-            return ws.map(w => ({ id: w.id, name: w.name, ws: w, fresh: false }))
-                .concat([{ id: next, name: "", ws: null, fresh: true }]);
+            const ws = Compositor.workspacesOn(Compositor.focusedOutput);
+            const used = new Set(Compositor.windows.map(w => w.workspaceId));
+            return ws.map((w, i) => ({ id: w.id, name: w.name, ws: w,
+                                       fresh: i === ws.length - 1 && !used.has(w.id) }));
         }
-        readonly property var windows: Compositor.windows.filter(t => t.workspaceId !== null && !t.special)
+        readonly property var windows: Compositor.windows.filter(t => t.workspaceId !== null)
         readonly property var hits: windows.filter(t => matches(t))
 
         function focusWindow(t) {

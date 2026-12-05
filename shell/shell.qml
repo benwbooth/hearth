@@ -43,9 +43,8 @@ ShellRoot {
     // "Touch the fingerprint reader" while sudo waits for a finger.
     FingerprintPrompt {}
     BtPairDialog {}
-    // FanzyZones: Hyprland Lua (hypr/fanzyzones.lua) or arbor's own zones
-    // (services/ArborZones.qml).
-    LazyLoader { active: Compositor.isHyprland || Compositor.isArbor; ZoneOverlay {} }
+    // FanzyZones: arbor's own zones (services/ArborZones.qml).
+    LazyLoader { active: Compositor.isArbor; ZoneOverlay {} }
     Switcher {}
     Overview {}
     WallpaperInfo {}

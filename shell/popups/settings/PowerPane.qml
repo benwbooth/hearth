@@ -17,7 +17,7 @@ ColumnLayout {
     Label {
         visible: !Compositor.isArbor
         Layout.fillWidth: true
-        text: "These settings work under the arbor compositor (on Hyprland, hypridle handles them)."
+        text: "These settings work under the arbor compositor."
         color: Theme.warn
         wrapMode: Text.Wrap
         elide: Text.ElideNone

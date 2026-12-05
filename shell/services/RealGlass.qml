@@ -13,8 +13,8 @@ import Quickshell.Io
 // moved. A window without visible panes sends an empty list (clears).
 //
 // Only on arbor with the feature (probed by the backend) and with
-// Settings > Appearance > Real glass on. Elsewhere (Hyprland) nothing
-// changes: GlassFrame keeps its shell-drawn look over compositor blur.
+// Settings > Appearance > Real glass on. Otherwise GlassFrame
+// keeps its shell-drawn look.
 Singleton {
     id: root
 

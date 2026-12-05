@@ -5,9 +5,8 @@ import Quickshell.Io
 
 // Mouse & touchpad settings and the pointer theme from hearth's Settings
 // window, applied live:
-// Hyprland through `hyprctl eval` (also at every login, over the config's
-// defaults); arbor/niri through ~/.config/hearth/arbor-input.kdl, which the
-// arbor config includes (optional) and reloads on change.
+// through ~/.config/hearth/arbor-input.kdl, which the arbor config includes
+// (optional) and reloads on change.
 // Values in ~/.config/hearth/mouse.json, next to settings.json.
 Singleton {
     id: root
@@ -30,11 +29,7 @@ Singleton {
     function apply() {
         const s = Math.round(root.speed * 100) / 100;
         const profile = root.acceleration ? "adaptive" : "flat";
-        if (Compositor.isHyprland) {
-            hypr.command = ["hearth-sys", "hypr", "eval",
-                `hl.config({ input = { sensitivity = ${s}, accel_profile = "${profile}", touchpad = { natural_scroll = ${root.naturalScroll}, tap_to_click = ${root.tapToClick} } } })`];
-            hypr.running = true;
-        } else if (Compositor.isArbor) {
+        if (Compositor.isArbor) {
             // Through ArborConfig.write: checked with `arbor validate` before it
             // replaces the file, so a bad line can never break arbor's config
             // (it once wrote `natural-scroll true`; arbor wants a bare flag).
@@ -57,13 +52,11 @@ cursor {
         }
     }
 
-    Process { id: hypr }
-
     // --- pointer (Settings > Appearance > Pointer) ---
     // "adwaita" (default): GNOME's Adwaita cursors (adwaita-icon-theme, data
     // only); "macos": the open macOS-style cursors (nixpkgs apple-cursor,
     // theme "macOS") at 28; "breeze": KDE's.
-    // Applied live (hyprctl setcursor / arbor's cursor block) when the
+    // Applied live (arbor's cursor block) when the
     // theme is installed; otherwise the compositor keeps its own.
     readonly property string cursorChoice: Settings.appearance.cursor || "adwaita"
     readonly property string cursorTheme: cursorChoice === "macos" && macInstalled ? "macOS"
@@ -89,12 +82,7 @@ cursor {
     onCursorThemeChanged: applyCursor()
     function applyCursor() {
         if (findTheme.running) return;
-        if (Compositor.isHyprland) {
-            cursorProc.command = ["hearth-sys", "hypr", "setcursor", cursorTheme, String(cursorSize)];
-            cursorProc.running = true;
-        } else if (Compositor.isArbor) {
-            apply();
-        }
+        if (Compositor.isArbor) apply();
         // Apps draw their own pointer from these: GTK 4 / libadwaita and the
         // settings portal (dconf), GTK 3 (settings.ini), X11 apps (xrdb), and
         // anything that only reads ~/.icons/default (hearth-sys cursor).

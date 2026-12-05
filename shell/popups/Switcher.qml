@@ -7,15 +7,10 @@ import "../services"
 import ".."
 
 // KWin-style Alt+Tab / Meta+Tab task switcher: live thumbnails of the
-// windows in most-recently-used order. Hyprland binds drive it, preferably
-// through socket2 `custom` events (ordered, no process spawn per key):
-//   hl.dispatch(hl.dsp.event("hearth-switcher next"))   -- next|prev|nextApp|prevApp|commit|cancel
-// or the IPC target `switcher` with the same function names.
+// windows in most-recently-used order, driven through the IPC target
+// `switcher`: next|prev|nextApp|prevApp|commit|cancel.
 // The first next/prev starts a session; the overlay only appears after
 // 150 ms, so a quick Alt+Tab tap just flips to the previous window.
-// Letting go of Alt/Super commits through a key-release bind on ALT_L etc.
-// with `transparent = true`: Hyprland shadows a modifier's release bind once
-// another key (Tab) was pressed with it, and transparent binds are exempt.
 // While shown the overlay has the keyboard: arrows, Return, Esc (and a bare
 // modifier release as a fallback when no release bind is set up).
 Scope {
@@ -72,9 +67,6 @@ Scope {
     }
 
     function activate(t) {
-        // Hyprland: pull a window out of a special workspace first.
-        if (t.special && Compositor.focusedWorkspace)
-            Compositor.moveWindowToWorkspace(t.id, Compositor.focusedWorkspace.id);
         Compositor.focusWindow(t.id);
     }
 
@@ -97,9 +89,6 @@ Scope {
 
     Connections {
         target: Compositor
-        function onCustomEvent(data) {
-            if (data.startsWith("hearth-switcher ")) root.run(data.split(" ")[1]);
-        }
         // A window closed mid-session: drop it from the list.
         function onWindowsChanged() {
             if (!root.active) return;
@@ -172,7 +161,7 @@ Scope {
             Keys.onPressed: event => {
                 const n = root.items.length;
                 switch (event.key) {
-                // No Tab here: the Hyprland binds step on Tab, and a Tab
+                // No Tab here: the binds step on Tab, and a Tab
                 // still held when the overlay takes the keyboard would step twice.
                 case Qt.Key_Right: root.index = (root.index + 1) % n; break;
                 case Qt.Key_Left: root.index = (root.index + n - 1) % n; break;

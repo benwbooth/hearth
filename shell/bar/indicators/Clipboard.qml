@@ -30,12 +30,11 @@ Indicator {
         function onCloseRequested() { root.popup.close(); }
     }
     // Opened from the keyboard (Super+V) it has to take the keyboard at
-    // once to be typed into. Not on Hyprland: an exclusive layer ends its
-    // focus grab there (BarPopup), and it hands OnDemand layers the focus.
+    // once to be typed into.
     Binding {
         target: root.popup
         property: "keyboardFocus"
-        value: Compositor.isHyprland ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
+        value: WlrKeyboardFocus.Exclusive
     }
     Connections {
         target: root.popup

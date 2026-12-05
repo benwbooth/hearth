@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Wayland
 import "../services"
 import ".."
@@ -40,8 +39,6 @@ PanelWindow {
     property var extraWindows: []
     // OnDemand: the popup takes the keyboard when clicked into (search
     // fields, passwords). Exclusive sends all typing straight to it.
-    // Not Exclusive: Hyprland ends the focus grab when an exclusive layer
-    // takes the keyboard, which closed menus the moment they opened.
     property int keyboardFocus: WlrKeyboardFocus.OnDemand
 
     // A layer-shell panel rather than an xdg popup: popups only get the
@@ -104,11 +101,11 @@ PanelWindow {
     readonly property point screenPos: Qt.point(margins.left,
         (fromTop && barWindow && !barWindow.autohide ? barWindow.exclusiveZone : 0) + margins.top)
 
-    // Above the click catcher below (non-Hyprland).
-    WlrLayershell.layer: Compositor.isHyprland ? WlrLayer.Top : WlrLayer.Overlay
+    // Above the click catcher below.
+    WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "hearth-popup"
     // Mapped without keyboard interactivity, which is turned on a moment
-    // later: Hyprland gives a keyboard-interactive layer the pointer as it
+    // later: a compositor may give a keyboard-interactive layer the pointer as it
     // maps (an enter at the cursor's position, outside the popup), after
     // which Qt never shows hover in it until the pointer leaves again.
     WlrLayershell.keyboardFocus: open && keyboardReady ? popup.keyboardFocus : WlrKeyboardFocus.None
@@ -189,22 +186,12 @@ PanelWindow {
         }
     }
 
-    // Close on clicks anywhere else. The bar is part of the grab so its
-    // buttons can toggle the popup closed.
-    // Not while the menu bar's button is still held (press-drag-release):
-    // starting the grab then takes the pointer away from the bar, which
-    // has to keep tracking it until the release.
+    // The menu bar's button is still held (press-drag-release; MenuBar sets it).
     property bool pressHeld: false
-    HyprlandFocusGrab {
-        active: Compositor.isHyprland && popup.visible && !popup.pressHeld
-        windows: (popup.barWindow ? [popup, popup.barWindow] : [popup]).concat(popup.extraWindows)
-        onCleared: popup.close()
-    }
-
-    // Elsewhere (arbor have no focus grab): a transparent surface over
-    // everything but the bars, under the popup, closes it on a click.
+    // Close on clicks anywhere else: a transparent surface over everything
+    // but the bars, under the popup (arbor has no focus grab).
     PanelWindow {
-        visible: popup.visible && !Compositor.isHyprland
+        visible: popup.visible
         screen: popup.screen
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Normal

@@ -7,7 +7,7 @@ import "services"
 // (appearance.mode: dark, light, or auto by time of day), with the accent
 // from settings. The `glass*` colours are the translucent macOS-style
 // surfaces (menu bar, dock, menus): the compositor blurs what's behind them
-// (hypr/hyprland.lua layer rules, arbor/hearth-layer-rules.kdl); without blur
+// (arbor/hearth-layer-rules.kdl); without blur
 // they are still opaque enough to read.
 Singleton {
     id: root
@@ -52,8 +52,7 @@ Singleton {
     // (a liquid-glass strip, macOS's "Show menu bar background") or
     // "solid". Reduce transparency forces solid.
     readonly property string menuBarStyle: ap.reduceTransparency ? "solid" : (Settings.menubar.style || "transparent")
-    // Glass strip opacity. Hyprland only blurs pixels above its
-    // ignore_alpha (0.3, hypr/hyprland.lua), so it never goes below 0.32.
+    // Glass strip opacity (0.32 .. 0.95).
     readonly property real menuBarOpacity: Math.max(0.32, Math.min(0.95, Number(Settings.menubar.opacity) || 0.36))
     readonly property color menuBarTint: menuBarStyle === "solid" ? bg
         : dark ? Qt.rgba(0.19, 0.20, 0.23, menuBarOpacity) : Qt.rgba(0.97, 0.97, 0.98, menuBarOpacity)
@@ -80,7 +79,7 @@ Singleton {
     // than menus over real glass (macOS 26), near-opaque where nothing
     // blurs behind them (arbor without real glass: its layer-rule blur
     // covers a whole layer, so notifications get none).
-    readonly property color glassNotification: (RealGlass.active || Compositor.isHyprland)
+    readonly property color glassNotification: RealGlass.active
         ? glassColor(dark ? Qt.rgba(0.17, 0.175, 0.19, 1) : Qt.rgba(0.985, 0.985, 0.99, 1), dark ? 0.46 : 0.86)
         : glassColor(dark ? Qt.rgba(0.17, 0.175, 0.19, 1) : Qt.rgba(0.975, 0.975, 0.98, 1), 0.93)
     // Buttons on notifications: subtle glass pills.
@@ -106,16 +105,14 @@ Singleton {
         : (dark ? Qt.rgba(0, 0, 0, 0.45) : Qt.rgba(1, 1, 1, 0.6))
     readonly property color shadow: Qt.rgba(0, 0, 0, dark ? 0.45 : 0.22)
     // Drop shadows under glass (menus, popovers, Dock, tooltips): large,
-    // soft and faint like macOS's window shadows. Peak opacity stays under
-    // Hyprland's ignore_alpha (0.3) so the blur never spreads into them.
+    // soft and faint like macOS's window shadows.
     readonly property real shadowOpacity: dark ? 0.27 : 0.17
-    // hearth draws glass shadows itself where the compositor blurs only the
-    // opaque pixels (Hyprland's ignore_alpha) or draws real glass under the
-    // panes only (arbor's glass, services/RealGlass.qml). arbor's layer-rule
+    // hearth draws glass shadows itself where arbor draws real glass under
+    // the panes only (arbor's glass, services/RealGlass.qml). arbor's layer-rule
     // blur covers a layer's whole rectangle, so without real glass a drawn
     // shadow would get a blurred box around it: there the compositor draws
     // the shadow (arbor/hearth-layer-rules.kdl).
-    readonly property bool glassShadows: Compositor.isHyprland || RealGlass.active
+    readonly property bool glassShadows: RealGlass.active
     // How much of a pane's tint the shell still draws over arbor's real
     // glass (which tints, saturates and lights the backdrop itself).
     readonly property real realGlassTint: 0.55

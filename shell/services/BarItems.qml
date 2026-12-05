@@ -80,8 +80,6 @@ Singleton {
         { id: "upcoming", label: "Upcoming (Matinee)", icon: "matinee", group: "Status",
           note: "New episodes, movie releases and sports coming up in Matinee: click for Day, Week and Month; click one to open it in the Matinee app.",
           dropdown: true, canMove: true, opts: {}, when: "the Matinee app is signed in on this computer" },
-        { id: "keyboard", label: "Keyboard layout", icon: "input-keyboard", group: "Control Center",
-          note: "The keyboard layout in use; click to switch.", dropdown: true, canMove: true, opts: {}, when: "you have more than one layout" },
         { id: "input", label: "Input menu", icon: "input-keyboard", group: "Control Center",
           note: "The input source you type with: a keyboard layout or an input method for Chinese, Japanese, Korean… (US, 拼, あ, 한). Click to switch; Control+Space switches anywhere.",
           dropdown: true, canMove: true, opts: {}, when: "you have an input method or more than one layout" },
@@ -118,7 +116,7 @@ Singleton {
     // least important first; app icons go before all of these, from the
     // left). Items not listed go after these.
     readonly property var overflowOrder: ["treetop.temp", "treetop.net", "treetop.disk", "treetop.vram", "treetop.gpu", "treetop.mem", "treetop.cpu",
-        "workspaces", "weather", "upcoming", "devapps", "ai", "media", "clipboard", "zones", "docking", "rdp", "printers", "drives", "keyboard", "input",
+        "workspaces", "weather", "upcoming", "devapps", "ai", "media", "clipboard", "zones", "docking", "rdp", "printers", "drives", "input",
         "brightness", "bluetooth", "help", "camera", "recording", "volume", "network", "battery", "notifications", "search",
         "controlcenter", "clock"]
 

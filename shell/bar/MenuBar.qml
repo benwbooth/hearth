@@ -15,7 +15,7 @@ import ".."
 // Transparent (Tahoe's default: items float on the wallpaper over a faint
 // shade, lifted by a soft shadow), liquid glass or solid (Settings > Menu
 // Bar > Style); the compositor blurs behind it (namespace hearth-menubar,
-// layer rule hearth-glass in hypr/hyprland.lua, arbor/hearth-layer-rules.kdl).
+// arbor/hearth-layer-rules.kdl).
 //
 // Menus behave like macOS's: they open on press, press-drag-release
 // chooses an item, hovering another title while one is open switches to
@@ -51,8 +51,7 @@ PanelWindow {
     WlrLayershell.namespace: "hearth-menubar"
     WlrLayershell.layer: WlrLayer.Top
     // While one of its menus is open the bar takes the keyboard when the
-    // pointer is on it (Hyprland focuses on-demand layers under the
-    // pointer), and hands the keys to the menu: arrows, Return, Escape and
+    // pointer is on it, and hands the keys to the menu: arrows, Return, Escape and
     // type-ahead work right after clicking a title, before the pointer
     // ever enters the menu.
     // Handing the keyboard back waits until the menu has faded out: changing
@@ -224,7 +223,7 @@ PanelWindow {
         "workspaces": workspaces, "treetop.cpu": gCpu, "treetop.mem": gMem, "treetop.gpu": gGpu, "treetop.vram": gVram,
         "treetop.disk": gDisk, "treetop.net": gNet, "treetop.temp": gTemp, "devapps": devApps, "trayicons": tray,
         "recording": recording, "media": media, "clipboard": clipboard, "zones": zones, "docking": docking, "network": network, "rdp": rdp,
-        "camera": camera, "printers": printers, "drives": drives, "weather": weather, "upcoming": upcoming, "keyboard": keyboard, "input": inputSources,
+        "camera": camera, "printers": printers, "drives": drives, "weather": weather, "upcoming": upcoming, "input": inputSources,
         "battery": battery, "bluetooth": bluetooth, "brightness": brightness, "volume": volume, "notifications": bell,
         "more": tray.chevron, "help": help, "search": searchButton, "controlcenter": controlCenter, "ai": assistant, "clock": clock
     })
@@ -572,7 +571,6 @@ PanelWindow {
                 Drives { id: drives; ipcName: "drives" }
                 Weather { id: weather; ipcName: "weather" }
                 Upcoming { id: upcoming; ipcName: "upcoming" }
-                Keyboard { id: keyboard; ipcName: "keyboard" }
                 InputSources { id: inputSources; ipcName: "input" }
                 Battery { id: battery; ipcName: "battery" }
                 Bluetooth { id: bluetooth; ipcName: "bluetooth" }

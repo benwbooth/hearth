@@ -30,7 +30,6 @@
 //!   arbor-config-write PATH TEXT                write if changed, after `arbor validate` accepts it
 //!   greeter-mirror DIR SRC [removed]            copy an arbor config piece for the login screen
 //!   capslock                                    1 or 0
-//!   hypr [-j] COMMAND...                        Hyprland's socket, as hyprctl (prints the reply)
 //!   hyprlock                                    start hyprlock (the fallback locker) unless it runs
 //!   icon-index                                  Breeze's symbolic icons: "BASE\tdark/\tlight/", then
 //!                                               "name\tcategory\tdarkMask\tlightMask" (16=1 22=2 24=4 32=8)
@@ -185,11 +184,6 @@ pub fn main(args: Vec<String>) -> Result<i32> {
             _ => Err("ddc-set BUS VALUE".into()),
         },
         "icon-index" => { icon_index(); Ok(()) }
-        "hypr" => {
-            let json = take_flag(&mut a, "-j");
-            let cmd = a.join(" ");
-            hearth_common::hypr::request(&if json { format!("j/{cmd}") } else { cmd }).map(|r| print!("{r}"))
-        }
         "hyprlock" => {
             if hearth_common::procs::by_name("hyprlock").is_empty() {
                 if let Some(h) = hearth_common::which("hyprlock") {

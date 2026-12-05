@@ -40,8 +40,7 @@ Scope {
         case "launchpad": Launchpad.toggle(); break;
         case "notifications": Notifications.toggleCenter(); break;
         case "displayoff":
-            if (Compositor.isArbor) Compositor.arborAction("PowerOffMonitors", {});
-            else Hypr.dispatch("dpms off", "hl.dsp.dpms({ action = \"off\" })");
+            Compositor.arborAction("PowerOffMonitors", {});
             break;
         }
     }

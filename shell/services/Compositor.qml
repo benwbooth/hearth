@@ -4,36 +4,25 @@ import Quickshell
 import Quickshell.Wayland
 import "compositor"
 
-// What the shell needs from the compositor, for Hyprland and arbor.
+// What the shell needs from the compositor (arbor).
 //
 // windows: [{ id (string), appId, title, workspaceId, output, focused, minimized,
 //             floating, urgent, at: [x, y] | null (logical, relative to the
 //             output), size: [w, h] | null, focusOrder (lower = more recent),
-//             special (Hyprland special workspace), appMenu: { service_name,
-//             object_path } | null (arbor only), toplevel (wlr
-//             foreign-toplevel handle or null), hypr (HyprlandToplevel or null) }]
-// workspaces: [{ id, idx, name, output, active, focused, urgent, special }]
+//             appMenu: { service_name,
+//             object_path } | null, toplevel (wlr
+//             foreign-toplevel handle or null) }]
+// workspaces: [{ id, idx, name, output, active, focused, urgent }]
 //
-// Backend: HEARTH_COMPOSITOR=hyprland|arbor, else whichever IPC socket the
-// environment points at (an arbor session sets XDG_CURRENT_DESKTOP=arbor when
-// both are inherited). Only the active backend is instantiated, so nothing
-// touches Quickshell.Hyprland outside Hyprland.
 Singleton {
     id: root
 
+    // arbor (HEARTH_COMPOSITOR=arbor forces it), else none (no IPC socket).
     readonly property string type: {
         const forced = (Quickshell.env("HEARTH_COMPOSITOR") || "").toLowerCase();
-        if (forced === "hyprland") return forced;
         if (forced === "arbor" || forced === "niri") return "arbor";
-        const hypr = !!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE");
-        const arbor = !!(Quickshell.env("ARBOR_SOCKET") || Quickshell.env("NIRI_SOCKET"));
-        if (hypr && arbor) {
-            const d = (Quickshell.env("XDG_CURRENT_DESKTOP") || "").toLowerCase();
-            return d.includes("arbor") || d.includes("niri") ? "arbor" : "hyprland";
-        }
-        return arbor ? "arbor" : hypr ? "hyprland" : "none";
+        return (Quickshell.env("ARBOR_SOCKET") || Quickshell.env("NIRI_SOCKET")) ? "arbor" : "none";
     }
-    readonly property bool isHyprland: type === "hyprland"
     readonly property bool isArbor: type === "arbor"
     // Inside a Plasma session (or a test session that inherited its
     // environment), where plasmashell owns notifications and the Bluetooth
@@ -44,9 +33,8 @@ Singleton {
         return d.includes("KDE") && !d.includes("arbor");
     }
 
-    LazyLoader { id: hyprLoader; active: root.isHyprland; HyprBackend {} }
     LazyLoader { id: arborLoader; active: root.isArbor; ArborBackend {} }
-    readonly property var backend: root.isHyprland ? hyprLoader.item : root.isArbor ? arborLoader.item : null
+    readonly property var backend: root.isArbor ? arborLoader.item : null
 
     readonly property var windows: backend ? backend.windows : []
     // The compositor's own overview is open (arbor's Mission Control).
@@ -82,8 +70,6 @@ Singleton {
         mru = m.slice(0, 200);
     }
 
-    // Raised for Hyprland `custom` socket2 events (hl.dsp.event(...)).
-    signal customEvent(string data)
     // arbor: zone-snapping drags (see services/ArborZones.qml).
     signal zoneDrag(var drag)
     // arbor: a new window opened without focus, behind the one in use
@@ -94,7 +80,6 @@ Singleton {
     Connections {
         target: root.backend
         ignoreUnknownSignals: true
-        function onCustomEvent(data) { root.customEvent(data); }
         function onZoneDrag(drag) { root.zoneDrag(drag); }
         function onWindowOpenedBehind(id) { root.windowOpenedBehind(id); }
         function onCompositorStarted() { root.compositorStarted(); }
@@ -116,7 +101,7 @@ Singleton {
 
     function windowForToplevel(t) { return t ? (windows.find(w => w.toplevel === t) || null) : null; }
     function workspacesOn(outputName) {
-        return workspaces.filter(w => !w.special && (!outputName || !w.output || w.output === outputName))
+        return workspaces.filter(w => (!outputName || !w.output || w.output === outputName))
             .sort((a, b) => a.idx - b.idx);
     }
     function windowsOn(wsId) { return windows.filter(w => w.workspaceId === wsId); }

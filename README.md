@@ -1,6 +1,6 @@
 # hearth
 
-A Quickshell desktop shell for Hyprland and arbor, replacing Ben's
+A Quickshell desktop shell for the arbor compositor, replacing Ben's
 Plasma panel: a macOS-style glass menu bar (with the focused app's global
 menu on arbor) and auto-hiding, magnifying Dock, or the classic bottom panel;
 launcher, task manager with live previews and badges, pager, system tray,
@@ -10,9 +10,8 @@ indicators for everything the Plasma tray did, Settings and Help windows.
   `hearth-ipc call settings open`), saved to `~/.config/hearth/settings.json`
   (`layout`: `"mac"` default or `"panel"`). Scripts: `hearth-ipc call settings
   set dock.size 64`.
-- Compositor: `shell/services/Compositor.qml` picks Hyprland or arbor (via
-  `$ARBOR_SOCKET`; `HEARTH_COMPOSITOR` overrides). On arbor include
-  `arbor/hearth-layer-rules.kdl` for blur.
+- Compositor: arbor (`shell/services/Compositor.qml`, via `$ARBOR_SOCKET`).
+  Include `arbor/hearth-layer-rules.kdl` for blur.
 - Global menu (arbor + mac layout): the focused app's menus in the menu bar,
   like macOS and Unity. See "Global menu" below.
 - Search (Super+Space), the voice assistant (Super+Alt+Space) and the AI
@@ -142,7 +141,7 @@ indicators for everything the Plasma tray did, Settings and Help windows.
 - Wallpaper (Settings > Wallpaper, `services/Wallpaper.qml`,
   `desktop/Background.qml`, `helpers/hearth-wallpaper`): hearth draws the
   wallpaper itself on a background-layer surface per screen and cross-fades
-  every change (no swaybg/hyprpaper). Sources: Bing, NASA APOD, Wikimedia
+  every change (no swaybg). Sources: Bing, NASA APOD, Wikimedia
   Commons, NASA Earth Observatory, NOAA live Earth (GOES), Windows
   Spotlight, Google Earth View, Simon Stålenhag, David Revoy, Wallhaven
   (SFW unless you add a key), Reddit (often refused without sign-in),
@@ -179,7 +178,7 @@ indicators for everything the Plasma tray did, Settings and Help windows.
 - `nix run` / `hearth`: run the installed shell. `hearth-ipc call launcher toggle` etc.
 - `nix develop`, then `quickshell -p shell`: run from the checkout; QML hot-reloads on save.
 - `scripts/test-session.sh start|run|shot|ipc|msg|stop NAME`: hearth from the checkout
-  on a headless arbor (no Hyprland, nothing on the real screen), for screenshots
+  on a headless arbor (nothing on the real screen), for screenshots
   while the real screen is locked.
 - `scripts/smoke-test.sh`, `scripts/lock-handover-test.sh`: hearth on arbor's headless
   backend (`ARBOR_BACKEND=headless`, `scripts/headless-arbor.sh`), no host compositor;
@@ -605,16 +604,14 @@ larger at the same size, so it is set at 0.962x.
 **Glass** (`shaders/glass.frag`, used by `widgets/GlassFrame.qml` for every
 pane):
 - Tint over the compositor's blur. Menus are regular glass at 72-74% opacity
-  in dark mode; the Dock is clearer at about 60%. Hyprland blur: size 8, 3
-  passes, vibrancy 0.35, noise 0.015. arbor: saturation 1.6.
+  in dark mode; the Dock is clearer at about 60%. arbor blur: saturation 1.6.
 - Sheen in the top part.
 - Lensing: light gathered along the edges, fading inwards over about 5 px.
 - Specular rim: 1.6 px wide, lit from the top-left (light vector (-0.55,
   -0.83)), with a weaker reflection at the bottom-right.
 - Hairline outline.
-- Drop shadow: 26 px blur, 9 px down, opacity 0.27 dark / 0.17 light. It
-  stays under Hyprland's `ignore_alpha` of 0.3 so the blur never spreads into
-  it. On arbor without real glass the compositor draws the shadow instead,
+- Drop shadow: 26 px blur, 9 px down, opacity 0.27 dark / 0.17 light.
+  Without real glass the compositor draws the shadow instead,
   because its layer-rule blur covers the whole layer rectangle.
 - Reduce transparency makes all glass solid.
 - **Real glass (arbor).** arbor draws macOS 26 Liquid Glass itself: every
@@ -632,7 +629,7 @@ pane):
   real glass too (its slab follows magnification and the auto-hide slide).
   The transparent menu bar stays unglassed (macOS 26); its Glass style gets
   real glass. Settings > Appearance: "Real glass (arbor)" on/off and "Glass
-  strength". Hyprland is unchanged (compositor blur + shell glass).
+  strength".
 
 **Dock.**
 - Icons: 48 pt (54 px), spaced 17% of an icon.
@@ -668,16 +665,14 @@ pane):
   outline) at size 28. Its arrow is 23 px, which is macOS's arrow size at
   1.125 px/pt.
 - Breeze at 24 otherwise.
-- Settings > Appearance > Pointer applies it live (`hyprctl setcursor`, or
-  arbor's cursor block in `~/.config/hearth/arbor-input.kdl`). It needs
+- Settings > Appearance > Pointer applies it live (arbor's cursor block in
+  `~/.config/hearth/arbor-input.kdl`). It needs
   `apple-cursor` in the system packages.
-- `hypr/hyprland.lua` picks it for XCURSOR_THEME when it is installed.
 
 **Not matched.**
 - True refraction (the background bending at the edges) needs the backdrop
-  as a texture, which a layer-shell client doesn't get. On arbor the
-  compositor draws it (Real glass above); on Hyprland the compositor's blur
-  plus the edge lensing highlight stands in for it.
+  as a texture, which a layer-shell client doesn't get; arbor draws it
+  (Real glass above).
 - The Genie minimize effect is left to the compositor.
 - SF Pro and Apple's cursors aren't shipped (Apple-licensed).
 

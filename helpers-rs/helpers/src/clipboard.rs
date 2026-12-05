@@ -274,17 +274,11 @@ fn watch(hist: &Store, primary: bool, text_only: bool) -> anyhow::Result<i32> {
     }
 }
 
-/// The app with the keyboard focus (arbor's or Hyprland's id), or "".
+/// The app with the keyboard focus (arbor's id), or "".
 fn focused_app() -> String {
     if env("ARBOR_SOCKET").is_some() || env("NIRI_SOCKET").is_some() {
         return hearth_common::arbor::request(&serde_json::json!("FocusedWindow"), Duration::from_secs(2)).ok()
             .and_then(|w| w.get("app_id")?.as_str().map(String::from)).unwrap_or_default();
-    }
-    if env("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-        // Hyprland only (hearth's own compositor is arbor).
-        return hearth_common::hypr::request("j/activewindow").ok()
-            .and_then(|o| serde_json::from_str::<serde_json::Value>(&o).ok())
-            .and_then(|v| v.get("class")?.as_str().map(String::from)).unwrap_or_default();
     }
     String::new()
 }

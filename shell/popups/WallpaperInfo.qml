@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
-import Quickshell.Hyprland
 import "../widgets"
 import "../services"
 import ".."
@@ -31,12 +30,6 @@ PanelWindow {
     Connections {
         target: Wallpaper
         function onInfoRequested() { win.open = !win.open; }
-    }
-
-    HyprlandFocusGrab {
-        active: Compositor.isHyprland && win.visible
-        windows: [win]
-        onCleared: win.open = false
     }
 
     Rectangle {

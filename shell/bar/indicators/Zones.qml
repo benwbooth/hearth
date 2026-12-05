@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
-import Quickshell.Hyprland
 import "../../widgets"
 import "../../services"
 import "../.."
@@ -11,9 +10,8 @@ import "../.."
 // the active layout drawn from its zones; the popup lists every layout with a
 // preview: click a row to use it on this display, click a zone in a preview
 // to snap the focused window there. Layouts and settings live in
-// ~/.config/hearth/zones.json, shared with hypr/fanzyzones.lua, which this
-// drives through `FanzyZones.cmd(...)` dispatches under Hyprland; under arbor
-// services/ArborZones.qml hands the zones to arbor, which snaps windows itself. Custom layouts are made
+// ~/.config/hearth/zones.json; services/ArborZones.qml hands the zones to
+// arbor, which snaps windows itself. Custom layouts are made
 // with a simple columns x rows editor (relative widths/heights).
 Indicator {
     id: root
@@ -41,7 +39,7 @@ Indicator {
         return s && s.height > 0 ? s.width / s.height : 16 / 9;
     }
 
-    shown: (Compositor.isHyprland || Compositor.isArbor) && cfg !== null
+    shown: Compositor.isArbor && cfg !== null
     tooltip: activeLayout ? "Zones: " + activeLayout.name : "Zones"
     tooltipSub: "Scroll to change layout. Shift-drag a window or press Super+Ctrl+1…9 to snap it into a zone"
 
@@ -80,28 +78,20 @@ Indicator {
             c.layout_mru = [layout.id].concat((c.layout_mru || []).filter(id => id !== layout.id));
             root.cfg = c;
             root.save();
-            if (Compositor.isArbor) flashLater.restart();
+            flashLater.restart();
         }
     }
     Timer { id: flashLater; interval: 400; onTriggered: ArborZones.flash(root.display) }
 
-    // FanzyZones only exists under the Lua config, so no legacy fallback.
-    function lua(expr) { Hyprland.dispatch(expr); }
-    function useLayout(id) {
-        if (Compositor.isArbor) { ArborZones.setLayout(root.display, id); return; }
-        lua(`FanzyZones.cmd("set_layout", ${Hypr.lit(root.display)}, ${Hypr.lit(id)})`);
-    }
+    function useLayout(id) { ArborZones.setLayout(root.display, id); }
     function snapZone(layout, index) {
         // Snapping goes by the focused window's own display; make sure that
         // display shows this layout first.
         if (root.layoutFor(root.display) !== layout) useLayout(layout.id);
-        if (Compositor.isArbor) ArborZones.snap(index + 1);
-        else lua(`FanzyZones.cmd("snap", ${index + 1})`);
+        ArborZones.snap(index + 1);
     }
-    // Write zones.json, then have the Lua side re-read it.
-    property bool reloadAfterSave: false
+    // Write zones.json (ArborZones watches it and resends the zones).
     function save() {
-        reloadAfterSave = true;
         file.setText(JSON.stringify(cfg, null, 2) + "\n");
     }
     function setOption(key, value) {
@@ -132,10 +122,9 @@ Indicator {
 
     onScrolled: delta => {
         if (!cfg || layouts.length === 0) return;
-        if (Compositor.isArbor) { ArborZones.setLayout(root.screenName, delta < 0 ? "next" : "prev"); return; }
-        lua(`FanzyZones.cmd("set_layout", ${Hypr.lit(root.screenName)}, ${Hypr.lit(delta < 0 ? "next" : "prev")})`);
+        ArborZones.setLayout(root.screenName, delta < 0 ? "next" : "prev");
     }
-    onRightClicked: Compositor.isArbor ? ArborZones.toggleOverlay() : lua(`FanzyZones.cmd("toggle_overlay")`)
+    onRightClicked: ArborZones.toggleOverlay()
 
     FileView {
         id: file
@@ -147,13 +136,6 @@ Indicator {
             try { root.cfg = JSON.parse(text()); } catch (e) { console.warn("zones.json:", e); }
         }
         onLoadFailed: root.cfg = null
-        onSaved: {
-            if (root.reloadAfterSave) {
-                root.reloadAfterSave = false;
-                // arbor: ArborZones watches the file and resends the zones.
-                if (Compositor.isHyprland) root.lua(`FanzyZones.cmd("reload")`);
-            }
-        }
     }
 
     // Menu bar: the active layout as a crisp symbol (services/Symbols).
@@ -433,12 +415,7 @@ Indicator {
                 { t: "Snap only while holding Shift", k: "snap_mode", on: root.cfg.snap_mode !== "auto",
                   v: on => on ? "modifier" : "auto" },
                 { t: "Show zone overlay while dragging", k: "enable_zone_overlay", on: root.cfg.enable_zone_overlay !== false },
-            ].concat(Compositor.isArbor ? [] : [
-                // Hyprland only: arbor keeps its own dynamic workspaces.
-                { t: "Maximized / fullscreen windows get their own workspace", k: "macsimize_maximized",
-                  on: root.cfg.macsimize_maximized !== false && root.cfg.macsimize_fullscreen !== false },
-                { t: "Dynamic workspaces", k: "dynamic_workspaces", on: root.cfg.dynamic_workspaces !== false },
-            ])
+            ]
             delegate: MenuItem {
                 required property var modelData
                 Layout.fillWidth: true
@@ -447,15 +424,7 @@ Indicator {
                 text: modelData.t
                 onTriggered: {
                     const on = !modelData.on;
-                    if (modelData.k === "macsimize_maximized") {
-                        const c = Object.assign({}, root.cfg);
-                        c.macsimize_maximized = on;
-                        c.macsimize_fullscreen = on;
-                        root.cfg = c;
-                        root.save();
-                    } else {
-                        root.setOption(modelData.k, modelData.v ? modelData.v(on) : on);
-                    }
+                    root.setOption(modelData.k, modelData.v ? modelData.v(on) : on);
                 }
             }
         }

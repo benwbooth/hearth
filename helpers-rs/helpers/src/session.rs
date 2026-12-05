@@ -1,7 +1,7 @@
 //! hearth-session lock [manual|idle|sleep] [--wait]|suspend|hibernate|reboot|poweroff|logout|menu
 //!
 //! One place for the session actions, used by the launcher footer, the
-//! `session` IPC target and the wlogout layout (hypr/wlogout/layout).
+//! `session` IPC target and the wlogout layout (wlogout/layout).
 //! HEARTH_SESSION_DRYRUN=1 only logs what would run (for testing).
 
 use std::os::unix::process::CommandExt;
@@ -43,18 +43,6 @@ fn here() -> PathBuf {
         .or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())))
         .and_then(|d| d.parent().map(|p| p.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("/"))
-}
-
-/// The focused monitor's logical size from `hyprctl -j monitors`
-/// (rotated ones swapped, divided by the scale, rounded down).
-fn focused_size(json: &[u8]) -> Option<(i64, i64)> {
-    let v: serde_json::Value = serde_json::from_slice(json).ok()?;
-    let m = v.as_array()?.iter().find(|m| m.get("focused").and_then(|f| f.as_bool()).unwrap_or(false))?;
-    let t = m.get("transform")?.as_i64()?;
-    let (w, h) = (m.get("width")?.as_f64()?, m.get("height")?.as_f64()?);
-    let s = m.get("scale")?.as_f64()?;
-    let (w, h) = if t % 2 == 1 { (h, w) } else { (w, h) };
-    Some(((w / s).floor() as i64, (h / s).floor() as i64))
 }
 
 /// wlogout's margins centring five bw x bh buttons (gap apart) on a w x h
@@ -106,13 +94,13 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
             }
         }
         "logout" => {
-            // End the Hyprland session cleanly: through uwsm when it started it (so the
-            // graphical-session units stop too), else ask Hyprland to exit.
-            if hearth_common::which("uwsm").is_some() && quiet(&["uwsm", "check", "is-active"]) {
-                run(&["uwsm", "stop"])
-            } else {
-                if dry() { run(&["hypr", "dispatch", "hl.dsp.exit()"]) }
-                else { hearth_common::hypr::request("dispatch hl.dsp.exit()").map(|_| 0).unwrap_or(1) }
+            // arbor quits; its session (arbor-session) ends with it.
+            if dry() { run(&["arbor", "quit", "--skip-confirmation"]) }
+            else {
+                match hearth_common::arbor::action("Quit", serde_json::json!({"skip_confirmation": true})) {
+                    Ok(()) => 0,
+                    Err(e) => { eprintln!("hearth-session: logout: {e}"); 1 }
+                }
             }
         }
         "menu" => {
@@ -123,14 +111,12 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
             if open { return Ok(0); }
             // Size the five buttons (bw x bh) by centring them on the focused
             // monitor with margins; wlogout only takes margins.
-            let (w, h) = arbor_focused_size()
-                .or_else(|| hearth_common::hypr::request("j/monitors").ok().and_then(|o| focused_size(o.as_bytes())))
-                .unwrap_or((1920, 1080));
+            let (w, h) = arbor_focused_size().unwrap_or((1920, 1080));
             let (lr, tb) = margins(w, h);
             let here = here();
             let (lr, tb) = (lr.to_string(), tb.to_string());
-            let layout = here.join("hypr/wlogout/layout");
-            let css = here.join("hypr/wlogout/style.css");
+            let layout = here.join("wlogout/layout");
+            let css = here.join("wlogout/style.css");
             exec(&["wlogout", "-l", &layout.to_string_lossy(), "-C", &css.to_string_lossy(),
                 "-b", "5", "-c", "20", "-L", &lr, "-R", &lr, "-T", &tb, "-B", &tb, "-n"])
         }
@@ -146,12 +132,6 @@ mod tests {
     use super::*;
     #[test]
     fn monitor_size() {
-        let j = br#"[{"focused": false, "width": 1000, "height": 500, "scale": 1.0, "transform": 0},
-                     {"focused": true, "width": 3840, "height": 1620, "scale": 1.3333, "transform": 0}]"#;
-        assert_eq!(focused_size(j), Some((2880, 1215)));
-        let r = br#"[{"focused": true, "width": 3840, "height": 2160, "scale": 2, "transform": 1}]"#;
-        assert_eq!(focused_size(r), Some((1080, 1920)));
-        assert_eq!(focused_size(b"[]"), None);
         assert_eq!(margins(1920, 1080), (420, 430));
         assert_eq!(margins(800, 100), (0, 0));
     }

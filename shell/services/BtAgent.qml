@@ -8,7 +8,7 @@ import Quickshell.Io
 // popups/BtPairDialog, which answers through reply().
 //
 // Plasma's bluedevil already is the default agent inside a KDE session, so
-// the helper only runs elsewhere (Hyprland) unless HEARTH_BT_AGENT=1; set
+// the helper only runs outside it (arbor) unless HEARTH_BT_AGENT=1; set
 // HEARTH_BT_AGENT=0 to never run it.
 //
 // `hearth-ipc call btagent preview RequestConfirmation` (or RequestPinCode,

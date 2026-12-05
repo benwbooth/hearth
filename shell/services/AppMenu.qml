@@ -5,9 +5,7 @@ import Quickshell.Io
 
 // The focused window's global menu, relayed by helpers/hearth-appmenu
 // (dbusmenu, GMenuModel, X11 windows; README "Global menu"). The address
-// comes from the compositor (arbor IPC `Window.app_menu` / `gtk_menu`);
-// Hyprland has no source for it, so there the menu bar only shows the
-// app-name and Window menus.
+// comes from the compositor (arbor IPC `Window.app_menu` / `gtk_menu`).
 //
 // menu: root item { id, children: [{ id, label, enabled, visible, type,
 // toggleType, toggleState, icon, shortcut, submenu, children }] } or null.
@@ -158,8 +156,7 @@ Singleton {
     // Only where hearth draws the menus: arbor with the mac layout.
     // The helper owns com.canonical.AppMenu.Registrar while it runs, and
     // with that name owned Qt apps hide their in-window menu bars, so it
-    // must not run on Hyprland (no address source) or with the classic
-    // panel. HEARTH_APPMENU=1 forces it (testing). Singleton touched from
+    // must not run with the classic panel. HEARTH_APPMENU=1 forces it (testing). Singleton touched from
     // shell.qml at startup so apps launched later find the registrar.
     readonly property bool enabled: (Compositor.isArbor && Settings.mac) || Quickshell.env("HEARTH_APPMENU") === "1"
 

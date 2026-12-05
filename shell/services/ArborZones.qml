@@ -6,8 +6,7 @@ import Quickshell.Io
 // FanzyZones under arbor. arbor does the snapping itself (Shift while
 // dragging, `move-window-to-zone N` binds, the `MoveWindowToZone` action);
 // this service gives it the zones from ~/.config/hearth/zones.json (the file
-// the tray picker bar/indicators/Zones.qml edits, shared with Hyprland's
-// hypr/fanzyzones.lua) over arbor's `SetZones` IPC, and turns arbor's
+// the tray picker bar/indicators/Zones.qml edits) over arbor's `SetZones` IPC, and turns arbor's
 // `ZoneDragChanged` events into the overlay's commands (popups/ZoneOverlay.qml):
 //   show <output> <layout-id> <x> <y> <w> <h> | hover <zone, 1-based> | flash ... | hide
 //
@@ -26,7 +25,7 @@ Singleton {
         return xdg + "/hearth/zones.json";
     }
 
-    // The overlay listens to this (same commands as Hyprland's custom events).
+    // The overlay listens to this.
     signal overlayCommand(string data)
 
     function layoutFor(output) {

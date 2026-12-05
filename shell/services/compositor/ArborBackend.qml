@@ -82,7 +82,6 @@ Scope {
                 at: l.tile_pos_in_workspace_view ? [l.tile_pos_in_workspace_view[0], l.tile_pos_in_workspace_view[1]] : null,
                 size: l.tile_size ? [l.tile_size[0], l.tile_size[1]] : null,
                 focusOrder: -ts,
-                special: false,
                 // arbor: {"service_name", "object_path"} of the window's
                 // com.canonical.dbusmenu menu bar (KDE appmenu protocol).
                 appMenu: w.app_menu || null,
@@ -92,7 +91,6 @@ Scope {
                 // application_object_path.
                 gtkMenu: w.gtk_menu || null,
                 toplevel: tops[w.id] || null,
-                hypr: null
             };
         });
     }
@@ -105,7 +103,6 @@ Scope {
         active: !!w.is_active,
         focused: !!w.is_focused,
         urgent: !!w.is_urgent,
-        special: false
     }))
 
     readonly property string focusedOutput: {
@@ -113,7 +110,6 @@ Scope {
         return f ? (f.output || "") : "";
     }
 
-    signal customEvent(string data)
     // arbor: a window drag that snaps into zones ({ output, area: [x, y, w, h],
     // zone: index | null }), or null when it ended (services/ArborZones.qml).
     signal zoneDrag(var drag)

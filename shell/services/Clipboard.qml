@@ -5,7 +5,7 @@ import Quickshell.Io
 
 // Clipboard history, like KDE's Klipper: everything you copy (text and
 // pictures) is kept by hearth-clipboard, which watches the clipboard over the
-// compositor's data-control protocol (arbor and Hyprland have it). Pinned
+// compositor's data-control protocol (arbor has it). Pinned
 // items live in a second store that is never trimmed. All the work runs
 // in helpers/hearth-clipboard through Process, never on the UI thread.
 //

@@ -1,5 +1,5 @@
 {
-  description = "hearth: a Quickshell desktop shell for Hyprland";
+  description = "hearth: a Quickshell desktop shell for arbor";
 
   # /etc/nixos sets `inputs.nixpkgs.follows`, so Quickshell links the same Qt
   # as the system's Qt plugins (the xdgdesktopportal platform theme, image
@@ -110,9 +110,8 @@
     runtimeDeps = with pkgs; [
       quickshell
       wl-clipboard   # satty's copy-command (nix/home.nix); hearth itself copies in process
-      hyprsunset   # Hyprland's night light (arbor's is hearth-gamma)
       libnotify xdg-utils   # libnotify: notify-send for your own shortcut commands
-      wlogout hyprpaper satty
+      wlogout satty
       wf-recorder
       pipewire wireplumber
       systemd procps coreutils gnugrep gawk util-linux iproute2
@@ -201,7 +200,7 @@
         mkdir -p $out/share/hearth $out/bin
         # arbor/: the arbor config devloop installs live into
         # ~/.config/hearth/arbor/ with each new hearth (no nixos-rebuild).
-        cp -r shell hypr arbor menus launch $out/share/hearth/
+        cp -r shell wlogout arbor menus launch $out/share/hearth/
         # Built-in user pictures (avatars/CREDITS.md), for Settings > Users &
         # Accounts and the login screen: $out/share/hearth/avatars.
         cp -r avatars $out/share/hearth/

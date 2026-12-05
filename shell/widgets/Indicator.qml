@@ -12,7 +12,7 @@ BarButton {
     property alias popup: pop
     property bool shown: true
     // When set, `hearth-ipc call indicator-<ipcName> toggle` opens the popup
-    // (for Hyprland binds and for headless testing).
+    // (for key binds and for headless testing).
     property string ipcName: ""
     readonly property bool ipcHere: ShellState.isActiveScreen(root.QsWindow.window ? root.QsWindow.window.screen : null)
     signal rightClicked()

@@ -1,6 +1,7 @@
 # hearth conventions
 
-Quickshell 0.3.2 shell for Hyprland 0.55 (Lua config) and arbor. Read
+Quickshell 0.3.2 shell for the arbor compositor (Hyprland support was
+removed 2026-12-04: Ben doesn't use it; don't add it back). Read
 README.md first.
 
 ## QML rules
@@ -8,22 +9,19 @@ README.md first.
   `renderType: Text.NativeRendering` themselves.
 - Popups: use `widgets/Indicator.qml` (tray button + popup) or
   `widgets/BarPopup.qml`. They already carry the 0.001 px nudge and close on
-  outside click via HyprlandFocusGrab. Any other top-level window/popup root
-  needs `transform: Translate { x: 0.001; y: 0.001 }` (Ben's display is 4/3 under Hyprland, 130% under Plasma:
+  outside click (a transparent catcher surface). Any other top-level window/popup root
+  needs `transform: Translate { x: 0.001; y: 0.001 }` (Ben's display is 130%:
   text on an exact half device pixel smears).
 - Colours/sizes from `Theme` (`import ".."` or `"../.."`), Breeze Dark.
 - Icons: `widgets/Icon.qml` with freedesktop/Breeze icon names.
 - Window/workspace state and actions go through `services/Compositor.qml`
-  (Hyprland and arbor backends); Hyprland-only features check
-  `Compositor.isHyprland` and must not touch `Quickshell.Hyprland` otherwise.
+  (the arbor backend); never import `Quickshell.Hyprland`.
 - User options live in `services/Settings.qml` (settings.json) and get a row
   in `popups/SettingsWindow.qml` with a one-line explanation; new actions and
   shortcuts go into `services/Help.qml` so the Help search finds them.
 - Bars set `edge` ("top"/"bottom"/"left"/"right") on their window; BarPopup,
   Tooltip and previews open away from it. Never make a bar window change size
   or visibility per frame: animate content inside a fixed-size surface.
-- Hyprland dispatches go through `services/Hypr.qml` (the Lua config means
-  `hyprctl dispatch` takes Lua expressions such as `hl.dsp.focus({ workspace = 3 })`).
 - No external command-line tools (Ben, 2026-12-04): don't shell out to
   nmcli, udisksctl, busctl, wpctl, pw-record... Their output formats break
   quietly (pw-record's stdout was big-endian .au and voice input heard

@@ -7,10 +7,8 @@ import "../services"
 import ".."
 
 // FanzyZones drag overlay: the zones of the layout under the cursor, with
-// numbers, the one under the cursor highlighted. Hyprland's Lua can't draw,
-// so hypr/fanzyzones.lua tracks drags and sends socket2 `custom` events
-// (under arbor, services/ArborZones.qml sends the same commands from arbor's
-// ZoneDragChanged events):
+// numbers, the one under the cursor highlighted. services/ArborZones.qml
+// sends these commands from arbor's ZoneDragChanged events:
 //   fanzyzones show <monitor> <layout-id> <x> <y> <w> <h>   (work area, monitor-relative)
 //   fanzyzones hover <zone, 1-based; 0 = none>
 //   fanzyzones flash <monitor> <layout-id> <x> <y> <w> <h>  (layout switched: brief preview)
@@ -62,10 +60,6 @@ PanelWindow {
         onTriggered: win.flashing = false
     }
 
-    Connections {
-        target: Compositor
-        function onCustomEvent(data) { win.command(data); }
-    }
     Connections {
         target: Compositor.isArbor ? ArborZones : null
         ignoreUnknownSignals: true

@@ -8,8 +8,7 @@ import Quickshell.Io
 //
 // Shortcuts: on arbor they are read from the user's arbor config
 // (~/.config/arbor/config.kdl `binds { ... }`: a bind's hotkey-overlay-title
-// or, failing that, its action); on Hyprland they are hearth's own binds
-// (hypr/hyprland.lua), listed here.
+// or, failing that, its action), plus hearth's own menu keys.
 //
 //   hearth-ipc call help shortcuts | gestures | windows | welcome | search TEXT
 Singleton {
@@ -17,48 +16,8 @@ Singleton {
 
     // { title, keys, group }   groups: Windows, Workspaces & Overview,
     // Apps & Launcher, Screenshots, System
-    readonly property var hyprShortcuts: [
-        { group: "Apps & Launcher", title: "Search: apps, files, settings; calculate", keys: "Super+Space" },
-        { group: "Apps & Launcher", title: "Voice assistant", keys: "Super+Alt+Space" },
-        { group: "Apps & Launcher", title: "Search apps, files, settings, clipboard, emoji and more", keys: "Super+Space" },
-        { group: "Apps & Launcher", title: "Open the Nth app in the Dock", keys: "Super+1 … Super+9" },
-        { group: "Apps & Launcher", title: "Clipboard history: copy something you copied earlier", keys: "Super+V" },
-        { group: "Apps & Launcher", title: "Search clipboard history (with previews)", keys: "Super+Shift+V" },
-        { group: "Apps & Launcher", title: "Dock app options: new window, hide, move to workspace, keep in Dock / remove from Dock, open at login, show in Files, assign to a workspace, quit", keys: "Right-click an app in the Dock" },
-        { group: "Apps & Launcher", title: "Reorder or remove Dock apps", keys: "Drag an icon along the Dock, or out of it until it says Remove" },
-        { group: "Apps & Launcher", title: "Launchpad: all apps in a full-screen grid", keys: "Super+F4" },
-        { group: "Windows", title: "Close window", keys: "Alt+F4" },
-        { group: "Windows", title: "Force quit window", keys: "Super+Ctrl+Esc" },
-        { group: "Windows", title: "Maximize window", keys: "Super+Page Up" },
-        { group: "Windows", title: "Full screen", keys: "Super+F" },
-        { group: "Windows", title: "Minimize window", keys: "Super+Page Down" },
-        { group: "Windows", title: "Show minimized windows", keys: "Super+Shift+Page Down" },
-        { group: "Windows", title: "Float or tile window", keys: "Super+T" },
-        { group: "Windows", title: "Move window left / right / up / down", keys: "Super+Arrows" },
-        { group: "Windows", title: "Focus window left / right / up / down", keys: "Super+Alt+Arrows" },
-        { group: "Windows", title: "Switch windows", keys: "Alt+Tab, Super+Tab" },
-        { group: "Windows", title: "Switch windows of this app", keys: "Alt+`" },
-        { group: "Windows", title: "Move window with the mouse", keys: "Super+drag" },
-        { group: "Windows", title: "Resize window with the mouse", keys: "Super+right-drag" },
-        { group: "Windows", title: "Snap window into a zone", keys: "Super+Ctrl+1 … 9, or hold Shift while dragging" },
-        { group: "Windows", title: "Next / previous zone layout", keys: "Super+Ctrl+PgDn, Super+Ctrl+PgUp" },
-        { group: "Workspaces & Overview", title: "Overview of all windows", keys: "Tap Super, or Super+W, Super+G" },
-        { group: "Workspaces & Overview", title: "Show desktop", keys: "Super+D" },
-        { group: "Workspaces & Overview", title: "Go to workspace 1 … 9", keys: "Super+Ctrl+F1 … F9" },
-        { group: "Workspaces & Overview", title: "Previous / next workspace", keys: "Super+Ctrl+Left / Right" },
-        { group: "Workspaces & Overview", title: "Move window to previous / next workspace", keys: "Super+Ctrl+Shift+Left / Right" },
-        { group: "Workspaces & Overview", title: "Move window to workspace 1 … 9", keys: "Super+Ctrl+Shift+F1 … F9" },
-        { group: "Workspaces & Overview", title: "Move a window to another workspace with the mouse: drag it onto that workspace in the overview (the empty one at the end makes a new workspace)", keys: "Super+W, drag" },
-        { group: "Windows", title: "Camera back / forward", keys: "Super+Ctrl+Up / Down" },
-        { group: "Workspaces & Overview", title: "Workspace map in the menu bar: click a workspace to go there, drag a window onto another", keys: "Click / drag" },
-        { group: "Workspaces & Overview", title: "App icons in the menu bar (tray): click for the app's menu; right-click to bring its window to the front, again to minimize it (Settings > Menu Bar > Click opens the app swaps them)", keys: "Click" },
-        { group: "Workspaces & Overview", title: "Zoom in / out / reset", keys: "Super+= / Super+- / Super+0" },
-        { group: "Screenshots", title: "Screenshot tool: pick a region, window or screen; it is copied to the clipboard, then save or mark it up", keys: "Print" },
-        { group: "Screenshots", title: "Screenshot a region", keys: "Super+Shift+S" },
-        { group: "Screenshots", title: "Copy a region to the clipboard", keys: "Ctrl+Print" },
-        { group: "System", title: "Lock screen", keys: "Super+L" },
-        { group: "System", title: "Log out, restart or shut down", keys: "Ctrl+Alt+Delete" },
-        { group: "System", title: "Keyboard shortcuts (this list)", keys: "Super+/" },
+    // hearth's own menu keys (not arbor binds).
+    readonly property var menuShortcuts: [
         { group: "Menus", title: "Move through an open menu; Left/Right go to the next menu or into a submenu", keys: "Arrow keys" },
         { group: "Menus", title: "Choose the selected menu item", keys: "Return, Space" },
         { group: "Menus", title: "Close the menu (or the submenu)", keys: "Esc" },
@@ -84,7 +43,7 @@ Singleton {
     ]
     // arbor: the effective binds (config + Settings > Keyboard Shortcuts).
     readonly property var arborList: Binds.helpList.length ? Binds.helpList : arborShortcuts
-    readonly property var shortcuts: Compositor.isArbor && arborList.length ? arborBuiltins.concat(arborList) : hyprShortcuts
+    readonly property var shortcuts: arborBuiltins.concat(arborList, menuShortcuts)
 
     // Settings and actions the search can open or run.
     readonly property var actions: [

@@ -8,7 +8,7 @@ import ".."
 
 // The wallpaper engine. hearth draws the wallpaper itself
 // (desktop/Background.qml: one background-layer surface per screen) with
-// cross-fades, so no swaybg/hyprpaper is needed. What each screen shows is
+// cross-fades, so no swaybg is needed. What each screen shows is
 // settings.json `wallpaper.displays` (an output name or "*" for all):
 //
 //   potd     a picture source (Bing, NASA APOD, Wikimedia Commons, NASA
