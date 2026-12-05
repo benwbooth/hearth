@@ -66,6 +66,7 @@ pub mod arbor;
 pub mod procs;
 pub mod gvdb;
 pub mod apps;
+pub mod calc;
 
 pub mod bus {
     //! The session and system bus through zbus's blocking API. Every call

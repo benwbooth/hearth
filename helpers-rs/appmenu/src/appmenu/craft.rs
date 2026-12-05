@@ -12,7 +12,7 @@
 
 use super::extras::send_keys_later;
 use super::rt;
-use crate::util::{as_int, err, item, out, separator, set, spawn_quiet, submenu, truthy};
+use crate::util::{as_int, err, item, out, separator, set, submenu, truthy};
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use serde_json::{Map, Value as J, json};

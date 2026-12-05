@@ -126,9 +126,9 @@
       # posters, Shadertoy compiles (qsb). (HEIC frames, API keys: in process.)
       linux-wallpaperengine ffmpeg-headless
       kdePackages.qtshadertools
-      # Search (hearth-search (helpers-rs), hearth-indexer): the index, the
-      # calculator and unit conversions, PDF previews.
-      recoll libqalculate poppler-utils
+      # Search (hearth-search (helpers-rs), hearth-indexer): the index. (The
+      # calculator, conversions and previews run in process.)
+      recoll
       # Search's paste under Hyprland (arbor types it itself).
       wtype
       # Voice assistant (hearth-voice, hearth-kokoro (helpers-rs)): spoken replies, the

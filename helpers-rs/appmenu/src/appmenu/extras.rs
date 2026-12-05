@@ -6,7 +6,7 @@
 use super::X11Window;
 use super::menus::{ActionGroup, GroupOwner, json_of, v_bool};
 use super::rt::{self, Rule};
-use crate::util::{ancestors, err, flatpak_proxies, gtk_accel_text, item, out, separator, set, spawn_quiet, submenu, truthy};
+use crate::util::{ancestors, err, flatpak_proxies, gtk_accel_text, item, out, separator, set, submenu, truthy};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde_json::{Map, Value as J, json};

@@ -627,7 +627,7 @@ static BARE_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\d\s.,-]+$
 static SUBTRACTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d\s*[-]\s*\d").unwrap());
 static UNIT_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+(?:in|as|->|→)\s+").unwrap());
 static UNIT_TAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z°$€£¥][\w°/^ ]*$").unwrap());
-static PERCENT_OF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d(?:\.\d+)?)\s*%\s+of\s+").unwrap());
+static PERCENT_OF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+(?:\.\d+)?)\s*%\s+of\s+").unwrap());
 static TEMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d)\s*°?([FCfc])\b").unwrap());
 static TO_TEMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bto\s+°?([FCfc])\s*$").unwrap());
 static CONVERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s(to|in|as|->)\s|→").unwrap());
@@ -662,7 +662,7 @@ fn calc_expr(text: &str) -> Option<String> {
     if BARE_NUMBER.is_match(t) && !SUBTRACTION.is_match(t) { return None; }  // a bare number: nothing to compute
     // "100 usd in eur": qalc reads "in" as inches; Search means "to".
     let mut expr = unit_words_to(t);
-    expr = PERCENT_OF.replace_all(&expr, "${1}% * ").into_owned();
+    expr = PERCENT_OF.replace_all(&expr, "(${1} / 100) * ").into_owned();
     if expr != t || expr.contains(" to ") {
         // Temperatures: "72F to C" means degrees, not farads and coulombs.
         expr = TEMP.replace_all(&expr, |c: &regex::Captures| format!("{} °{}", &c[1], c[2].to_uppercase())).into_owned();
@@ -674,12 +674,7 @@ fn calc_expr(text: &str) -> Option<String> {
 fn calc_value(text: &str) -> Option<String> {
     let t = text.trim();
     let expr = calc_expr(text)?;
-    hearth_common::which("qalc")?;
-    let out = hearth_common::run_timeout(
-        Command::new("qalc").args(["-t", "-defaults", "-s", "autocalc 0", "-s", "max_decimals 4", &expr]),
-        Duration::from_secs(3)).ok()?;
-    let out = String::from_utf8_lossy(&out);
-    let value = out.trim().lines().last()?.trim().to_string();
+    let value = hearth_common::calc::eval(&expr)?;
     let norm = |s: &str| WS.replace_all(s, "").to_lowercase();
     if value.is_empty() || norm(&value) == norm(t) || value.to_lowercase().contains("error") || value.starts_with("warning") {
         return None;

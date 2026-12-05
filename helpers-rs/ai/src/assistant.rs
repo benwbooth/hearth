@@ -378,9 +378,7 @@ impl Assistant {
             }
             "media" => media(if args.has("action") { args.s("action") } else { "play" }, args.s("player")),
             "calculate" => {
-                let r = run(&["qalc", "-t", "-defaults", "-s", "max_decimals 4", args.s("expression")], 5.0)?;
-                let o = r.stdout.trim();
-                if o.is_empty() { "Couldn't calculate that.".into() } else { o.into() }
+                hearth_common::calc::eval(args.s("expression")).unwrap_or_else(|| "Couldn't calculate that.".into())
             }
             "web_search" | "open_url" => {
                 let mut url = if name == "open_url" { args.s("url").to_string() }
