@@ -36,6 +36,13 @@ README.md first.
   `helpers-rs/helpers/src/main.rs`'s `HELPERS` under the name the shell runs;
   nix links each name into `share/hearth/helpers`. `scripts/build-helpers.sh`
   builds them for tests (test-session.sh `run` does it itself).
+  Before writing a new one, look at what exists: `hearth-sys` (one-shot
+  verbs: systemd units, power, timezone, notify, any D-Bus call/property,
+  ps/kill, file writes/links/trash, desktop files, dconf, DDC brightness,
+  sounds; see `helpers/src/sys.rs`), `hearth-clipboard` (copy-text/-uri/
+  -file, paste), `hearth-network`, `hearth-drives`, `hearth-printers` (IPP),
+  and in Rust `hearth_common::{systemd, secrets, desktop, arbor, procs,
+  hwids, gvdb, mounts}`. Prefer a good crate over hand-rolling a protocol.
 - Give each Indicator an `ipcName` (set in `bar/MenuBar.qml` and
   `bar/PanelIndicators.qml`) so `hearth-ipc call indicator-<name> toggle`
   opens it. A new menu bar item also gets an entry (same id) in
