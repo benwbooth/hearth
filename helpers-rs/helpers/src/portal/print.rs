@@ -22,17 +22,9 @@ pub struct Job {
 }
 
 /// {"default": name, "printers": [{"value", "label", "state", "media"}]}
+/// (hearth-printers' list, in process).
 pub fn list_printers() -> Value {
-    let ran = hearth_common::proc::run(&["hearth-printers", "list"], Duration::from_secs(10), None);
-    let data: Option<Value> = match ran {
-        hearth_common::proc::Ran::Done { stdout, .. } => stdout.trim().lines().last()
-            .and_then(|l| serde_json::from_str(l).ok()),
-        _ => None,
-    };
-    let Some(data) = data.filter(Value::is_object) else {
-        log("printers: no list");
-        return json!({"default": "", "printers": []});
-    };
+    let data = crate::printers::list_json();
     let s = |p: &Value, k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
     let mut printers = Vec::new();
     for p in data.get("printers").and_then(Value::as_array).cloned().unwrap_or_default() {
@@ -41,6 +33,7 @@ pub fn list_printers() -> Value {
         printers.push(json!({"value": name, "label": if info.is_empty() { name.clone() } else { info },
                              "state": s(&p, "state"), "media": printer_media(&name)}));
     }
+    if printers.is_empty() { log("printers: no list"); }
     let mut default = s(&data, "default");
     if default.is_empty() {
         default = printers.first().and_then(|p| p["value"].as_str()).unwrap_or("").to_owned();
@@ -48,15 +41,9 @@ pub fn list_printers() -> Value {
     json!({"default": default, "printers": printers})
 }
 
-/// The printer's default paper (`media=` in lpoptions).
+/// The printer's default paper (media-default, IPP).
 fn printer_media(name: &str) -> String {
-    if let hearth_common::proc::Ran::Done { stdout, .. } =
-        hearth_common::proc::run(&["lpoptions", "-p", name], Duration::from_secs(5), None) {
-        for tok in shlex::split(&stdout).unwrap_or_default() {
-            if let Some(m) = tok.strip_prefix("media=") { return m.to_owned(); }
-        }
-    }
-    String::new()
+    crate::printers::attrs(name).into_iter().rev().find(|(k, _)| k == "media-default").map(|(_, v)| v).unwrap_or_default()
 }
 
 /// PWG self-describing name -> (GTK/PPD name, label, width mm, height mm)
@@ -154,33 +141,32 @@ pub fn lp_argv(title: &str, job: &Job) -> Vec<String> {
 }
 
 /// Send the app's document (already laid out by it, only the chosen pages)
-/// to CUPS with lp.
+/// to CUPS: Print-Job over IPP, the options lp would have sent.
 pub fn run_print(fd: &OwnedFd, title: &str, job: &Job) -> bool {
-    let argv = lp_argv(title, job);
+    use crate::ipp;
     unsafe { libc::lseek(fd.as_raw_fd(), 0, libc::SEEK_SET); }
-    let stdin = match fd.try_clone() { Ok(f) => f, Err(e) => { log(&format!("lp: {e}")); return false } };
-    let child = std::process::Command::new(&argv[0]).args(&argv[1..])
-        .stdin(std::process::Stdio::from(stdin))
-        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
-        .spawn();
-    let child = match child { Ok(c) => c, Err(e) => { log(&format!("lp: {e}")); return false } };
-    // wait_with_output with a 60 s limit
-    let (tx, rx) = std::sync::mpsc::channel();
-    let pid = child.id();
-    std::thread::spawn(move || { let _ = tx.send(child.wait_with_output()); });
-    match rx.recv_timeout(Duration::from_secs(60)) {
-        Ok(Ok(out)) => {
-            let so = String::from_utf8_lossy(&out.stdout).into_owned();
-            let se = String::from_utf8_lossy(&out.stderr).into_owned();
-            log(&format!("print: {} -> {}", argv.join(" "), if so.is_empty() { se } else { so }.trim()));
-            out.status.success()
+    let mut doc = Vec::new();
+    match fd.try_clone() {
+        Ok(f) => { use std::io::Read; if let Err(e) = std::fs::File::from(f).read_to_end(&mut doc) { log(&format!("print: {e}")); return false } }
+        Err(e) => { log(&format!("print: {e}")); return false }
+    }
+    let mut r = ipp::Request::new(0x0002);
+    r.add(ipp::URI, "printer-uri", &ipp::printer_uri(&job.printer)).user()
+        .add(ipp::NAME, "job-name", if title.is_empty() { "Document" } else { title })
+        .add(ipp::MIME, "document-format", "application/octet-stream");
+    r.job_group().int(ipp::INTEGER, "copies", job.copies.clamp(1, 999) as i32);
+    let argv = lp_argv(title, job);
+    for w in argv.windows(2).filter(|w| w[0] == "-o") {
+        if let Some((k, v)) = w[1].split_once('=') { r.add(ipp::KEYWORD, k, v); }
+    }
+    match ipp::cups_doc(&format!("/printers/{}", job.printer), &r, &doc, Duration::from_secs(60)) {
+        Ok(resp) if resp.ok() => {
+            let id = resp.jobs().next().map(|g| ipp::text(g, "job-id")).unwrap_or_default();
+            log(&format!("print: {} -> request id is {}-{id}", argv.join(" "), job.printer));
+            true
         }
-        Ok(Err(e)) => { log(&format!("lp: {e}")); false }
-        Err(_) => {
-            unsafe { libc::kill(pid as i32, libc::SIGKILL); }
-            log(&format!("lp: Command '{argv:?}' timed out after 60 seconds"));
-            false
-        }
+        Ok(resp) => { log(&format!("print: {}", resp.message())); false }
+        Err(e) => { log(&format!("print: {e}")); false }
     }
 }
 

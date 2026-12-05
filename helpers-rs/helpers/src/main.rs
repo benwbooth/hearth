@@ -41,6 +41,7 @@ mod network;
 mod drives;
 mod ssh;
 mod ddc;
+mod ipp;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 

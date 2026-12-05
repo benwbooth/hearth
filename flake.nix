@@ -105,31 +105,28 @@
     runtimeDeps = with pkgs; [
       quickshell
       wl-clipboard   # satty's copy-command (nix/home.nix); hearth itself copies in process
-      ddcutil hyprsunset gammastep
-      udisks networkmanager
-      curl libnotify xdg-utils pciutils cups
+      hyprsunset gammastep
+      libnotify xdg-utils   # libnotify: notify-send for your own shortcut commands
       wlogout hyprpaper grim satty
-      wf-recorder vips
+      wf-recorder
       pipewire wireplumber
       systemd procps coreutils gnugrep gawk util-linux iproute2
       swayidle
-      xprop   # hearth-appmenu: X11 windows' menu properties (xwayland-satellite)
-      xrestop # hearth-appmenu: an X11 window's pid when it sets no _NET_WM_PID (XRes)
       tesseract # hearth_ocr_menu: popups no accessibility tree shows (Qt Quick menus), read off the screen
-      # Portal backend (hearth-portal, helpers-rs): org.gnome.* settings from
-      # dconf, `gio mime` / `gio launch` for the mail app.
-      dconf glib
+      # Portal backend (hearth-portal, helpers-rs): `gio mime` / `gio launch`
+      # for the mail app (dconf is read and written in process; dconf-service
+      # comes with programs.dconf).
+      glib
       # Wallpaper engine (hearth-wallpaper, helpers-rs, desktop/Background.qml):
       # Wallpaper Engine projects, macOS .heic dynamic desktops, video
-      # posters, Shadertoy compiles (qsb), API keys in the Secret Service.
-      linux-wallpaperengine libheif.bin ffmpeg-headless
-      kdePackages.qtshadertools libsecret
+      # posters, Shadertoy compiles (qsb). (HEIC frames, API keys: in process.)
+      linux-wallpaperengine ffmpeg-headless
+      kdePackages.qtshadertools
       # Search (hearth-search (helpers-rs), hearth-indexer): the index, the
       # calculator and unit conversions, PDF previews.
       recoll libqalculate poppler-utils
-      # Search's modes: paste into the window you were in (virtual keyboard),
-      # the font list.
-      wtype fontconfig
+      # Search's paste under Hyprland (arbor types it itself).
+      wtype
       # Voice assistant (hearth-voice, hearth-kokoro (helpers-rs)): spoken replies, the
       # listening sounds
       # come from sound-theme-freedesktop (HEARTH_SOUND_DIR below).

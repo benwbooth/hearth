@@ -32,13 +32,12 @@ fn gpu_name(dev: &str) -> String {
     let mut name = String::new();
     let slot = read(join(dev, "uevent")).lines().find_map(|l| l.strip_prefix("PCI_SLOT_NAME=").map(|s| s.trim().to_string()))
         .unwrap_or_default();
-    if !slot.is_empty() && which("lspci").is_some() {
-        let out = output(&["lspci", "-s", &slot, "-mm"], 3.0);
-        let parts: Vec<String> = re!(r#""([^"]*)""#).captures_iter(&out).map(|c| c[1].to_string()).collect();
-        if parts.len() >= 3 {
-            name = parts[2].clone();
-            if let Some(b) = re!(r"\[(.+)\]").captures(&name) { name = b[1].to_string(); }
-        }
+    if !slot.is_empty() {
+        // The device's name from hwdata's pci.ids (no lspci).
+        let r = |f: &str| read(join(dev, f)).trim().to_string();
+        let (n, _) = hearth_common::hwids::pci_names(&r("vendor"), &r("device"), "", "");
+        name = n;
+        if let Some(b) = re!(r"\[(.+)\]").captures(&name) { name = b[1].to_string(); }
     }
     if name.is_empty() { name = basename(&dirname(dev)); }
     GPU_NAMES.lock().unwrap().insert(dev.into(), name.clone());

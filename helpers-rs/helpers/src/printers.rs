@@ -1,29 +1,24 @@
 //! hearth-printers: Settings > Printers (shell/popups/settings/PrintersPane.qml).
 //!
-//! Everything goes through the CUPS command line tools (lpstat, lpoptions,
-//! lpinfo, lpadmin, cupsenable/cupsdisable, cancel, lp, ipptool), so it talks
-//! to whichever cupsd CUPS_SERVER names (the system one by default; tests use
-//! a scratch one). Admin actions need CUPS rights: members of CUPS's
-//! SystemGroup (root, wheel, lpadmin on NixOS) get them over the local socket
-//! without a password.
+//! Everything is IPP spoken in process (helpers/src/ipp.rs; no CUPS command
+//! line tools), to whichever cupsd CUPS_SERVER names (the system one by
+//! default; tests use a scratch one). Admin actions need CUPS rights: members
+//! of CUPS's SystemGroup (root, wheel, lpadmin on NixOS) get them over the
+//! local socket without a password.
 
-use hearth_common::proc;
+use crate::ipp;
 use hearth_common::{Value, emit, json};
 use regex::Regex;
-use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 use std::time::Duration;
 
 const USAGE: &str = r#"hearth-printers: Settings > Printers (shell/popups/settings/PrintersPane.qml).
 
-Everything goes through the CUPS command line tools (lpstat, lpoptions,
-lpinfo, lpadmin, cupsenable/cupsdisable, cancel, lp, ipptool), so it talks
-to whichever cupsd CUPS_SERVER names (the system one by default; tests use
-a scratch one). Admin actions need CUPS rights: members of CUPS's
-SystemGroup (root, wheel, lpadmin on NixOS) get them over the local socket
-without a password.
+Everything is IPP spoken in process, to whichever cupsd CUPS_SERVER names
+(the system one by default; tests use a scratch one). Admin actions need
+CUPS rights: members of CUPS's SystemGroup (root, wheel, lpadmin on NixOS)
+get them over the local socket without a password.
 
   hearth-printers list                 {"default", "printers": [...]}
   hearth-printers discover [SECONDS]   one JSON line per printer found
@@ -31,7 +26,7 @@ without a password.
                                        through DNS-SD; USB), then {"done": true}
   hearth-printers probe ADDRESS        {"uri", "make", "driverless"} for an IP
                                        or host name, or {"error"}
-  hearth-printers drivers              [{"model", "name"}] (lpinfo -m)
+  hearth-printers drivers              [{"model", "name"}] (CUPS's PPDs)
   hearth-printers options NAME         [{"key", "label", "choices", "default"}]
   hearth-printers add URI [MODEL [INFO [LOCATION]]]
                                        add a queue (MODEL defaults to
@@ -39,35 +34,34 @@ without a password.
   hearth-printers default|pause|resume|remove|testpage NAME
   hearth-printers cancel JOB           JOB is printer-id, or "all:NAME"
   hearth-printers setopt NAME KEY VALUE   a printer default (lpadmin -o)
+  hearth-printers completed            "printer-id" of each completed job, one per line
 
 Actions print {"ok": true, ...} or {"ok": false, "error": "..."}.
 "#;
 
 fn re(s: &str) -> Regex { Regex::new(s).unwrap() }
 
-fn run(cmd: &[&str], timeout: u64) -> (i32, String, String) {
-    proc::run(cmd, Duration::from_secs(timeout), None).triple(cmd[0])
-}
-
 /// The last line of a (stripped) text, as Python's `.splitlines()[-1]`.
 fn last_line(s: &str) -> String {
     hearth_common::py::splitlines(s).last().copied().unwrap_or("").to_string()
 }
 
-fn action(cmd: &[&str], timeout: u64, extra: &[(&str, Value)]) -> i32 {
-    let (code, so, se) = run(cmd, timeout);
-    if code == 0 {
-        let mut m = serde_json::Map::new();
-        m.insert("ok".into(), true.into());
-        for (k, v) in extra { m.insert((*k).into(), v.clone()); }
-        emit(&Value::Object(m));
-        return 0;
-    }
-    let text = if !se.trim().is_empty() { se.trim().to_string() }
-        else if !so.trim().is_empty() { so.trim().to_string() }
-        else { format!("failed (exit {code})") };
-    let mut msg = last_line(&text);
-    // "lpadmin: Forbidden" and friends: say what to do about it.
+/// Sends an admin-ish request to cupsd and prints {"ok": ...}.
+fn action(path: &str, req: &ipp::Request, doc: &[u8], timeout: u64, extra: &[(&str, Value)]) -> i32 {
+    let r = ipp::cups_doc(path, req, doc, Duration::from_secs(timeout));
+    let err = match r {
+        Ok(r) if r.ok() => {
+            let mut m = serde_json::Map::new();
+            m.insert("ok".into(), true.into());
+            for (k, v) in extra { m.insert((*k).into(), v.clone()); }
+            emit(&Value::Object(m));
+            return 0;
+        }
+        Ok(r) => r.message(),
+        Err(e) => e,
+    };
+    let mut msg = last_line(&err);
+    // "Forbidden" and friends: say what to do about it.
     static DENIED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)Forbidden|not authorized|Unauthorized"));
     if DENIED.is_match(&msg) {
         msg.push_str(" — your account needs printer admin rights (the wheel or lpadmin group).");
@@ -76,9 +70,25 @@ fn action(cmd: &[&str], timeout: u64, extra: &[(&str, Value)]) -> i32 {
     1
 }
 
+/// A request about printer `name`.
+fn for_printer(op: u16, name: &str) -> ipp::Request {
+    let mut r = ipp::Request::new(op);
+    r.add(ipp::URI, "printer-uri", &ipp::printer_uri(name)).user();
+    r
+}
+
+const PRINTER_ATTRS: &[&str] = &["printer-name", "printer-info", "printer-location", "printer-make-and-model",
+    "device-uri", "printer-state", "printer-state-reasons", "printer-state-message", "printer-is-accepting-jobs",
+    "printer-is-shared", "media-default"];
+
+/// An IPP group as the key=value words lpoptions printed.
+fn group_attrs(g: &ipp::Group) -> Attrs {
+    g.iter().map(|(k, _)| (k.clone(), ipp::text(g, k))).collect()
+}
+
 // --- list ---
 
-type Attrs = Vec<(String, String)>;
+pub type Attrs = Vec<(String, String)>;
 
 fn get<'a>(a: &'a Attrs, k: &str) -> Option<&'a str> {
     // (A later word wins, as in a dict.)
@@ -94,33 +104,50 @@ fn parse_attrs(text: &str) -> Attrs {
     }).collect()
 }
 
-/// The queue's attributes as lpoptions -p shows them (shell-quoted).
-fn attrs(name: &str) -> Attrs {
-    let (code, so, _) = run(&["lpoptions", "-p", name], 10);
-    if code != 0 { return Vec::new() }
-    parse_attrs(&so)
-}
-
-/// lpq's job lines (lpq has the file names lpstat leaves out).
-fn parse_jobs(text: &str) -> Vec<Value> {
-    let mut res = Vec::new();
-    for line in hearth_common::py::splitlines(text).into_iter().skip(2) {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        if f.len() < 5 || f[2].is_empty() || !f[2].chars().all(|c| c.is_ascii_digit()) { continue }
-        let file = f[3..f.len() - 2].join(" ");
-        res.push(json!({
-            "rank": f[0], "active": f[0] == "active", "owner": f[1], "id": f[2],
-            "file": if file.is_empty() { "(untitled)".to_string() } else { file },
-            "size": f[f.len() - 2..].join(" "),
-        }));
+/// The queue's attributes (Get-Printer-Attributes), as lpoptions -p shows them.
+pub fn attrs(name: &str) -> Attrs {
+    let mut r = for_printer(0x000b, name);
+    r.list(ipp::KEYWORD, "requested-attributes", PRINTER_ATTRS);
+    match ipp::cups("/", &r, Duration::from_secs(10)) {
+        Ok(resp) if resp.ok() => resp.printers().next().map(group_attrs).unwrap_or_default(),
+        _ => Vec::new(),
     }
-    res
 }
 
-fn jobs(name: &str) -> Vec<Value> {
-    let (code, so, _) = run(&["lpq", "-P", name], 10);
-    if code != 0 { return Vec::new() }
-    parse_jobs(&so)
+
+/// Queued jobs per printer (Get-Jobs, not completed), as lpq listed them:
+/// rank ("active" or 1st, 2nd...), owner, id, file, size.
+fn all_jobs() -> std::collections::HashMap<String, Vec<Value>> {
+    let mut r = ipp::Request::new(0x000a);
+    r.add(ipp::URI, "printer-uri", "ipp://localhost/").user()
+        .add(ipp::KEYWORD, "which-jobs", "not-completed")
+        .list(ipp::KEYWORD, "requested-attributes", &["job-id", "job-name", "job-originating-user-name",
+            "job-k-octets", "job-state", "job-printer-uri"]);
+    let mut out: std::collections::HashMap<String, Vec<Value>> = Default::default();
+    let Ok(resp) = ipp::cups("/", &r, Duration::from_secs(10)) else { return out };
+    let mut rows: Vec<(String, bool, Value)> = Vec::new();
+    for g in resp.jobs() {
+        let printer = ipp::text(g, "job-printer-uri").rsplit('/').next().unwrap_or("").to_string();
+        let active = ipp::text(g, "job-state") == "5";
+        let file = ipp::text(g, "job-name");
+        let kb: u64 = ipp::text(g, "job-k-octets").parse().unwrap_or(0);
+        rows.push((printer, active, json!({"owner": ipp::text(g, "job-originating-user-name"), "id": ipp::text(g, "job-id"),
+            "file": if file.is_empty() { "(untitled)".to_string() } else { file }, "size": format!("{} bytes", kb * 1024)})));
+    }
+    // Processing first, then in queue order; ranks as lpq printed them.
+    rows.sort_by_key(|r| !r.1);
+    for (printer, active, mut j) in rows {
+        let list = out.entry(printer).or_default();
+        let n = list.len() + 1;
+        let rank = if active { "active".to_string() } else {
+            let suf = match (n % 10, n % 100) { (1, x) if x != 11 => "st", (2, x) if x != 12 => "nd", (3, x) if x != 13 => "rd", _ => "th" };
+            format!("{n}{suf}")
+        };
+        j["rank"] = Value::from(rank);
+        j["active"] = Value::from(active);
+        list.push(j);
+    }
+    out
 }
 
 fn state_of(a: &Attrs) -> (String, Vec<String>) {
@@ -143,61 +170,63 @@ fn state_of(a: &Attrs) -> (String, Vec<String>) {
     (state.to_string(), words)
 }
 
-/// lpstat -p: [(queue, status message)] (the printer's own words, e.g. "Out
-/// of paper", on the indented line after "printer NAME is idle. ...").
-fn parse_queues(text: &str) -> Vec<(String, String)> {
-    static HEAD: LazyLock<Regex> = LazyLock::new(|| re(r"^printer (\S+) "));
-    let mut messages: Vec<(String, String)> = Vec::new();
-    let mut cur: Option<usize> = None;
-    for line in hearth_common::py::splitlines(text) {
-        if let Some(c) = HEAD.captures(line) {
-            let name = c[1].to_string();
-            let i = match messages.iter().position(|(n, _)| *n == name) {
-                Some(i) => { messages[i].1.clear(); i }
-                None => { messages.push((name, String::new())); messages.len() - 1 }
-            };
-            cur = Some(i);
-        } else if let Some(i) = cur {
-            if (line.starts_with('\t') || line.starts_with(' ')) && messages[i].1.is_empty() {
-                messages[i].1 = line.trim().to_string();
-            }
-        }
-    }
-    messages
+
+/// [(queue, its attributes)] from CUPS-Get-Printers; Err when CUPS can't
+/// be reached.
+fn queues_full() -> Result<Vec<(String, Attrs)>, String> {
+    let mut r = ipp::Request::new(0x4002);
+    r.user().list(ipp::KEYWORD, "requested-attributes", PRINTER_ATTRS);
+    let resp = ipp::cups("/", &r, Duration::from_secs(10))?;
+    // No printers at all is "not found", not an error.
+    if !resp.ok() && resp.status != 0x0406 { return Err(resp.message()); }
+    Ok(resp.printers().map(|g| (ipp::text(g, "printer-name"), group_attrs(g))).filter(|(n, _)| !n.is_empty()).collect())
 }
 
-/// {queue: status message}. Only real queues: lpstat -e also names printers
-/// DNS-SD finds on the network that were never added.
 fn queues() -> (Vec<(String, String)>, String) {
-    let (code, ps, se) = run(&["lpstat", "-p"], 10);
-    if code != 0 && !se.contains("No destinations") {
-        let t = se.trim();
-        return (Vec::new(), last_line(if t.is_empty() { "CUPS isn't running" } else { t }));
+    match queues_full() {
+        Ok(q) => (q.into_iter().map(|(n, a)| { let m = get(&a, "printer-state-message").unwrap_or("").to_string(); (n, m) }).collect(), String::new()),
+        Err(e) => (Vec::new(), e),
     }
-    (parse_queues(&ps), String::new())
+}
+
+fn default_printer() -> String {
+    let mut r = ipp::Request::new(0x4001);
+    r.user().list(ipp::KEYWORD, "requested-attributes", &["printer-name"]);
+    ipp::cups("/", &r, Duration::from_secs(10)).ok()
+        .and_then(|resp| resp.printers().next().map(|g| ipp::text(g, "printer-name"))).unwrap_or_default()
+}
+
+/// {"default", "printers": [...]} (or with "error").
+pub fn list_json() -> Value {
+    let default = default_printer();
+    let qs = match queues_full() {
+        Ok(q) => q,
+        Err(err) => return json!({"default": "", "printers": [], "error": err}),
+    };
+    let mut jobs = all_jobs();
+    let printers: Vec<Value> = qs.iter().map(|(name, a)| {
+        let message = get(a, "printer-state-message").unwrap_or("");
+        printer_json(name, message, a, jobs.remove(name).unwrap_or_default(), &default)
+    }).collect();
+    json!({"default": default, "printers": printers})
 }
 
 fn cmd_list() -> i32 {
-    let (_, so, _) = run(&["lpstat", "-d"], 10);
-    static DEF: LazyLock<Regex> = LazyLock::new(|| re(r"system default destination: (\S+)"));
-    let default = DEF.captures(&so).map(|c| c[1].to_string()).unwrap_or_default();
-    let (messages, err) = queues();
-    if !err.is_empty() {
-        emit(&json!({"default": "", "printers": [], "error": err}));
-        return 0;
+    emit(&list_json());
+    0
+}
+
+/// "printer-id" of each completed job (what `lpstat -W completed -o` listed first).
+fn cmd_completed() -> i32 {
+    let mut r = ipp::Request::new(0x000a);
+    r.add(ipp::URI, "printer-uri", "ipp://localhost/").user()
+        .add(ipp::KEYWORD, "which-jobs", "completed")
+        .list(ipp::KEYWORD, "requested-attributes", &["job-id", "job-printer-uri"]);
+    if let Ok(resp) = ipp::cups("/", &r, Duration::from_secs(10)) {
+        for g in resp.jobs() {
+            println!("{}-{}", ipp::text(g, "job-printer-uri").rsplit('/').next().unwrap_or(""), ipp::text(g, "job-id"));
+        }
     }
-    // Each lpoptions / lpq run asks cupsd on its own: all at once.
-    let got: Vec<(Attrs, Vec<Value>)> = std::thread::scope(|s| {
-        let handles: Vec<_> = messages.iter().map(|(n, _)| {
-            (s.spawn(move || attrs(n)), s.spawn(move || jobs(n)))
-        }).collect();
-        handles.into_iter().map(|(a, j)| (a.join().unwrap_or_default(), j.join().unwrap_or_default())).collect()
-    });
-    let mut printers = Vec::new();
-    for ((name, message), (a, jobs)) in messages.iter().zip(got) {
-        printers.push(printer_json(name, message, &a, jobs, &default));
-    }
-    emit(&json!({"default": default, "printers": printers}));
     0
 }
 
@@ -240,87 +269,52 @@ fn device_json(dev: &[(String, String)]) -> Option<Value> {
     }))
 }
 
-/// Feeds `lpinfo -l -v` lines; returns the device a new "Device:" line ends.
-fn device_line(dev: &mut Vec<(String, String)>, line: &str) -> Option<Value> {
-    static DEV: LazyLock<Regex> = LazyLock::new(|| re(r"^Device: uri = (.*)"));
-    let line = line.trim();
-    if let Some(c) = DEV.captures(line) {
-        let done = device_json(dev);
-        dev.clear();
-        dev.push(("uri".into(), c[1].trim().to_string()));
-        return done;
-    }
-    if let Some((k, v)) = line.split_once(" = ") {
-        dev.push((k.to_string(), v.trim().to_string()));
-    }
-    None
-}
 
-/// lpinfo asks every backend: dnssd (IPP Everywhere / AirPrint through
-/// Avahi), usb, snmp (older network printers on port 9100).
+/// CUPS-Get-Devices asks every backend: dnssd (IPP Everywhere / AirPrint
+/// through Avahi), usb, snmp (older network printers on port 9100). Each
+/// device is printed as soon as cupsd sends it.
 fn cmd_discover(seconds: i64) -> i32 {
-    // First what libcups already sees through DNS-SD (lpstat -e lists
-    // network printers that aren't queues yet): instant.
-    let (mine, _) = queues();
-    let (_, so, _) = run(&["lpstat", "-e"], 10);
-    for name in so.split_whitespace() {
-        if mine.iter().any(|(n, _)| n == name) { continue }
-        let a = attrs(name);
-        let uri = get(&a, "device-uri").unwrap_or("");
-        if uri.contains("://") {
-            emit(&json!({
-                "uri": uri, "kind": "network",
-                "info": get(&a, "printer-info").filter(|s| !s.is_empty()).map(String::from)
-                    .unwrap_or_else(|| name.replace('_', " ")),
-                "make": get(&a, "printer-make-and-model").unwrap_or(""),
-                "location": get(&a, "printer-location").unwrap_or(""),
-                "deviceId": "", "driverless": true,
-            }));
-        }
-    }
-    let child = Command::new("lpinfo")
-        .args(["--timeout", &seconds.to_string(), "-l",
-               "--include-schemes", "dnssd,usb,snmp,ipp,ipps,socket,lpd", "-v"])
-        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-    let mut child = match child {
-        Ok(c) => c,
-        Err(_) => {
-            emit(&json!({"done": true, "error": "lpinfo is not installed"}));
-            return 1;
-        }
+    let mut r = ipp::Request::new(0x400b);
+    r.user().int(ipp::INTEGER, "timeout", seconds as i32)
+        .list(ipp::NAME, "include-schemes", &["dnssd", "usb", "snmp", "ipp", "ipps", "socket", "lpd"]);
+    let mut sent = 0usize;
+    let dev_json = |g: &ipp::Group| -> Option<Value> {
+        let dev: Vec<(String, String)> = [("uri", "device-uri"), ("class", "device-class"), ("info", "device-info"),
+            ("make-and-model", "device-make-and-model"), ("location", "device-location"), ("device-id", "device-id")]
+            .iter().map(|(k, a)| (k.to_string(), ipp::text(g, a))).collect();
+        device_json(&dev)
     };
-    let mut se = child.stderr.take().unwrap();
-    let err_t = std::thread::spawn(move || { let mut b = Vec::new(); let _ = se.read_to_end(&mut b); b });
-    let mut dev = Vec::new();
-    for line in BufReader::new(child.stdout.take().unwrap()).split(b'\n') {
-        let Ok(line) = line else { break };
-        if let Some(v) = device_line(&mut dev, &String::from_utf8_lossy(&line)) { emit(&v) }
-    }
-    if let Some(v) = device_json(&dev) { emit(&v) }
-    let err = String::from_utf8_lossy(&err_t.join().unwrap_or_default()).trim().to_string();
-    let ok = child.wait().map(|s| s.success()).unwrap_or(false);
-    emit(&json!({"done": true, "error": if !ok && !err.is_empty() { last_line(&err) } else { String::new() }}));
+    let res = ipp::cups_stream("/", &r, &[], Duration::from_secs(seconds as u64 + 30), |partial| {
+        // All but the last group are complete.
+        let groups: Vec<&ipp::Group> = partial.printers().collect();
+        let complete = groups.len().saturating_sub(1);
+        while sent < complete {
+            if let Some(v) = dev_json(groups[sent]) { emit(&v); }
+            sent += 1;
+        }
+    });
+    let err = match res {
+        Ok(resp) => {
+            let groups: Vec<&ipp::Group> = resp.printers().collect();
+            for g in &groups[sent.min(groups.len())..] { if let Some(v) = dev_json(g) { emit(&v); } }
+            if resp.ok() || resp.status == 0x0406 { String::new() } else { resp.message() }
+        }
+        Err(e) => e,
+    };
+    emit(&json!({"done": true, "error": err}));
     0
 }
 
 // --- probe (add by address) ---
 
-/// `ipptool -tv` output: "    name (type) = value" lines.
-fn parse_ipp(text: &str) -> Vec<(String, String)> {
-    static LINE: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*([\w-]+) \([^)]*\) = (.*)"));
-    hearth_common::py::splitlines(text).into_iter()
-        .filter_map(|l| LINE.captures(l).map(|c| (c[1].to_string(), c[2].to_string())))
-        .collect()
-}
-
+/// The printer's own answer to Get-Printer-Attributes at `uri`.
 fn ipp_attrs(uri: &str) -> Option<Vec<(String, String)>> {
-    let dirs = [hearth_common::env("CUPS_DATADIR").unwrap_or_default(), datadir()];
-    let test = dirs.iter().filter(|d| !d.is_empty())
-        .map(|d| Path::new(d).join("ipptool").join("get-printer-attributes.test"))
-        .find(|t| t.exists())?;
-    let (code, so, _) = run(&["ipptool", "-T", "5", "-tv", uri, &test.to_string_lossy()], 12);
-    if code != 0 { return None }
-    let res = parse_ipp(&so);
+    let mut r = ipp::Request::new(0x000b);
+    r.add(ipp::URI, "printer-uri", uri).user().list(ipp::KEYWORD, "requested-attributes",
+        &["printer-make-and-model", "printer-info", "printer-name", "printer-location", "document-format-supported"]);
+    let resp = ipp::printer(uri, &r, Duration::from_secs(5)).ok().filter(|r| r.ok())?;
+    let g = resp.printers().next()?;
+    let res = group_attrs(g);
     if res.is_empty() { None } else { Some(res) }
 }
 
@@ -386,8 +380,12 @@ fn parse_drivers(text: &str) -> Vec<Value> {
 }
 
 fn cmd_drivers() -> i32 {
-    let (_, so, _) = run(&["lpinfo", "-m"], 60);
-    emit(&Value::Array(parse_drivers(&so)));
+    let mut r = ipp::Request::new(0x400c);
+    r.user().list(ipp::KEYWORD, "requested-attributes", &["ppd-name", "ppd-make-and-model"]);
+    let text = ipp::cups("/", &r, Duration::from_secs(60)).map(|resp| resp.printers()
+        .map(|g| format!("{} {}", ipp::text(g, "ppd-name"), ipp::text(g, "ppd-make-and-model"))).collect::<Vec<_>>().join("\n"))
+        .unwrap_or_default();
+    emit(&Value::Array(parse_drivers(&text)));
     0
 }
 
@@ -407,9 +405,77 @@ fn parse_options(text: &str) -> Vec<Value> {
     res
 }
 
+/// The queue's PPD (CUPS-Get-PPD), or None.
+fn ppd(name: &str) -> Option<String> {
+    let mut r = ipp::Request::new(0x400f);
+    r.add(ipp::URI, "printer-uri", &ipp::printer_uri(name)).user();
+    let resp = ipp::cups("/", &r, Duration::from_secs(15)).ok().filter(|r| r.ok())?;
+    Some(String::from_utf8_lossy(&resp.data).into_owned())
+}
+
+/// The user's own defaults for a queue (~/.cups/lpoptions "Dest NAME k=v").
+fn user_options(name: &str) -> Vec<(String, String)> {
+    let t = std::fs::read_to_string(hearth_common::home().join(".cups/lpoptions")).unwrap_or_default();
+    for l in t.lines() {
+        let mut w = l.split_whitespace();
+        if !matches!(w.next(), Some("Dest" | "Default")) { continue; }
+        if w.next().map(|d| d.split('/').next().unwrap_or(d)) != Some(name) { continue; }
+        return parse_attrs(&w.collect::<Vec<_>>().join(" "));
+    }
+    Vec::new()
+}
+
+/// `lpoptions -l` from the PPD: "Key/Label: choice *default ..." lines.
+fn ppd_options(ppd: &str, user: &[(String, String)]) -> String {
+    let mut out = Vec::new();
+    let mut cur: Option<(String, String, Vec<String>)> = None;
+    let mut defaults = std::collections::HashMap::new();
+    // Labels from "*en.Translation Key/Label: ..." (driverless PPDs).
+    let mut labels = std::collections::HashMap::new();
+    for l in ppd.lines() {
+        let Some(rest) = l.strip_prefix('*') else { continue };
+        let Some((head, tail)) = rest.split_once(' ') else { continue };
+        if head == "Translation" || head.ends_with(".Translation") {
+            if let Some((k, label)) = tail.split(':').next().and_then(|h| h.split_once('/')) {
+                labels.entry(k.trim().to_string()).or_insert_with(|| label.trim().to_string());
+            }
+        }
+    }
+    for l in ppd.lines() {
+        if let Some(rest) = l.strip_prefix("*OpenUI *") {
+            let head = rest.split(':').next().unwrap_or("");
+            let (k, label) = head.split_once('/').unwrap_or((head, head));
+            cur = Some((k.to_string(), label.to_string(), Vec::new()));
+        } else if l.starts_with("*CloseUI") {
+            if let Some(c) = cur.take() { out.push(c); }
+        } else if let Some(rest) = l.strip_prefix("*Default") {
+            if let Some((k, v)) = rest.split_once(':') { defaults.insert(k.trim().to_string(), v.trim().to_string()); }
+        } else if let Some((k, _, choices)) = cur.as_mut() {
+            if let Some(rest) = l.strip_prefix(&format!("*{k} ")) {
+                let choice = rest.split([':', '/']).next().unwrap_or("").trim();
+                if !choice.is_empty() { choices.push(choice.to_string()); }
+            }
+        }
+    }
+    // (lpoptions -l leaves out PageRegion: PageSize sets it.)
+    out.into_iter().filter(|(k, _, _)| k != "PageRegion").map(|(k, label, choices)| {
+        // libcups's own names for the standard options (what lpoptions shows),
+        // then the PPD's translations.
+        let std_label = match k.as_str() {
+            "PageSize" => Some("Media Size"), "InputSlot" => Some("Media Source"), "MediaType" => Some("Media Type"),
+            "ColorModel" => Some("Output Mode"), "Duplex" => Some("Duplex"), "OutputBin" => Some("OutputBin"),
+            "cupsPrintQuality" => Some("cupsPrintQuality"), _ => None,
+        };
+        let label = if label == k { std_label.map(String::from).or_else(|| labels.get(&k).cloned()).unwrap_or(label) } else { label };
+        let def = user.iter().rev().find(|(uk, _)| *uk == k).map(|(_, v)| v.clone()).or_else(|| defaults.get(&k).cloned()).unwrap_or_default();
+        let cs: Vec<String> = choices.iter().map(|c| if *c == def { format!("*{c}") } else { c.clone() }).collect();
+        format!("{k}/{label}: {}", cs.join(" "))
+    }).collect::<Vec<_>>().join("\n")
+}
+
 fn cmd_options(name: &str) -> i32 {
-    let (_, so, _) = run(&["lpoptions", "-p", name, "-l"], 15);
-    emit(&Value::Array(parse_options(&so)));
+    let text = ppd(name).map(|p| ppd_options(&p, &user_options(name))).unwrap_or_default();
+    emit(&Value::Array(parse_options(&text)));
     0
 }
 
@@ -424,10 +490,9 @@ fn datadir() -> String {
             }
         }
     }
-    if let Some(lp) = hearth_common::which("lp") {
-        let real = std::fs::canonicalize(&lp).unwrap_or(lp);
-        let dir = real.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        return dir.join("..").join("share").join("cups").to_string_lossy().into_owned();
+    // NixOS: the cups package's share/cups beside the running cupsd.
+    for d in ["/run/current-system/sw/share/cups", "/usr/share/cups"] {
+        if std::path::Path::new(d).join("data").is_dir() { return d.into(); }
     }
     String::new()
 }
@@ -458,11 +523,32 @@ fn cmd_add(uri: &str, model: &str, info: &str, location: &str) -> i32 {
     let label = if info.is_empty() { uri_host(uri) } else { info.to_string() };
     let name = queue_name(&label, &taken);
     let model = if model.is_empty() { "everywhere" } else { model };
-    let mut cmd = vec!["lpadmin", "-p", &name, "-E", "-v", uri, "-m", model];
-    if !info.is_empty() { cmd.extend(["-D", info]) }
-    if !location.is_empty() { cmd.extend(["-L", location]) }
+    // lpadmin -p NAME -E -v URI -m MODEL [-D INFO] [-L LOCATION]
+    let mut r = for_printer(0x4003, &name);
+    r.printer_group().add(ipp::URI, "device-uri", uri).add(ipp::NAME, "ppd-name", model)
+        .int(ipp::ENUM, "printer-state", 3).boolean("printer-is-accepting-jobs", true);
+    if !info.is_empty() { r.add(ipp::TEXT, "printer-info", info); }
+    if !location.is_empty() { r.add(ipp::TEXT, "printer-location", location); }
     // IPP Everywhere asks the printer for its capabilities: allow it time.
-    action(&cmd, 90, &[("name", Value::from(name.clone()))])
+    action("/admin/", &r, &[], 90, &[("name", Value::from(name.clone()))])
+}
+
+/// `lpadmin -p NAME -o KEY=VALUE`: the "KEY-default" attribute, and for a
+/// PPD option its *DefaultKEY line in the queue's PPD (sent back with the
+/// request, as lpadmin does).
+fn cmd_setopt(name: &str, key: &str, value: &str) -> i32 {
+    let mut r = for_printer(0x4003, name);
+    r.printer_group().add(ipp::NAME, &format!("{key}-default"), value);
+    let mut doc = Vec::new();
+    if let Some(p) = ppd(name) {
+        let want = format!("*Default{key}:");
+        if p.lines().any(|l| l.starts_with(&want)) {
+            doc = p.lines().map(|l| if l.starts_with(&want) { format!("{want} {value}") } else { l.to_string() })
+                .collect::<Vec<_>>().join("\n").into_bytes();
+            doc.push(b'\n');
+        }
+    }
+    action("/admin/", &r, &doc, 60, &[])
 }
 
 pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
@@ -484,28 +570,38 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
         "drivers" => cmd_drivers(),
         "options" if !a.is_empty() => cmd_options(a[0]),
         "add" if !a.is_empty() => cmd_add(a[0], if a.len() > 1 { a[1] } else { "everywhere" }, arg(2), arg(3)),
-        "default" if !a.is_empty() => action(&["lpadmin", "-d", a[0]], 60, &[]),
-        "pause" if !a.is_empty() => action(&["cupsdisable", a[0]], 60, &[]),
+        "default" if !a.is_empty() => action("/admin/", &for_printer(0x400a, a[0]), &[], 60, &[]),
+        "pause" if !a.is_empty() => action("/admin/", &for_printer(0x0010, a[0]), &[], 60, &[]),
         // (Accepting jobs again only once it's enabled: two answers then.)
-        "resume" if !a.is_empty() => match action(&["cupsenable", a[0]], 60, &[]) {
-            0 => action(&["cupsaccept", a[0]], 60, &[]),
+        "resume" if !a.is_empty() => match action("/admin/", &for_printer(0x0011, a[0]), &[], 60, &[]) {
+            0 => action("/admin/", &for_printer(0x4008, a[0]), &[], 60, &[]),
             n => n,
         },
-        "remove" if !a.is_empty() => action(&["lpadmin", "-x", a[0]], 60, &[]),
+        "remove" if !a.is_empty() => action("/admin/", &for_printer(0x4004, a[0]), &[], 60, &[]),
         "cancel" if !a.is_empty() => match a[0].strip_prefix("all:") {
-            Some(q) => action(&["cancel", "-a", q], 60, &[]),
-            None => action(&["cancel", a[0]], 60, &[]),
+            Some(q) => action("/admin/", &for_printer(0x0012, q), &[], 60, &[]),
+            None => {
+                // "Printer-123": Cancel-Job by its id on that printer.
+                let (q, id) = a[0].rsplit_once('-').unwrap_or(("", a[0]));
+                let mut r = for_printer(0x0008, q);
+                r.int(ipp::INTEGER, "job-id", id.parse().unwrap_or(0));
+                action("/jobs/", &r, &[], 60, &[])
+            }
         },
+        "completed" => cmd_completed(),
         "testpage" if !a.is_empty() => {
             let page = Path::new(&datadir()).join("data").join("testprint");
             if !page.exists() {
                 emit(&json!({"ok": false, "error": "CUPS's test page isn't installed."}));
                 1
             } else {
-                action(&["lp", "-d", a[0], "-t", "Test Page", &page.to_string_lossy()], 60, &[])
+                let doc = std::fs::read(&page).unwrap_or_default();
+                let mut r = for_printer(0x0002, a[0]);
+                r.add(ipp::NAME, "job-name", "Test Page").add(ipp::MIME, "document-format", "application/octet-stream");
+                action(&format!("/printers/{}", a[0]), &r, &doc, 60, &[])
             }
         }
-        "setopt" if a.len() == 3 => action(&["lpadmin", "-p", a[0], "-o", &format!("{}={}", a[1], a[2])], 60, &[]),
+        "setopt" if a.len() == 3 => cmd_setopt(a[0], a[1], a[2]),
         _ => { println!("{USAGE}"); 2 }
     })
 }
@@ -514,6 +610,7 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
 mod tests {
     use super::*;
 
+    #[allow(dead_code)]
     const LPSTAT_P: &str = "printer Brother_HL is idle.  enabled since Sat 29 Nov 2026 10:00:00 AM\n\
         printer Office now printing Office-12.  enabled since Sun 30 Nov 2026\n\
         \tOut of paper\n\
@@ -521,17 +618,7 @@ mod tests {
         printer Old disabled since Fri 01 Jan 2026 -\n\
         \treason unknown\n";
 
-    #[test]
-    fn queues_and_messages() {
-        let q = parse_queues(LPSTAT_P);
-        assert_eq!(q, vec![
-            ("Brother_HL".into(), "".into()),
-            ("Office".into(), "Out of paper".into()),
-            ("Old".into(), "reason unknown".into()),
-        ]);
-    }
-
-    #[test]
+        #[test]
     fn lpoptions_attrs() {
         let a = parse_attrs("copies=1 device-uri=ipp://10.0.0.5/ipp/print printer-info='Brother HL-L2350DW' \
             printer-make-and-model='Brother HL-L2350DW series, driverless, cups-filters 2.0' printer-state=5 \
@@ -561,38 +648,7 @@ mod tests {
         assert_eq!(state_of(&vec![]).0, "idle");
     }
 
-    #[test]
-    fn lpq_jobs() {
-        let t = "Office is ready and printing\nRank    Owner   Job     File(s)                         Total Size\n\
-                 active  ben     12      report final.pdf                123904 bytes\n\
-                 1st     ben     13                                      1024 bytes\n\
-                 junk line\n";
-        let j = parse_jobs(t);
-        assert_eq!(j.len(), 2);
-        assert_eq!(j[0], json!({"rank": "active", "active": true, "owner": "ben", "id": "12",
-                               "file": "report final.pdf", "size": "123904 bytes"}));
-        assert_eq!(j[1]["file"], "(untitled)");
-    }
-
-    #[test]
-    fn lpinfo_devices() {
-        let t = "Device: uri = socket\n        class = network\n        info = AppSocket/HP JetDirect\n\
-                 Device: uri = dnssd://Brother%20HL._ipp._tcp.local/?uuid=e3248000\n        class = network\n\
-                 \x20       info = Brother HL\n        make-and-model = Brother HL-L2350DW series\n\
-                 \x20       device-id = MFG:Brother;\n        location = Office\n\
-                 Device: uri = usb://HP/LaserJet?serial=1\n        class = direct\n        make-and-model = HP LaserJet IPP Everywhere\n";
-        let mut dev = Vec::new();
-        let mut out: Vec<Value> = t.lines().filter_map(|l| device_line(&mut dev, l)).collect();
-        out.extend(device_json(&dev));
-        assert_eq!(out.len(), 2);
-        assert_eq!(out[0], json!({"uri": "dnssd://Brother%20HL._ipp._tcp.local/?uuid=e3248000", "kind": "network",
-            "info": "Brother HL", "make": "Brother HL-L2350DW series", "location": "Office",
-            "deviceId": "MFG:Brother;", "driverless": true}));
-        assert_eq!(out[1]["driverless"], true);
-        assert_eq!(out[1]["kind"], "direct");
-    }
-
-    #[test]
+            #[test]
     fn drivers_and_options() {
         let d = parse_drivers("raw Raw Queue\neverywhere IPP Everywhere\ndrv:///x/b.ppd brother B\nlsb/a.ppd  apple A\nlonely\n");
         assert_eq!(d, vec![json!({"model": "lsb/a.ppd", "name": "apple A"}), json!({"model": "drv:///x/b.ppd", "name": "brother B"})]);

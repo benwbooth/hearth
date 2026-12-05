@@ -35,26 +35,15 @@ Indicator {
         return (i === 0 || b >= 100 ? Math.round(b) : b.toFixed(1)) + " " + u[i];
     }
 
+    // hearth-printers list: {"default", "printers": [{name, state, jobs: [...]}]}.
     function parse(text) {
-        const ps = [];
-        const byName = {};
-        let def = "";
-        for (const line of text.split("\n")) {
-            const f = line.split("\t");
-            if (f[0] === "D") def = f[1];
-            else if (f[0] === "P") {
-                const st = f[2] || "";
-                const p = { name: f[1], state: st, stopped: /disabled/.test(st), isDefault: false, jobs: [] };
-                ps.push(p);
-                byName[p.name] = p;
-            } else if (f[0] === "J" && byName[f[1]]) {
-                byName[f[1]].jobs.push({
-                    printer: f[1], rank: f[2], active: f[2] === "active",
-                    owner: f[3], id: f[4], file: f[5] || "(untitled)", size: fmtSize(f[6])
-                });
-            }
-        }
-        for (const p of ps) p.isDefault = p.name === def;
+        let data = {};
+        try { data = JSON.parse(text.trim().split("\n").pop() || "{}"); } catch (e) { return; }
+        const ps = (data.printers || []).map(p => ({
+            name: p.name, state: p.message || p.state, stopped: p.state === "paused", isDefault: !!p.isDefault,
+            jobs: (p.jobs || []).map(j => ({ printer: p.name, rank: j.rank, active: j.active, owner: j.owner,
+                                            id: j.id, file: j.file || "(untitled)", size: fmtSize(j.size) }))
+        }));
         root.printers = ps;
 
         // Jobs that left the queue: done if CUPS lists them as completed.
@@ -72,18 +61,10 @@ Indicator {
         Quickshell.execDetached(["hearth-sys", "notify", "-a", "Printers", "-i", icon, summary, body]);
     }
 
-    // One pass over every queue: "D\tdefault", "P\tname\tstate line",
-    // "J\tprinter\trank\towner\tjob\tfile\tsize" (from lpq, which has file names).
+    // One pass over every queue (IPP, in hearth-printers).
     Process {
         id: poll
-        command: ["sh", "-c", `
-            printf 'D\\t%s\\n' "$(lpstat -d 2>/dev/null | sed -n 's/^system default destination: //p')"
-            for p in $(lpstat -e 2>/dev/null); do
-                printf 'P\\t%s\\t%s\\n' "$p" "$(lpstat -p "$p" 2>/dev/null | head -1)"
-                lpq -P "$p" 2>/dev/null | awk -v p="$p" 'NR > 2 && NF >= 5 {
-                    file = ""; for (i = 4; i <= NF - 2; i++) file = file (file ? " " : "") $i
-                    printf "J\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s %s\\n", p, $1, $2, $3, file, $(NF-1), $NF }'
-            done`]
+        command: ["hearth-printers", "list"]
         running: true
         stdout: StdioCollector {
             onStreamFinished: root.parse(text)
@@ -100,7 +81,7 @@ Indicator {
     Process {
         id: completed
         property var pending: []
-        command: ["lpstat", "-W", "completed", "-o"]
+        command: ["hearth-printers", "completed"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const done = text.split("\n").map(l => l.split(/\s+/)[0]);
