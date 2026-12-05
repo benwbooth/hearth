@@ -12,7 +12,7 @@ import Quickshell.Io
 // Captures: hearth-screenshot (wlr-screencopy) for screens and regions, arbor's own
 // window capture (`ScreenshotWindow` IPC: the window alone even when
 // covered, with or without its title bar and shadow) for windows.
-// Recording: wf-recorder (wlr-screencopy + ffmpeg's encoders).
+// Recording: hearth-record (wlr-screencopy + libav, PipeWire audio; helpers/src/wl.rs).
 //
 // Options live under `screenshots.*` in settings.json (Settings >
 // Screenshots); defaults below.
@@ -288,22 +288,17 @@ Singleton {
     function startRecording(target, title) {
         if (recording) return;
         const file = recordPathFor(title);
-        const webm = /\.webm$/.test(file);
-        // Constant 30 fps: wf-recorder only sends frames on damage, so a still
-        // screen would make a one-frame video.
-        const args = ["-y", "-r", "30", "-f", file];
+        // Constant 30 fps; the extension picks x264+AAC (mp4) or VP9+Opus (webm).
+        const args = [];
         if (target.region) args.push("-g", geom(target.region));
         else if (target.output) args.push("-o", target.output);
-        if (webm) args.push("-c", "libvpx-vp9", "-p", "deadline=realtime", "-p", "cpu-used=8", "-p", "row-mt=1", "-p", "b=0", "-p", "crf=32");
-        else args.push("-c", "libx264", "-p", "preset=veryfast", "-p", "crf=23", "-x", "yuv420p");
         if (opt("recordAudio")) {
             const src = String(opt("recordAudioSource") || "");
             args.push(src ? "--audio=" + src : "--audio");
-            if (webm) args.push("-C", "libopus");
         }
+        args.push(file);
         recorder.file = file;
-        // wf-recorder: the screen recorder itself (no library does this yet).
-        recorder.command = ["wf-recorder"].concat(args);
+        recorder.command = ["hearth-record"].concat(args);
         run(["hearth-sys", "mkdir", file.replace(/\/[^\/]*$/, "") || "/"], () => { recorder.running = true; });
         recordFile = file;
         recordWhat = title || "";
@@ -312,7 +307,7 @@ Singleton {
         recording = true;
     }
     function stopRecording() {
-        if (recorder.running) recorder.signal(2);   // SIGINT: wf-recorder finishes the file
+        if (recorder.running) recorder.signal(2);   // SIGINT: hearth-record finishes the file
     }
     Process {
         id: recorder

@@ -18,12 +18,22 @@ use spa::pod::Pod;
 struct Quit;
 
 fn format_pod(format: spa::param::audio::AudioFormat, rate: u32) -> Vec<u8> {
+    format_pod_ch(format, rate, 1)
+}
+
+/// Mono, or stereo (FL, FR) when `channels` is 2.
+fn format_pod_ch(format: spa::param::audio::AudioFormat, rate: u32, channels: u32) -> Vec<u8> {
     let mut info = spa::param::audio::AudioInfoRaw::new();
     info.set_format(format);
     info.set_rate(rate);
-    info.set_channels(1);
+    info.set_channels(channels);
     let mut position = [0; spa::param::audio::MAX_CHANNELS];
-    position[0] = pw::spa::sys::SPA_AUDIO_CHANNEL_MONO;
+    if channels == 2 {
+        position[0] = pw::spa::sys::SPA_AUDIO_CHANNEL_FL;
+        position[1] = pw::spa::sys::SPA_AUDIO_CHANNEL_FR;
+    } else {
+        position[0] = pw::spa::sys::SPA_AUDIO_CHANNEL_MONO;
+    }
     info.set_position(position);
     spa::pod::serialize::PodSerializer::serialize(
         std::io::Cursor::new(Vec::new()),
@@ -89,15 +99,29 @@ pub struct Capture {
 
 impl Capture {
     pub fn open(rate: u32, role: &str) -> anyhow::Result<Self> {
+        Self::open_with(rate, 1, role, None)
+    }
+
+    /// `channels` (1 or 2, interleaved) from `source`: a node name, a sink's
+    /// "NAME.monitor" (what it plays), or None for the default input.
+    pub fn open_with(rate: u32, channels: u32, role: &str, source: Option<&str>) -> anyhow::Result<Self> {
         let (tx, rx) = mpsc::channel::<Vec<f32>>();
         let role = role.to_string();
+        let source = source.map(str::to_string);
         let (quit, thread) = spawn_loop(move |_mainloop, core| {
-            let stream = pw::stream::StreamRc::new(core.clone(), "hearth-voice", properties! {
+            let mut props = properties! {
                 *pw::keys::MEDIA_TYPE => "Audio",
                 *pw::keys::MEDIA_CATEGORY => "Capture",
                 *pw::keys::MEDIA_ROLE => role.as_str(),
                 *pw::keys::APP_NAME => "Hearth",
-            })?;
+            };
+            if let Some(s) = &source {
+                match s.strip_suffix(".monitor") {
+                    Some(sink) => { props.insert("target.object", sink); props.insert("stream.capture.sink", "true"); }
+                    None => props.insert("target.object", s.as_str()),
+                }
+            }
+            let stream = pw::stream::StreamRc::new(core.clone(), "hearth-voice", props)?;
             let listener = stream
                 .add_local_listener_with_user_data(tx)
                 .process(|stream, tx| {
@@ -111,7 +135,7 @@ impl Capture {
                     if !samples.is_empty() { let _ = tx.send(samples); }
                 })
                 .register()?;
-            let pod = format_pod(spa::param::audio::AudioFormat::F32LE, rate);
+            let pod = format_pod_ch(spa::param::audio::AudioFormat::F32LE, rate, channels);
             let mut params = [Pod::from_bytes(&pod).unwrap()];
             stream.connect(spa::utils::Direction::Input, None,
                 pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS, &mut params)?;

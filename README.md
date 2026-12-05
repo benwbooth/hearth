@@ -129,7 +129,7 @@ indicators for everything the Plasma tray did, Settings and Help windows.
   numbered stamps, blur, pixelate, crop, undo/redo), Copy, Copy Path, Save
   (auto-named into ~/Pictures/Screenshots, `vips` converts to JPEG/WebP),
   Save As, show in folder, and drag the picture into other apps. Recording
-  uses wf-recorder (wlr-screencopy, 30 fps H.264 MP4 or VP9 WebM, sound
+  uses hearth-record (in process: wlr-screencopy + libav, 30 fps H.264 MP4 or VP9 WebM, PipeWire sound
   optional); the menu bar shows a red timer that stops it. Keys: Print,
   Shift+Print (screen), Super/Alt+Print (active window),
   Super+Shift+Print / Super+Shift+S (region), Super+Shift+R (record),

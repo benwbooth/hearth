@@ -112,7 +112,6 @@
       wl-clipboard   # satty's copy-command (nix/home.nix); hearth itself copies in process
       libnotify xdg-utils   # libnotify: notify-send for your own shortcut commands
       wlogout satty
-      wf-recorder
       pipewire wireplumber
       systemd procps coreutils gnugrep gawk util-linux iproute2
       tesseract # hearth_ocr_menu: popups no accessibility tree shows (Qt Quick menus), read off the screen

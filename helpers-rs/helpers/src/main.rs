@@ -85,6 +85,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-network", network::main),
     ("hearth-drives", drives::main),
     ("hearth-screenshot", wl::screenshot_main),
+    ("hearth-record", wl::record_main),
     ("hearth-gamma", wl::gamma_main),
     ("hearth-idle", wl::idle_main),
 ];
