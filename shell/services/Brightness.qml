@@ -304,7 +304,8 @@ Singleton {
         if (Compositor.isArbor) {
             // Restart with the new temperature (or stop).
             gammastep.running = false;
-            gammastep.command = ["gammastep", "-P", "-O", String(root.temperature)];
+            // hearth-gamma holds the ramps (wlr-gamma-control) while it runs.
+            gammastep.command = ["hearth-gamma", String(root.temperature)];
             gammastep.running = root.nightLight;
             return;
         }

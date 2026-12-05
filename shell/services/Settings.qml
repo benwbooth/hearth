@@ -112,7 +112,7 @@ Singleton {
             bottomRight: "none",
             delay: 250                  // ms the pointer rests in the corner first
         },
-        // Sleep & power (services/Power.qml runs swayidle under arbor).
+        // Sleep & power (services/Power.qml runs hearth-idle under arbor).
         // Seconds; 0 = never.
         power: {
             displayOff: 900,

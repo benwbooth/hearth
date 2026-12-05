@@ -62,6 +62,7 @@ pub fn data_dirs() -> Vec<PathBuf> {
 #[derive(Debug, Clone, Default)]
 pub struct AppInfo {
 
+    #[allow(dead_code)]
     pub path: PathBuf,
     keys: HashMap<String, String>,
 }

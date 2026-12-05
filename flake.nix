@@ -107,13 +107,12 @@
     runtimeDeps = with pkgs; [
       quickshell
       wl-clipboard   # satty's copy-command (nix/home.nix); hearth itself copies in process
-      hyprsunset gammastep
+      hyprsunset   # Hyprland's night light (arbor's is hearth-gamma)
       libnotify xdg-utils   # libnotify: notify-send for your own shortcut commands
-      wlogout hyprpaper grim satty
+      wlogout hyprpaper satty
       wf-recorder
       pipewire wireplumber
       systemd procps coreutils gnugrep gawk util-linux iproute2
-      swayidle
       tesseract # hearth_ocr_menu: popups no accessibility tree shows (Qt Quick menus), read off the screen
       # Portal backend (hearth-portal, helpers-rs): `gio mime` / `gio launch`
       # for the mail app (dconf is read and written in process; dconf-service

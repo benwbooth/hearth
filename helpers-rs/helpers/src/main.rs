@@ -42,6 +42,7 @@ mod drives;
 mod ssh;
 mod ddc;
 mod ipp;
+mod wl;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
@@ -82,6 +83,9 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-sys", sys::main),
     ("hearth-network", network::main),
     ("hearth-drives", drives::main),
+    ("hearth-screenshot", wl::screenshot_main),
+    ("hearth-gamma", wl::gamma_main),
+    ("hearth-idle", wl::idle_main),
 ];
 
 /// Other names a helper is started as, not linked by nix (`--list` leaves

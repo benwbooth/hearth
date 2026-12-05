@@ -9,7 +9,7 @@ import Quickshell.Io
 // drag out) popups/ScreenshotEditor.qml, the menu bar's stop button
 // bar/indicators/Recording.qml.
 //
-// Captures: grim (wlr-screencopy) for screens and regions, arbor's own
+// Captures: hearth-screenshot (wlr-screencopy) for screens and regions, arbor's own
 // window capture (`ScreenshotWindow` IPC: the window alone even when
 // covered, with or without its title bar and shadow) for windows.
 // Recording: wf-recorder (wlr-screencopy + ffmpeg's encoders).
@@ -126,20 +126,20 @@ Singleton {
     }
 
     // --- captures ---------------------------------------------------------
-    // grim's geometry is in global logical coordinates.
+    // hearth-screenshot's geometry (wlr-screencopy) is in global logical coordinates.
     function geom(r) { return Math.round(r.x) + "," + Math.round(r.y) + " " + Math.round(r.w) + "x" + Math.round(r.h); }
 
     // Whole outputs / all of them / a region, live (the overlay is hidden).
     function grabScreen(output, pointer, title) {
         const f = tmpPath("png");
-        const cmd = ["grim"].concat(pointer ? ["-c"] : []).concat(output ? ["-o", output] : []).concat([f]);
+        const cmd = ["hearth-screenshot"].concat(pointer ? ["-c"] : []).concat(output ? ["-o", output] : []).concat([f]);
         run(cmd, (code, o, e) => code === 0 ? deliver(f, title || (output ? "Screen" : "All screens"))
-                                            : failed("grim: " + e.trim()));
+                                            : failed(e.trim()));
     }
     function grabRegion(r, pointer) {
         const f = tmpPath("png");
-        run(["grim"].concat(pointer ? ["-c"] : []).concat(["-g", geom(r), f]),
-            (code, o, e) => code === 0 ? deliver(f, "Region") : failed("grim: " + e.trim()));
+        run(["hearth-screenshot"].concat(pointer ? ["-c"] : []).concat(["-g", geom(r), f]),
+            (code, o, e) => code === 0 ? deliver(f, "Region") : failed(e.trim()));
     }
     // A window by arbor id ("" = the focused one), drawn by arbor itself.
     function grabWindow(id, opts) {

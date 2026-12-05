@@ -9,7 +9,7 @@ import Quickshell.Services.Pam
 // state and does the authentication; the surfaces only draw it.
 //
 // Locking: Super+L, the Lock Screen menu items, hot corners and the
-// power button call lock("manual"); swayidle (services/Power.qml) runs
+// power button call lock("manual"); hearth-idle (services/Power.qml) runs
 // `hearth-session lock idle` after the idle time, `hearth-session lock
 // sleep --wait` before sleep and `hearth-session lock` for logind's Lock
 // signal (`loginctl lock-session`, KDE Connect).
