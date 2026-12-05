@@ -10,7 +10,11 @@ IconImage {
     property string name: ""
     property string fallback: "application-x-executable"
     implicitSize: 22
-    asynchronous: true
+    // Off the UI thread, except pictures already in memory (image://: an
+    // app's tray pixmap): loaded asynchronously, each new picture blanked
+    // the old one until it decoded, and a tray icon redrawn every second
+    // (treetop's meters) flickered every second.
+    asynchronous: !name.startsWith("image://")
     // Device pixels to rasterise a scalable icon at (0: the shown size,
     // which Qt then scales again at a fractional scale). See BarButton.
     property real rasterSize: 0
