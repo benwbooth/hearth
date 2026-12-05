@@ -385,11 +385,12 @@ fn network() -> Vec<Value> {
     out
 }
 
-/// Sinks and sources from PipeWire (names and the default; no volumes).
+/// Sinks and sources from PipeWire: names, the default, volume (as wpctl
+/// shows it, in %) and mute.
 fn audio() -> Value {
     let Ok((outs, ins)) = crate::pw_audio::devices() else { return json!({"outputs": [], "inputs": []}) };
-    let rows = |v: Vec<(String, bool)>| v.into_iter().map(|(n, d)| json!({"name": n, "default": d, "volume": Value::Null, "muted": false}))
-        .collect::<Vec<_>>();
+    let rows = |v: Vec<crate::pw_audio::Device>| v.into_iter().map(|d| json!({"name": d.name, "default": d.default,
+        "volume": d.volume.map(|x| round_int(x * 100.0)), "muted": d.muted})).collect::<Vec<_>>();
     json!({"outputs": rows(outs), "inputs": rows(ins)})
 }
 

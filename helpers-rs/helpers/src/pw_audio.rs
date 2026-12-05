@@ -238,10 +238,21 @@ pub fn s16_from_le(bytes: &[u8]) -> Vec<i16> {
     bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect()
 }
 
-/// Audio outputs and inputs (sinks and sources) with which one is the
-/// default, as `wpctl status` lists them: (description, default). Asks
-/// PipeWire's registry and the "default" metadata, two round trips.
-pub fn devices() -> anyhow::Result<(Vec<(String, bool)>, Vec<(String, bool)>)> {
+/// One sink or source as `wpctl status` lists it.
+#[derive(Debug, Clone)]
+pub struct Device {
+    pub name: String,
+    pub default: bool,
+    /// The volume wpctl shows (cubic: the cube root of the linear channel
+    /// volumes' average), 0..1.5; None when the node didn't say.
+    pub volume: Option<f64>,
+    pub muted: bool,
+}
+
+/// Audio outputs and inputs (sinks and sources): description, default,
+/// volume and mute. PipeWire's registry, the "default" metadata and each
+/// node's Props, a few round trips.
+pub fn devices() -> anyhow::Result<(Vec<Device>, Vec<Device>)> {
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::rc::Rc;
@@ -250,21 +261,44 @@ pub fn devices() -> anyhow::Result<(Vec<(String, bool)>, Vec<(String, bool)>)> {
     let context = pw::context::ContextRc::new(&mainloop, None)?;
     let core = context.connect_rc(None)?;
     let registry = core.get_registry_rc()?;
-    // (media.class, node.name, description)
-    let nodes: Rc<RefCell<Vec<(String, String, String)>>> = Rc::default();
+    // node id -> (media.class, node.name, description)
+    let nodes: Rc<RefCell<Vec<(u32, String, String, String)>>> = Rc::default();
+    // node id -> (volume, muted)
+    let props: Rc<RefCell<HashMap<u32, (Option<f64>, bool)>>> = Rc::default();
     let defaults: Rc<RefCell<HashMap<String, String>>> = Rc::default();
     let metas: Rc<RefCell<Vec<(pw::metadata::Metadata, pw::metadata::MetadataListener)>>> = Rc::default();
+    let bound: Rc<RefCell<Vec<(pw::node::Node, pw::node::NodeListener)>>> = Rc::default();
     let _reg = registry.add_listener_local().global({
-        let (nodes, defaults, metas, registry) = (nodes.clone(), defaults.clone(), metas.clone(), registry.clone());
+        let (nodes, props, defaults, metas, bound, registry) =
+            (nodes.clone(), props.clone(), defaults.clone(), metas.clone(), bound.clone(), registry.clone());
         move |g| {
             let Some(p) = g.props else { return };
             match g.type_ {
                 pw::types::ObjectType::Node => {
                     let class = p.get("media.class").unwrap_or("");
-                    if class == "Audio/Sink" || class == "Audio/Source" {
-                        let desc = p.get("node.description").or(p.get("node.nick")).or(p.get("node.name")).unwrap_or("");
-                        nodes.borrow_mut().push((class.into(), p.get("node.name").unwrap_or("").into(), desc.into()));
-                    }
+                    if class != "Audio/Sink" && class != "Audio/Source" { return; }
+                    let desc = p.get("node.description").or(p.get("node.nick")).or(p.get("node.name")).unwrap_or("");
+                    nodes.borrow_mut().push((g.id, class.into(), p.get("node.name").unwrap_or("").into(), desc.into()));
+                    let Ok(node) = registry.bind::<pw::node::Node, _>(g) else { return };
+                    let (props, id) = (props.clone(), g.id);
+                    let l = node.add_listener_local().param(move |_, _, _, _, pod| {
+                        let Some(pod) = pod else { return };
+                        let Ok((_, spa::pod::Value::Object(obj))) = spa::pod::deserialize::PodDeserializer::deserialize_any_from(pod.as_bytes()) else { return };
+                        let mut e = props.borrow_mut();
+                        let entry = e.entry(id).or_insert((None, false));
+                        for prop in obj.properties {
+                            match (prop.key, prop.value) {
+                                (pw::spa::sys::SPA_PROP_channelVolumes, spa::pod::Value::ValueArray(spa::pod::ValueArray::Float(v))) if !v.is_empty() => {
+                                    let avg = v.iter().map(|x| *x as f64).sum::<f64>() / v.len() as f64;
+                                    entry.0 = Some(avg.cbrt());
+                                }
+                                (pw::spa::sys::SPA_PROP_mute, spa::pod::Value::Bool(m)) => entry.1 = m,
+                                _ => {}
+                            }
+                        }
+                    }).register();
+                    node.enum_params(0, Some(spa::param::ParamType::Props), 0, u32::MAX);
+                    bound.borrow_mut().push((node, l));
                 }
                 pw::types::ObjectType::Metadata if p.get("metadata.name") == Some("default") => {
                     let Ok(m) = registry.bind::<pw::metadata::Metadata, _>(g) else { return };
@@ -279,8 +313,8 @@ pub fn devices() -> anyhow::Result<(Vec<(String, bool)>, Vec<(String, bool)>)> {
             }
         }
     }).register();
-    // Two round trips: the globals, then the bound metadata's properties.
-    for _ in 0..2 {
+    // The globals, then the bound nodes' params and the metadata.
+    for _ in 0..3 {
         let pending = core.sync(0)?;
         let ml = mainloop.clone();
         let _done = core.add_listener_local().done(move |id, seq| {
@@ -288,7 +322,6 @@ pub fn devices() -> anyhow::Result<(Vec<(String, bool)>, Vec<(String, bool)>)> {
         }).register();
         mainloop.run();
     }
-    // {"name": "alsa_output..."} -> the node name.
     let default_of = |key: &str| -> String {
         defaults.borrow().get(key).and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
             .and_then(|v| v.get("name")?.as_str().map(String::from)).unwrap_or_default()
@@ -296,8 +329,13 @@ pub fn devices() -> anyhow::Result<(Vec<(String, bool)>, Vec<(String, bool)>)> {
     let (sink, source) = (default_of("default.audio.sink"), default_of("default.audio.source"));
     let mut outs = Vec::new();
     let mut ins = Vec::new();
-    for (class, name, desc) in nodes.borrow().iter() {
-        if class == "Audio/Sink" { outs.push((desc.clone(), *name == sink)); } else { ins.push((desc.clone(), *name == source)); }
+    for (id, class, name, desc) in nodes.borrow().iter() {
+        let (volume, muted) = props.borrow().get(id).copied().unwrap_or((None, false));
+        if class == "Audio/Sink" {
+            outs.push(Device { name: desc.clone(), default: *name == sink, volume, muted });
+        } else {
+            ins.push(Device { name: desc.clone(), default: *name == source, volume, muted });
+        }
     }
     Ok((outs, ins))
 }
