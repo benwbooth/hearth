@@ -282,8 +282,8 @@ fn focused_app() -> String {
     }
     if env("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
         // Hyprland only (hearth's own compositor is arbor).
-        return std::process::Command::new("hyprctl").args(["activewindow", "-j"]).output().ok()
-            .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+        return hearth_common::hypr::request("j/activewindow").ok()
+            .and_then(|o| serde_json::from_str::<serde_json::Value>(&o).ok())
             .and_then(|v| v.get("class")?.as_str().map(String::from)).unwrap_or_default();
     }
     String::new()

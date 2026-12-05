@@ -759,8 +759,8 @@ Singleton {
     }
     Process {
         id: lockProbe
-        command: ["sh", "-c", "pidof hyprlock >/dev/null && echo 1 || echo 0"]
-        stdout: StdioCollector { onStreamFinished: root.lockerRunning = text.trim() === "1" }
+        command: ["hearth-sys", "check", "running:hyprlock"]
+        stdout: StdioCollector { onStreamFinished: root.lockerRunning = text.indexOf("true") >= 0 }
     }
     readonly property bool onBattery: UPower.onBattery
     readonly property bool animatedInUse: usedSpecs().some(s => s.type === "video" || s.type === "shader" || s.type === "we") && !stillOnly

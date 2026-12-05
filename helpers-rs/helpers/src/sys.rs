@@ -30,6 +30,8 @@
 //!   arbor-config-write PATH TEXT                write if changed, after `arbor validate` accepts it
 //!   greeter-mirror DIR SRC [removed]            copy an arbor config piece for the login screen
 //!   capslock                                    1 or 0
+//!   hypr [-j] COMMAND...                        Hyprland's socket, as hyprctl (prints the reply)
+//!   hyprlock                                    start hyprlock (the fallback locker) unless it runs
 //!   icon-index                                  Breeze's symbolic icons: "BASE\tdark/\tlight/", then
 //!                                               "name\tcategory\tdarkMask\tlightMask" (16=1 22=2 24=4 32=8)
 //!   ddc-detect | ddc-get BUS | ddc-set BUS N    monitor brightness over DDC/CI (helpers/src/ddc.rs)
@@ -183,6 +185,23 @@ pub fn main(args: Vec<String>) -> Result<i32> {
             _ => Err("ddc-set BUS VALUE".into()),
         },
         "icon-index" => { icon_index(); Ok(()) }
+        "hypr" => {
+            let json = take_flag(&mut a, "-j");
+            let cmd = a.join(" ");
+            hearth_common::hypr::request(&if json { format!("j/{cmd}") } else { cmd }).map(|r| print!("{r}"))
+        }
+        "hyprlock" => {
+            if hearth_common::procs::by_name("hyprlock").is_empty() {
+                if let Some(h) = hearth_common::which("hyprlock") {
+                    use std::os::unix::process::CommandExt;
+                    let mut c = std::process::Command::new(h);
+                    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+                    unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); }
+                    let _ = c.spawn();
+                }
+            }
+            Ok(())
+        }
         "capslock" => {
             let on = glob::glob("/sys/class/leds/*::capslock/brightness").into_iter().flatten().flatten()
                 .any(|p| std::fs::read_to_string(p).is_ok_and(|t| t.trim() != "0"));
@@ -531,6 +550,7 @@ fn check(items: &[String]) -> Value {
             "which" => hearth_common::which(arg).is_some(),
             "exists" => std::path::Path::new(arg).exists(),
             "nonempty" => std::fs::metadata(arg).is_ok_and(|m| m.len() > 0),
+            "running" => !hearth_common::procs::by_name(arg).is_empty(),
             // A folder under any icon theme base (~/.icons, the data dirs' icons/).
             "icons" => std::iter::once(hearth_common::home().join(".icons"))
                 .chain(data_dirs().into_iter().map(|d| d.join("icons")))

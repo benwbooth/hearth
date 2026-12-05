@@ -255,7 +255,7 @@ Singleton {
             return;
         }
         console.warn("hearth lock: lock failed, starting hyprlock if installed");
-        Quickshell.execDetached(["sh", "-c", "command -v hyprlock >/dev/null && { pidof hyprlock >/dev/null || exec hyprlock; }"]);
+        Quickshell.execDetached(["hearth-sys", "hyprlock"]);
     }
     Timer {
         id: secureWatch

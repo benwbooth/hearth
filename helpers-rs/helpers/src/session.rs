@@ -111,7 +111,8 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
             if hearth_common::which("uwsm").is_some() && quiet(&["uwsm", "check", "is-active"]) {
                 run(&["uwsm", "stop"])
             } else {
-                run(&["hyprctl", "dispatch", "hl.dsp.exit()"])
+                if dry() { run(&["hypr", "dispatch", "hl.dsp.exit()"]) }
+                else { hearth_common::hypr::request("dispatch hl.dsp.exit()").map(|_| 0).unwrap_or(1) }
             }
         }
         "menu" => {
@@ -123,8 +124,7 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
             // Size the five buttons (bw x bh) by centring them on the focused
             // monitor with margins; wlogout only takes margins.
             let (w, h) = arbor_focused_size()
-                .or_else(|| Command::new("hyprctl").args(["-j", "monitors"]).stdin(Stdio::null()).stderr(Stdio::null())
-                    .output().ok().and_then(|o| focused_size(&o.stdout)))
+                .or_else(|| hearth_common::hypr::request("j/monitors").ok().and_then(|o| focused_size(o.as_bytes())))
                 .unwrap_or((1920, 1080));
             let (lr, tb) = margins(w, h);
             let here = here();

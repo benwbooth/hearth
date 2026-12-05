@@ -639,7 +639,11 @@ Singleton {
         property string keys: ""
         onTriggered: {
             if (Compositor.isArbor && wid !== -1) Compositor.arborAction("SendKeys", { id: Number(wid), keys: keys });
-            else if (Compositor.isHyprland) Quickshell.execDetached(["wtype", "-M", "ctrl"].concat(keys.indexOf("Shift") >= 0 ? ["-M", "shift", "v", "-m", "shift"] : ["v"]).concat(["-m", "ctrl"]));
+            // Hyprland: its own sendshortcut dispatcher (the Lua form unverified: arbor is hearth's compositor).
+            else if (Compositor.isHyprland) {
+                const mods = keys.indexOf("Shift") >= 0 ? "CTRL SHIFT" : "CTRL";
+                Hypr.dispatch(`sendshortcut ${mods}, V, activewindow`, `hl.dsp.send_shortcut({ mods = "${mods}", key = "V" })`);
+            }
         }
     }
 

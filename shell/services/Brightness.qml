@@ -310,8 +310,8 @@ Singleton {
             return;
         }
         Quickshell.execDetached(root.nightLight
-            ? ["hyprctl", "hyprsunset", "temperature", String(root.temperature)]
-            : ["hyprctl", "hyprsunset", "identity"]);
+            ? ["hearth-sys", "hypr", "hyprsunset", "temperature", String(root.temperature)]
+            : ["hearth-sys", "hypr", "hyprsunset", "identity"]);
     }
     Process { id: gammastep }
     function stateReady() {

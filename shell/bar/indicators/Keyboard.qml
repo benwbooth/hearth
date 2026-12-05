@@ -38,7 +38,7 @@ Indicator {
     // Hyprland's own layout list (arbor's goes through the Input menu).
     function refresh() { if (Compositor.isHyprland && !query.running) query.running = true; }
     function switchTo(i) {
-        Quickshell.execDetached(["hyprctl", "switchxkblayout", "all", String(i)]);
+        Quickshell.execDetached(["hearth-sys", "hypr", "switchxkblayout", "all", String(i)]);
         root.activeIndex = i;
         refreshSoon.restart();
     }
@@ -51,7 +51,7 @@ Indicator {
 
     Process {
         id: query
-        command: ["hyprctl", "devices", "-j"]
+        command: ["hearth-sys", "hypr", "-j", "devices"]
         running: Compositor.isHyprland
         stdout: StdioCollector {
             onStreamFinished: {

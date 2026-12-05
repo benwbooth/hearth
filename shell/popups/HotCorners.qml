@@ -41,7 +41,7 @@ Scope {
         case "notifications": Notifications.toggleCenter(); break;
         case "displayoff":
             if (Compositor.isArbor) Compositor.arborAction("PowerOffMonitors", {});
-            else Quickshell.execDetached(["hyprctl", "dispatch", "hl.dsp.dpms({ action = \"off\" })"]);
+            else Hypr.dispatch("dpms off", "hl.dsp.dpms({ action = \"off\" })");
             break;
         }
     }

@@ -31,7 +31,7 @@ Singleton {
         const s = Math.round(root.speed * 100) / 100;
         const profile = root.acceleration ? "adaptive" : "flat";
         if (Compositor.isHyprland) {
-            hypr.command = ["hyprctl", "eval",
+            hypr.command = ["hearth-sys", "hypr", "eval",
                 `hl.config({ input = { sensitivity = ${s}, accel_profile = "${profile}", touchpad = { natural_scroll = ${root.naturalScroll}, tap_to_click = ${root.tapToClick} } } })`];
             hypr.running = true;
         } else if (Compositor.isArbor) {
@@ -90,7 +90,7 @@ cursor {
     function applyCursor() {
         if (findTheme.running) return;
         if (Compositor.isHyprland) {
-            cursorProc.command = ["hyprctl", "setcursor", cursorTheme, String(cursorSize)];
+            cursorProc.command = ["hearth-sys", "hypr", "setcursor", cursorTheme, String(cursorSize)];
             cursorProc.running = true;
         } else if (Compositor.isArbor) {
             apply();
