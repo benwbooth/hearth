@@ -39,8 +39,10 @@ README.md first.
   ps/kill, file writes/links/trash, desktop files, dconf, DDC brightness,
   sounds; see `helpers/src/sys.rs`), `hearth-clipboard` (copy-text/-uri/
   -file, paste), `hearth-network`, `hearth-drives`, `hearth-printers` (IPP),
+  `hearth-screenshot`/`hearth-record`/`hearth-gamma`/`hearth-idle` (Wayland
+  protocols + libav, helpers/src/wl.rs), `hearth-open` (MIME defaults),
   and in Rust `hearth_common::{systemd, secrets, desktop, arbor, procs,
-  hwids, gvdb, mounts}`. Prefer a good crate over hand-rolling a protocol.
+  hwids, gvdb, mounts, apps (open/launch), calc (fend)}`. Prefer a good crate over hand-rolling a protocol.
 - Give each Indicator an `ipcName` (set in `bar/MenuBar.qml` and
   `bar/PanelIndicators.qml`) so `hearth-ipc call indicator-<name> toggle`
   opens it. A new menu bar item also gets an entry (same id) in
