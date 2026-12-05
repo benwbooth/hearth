@@ -713,24 +713,16 @@ fn preview(qid: i64, path: &str, mime: &str) -> Value {
     let thumb = dir.join(format!("{key}.png"));
     let _ = std::fs::create_dir_all(&dir);
     let thumb_s = thumb.to_string_lossy().into_owned();
-    let run = |cmd: &mut Command, secs: u64| -> Result<(), String> {
-        match hearth_common::run_timeout(cmd, Duration::from_secs(secs)) {
-            Ok(_) => Ok(()),
-            Err(hearth_common::RunError::Spawn(e)) => Err(e.to_string()),
-            Err(hearth_common::RunError::Timeout) => Err(format!("Command timed out after {secs} seconds")),
-        }
-    };
     let res: Result<(), String> = (|| {
         if mime == "application/pdf" {
             if !thumb.exists() {
-                run(Command::new("pdftoppm").args(["-png", "-singlefile", "-f", "1", "-l", "1", "-scale-to", "640"])
-                    .arg(path).arg(&thumb_s[..thumb_s.len() - 4]), 10)?;
+                // libvips reads the PDF (poppler) in process: the first page, 640 px at most.
+                crate::vips::thumbnail(path, &thumb_s, 640, Some(640), false)?;
             }
             if thumb.exists() { out["thumb"] = json!(thumb_s); }
         } else if mime.starts_with("video/") {
             if !thumb.exists() {
-                run(Command::new("ffmpeg").args(["-v", "quiet", "-ss", "3", "-i"]).arg(path)
-                    .args(["-frames:v", "1", "-vf", "scale=640:-2", "-y"]).arg(&thumb_s), 15)?;
+                crate::video::frame(path, 3.0, Some(640), &thumb_s).map_err(|e| e.to_string())?;
             }
             if thumb.exists() { out["thumb"] = json!(thumb_s); }
         } else if mime.starts_with("text/") || mime == "application/json" || mime == "application/x-shellscript" {

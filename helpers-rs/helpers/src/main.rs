@@ -43,6 +43,7 @@ mod ssh;
 mod ddc;
 mod ipp;
 mod wl;
+mod video;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 

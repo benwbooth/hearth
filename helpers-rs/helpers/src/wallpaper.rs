@@ -1459,16 +1459,18 @@ fn cmd_poster(args: Vec<String>) -> R<()> {
     makedirs(dirname(&dest))?;
     let part = format!("{dest}.part.jpg");
     let mut err = String::new();
-    for ss in ["1", "0"] {
-        let (code, _, e) = run_cmd(&["ffmpeg", "-y", "-loglevel", "error", "-ss", ss, "-i", &video, "-frames:v", "1", "-q:v", "3", &part])?;
-        if code == 0 && std::fs::metadata(&part).map(|m| m.len() > 0).unwrap_or(false) {
-            std::fs::rename(&part, &dest)?;
-            out(&json!({"file": dest}));
-            return Ok(());
+    for ss in [1.0, 0.0] {
+        match crate::video::frame(&video, ss, None, &format!("{part}[Q=90]")) {
+            Ok(()) if std::fs::metadata(&part).map(|m| m.len() > 0).unwrap_or(false) => {
+                std::fs::rename(&part, &dest)?;
+                out(&json!({"file": dest}));
+                return Ok(());
+            }
+            Ok(()) => {}
+            Err(e) => err = e.to_string(),
         }
-        err = e;
     }
-    fail(format!("ffmpeg: {}", err.trim()))
+    fail(format!("can't read the video: {}", err.trim()))
 }
 
 // ---------------------------------------------------------------- shaders
