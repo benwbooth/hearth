@@ -86,6 +86,23 @@
           rsync -rc --no-times --no-perms --chmod=a+rwX --delete ./ "$workDir/src/"
           export NIX_ENFORCE_PURITY=0
           cd "$workDir/src"
+          # Build-script outputs another nixbld user left read-only (libz-sys
+          # copies headers out of the store; fs::copy over them then fails
+          # with EPERM, 2026-12-04): rerun those scripts. Writable ones owned
+          # by another user: copy over themselves so this user owns them
+          # (fs::copy chmods its destination). Same as graft's flake.
+          for d in "$workDir"/target/*/build/*; do
+            [ -d "$d/out" ] || continue
+            if [ -n "$(find "$d/out" -type f ! -writable -print -quit 2>/dev/null)" ]; then
+              rm -rf "$d" "$(dirname "$(dirname "$d")")/.fingerprint/$(basename "$d")"
+            fi
+          done
+          find "$workDir"/target -path '*/build/*/out/*' -type f ! -user "$(id -u)" -print0 2>/dev/null |
+            while IFS= read -r -d "" f; do
+              cp -p "$f" "$f.own" 2>/dev/null && mv -f "$f.own" "$f" || rm -f "$f.own"
+            done
+          find "$workDir"/target -path '*/build/*/out/*' -type f -user "$(id -u)" ! -perm -u+w \
+            -exec chmod a+rwX {} + 2>/dev/null || true
           CARGO_HOME="$NIX_BUILD_TOP/.cargo" CARGO_TARGET_DIR="$workDir/target" \
             cargo build --release --offline --locked -j "$NIX_BUILD_CORES"
           find "$workDir/target" -mindepth 1 -user "$(id -u)" ! -perm -o+w -exec chmod a+rwX {} + 2>/dev/null || true
