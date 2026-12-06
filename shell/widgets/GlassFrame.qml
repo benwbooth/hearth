@@ -138,6 +138,7 @@ Item {
         target: root.hostWindow
         ignoreUnknownSignals: true
         function onVisibleChanged() { Qt.callLater(root.report); }
+        function onScreenChanged() { Qt.callLater(root.report); }
     }
     onRealGlassChanged: report()
     onVisibleChanged: Qt.callLater(report)

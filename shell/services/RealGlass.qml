@@ -113,7 +113,7 @@ layer-rule {
         const e = entryFor(win, true);
         const rec = e.frames.find(f => f.frame === frame);
         if (rec) {
-            if (sameShape(rec.shape, shape)) return;
+            if (sameShape(rec.shape, shape) && sameTarget(e.target, target(win))) return;
             rec.shape = shape;
         } else {
             e.frames.push({ frame: frame, shape: shape });
@@ -133,6 +133,11 @@ layer-rule {
     function sameShape(a, b) {
         return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
             && a.radius === b.radius && JSON.stringify(a.params) === JSON.stringify(b.params);
+    }
+
+    function sameTarget(a, b) {
+        if (!a && !b) return true;
+        return !!a && !!b && a.namespace === b.namespace && a.output === b.output && a.popup === b.popup;
     }
 
     // Sent right away, not batched with Qt.callLater: shapes are measured in
@@ -157,7 +162,12 @@ layer-rule {
         if (!w || w.exclusiveZone === undefined) return null;
         const ns = w.WlrLayershell ? w.WlrLayershell.namespace : "";
         if (!ns) return null;
-        return { namespace: ns, output: w.screen ? w.screen.name : null, popup: popup };
+        // A window whose screen disconnected has no output (null or ""); never
+        // register a wildcard output: null entry in arbor, or it would linger
+        // and double-draw over the window once the output comes back.
+        const output = w.screen && w.screen.name ? w.screen.name : null;
+        if (!output) return null;
+        return { namespace: ns, output: output, popup: popup };
     }
 
     function round(v) { return Math.round(v * 1000) / 1000; }
@@ -169,15 +179,28 @@ layer-rule {
             const t = target(e.win);
             if (!t) {
                 // The window is gone (a destroyed tooltip, a menu's window,
-                // a bar recreated for its screen): clear what it last sent,
-                // or arbor keeps drawing those panes on the next surface of
-                // that namespace until the shell restarts.
-                if (!e.win && e.target) {
-                    backend.setGlass(Object.assign({}, e.target, { shapes: [] }));
-                    continue;
+                // a bar recreated for its screen) or detached from its output:
+                // clear what it last sent, or arbor keeps drawing those panes
+                // on the next surface of that namespace.
+                if (e.target) {
+                    if (backend.setGlass(Object.assign({}, e.target, { shapes: [] }))) {
+                        e.target = null;
+                        e.sent = "";
+                    } else {
+                        keep.push(e);
+                        continue;
+                    }
                 }
-                if (e.win) keep.push(e);
+                if (e.win && e.win.width !== undefined && e.frames.length > 0) keep.push(e);
                 continue;
+            }
+            // Moved to another output/namespace/popup kind: clear the old target
+            // in arbor before registering the new one.
+            if (e.target && !sameTarget(e.target, t)) {
+                if (backend.setGlass(Object.assign({}, e.target, { shapes: [] }))) {
+                    e.target = null;
+                    e.sent = "";
+                }
             }
             const req = {
                 namespace: t.namespace,
@@ -198,7 +221,9 @@ layer-rule {
             if (json !== e.sent) {
                 if (backend.setGlass(req)) {
                     e.sent = json;
-                    e.target = { namespace: req.namespace, output: req.output, popup: req.popup, key: req.key };
+                    e.target = e.frames.length > 0
+                        ? { namespace: req.namespace, output: req.output, popup: req.popup, key: req.key }
+                        : null;
                 }
             }
             // Forget windows without panes once they're cleared.
