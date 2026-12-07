@@ -35,6 +35,13 @@ let
         ${pkgs.dwarfs}/bin/dwarfsextract -i "$src" -O "$offset" -o "$out"
       else
         unsquashfs -q -d "$out" -o "$offset" "$src"
+        # uruntime puts a stub squashfs first (its AppRun only says "this
+        # is a DwarFS AppImage") and the real DwarFS image after it.
+        if [ -f "$out/AppRun" ] && [ "$(stat -c %s "$out/AppRun")" -lt 4096 ] \
+           && grep -q "DwarFS AppImage" "$out/AppRun" 2>/dev/null; then
+          chmod -R u+w "$out"; rm -rf "$out"; mkdir -p "$out"
+          ${pkgs.dwarfs}/bin/dwarfsextract -i "$src" -O auto -o "$out"
+        fi
       fi' \
       --replace-fail '  # check AppImage signature' '  # No "AI" marker, but squashfs right after the ELF runtime: type 2.
       if [ "$appimageSignature" != "4149" ]; then
