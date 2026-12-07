@@ -134,10 +134,15 @@ def capture(window, path):
     return r.returncode == 0 and os.path.exists(path)
 
 
-def ocr_rows(png, box=None):
+def ocr_rows(png, box=None, level=None):
     """Text rows in the image: [{text, words, x0, y0, x1, y1}] in the
-    image's own pixels (box: a crop, coordinates stay the full image's)."""
+    image's own pixels (box: a crop, coordinates stay the full image's).
+    level=0.75: greys at 75% white and above become white first, so light
+    grey text (a dialog's "Skip for now") reads (ImageMagick -level 0%,75%)."""
     w, h, rows = read_png(png)
+    if level:
+        lut = bytes(min(255, int(v / level)) for v in range(256))
+        rows = [r.translate(lut) for r in rows]
     bw, bh, big = upscaled(w, h, rows, box)
     ox, oy = (box[0], box[1]) if box else (0, 0)
     tmp = png + ".up.png"

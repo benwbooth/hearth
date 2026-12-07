@@ -49,7 +49,9 @@ try:
     k = w / ws[0] if ws and ws[0] else 1.0
     if BUTTONS:
         found = []
-        for r in o.ocr_rows(p, None):
+        # A second pass with light greys darkened: grey-on-white button
+        # labels ("Skip for now") are lost at the plain contrast.
+        for r in o.ocr_rows(p, None) + o.ocr_rows(p, None, level=0.75):
             words = r.get("words") or []
             # One or two words of a row as a label ("Get Started", "Not now").
             for i in range(len(words)):
