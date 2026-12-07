@@ -1661,6 +1661,9 @@ def sandboxed(argv):
     # the desktop skips it (/etc/appimagekit/no_desktopintegration, hearth's
     # appimage module); the same opt-out here until the rig's /etc has it.
     args += ["--setenv", "DESKTOPINTEGRATION", "no"]
+    # Whatever launched the probe (the Claude app's own Electron libraries,
+    # 2026-12-07) must not reach the app's dynamic linker.
+    args += ["--unsetenv", "LD_LIBRARY_PATH", "--unsetenv", "LD_PRELOAD"]
     # Experiments: MENU_PROBE_SANDBOX_ENV="K=V K2=V2" into every sandboxed app.
     for kv in os.environ.get("MENU_PROBE_SANDBOX_ENV", "").split():
         k, _, v = kv.partition("=")

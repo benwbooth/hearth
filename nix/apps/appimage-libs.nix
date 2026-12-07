@@ -26,6 +26,28 @@ let
     let r = builtins.tryEval (let v = get n; in
       if v == null then null else builtins.seq v.outPath v);
     in if r.success && r.value != null then [ r.value ] else [ ]) names;
+  # Links like ncurses' libtinfo.so.6 -> libncursesw.so.6: ldconfig indexes
+  # the target's SONAME (libncursesw.so.6) only, so an AppImage asking for
+  # libtinfo.so.6 through the ld.so cache isn't given it (MicroEmacs, echo;
+  # 2026-12-07). A copy per such link, carrying the link's name as its
+  # SONAME. Only links to another library (a different name before .so);
+  # version links (libfoo.so.6 -> libfoo.so.6.6) are what ldconfig expects.
+  aliasSonames = ps: p.lib.hiPrio (p.runCommand "alias-sonames" { nativeBuildInputs = [ p.patchelf ]; } ''
+    mkdir -p $out/lib
+    for d in ${p.lib.concatMapStringsSep " " (x: "${p.lib.getLib x}/lib ${x}/lib") ps}; do
+      [ -d "$d" ] || continue
+      for f in "$d"/lib*.so.*; do
+        [ -L "$f" ] || continue
+        n=''${f##*/}
+        [ -e "$out/lib/$n" ] && continue
+        s=$(patchelf --print-soname "$f" 2>/dev/null) || continue
+        [ -n "$s" ] && [ "''${s%%.so*}" != "''${n%%.so*}" ] || continue
+        cp -L "$f" "$out/lib/$n"
+        chmod u+w "$out/lib/$n"
+        patchelf --set-soname "$n" "$out/lib/$n"
+      done
+    done
+  '');
 in
 # libcurl.so.4 as Debian and Ubuntu ship it: the OpenSSL build, versioned
 # CURL_OPENSSL_4. appimageTools' default list carries curlWithGnuTls, whose
@@ -48,7 +70,7 @@ in
     chmod u+w $out/lib/libxdo.so.3
     patchelf --set-soname libxdo.so.3 $out/lib/libxdo.so.3
   '')) ] ++
-pick [
+(let picked = pick [
   "libepoxy" "libxshmfence" "zstd" "libxcrypt-legacy" "libva" "elfutils" "lz4"
   "webkitgtk_4_1" "webkitgtk_6_0" "nghttp2" "keybinder3" "gtk2" "glibmm_2_4" "libpng"
   "libcdio" "avahi" "mpv-unwrapped" "libgcrypt" "libgpg-error" "libsecret" "libnotify"
@@ -84,4 +106,5 @@ pick [
   if q == null then [ ] else builtins.filter (x: x != null) [ (q.qtbase or null) (q.qtdeclarative or null) (q.qtwayland or null) ])
 ++ (let q = p.libsForQt5 or null; in if q == null then [ ] else builtins.filter (x: x != null) [ q.qtbase (q.qtserialport or null) ])
 # KF6 Config (KDE apps packaged without it; 1 in the survey)
-++ (let k = p.kdePackages or null; in if k == null || !(k ? kconfig) then [ ] else [ k.kconfig ])
+++ (let k = p.kdePackages or null; in if k == null || !(k ? kconfig) then [ ] else [ k.kconfig ]);
+in picked ++ [ (aliasSonames picked) ])
