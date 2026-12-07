@@ -14,11 +14,12 @@
 #   sharun's loader finds no libdl/libGL/libX11 (WindWaker HD editor...).
 # - The FHS env's libwayland-client preloaded into AppImages that bundle an
 #   older one, so the host Mesa's EGL driver loads (see below).
-# - Electron AppImages on Wayland start with --disable-gpu-compositing: the
-#   Chromium they bundle fails eglCreateImage (0x3009) on its own buffers
-#   under Mesa 26, its GPU process restarts in a loop and no window ever maps
-#   (54 AppImages in the survey; GitHub Desktop, Deadbolt). With the flag they
-#   open and their menus read. HEARTH_ELECTRON_GPU_COMPOSITING=1 skips it.
+# - Electron AppImages on Wayland whose bundled Chromium fails eglCreateImage
+#   (0x3009) on its own buffers under Mesa 26 (its GPU process restarts in a
+#   loop, no window ever maps; DeeChat, StreamGrid) are restarted with
+#   --disable-gpu-compositing, and remembered in
+#   ~/.cache/hearth/electron-no-gpu; the rest keep the GPU (GitHub Desktop).
+#   HEARTH_ELECTRON_GPU_COMPOSITING=1 never falls back.
 pkgs:
 let
   orig = pkgs.appimageTools.appimage-exec;
@@ -57,12 +58,53 @@ let
          [ -n "$(find "$APPDIR" -name "libwayland-client.so.0*" -print -quit 2>/dev/null)" ]; then
         export LD_PRELOAD="/usr/lib64/libwayland-client.so.0''${LD_PRELOAD:+ $LD_PRELOAD}"
       fi
-      # An Electron app (its app.asar or chrome-sandbox) on Wayland: no GPU
-      # compositing (the bundled Chromium cannot import its own buffers).
+      # An Electron app (its app.asar or chrome-sandbox) on Wayland: some
+      # bundled Chromiums fail eglCreateImage (0x3009) on their own buffers
+      # under Mesa 26, now and then, and their GPU process crash-loops with
+      # no window (DeeChat, StreamGrid, GitHub Desktop; one restart is
+      # recovered from). It starts with the GPU; on a crash loop
+      # it is stopped and started again without GPU compositing, which is
+      # remembered for that AppImage (Ben, 2026-12-07: only when needed).
       if [ -z "''${HEARTH_ELECTRON_GPU_COMPOSITING:-}" ] && [ -n "''${WAYLAND_DISPLAY:-}" ] \
          && [ "''${ELECTRON_OZONE_PLATFORM_HINT:-auto}" != x11 ] \
          && { [ -e "$APPDIR/chrome-sandbox" ] || [ -e "$APPDIR/resources/app.asar" ]; }; then
-        exec "$APPDIR/AppRun" --disable-gpu-compositing "$@"
+        nogpu="''${XDG_CACHE_HOME:-$HOME/.cache}/hearth/electron-no-gpu"
+        key=$(basename "$APPDIR")
+        if [ -e "$nogpu/$key" ]; then
+          exec "$APPDIR/AppRun" --disable-gpu-compositing "$@"
+        fi
+        mkdir -p "$nogpu"
+        fail="$nogpu/$key.$$"
+        rm -f "$fail"
+        exec 3<&0
+        set -m  # the app in its own process group, to stop all of it
+        "$APPDIR/AppRun" "$@" <&3 2> >(n=0; while IFS= read -r l; do
+            printf "%s\n" "$l" >&2
+            case $l in
+              # One GPU process restart is recovered from; the failing ones
+              # crash-loop (3+ before Chromium gives up).
+              *"GPU process exited unexpectedly"*)
+                n=$((n + 1)); [ "$n" -eq 3 ] && : > "$fail" ;;
+              *"GPU process isn"?"t usable"*) : > "$fail" ;;
+            esac
+          done) &
+        pid=$!
+        set +m
+        trap "kill -TERM -- -$pid 2>/dev/null" TERM INT HUP
+        for _ in $(seq 120); do
+          kill -0 "$pid" 2>/dev/null || break
+          if [ -e "$fail" ]; then
+            kill -TERM -- "-$pid" 2>/dev/null
+            wait "$pid" 2>/dev/null
+            mv -f "$fail" "$nogpu/$key"
+            echo "hearth: $key: the GPU process crash-loops; restarting without GPU compositing" >&2
+            trap - TERM INT HUP
+            exec "$APPDIR/AppRun" --disable-gpu-compositing "$@" <&3
+          fi
+          sleep 0.5
+        done
+        wait "$pid"
+        exit $?
       fi
       exec "$APPDIR/AppRun" "$@"'
     chmod +x $out/bin/appimage-exec.sh
