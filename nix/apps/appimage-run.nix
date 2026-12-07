@@ -12,6 +12,8 @@
 #   "anylinux" builds) unpacked with dwarfsextract: unsquashfs can't, and
 #   run as is they extract themselves and use the bare NixOS root, where
 #   sharun's loader finds no libdl/libGL/libX11 (WindWaker HD editor...).
+# - The FHS env's libwayland-client preloaded into AppImages that bundle an
+#   older one, so the host Mesa's EGL driver loads (see below).
 # - Electron AppImages on Wayland start with --disable-gpu-compositing: the
 #   Chromium they bundle fails eglCreateImage (0x3009) on its own buffers
 #   under Mesa 26, its GPU process restarts in a loop and no window ever maps
@@ -46,7 +48,16 @@ let
       fi
 
       # check AppImage signature' \
-      --replace-fail '  exec "$APPDIR/AppRun" "$@"' '  # An Electron app (its app.asar or chrome-sandbox) on Wayland: no GPU
+      --replace-fail '  exec "$APPDIR/AppRun" "$@"' '  # An AppImage carrying its own (older) libwayland-client: the host Mesa
+      # (26.3: wl_fixes_interface, libwayland 1.24) loaded into it fails, and
+      # WebKitGTK/Tauri apps abort "Could not create default EGL display:
+      # EGL_BAD_PARAMETER" (Pomotroid; 65 in the survey). The FHS env newer
+      # copy first: libwayland keeps every older symbol.
+      if [ -e /usr/lib64/libwayland-client.so.0 ] && \
+         [ -n "$(find "$APPDIR" -name "libwayland-client.so.0*" -print -quit 2>/dev/null)" ]; then
+        export LD_PRELOAD="/usr/lib64/libwayland-client.so.0''${LD_PRELOAD:+ $LD_PRELOAD}"
+      fi
+      # An Electron app (its app.asar or chrome-sandbox) on Wayland: no GPU
       # compositing (the bundled Chromium cannot import its own buffers).
       if [ -z "''${HEARTH_ELECTRON_GPU_COMPOSITING:-}" ] && [ -n "''${WAYLAND_DISPLAY:-}" ] \
          && [ "''${ELECTRON_OZONE_PLATFORM_HINT:-auto}" != x11 ] \
