@@ -8,6 +8,10 @@
 # - AppImages whose runtime lacks the "AI\x02" marker (Feather Wallet's and
 #   others' static runtimes) but carry a squashfs image right after the ELF
 #   runtime are opened as type 2 instead of "Not an AppImage file".
+# - uruntime AppImages (a DwarFS image after the runtime; pkgforge's
+#   "anylinux" builds) unpacked with dwarfsextract: unsquashfs can't, and
+#   run as is they extract themselves and use the bare NixOS root, where
+#   sharun's loader finds no libdl/libGL/libX11 (WindWaker HD editor...).
 # - Electron AppImages on Wayland start with --disable-gpu-compositing: the
 #   Chromium they bundle fails eglCreateImage (0x3009) on its own buffers
 #   under Mesa 26, its GPU process restarts in a loop and no window ever maps
@@ -22,11 +26,20 @@ let
     chmod +w $out/bin/appimage-exec.sh
     substituteInPlace $out/bin/appimage-exec.sh \
       --replace-fail 'pv "$src" | bsdtar -x -C "$out" -f -' 'bsdtar -x -C "$out" -f "$src"' \
+      --replace-fail '      unsquashfs -q -d "$out" -o "$offset" "$src"' '      if [ "$(dd if="$src" bs=1 skip="$offset" count=6 status=none 2>/dev/null)" = DWARFS ]; then
+        # uruntime (DwarFS) AppImages
+        mkdir -p "$out"
+        ${pkgs.dwarfs}/bin/dwarfsextract -i "$src" -O "$offset" -o "$out"
+      else
+        unsquashfs -q -d "$out" -o "$offset" "$src"
+      fi' \
       --replace-fail '  # check AppImage signature' '  # No "AI" marker, but squashfs right after the ELF runtime: type 2.
       if [ "$appimageSignature" != "4149" ]; then
         local sqoff
         sqoff=$(LC_ALL=C readelf -h "$src" | awk '"'"'NR==13{e_shoff=$5} NR==18{e_shentsize=$5} NR==19{e_shnum=$5} END{print e_shoff+e_shentsize*e_shnum}'"'"')
-        if [ "$(dd if="$src" bs=1 skip="$sqoff" count=4 status=none 2>/dev/null)" = hsqs ]; then
+        local magic
+        magic=$(dd if="$src" bs=1 skip="$sqoff" count=6 status=none 2>/dev/null)
+        if [ "''${magic:0:4}" = hsqs ] || [ "$magic" = DWARFS ]; then
           appimageSignature=4149
           appimageType=02
         fi
