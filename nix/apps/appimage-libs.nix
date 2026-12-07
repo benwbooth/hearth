@@ -42,6 +42,11 @@ in
     cp -L ${p.bzip2.out}/lib/libbz2.so.1 $out/lib/libbz2.so.1.0
     chmod u+w $out/lib/libbz2.so.1.0
     patchelf --set-soname libbz2.so.1.0 $out/lib/libbz2.so.1.0
+    # xdotool 4's libxdo under the name Debian/Ubuntu 22.04-24.04 ship
+    # (libxdo.so.3; 2 AppImages, 2026-12-07)
+    cp -L ${p.xdotool}/lib/libxdo.so.4 $out/lib/libxdo.so.3
+    chmod u+w $out/lib/libxdo.so.3
+    patchelf --set-soname libxdo.so.3 $out/lib/libxdo.so.3
   '')) ] ++
 pick [
   "libepoxy" "libxshmfence" "zstd" "libxcrypt-legacy" "libva" "elfutils" "lz4"
@@ -64,4 +69,15 @@ pick [
   # 2026-12-04: the last ones more than one AppImage or a common stack asks for
   "json-glib" "gtksourceview5" "libmd" "libXpm" "libsndfile" "sane-backends" "pcsclite"
   "gtk4-layer-shell" "sdl3-image" "fftw" "taglib" "libusb-compat-0_1" "libopus"
+  # 2026-12-07: the survey's remaining "cannot open shared object" names
+  # that a nixpkgs package carries at the same SONAME (libxml2.so.2 is
+  # 2.13; 2.14+ is libxml2.so.16). Qt only fills what an AppImage didn't
+  # bundle: its own copies come first on LD_LIBRARY_PATH.
+  "libgee" "giflib" "nettle" "openblas" "sdl3-ttf" "libssh" "libXpresent" "libXaw"
+  "capstone_4" "libdvdnav" "libxcrypt" "acl" "libarchive" "libinput" "libselinux"
+  "ffmpeg_7" "ffmpeg_6" "ffmpeg_4" "tk" "libxml2_13" "ncurses" "libqt5pas"
 ]
+# Qt 5 and 6 for AppImages that leave Qt to the system (6 in the survey).
+++ (let q = p.qt6 or null; in
+  if q == null then [ ] else builtins.filter (x: x != null) [ (q.qtbase or null) (q.qtdeclarative or null) (q.qtwayland or null) ])
+++ (let q = p.libsForQt5 or null; in if q == null then [ ] else [ q.qtbase ])
