@@ -15,6 +15,8 @@ import ".."
 //               Settings > Screenshots (Ctrl+S)
 //   Save As…    pick the place, name and format (Ctrl+Shift+S)
 //   Show        open the folder with the saved file selected
+//   Print       the picture with your marks, in Grove Preview's Print sheet
+//               (printer, paper, copies, layout; Ctrl+P)
 //   New         take another screenshot
 // Drag the picture into another app (with the Select tool) to drop it as
 // a file. Tools: arrow, rectangle, ellipse, freehand, highlighter, text,
@@ -123,6 +125,12 @@ Scope {
             }
             function copyPath() { save(p => { Screenshots.copyText(p); flash("Copied " + p.replace(Screenshots.home, "~")); }); }
             function showFolder() { save(p => Screenshots.showInFolder(p)); }
+            // Grove Preview's Print sheet (CUPS: printer, paper, copies,
+            // two-sided, colour), not a second print dialog here. It opens on
+            // the picture as marked up now and closes once the job is sent.
+            function print() {
+                exportPng(f => { Launch.run(["grove", "--print", f], "grove-preview"); flash("Opening Print…"); });
+            }
             function newShot() { Screenshots.closeEditor(); Screenshots.later(0, () => Screenshots.overlayRequested("")); }
 
             // Save As: the desktop's file chooser (the portal, so grove),
@@ -162,6 +170,7 @@ Scope {
                 function crop(x: int, y: int, w: int, h: int): void { win.crop = { x: x, y: y, w: w, h: h }; win.commit(); }
                 function save(): void { win.save(); }
                 function copy(): void { win.copy(); }
+                function print(): void { win.print(); }
                 function undo(): void { win.undo(); }
                 function savedPath(): string { return win.savedPath; }
             }
@@ -169,6 +178,7 @@ Scope {
             Shortcut { sequence: StandardKey.Copy; onActivated: win.copy() }
             Shortcut { sequence: "Ctrl+S"; onActivated: win.save() }
             Shortcut { sequence: "Ctrl+Shift+S"; onActivated: win.saveAs() }
+            Shortcut { sequence: StandardKey.Print; onActivated: win.print() }
             Shortcut { sequence: StandardKey.Undo; onActivated: win.undo() }
             Shortcut { sequences: [StandardKey.Redo]; onActivated: win.redo() }
             Shortcut { sequence: "Ctrl+Shift+Z"; onActivated: win.redo() }
@@ -228,6 +238,7 @@ Scope {
                         BarButton { icon: "edit-copy"; text: "Copy"; tooltip: "Copy the picture to the clipboard (Ctrl+C)"; onClicked: win.copy() }
                         BarButton { icon: "edit-paste-in-place"; tooltip: "Copy Path: save, then copy where the file is"; onClicked: win.copyPath() }
                         BarButton { icon: "folder-open"; tooltip: "Show the saved file in its folder"; onClicked: win.showFolder() }
+                        BarButton { icon: "document-print"; tooltip: "Print… (Ctrl+P): the picture with your marks"; onClicked: win.print() }
                         BarButton { icon: "document-save-as"; tooltip: "Save As… (Ctrl+Shift+S): pick the place, name and format"; onClicked: win.saveAs() }
                         Item { width: 4; height: 1 }
                         PushButton {

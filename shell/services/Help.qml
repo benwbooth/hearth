@@ -67,7 +67,7 @@ Singleton {
         { title: "Screenshot of a region", keys: "Super+Shift+Print, Super+Shift+S", run: () => Screenshots.overlayRequested("region") },
         { title: "Record the screen, a window or a region (video); stop from the menu bar", keys: "Super+Shift+R", run: () => Screenshots.overlayRequested("record") },
         { title: "Screenshot tool: drag a region, handles resize, arrows nudge (Shift resizes), Enter takes it, Esc cancels; R W S A switch mode", keys: "Print" },
-        { title: "Screenshot window: mark up with arrows, boxes, text, numbers, blur; Ctrl+C copies, Ctrl+S saves, drag the picture into an app", keys: "Ctrl+C, Ctrl+S, Ctrl+Z" },
+        { title: "Screenshot window: mark up with arrows, boxes, text, numbers, blur; Ctrl+C copies, Ctrl+S saves, Ctrl+P prints, drag the picture into an app", keys: "Ctrl+C, Ctrl+S, Ctrl+P, Ctrl+Z" },
         { title: "Settings: screenshots: what Print does, folder, file name, format, copy/save right away, pointer, window shadow, recordings", pane: "screenshots" },
         { title: "Search: apps, documents, folders, pictures, settings; calculate and convert units", keys: "Super+Space", run: () => Search.toggle() },
         { title: "Search keys: ↑ ↓ choose, Tab or Ctrl+↑ Ctrl+↓ jump between groups, Enter opens, Ctrl+Enter shows the file in the file manager, Ctrl+C copies, Ctrl+K more actions, Esc clears then closes", keys: "Super+Space", run: () => Search.toggle() },
