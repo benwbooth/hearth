@@ -66,6 +66,7 @@ Singleton {
     Instantiator {
         id: gpuInst
         model: root.gpus
+        onObjectAdded: (index, object) => root.restoreGpu(index, object)
         delegate: QtObject {
             required property var modelData
             property SysFile busy: SysFile { path: modelData.dev + "/gpu_busy_percent" }
@@ -202,6 +203,68 @@ Singleton {
         interval: 10000; running: true; repeat: true; triggeredOnStart: true
         onTriggered: if (!diskProbe.running) diskProbe.running = true
     }
+
+    // ---- across restarts ---------------------------------------------------
+    // The last readings, kept in $XDG_RUNTIME_DIR (memory, not disk) every
+    // few seconds and shown at once when the shell starts again: the graphs
+    // came up empty (0%, no GPUs or temperatures) until the hardware probe
+    // and two CPU samples were in, then jumped and shifted the bar.
+    readonly property string cachePath: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/hearth/sysstats.json"
+    FileView {
+        id: cacheFile
+        path: root.cachePath
+        blockLoading: true
+        printErrors: false
+        atomicWrites: true
+    }
+    function save() {
+        const g = [];
+        for (let i = 0; i < gpuFiles.count; i++) {
+            const o = gpuFiles.objectAt(i);
+            if (o) g.push({ usage: o.usage, vramUsed: o.vramUsed, tempC: o.tempC, hist: o.hist, vhist: o.vhist });
+        }
+        cacheFile.setText(JSON.stringify({
+            t: Date.now(), gpus: gpus, cpuTempPath: cpuTempPath, netIfaces: netIfaces, cpuCount: cpuCount,
+            cpuUsage: cpuUsage, cpuTempC: cpuTempC, memPercent: memPercent, memUsed: memUsed, memTotal: memTotal,
+            netDown: netDown, netUp: netUp, peakNet: peakNet, hCpu: hCpu, hMem: hMem,
+            diskPercent: diskPercent, diskUsed: diskUsed, diskSize: diskSize, diskVolumes: diskVolumes, hDisk: hDisk,
+            gpu: g
+        }));
+    }
+    onTickChanged: if (tick > 2 && tick % 5 === 0) save()
+    function restore() {
+        let c = null;
+        try { c = JSON.parse(cacheFile.text()); } catch (e) { return; }
+        // Not from before a sleep or a long stop: those numbers would mislead.
+        if (!c || !(Date.now() - c.t < 600000)) return;
+        if (!gpus.length && c.gpus) gpus = c.gpus;
+        if (!cpuTempPath) cpuTempPath = c.cpuTempPath || "";
+        if (!netIfaces.length && c.netIfaces) netIfaces = c.netIfaces;
+        if (!cpuCount) cpuCount = c.cpuCount || 0;
+        cpuUsage = c.cpuUsage || 0; cpuTempC = c.cpuTempC || 0;
+        memPercent = c.memPercent || 0; memUsed = c.memUsed || 0; memTotal = c.memTotal || 0;
+        netDown = c.netDown || 0; netUp = c.netUp || 0; peakNet = c.peakNet || 1;
+        hCpu = c.hCpu || []; hMem = c.hMem || [];
+        if (!diskSize) {
+            diskPercent = c.diskPercent || 0; diskUsed = c.diskUsed || 0; diskSize = c.diskSize || 0;
+            diskVolumes = c.diskVolumes || []; hDisk = c.hDisk || [];
+        }
+        cachedGpu = c.gpu || [];
+        for (let i = 0; i < gpuFiles.count; i++) restoreGpu(i, gpuFiles.objectAt(i));
+        tick++;
+    }
+    // Per GPU, also when its sample object is made after restore() (the
+    // Instantiator follows `gpus`).
+    property var cachedGpu: []
+    function restoreGpu(i, o) {
+        const v = cachedGpu[i];
+        if (!o || !v || o.hist.length) return;
+        o.usage = v.usage || 0; o.vramUsed = v.vramUsed || 0; o.tempC = v.tempC || 0;
+        o.hist = v.hist || []; o.vhist = v.vhist || [];
+        tick++;
+    }
+    // Before the first sample (the sampling Timer starts on the same tick).
+    Component.onCompleted: restore()
 
     // Idle for the last ~30 samples and not driving a display: folded away.
     function gpuIdle(k) {
