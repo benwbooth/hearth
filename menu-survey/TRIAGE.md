@@ -185,7 +185,7 @@ Waiting on Ben:
 | /etc/nixos lock bump + rebuild | Brings hearth's global-menu module changes live: X11-only Flatpaks told the session is X11 (d443f6a), JDK_JAVA_OPTIONS blank for Flatpaks (a94640d). Held back while another session's /etc/nixos migration is uncommitted |
 | Electron apps with run-time menus (BlueMail, Mailspring, Mattermost, Google Chat, PicGo) | Their menu exists only over X11 dbusmenu; a per-app X11 launch rule would give it back at the cost of XWayland scaling and title-bar dragging |
 | KDE Qt Quick apps missing QML modules (KHangMan, Calligra, Artikulate, Calindori) | Need Kirigami Addons / QtMultimedia on the session's QML path (KDE libraries) or a nixpkgs fix |
-| Electron AppImages on X11 (41) | Their menus work over X11; hearth could start Electron AppImages on X11 (XWayland scaling and dragging costs as above) or leave them on Wayland, untested on the real display |
+| ~~Electron AppImages on X11 (41)~~ | **Decided 2026-12-07 (Ben): keep Wayland.** No X11 rule; they're blocked:electron-wayland-only |
 | EFL apps (Terminology, Ephoto) | Need AT-SPI's ScreenReaderEnabled session-wide (CPU and memory in every Chromium/Electron/Firefox) |
 
 Left as is, with why (see data/triaged.tsv): run as root (pkexec), need an

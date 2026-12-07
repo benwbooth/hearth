@@ -395,8 +395,9 @@ def machine_row(r):
         # An Electron AppImage whose GPU process dies on Wayland in the rig
         # and shows full menus on X11 (menu-probe's x11 attempt): the desktop
         # starts it on Wayland (ELECTRON_OZONE_PLATFORM_HINT=auto), so it
-        # needs that switch (or works there; the rig can't tell).
-        status, solution = "todo", "todo"
+        # needs that switch (or works there; the rig can't tell). Ben,
+        # 2026-12-07: Electron AppImages stay on Wayland, no X11 rule.
+        status, solution = "blocked", "todo"
     elif today == "no-window":
         status, solution = "retest", "todo"
     elif today == "full":
@@ -448,7 +449,9 @@ def rebuild():
     cats = app_categories()
     lever = {r["attr"]: r["lever"] for r in db.execute("select attr, lever from results where best = 'full'")}
     for r in rows:
-        if r["status"] != "done" and lever.get(r["attr"]) in ("chromium-a11y", "electron+libdbusmenu", "x11"):
+        if r["status"] != "done" and lever.get(r["attr"]) == "x11" and r["measured"] == "no-window":
+            r["gap"] = "blocked:electron-wayland-only"
+        elif r["status"] != "done" and lever.get(r["attr"]) in ("chromium-a11y", "electron+libdbusmenu", "x11"):
             r["gap"] = "needs-switch:" + lever[r["attr"]]
         elif r["status"] != "done":
             r["gap"] = gap_of(r["measured"], r["toolkit"], probes.get(r["attr"]))
@@ -638,6 +641,7 @@ GAP_NOTES = {
     "electron-silent": "Electron app that starts and never makes a window (no renderer process); causes ruled out in TRIAGE.md, retest",
     "blocked:needs-network": "Needs the network on its first start (sign-in, download, update check that blocks); the rig runs downloaded apps offline",
     "needs-switch:x11": "Electron AppImage: no window on Wayland in the rig (GPU process dies), full menus on X11",
+    "blocked:electron-wayland-only": "Electron AppImage with menus only over X11 (no window on Wayland in the rig); Ben 2026-12-07: they stay on Wayland",
     "needs-switch:electron+libdbusmenu": "Electron on X11: full menus with libdbusmenu on its library path (its wrapper)",
     "no-a11y:unknown": "No accessibility tree, toolkit not recognized (iced, egui, Slint, Flutter, own engines): menu modules from source (gen-module.py) or the local model",
     "no-a11y:custom-drawn": "Draws its own UI (GPU/canvas): menu modules from its key bindings",
