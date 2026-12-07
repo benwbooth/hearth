@@ -1073,6 +1073,17 @@ def attempt_windows(attr, before, win, wait_menu, escaped=False):
                 if again and again["n_items"] > best["n_items"]:
                     again["first_run_pressed"] = pressed
                     best = again
+    if not full_menus(best) and not escaped and not best.get("first_run_pressed"):
+        # The same first-run step for a window without an accessibility tree
+        # (Electron, Flutter, drawn UIs): its buttons read off the screen and
+        # clicked through arbor, a few screens deep.
+        pressed = ocr_firstrun(best)
+        if pressed:
+            time.sleep(3)
+            again = attempt_windows(attr, before, win, wait_menu, escaped="ocr-wizard")
+            if again and again["n_items"] > best["n_items"]:
+                again["first_run_pressed"] = pressed
+                best = again
     if not real_menus(best) and not escaped and best.get("result") == "fallback" and "ocr_top" not in best:
         # The strip now, while the window is surely up: Escape below can
         # close it (most strips were missed: "no window").
@@ -1255,6 +1266,48 @@ def ocr_top(r):
         r["ocr_top"] = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError, AttributeError):
         r["ocr_top"] = {"error": (getattr(res, "stderr", "") or "")[-200:]}
+
+
+# Which first-run word to click first: the ones that leave things as they are.
+OCR_BUTTON_ORDER = ["skip", "not now", "no thanks", "maybe later", "remind me later", "later", "dismiss", "got it",
+                    "close", "done", "finish", "get started", "let's go", "start", "continue", "next", "ok", "okay",
+                    "i agree", "agree", "accept"]
+
+
+def ocr_firstrun(r, rounds=3):
+    """Click through a first-run window with no accessibility tree: the
+    button words screen reading finds (scripts/ocr-top.py --buttons), the
+    least committal first, up to `rounds` screens. The labels clicked."""
+    ws = [w for w in windows() if w.get("app_id") != "org.quickshell"]
+    title = (r.get("window") or {}).get("title")
+    wid = next((w["id"] for w in ws if w.get("title") == title), None) or (max(w["id"] for w in ws) if ws else None)
+    helpers = os.path.join(HEARTH_PKG or "/run/current-system/sw", "share", "hearth", "helpers")
+    tess = tool("tesseract")
+    if wid is None or not tess:
+        return []
+    pressed = []
+    for _ in range(rounds):
+        res = rig("run", "env", f"XDG_RUNTIME_DIR={os.environ['XDG_RUNTIME_DIR']}", f"PATH={tess}/bin:{os.environ.get('PATH', '')}",
+                  sys.executable, "-I", os.path.join(ROOT, "scripts", "ocr-top.py"), "--buttons", str(wid), helpers, timeout=60)
+        try:
+            found = json.loads(res.stdout.strip().splitlines()[-1]).get("buttons") or []
+        except (ValueError, IndexError, AttributeError):
+            found = []
+        r.setdefault("ocr_buttons", []).append([b[0] for b in found])
+        if not found:
+            break
+        found.sort(key=lambda b: OCR_BUTTON_ORDER.index(b[0].lower()) if b[0].lower() in OCR_BUTTON_ORDER else 99)
+        label, x, y = found[0]
+        rig("run", "arbor", "msg", "action", "click-window", "--id", str(wid), "--x", str(x), "--y", str(y))
+        pressed.append(label)
+        time.sleep(1.5)
+        if wid not in [w["id"] for w in windows()]:
+            # That window closed: the next one in front, if the app opened one.
+            ws = [w for w in windows() if w.get("app_id") != "org.quickshell"]
+            if not ws:
+                break
+            wid = max(w["id"] for w in ws)
+    return pressed
 
 
 def late_check(rows):

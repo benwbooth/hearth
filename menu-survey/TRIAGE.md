@@ -164,7 +164,7 @@ Left, with why:
 | Group | Apps | Why |
 |---|---:|---|
 | App packaging | ~170 | The AppImage bundles part of a library stack and takes the rest from the host (old libgio + new libgmodule, old FreeType under fontconfig, old libmount under glib, old nettle under gnutls), needs a system .NET, or isn't an x86_64 program. Broken on any current distro. Proposal: impossible (the app's bug) |
-| Electron on Wayland in the rig | 41 | Chromium's GPU process can't import its own buffers on the headless rig (eglCreateImage 0x3009) and no window maps; over X11 the same apps show full menus (needs-switch:x11). Whether they work on the real display is untested here. Decision below |
+| Electron on Wayland | 34 | Fixed for 11 of 49 (a351583): Chromium's GPU process couldn't import its own buffers (eglCreateImage 0x3009); appimage-run now starts Electron AppImages on Wayland with --disable-gpu-compositing and GitHub Desktop, DeeChat, StreamGrid and 8 more open with full menus. The rest (Deadbolt, PlainRepo, Plano...) run fine but never map: they create the window with show:false and show it from 'ready-to-show', which Electron documents as not supported on Wayland (a wl_surface and buffer exist, no xdg_toplevel is ever asked for). Only the app can fix that (show on did-finish-load); NODE_OPTIONS --require is ignored in packaged Electron, background-throttling switches don't help. Over X11 they work. blocked:electron-wayland-only |
 | Silent Electron apps | ~150 | Start, never create a window: no renderer process. Ruled out: GPU (software GL, --disable-gpu), the Chromium sandbox, Wayland vs X11, keyring, the portal, the a11y bridge, slow start (3 min). Left: they may wait on the network the rig withholds (untrusted downloads run offline). Proposal: impossible in the rig, unverified on the desktop |
 | Never painted | 70 | The window stayed one flat colour for the whole probe (strip variance 0): nothing to read. Retest later |
 | First-run dialogs | ~100 | Setup or "locate your game files" windows in front of the main one; games recompiled from console dumps need the user's own copy |
@@ -185,7 +185,7 @@ Waiting on Ben:
 | /etc/nixos lock bump + rebuild | Brings hearth's global-menu module changes live: X11-only Flatpaks told the session is X11 (d443f6a), JDK_JAVA_OPTIONS blank for Flatpaks (a94640d). Held back while another session's /etc/nixos migration is uncommitted |
 | Electron apps with run-time menus (BlueMail, Mailspring, Mattermost, Google Chat, PicGo) | Their menu exists only over X11 dbusmenu; a per-app X11 launch rule would give it back at the cost of XWayland scaling and title-bar dragging |
 | KDE Qt Quick apps missing QML modules (KHangMan, Calligra, Artikulate, Calindori) | Need Kirigami Addons / QtMultimedia on the session's QML path (KDE libraries) or a nixpkgs fix |
-| ~~Electron AppImages on X11 (41)~~ | **Decided 2026-12-07 (Ben): keep Wayland.** No X11 rule; they're blocked:electron-wayland-only |
+| ~~Electron AppImages on X11 (41)~~ | **Decided 2026-12-07 (Ben): keep Wayland.** No X11 rule; 11 now work on Wayland, the 'ready-to-show' ones stay blocked:electron-wayland-only |
 | EFL apps (Terminology, Ephoto) | Need AT-SPI's ScreenReaderEnabled session-wide (CPU and memory in every Chromium/Electron/Firefox) |
 
 Left as is, with why (see data/triaged.tsv): run as root (pkexec), need an
