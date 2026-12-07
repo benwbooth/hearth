@@ -226,6 +226,26 @@ def gap_of(measured, toolkit, p):
                          ("traceback", "blocked:app-crash"), ("bail out", "blocked:app-crash")):
             if pat in log:
                 return gap
+        # Patterns a substring can't say (2026-12-04, from the probe's error lines).
+        for rx, gap in ((r"readelf: error: not an elf file", "blocked:install-failed"),  # the download isn't an AppImage
+                        (r"error: runtime/\S+ not installed", "blocked:install-failed"),  # a Flatpak runtime that didn't install
+                        # The AppImage's AppRun runs a file it doesn't ship, or
+                        # one at a path only its .deb would install.
+                        (r"line \d+: \S+: (no such file or directory|permission denied|is a directory)", "blocked:app-packaging"),
+                        (r"env: .(/usr|/opt)/\S+.: no such file or directory", "blocked:app-packaging"),
+                        (r"could not find the qt platform plugin", "blocked:app-packaging")):
+            if re.search(rx, log):
+                return gap
+        # Wanted the network the rig withholds (downloaded apps run offline):
+        # a fetch or name lookup failed before any window.
+        if re.search(r"err_internet_disconnected|err_name_not_resolved|enotfound|getaddrinfo|network is unreachable|"
+                     r"could not resolve|temporary failure in name resolution|failed to fetch|dns error|error sending request", log):
+            return "blocked:needs-network"
+        # Electron's start-up noise and nothing else: no renderer ever starts.
+        # GPU, sandbox, Wayland/X11, keyring, portal, a11y bridge and a 3-minute
+        # wait ruled out (TRIAGE.md, 2026-12-03); still a retest, not proven.
+        if re.search(r"atk-bridge|appmenu-gtk-module|electron|zygote", log) and not re.search(r"error|fatal|exception", log):
+            return "electron-silent"
         return "harness-no-window"
     if measured == "burger":
         return "burger-only"
@@ -615,6 +635,8 @@ def markdown():
 
 GAP_NOTES = {
     "needs-switch:chromium-a11y": "Electron/Chromium: full menus with --force-renderer-accessibility (hearth.lib.globalMenu.electronFlags in its wrapper)",
+    "electron-silent": "Electron app that starts and never makes a window (no renderer process); causes ruled out in TRIAGE.md, retest",
+    "blocked:needs-network": "Needs the network on its first start (sign-in, download, update check that blocks); the rig runs downloaded apps offline",
     "needs-switch:x11": "Electron AppImage: no window on Wayland in the rig (GPU process dies), full menus on X11",
     "needs-switch:electron+libdbusmenu": "Electron on X11: full menus with libdbusmenu on its library path (its wrapper)",
     "no-a11y:unknown": "No accessibility tree, toolkit not recognized (iced, egui, Slint, Flutter, own engines): menu modules from source (gen-module.py) or the local model",
