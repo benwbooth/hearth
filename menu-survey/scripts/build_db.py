@@ -167,9 +167,12 @@ def main():
                         ",".join(r.get("flatpak_talk") or []), r.get("via_flathub"), r.get("toolkit"),
                         r.get("shot"), r.get("error"), "\n".join(r.get("log_tail") or []), seq))
     db.executescript("""
-    create view last_probe as
+    -- A table, not a view: results' correlated subqueries would re-group
+    -- every probe row for each app (40+ min at 14.5k apps, 2026-12-07).
+    create table last_probe as
       select p.* from probes p join (select attr, variant, max(seq) s from probes group by 1, 2) m
         on p.attr = m.attr and p.variant = m.variant and p.seq = m.s;
+    create index last_probe_attr on last_probe(attr, variant);
     create view results as
       select a.rank, a.attr, a.source, round(a.pop, 3) as pop, t.toolkit,
              s.outcome as today, s.route as route_today, s.menus as menus_today,

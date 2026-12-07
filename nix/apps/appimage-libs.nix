@@ -76,8 +76,12 @@ pick [
   "libgee" "giflib" "nettle" "openblas" "sdl3-ttf" "libssh" "libXpresent" "libXaw"
   "capstone_4" "libdvdnav" "libxcrypt" "acl" "libarchive" "libinput" "libselinux"
   "ffmpeg_7" "ffmpeg_6" "ffmpeg_4" "tk" "libxml2_13" "ncurses" "libqt5pas"
+  # and the next library each of those then asked for
+  "cjson" "libvpl" "openldap" "slang" "libdvdread" "geoclue2" "tcl" "fuse3" "libfontenc"
 ]
 # Qt 5 and 6 for AppImages that leave Qt to the system (6 in the survey).
 ++ (let q = p.qt6 or null; in
   if q == null then [ ] else builtins.filter (x: x != null) [ (q.qtbase or null) (q.qtdeclarative or null) (q.qtwayland or null) ])
-++ (let q = p.libsForQt5 or null; in if q == null then [ ] else [ q.qtbase ])
+++ (let q = p.libsForQt5 or null; in if q == null then [ ] else builtins.filter (x: x != null) [ q.qtbase (q.qtserialport or null) ])
+# KF6 Config (KDE apps packaged without it; 1 in the survey)
+++ (let k = p.kdePackages or null; in if k == null || !(k ? kconfig) then [ ] else [ k.kconfig ])
