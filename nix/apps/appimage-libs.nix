@@ -101,6 +101,11 @@ in
   # and the next library each of those then asked for
   "cjson" "libvpl" "openldap" "slang" "libdvdread" "geoclue2" "tcl" "fuse3" "libfontenc"
   "game-music-emu" "libopenmpt" "poppler"
+  # A python3 in the FHS env's /usr/bin: AppImages that run their bundled
+  # wheels on "the system Python" (Saccade) otherwise found the user's Nix
+  # python on PATH, whose loader ignores the FHS ld.so cache ("libstdc++.so.6:
+  # cannot open"; 2026-12-07).
+  "python3"
 ]
 # Qt 5 and 6 for AppImages that leave Qt to the system (6 in the survey).
 ++ (let q = p.qt6 or null; in
