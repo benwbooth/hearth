@@ -151,6 +151,7 @@ def gap_of(measured, toolkit, p):
                          ("jack", "blocked:needs-jack"),
                          ("was not provided by any .service files", "blocked:needs-session-service"),
                          ("cannot connect to d-bus service", "blocked:needs-session-service"),
+                         ("cannot connect to d-bus interface", "blocked:needs-session-service"),
                          ("already running", "harness-single-instance"),
                          ("--help", "harness-needs-arguments"), ("usage:", "harness-needs-arguments"),
                          ("pa_context_connect", "blocked:needs-sound-server"),
@@ -165,9 +166,11 @@ def gap_of(measured, toolkit, p):
                          ("couldn't find a valid icu", "harness-missing-library"),
                          # A host library needing a newer one than the app
                          # bundles (KiCad's old libmount under our glib,
-                         # "MOUNT_2_40 ... required by /nix/store/...glib"):
+                         # "MOUNT_2_40 ... required by /nix/store/...glib" or
+                         # "/lib/libgio-2.0.so.0" in the FHS env):
                          # the app's partial bundle.
                          ("not found (required by /nix/store", "blocked:app-packaging"),
+                         ("not found (required by /lib/", "blocked:app-packaging"),
                          # A library version we could ship ("version `CURL_OPENSSL_4'
                          # not found" for the app's own binary): the FHS env's.
                          ("not found (required by", "harness-missing-library"),
@@ -222,6 +225,18 @@ def gap_of(measured, toolkit, p):
                          ("will output this usage message", "harness-needs-arguments"),
                          ("cannot find java", "blocked:app-packaging"),
                          ("no qt platform plugin could be initialized", "blocked:app-packaging"),
+                         ("no gsettings schemas are installed", "blocked:app-packaging"),
+                         ("g_settings_schema_source_lookup", "blocked:app-packaging"),
+                         ("terminate called after throwing", "blocked:app-crash"),
+                         ("startwithclassicdesktoplifetime", "blocked:app-crash"),
+                         ("not an appimage file", "blocked:install-failed"),
+                         ("no usable version of libssl", "blocked:removed-library"),
+                         ("make sure your iwads", "blocked:needs-game-data"),
+                         ("assertionerror", "blocked:app-crash"),
+                         ("addresssanitizer check failed", "blocked:app-crash"),
+                         ("child process terminated by signal", "blocked:app-crash"),
+                         ("stack smashing", "blocked:app-crash"),
+                         ("double free", "blocked:app-crash"),
                          ("panic", "blocked:app-crash"), ("segmentation fault", "blocked:app-crash"),
                          ("traceback", "blocked:app-crash"), ("bail out", "blocked:app-crash")):
             if pat in log:
@@ -229,17 +244,20 @@ def gap_of(measured, toolkit, p):
         # Patterns a substring can't say (2026-12-04, from the probe's error lines).
         for rx, gap in ((r"readelf: error: not an elf file", "blocked:install-failed"),  # the download isn't an AppImage
                         (r"error: runtime/\S+ not installed", "blocked:install-failed"),  # a Flatpak runtime that didn't install
+                        (r"namespace \w+ not available", "blocked:app-packaging"),  # GI typelib missing from AppImage
+                        (r"\bfs\s+0x0\b.*\bgs\s+0x0\b", "blocked:app-crash"),  # register dump from segfault/abort
                         # The AppImage's AppRun runs a file it doesn't ship, or
                         # one at a path only its .deb would install.
                         (r"line \d+: \S+: (no such file or directory|permission denied|is a directory)", "blocked:app-packaging"),
                         (r"env: .(/usr|/opt)/\S+.: no such file or directory", "blocked:app-packaging"),
                         (r"could not find the qt platform plugin", "blocked:app-packaging")):
-            if re.search(rx, log):
+            if re.search(rx, log, re.S):
                 return gap
         # Wanted the network the rig withholds (downloaded apps run offline):
         # a fetch or name lookup failed before any window.
         if re.search(r"err_internet_disconnected|err_name_not_resolved|enotfound|getaddrinfo|network is unreachable|"
-                     r"could not resolve|temporary failure in name resolution|failed to fetch|dns error|error sending request", log):
+                     r"could not resolve|temporary failure in name resolution|failed to fetch|dns error|error sending request|"
+                     r"reqwest::error|connectionerror|max retries exceeded", log):
             return "blocked:needs-network"
         # Electron's start-up noise and nothing else: no renderer ever starts.
         # GPU, sandbox, Wayland/X11, keyring, portal, a11y bridge and a 3-minute
