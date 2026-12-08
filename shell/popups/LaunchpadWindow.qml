@@ -34,12 +34,24 @@ Scope {
         // for another openChanged (which also kept the Dock out indefinitely).
         // Hiding a Quickshell PanelWindow destroys its backing window; defer
         // recreating it until screen changes and close callbacks have settled.
+        property int closeRetries: 0
         function remap() {
+            closeRetries = 0;
             visible = false;
+            remapTimer.interval = 0;
             remapTimer.restart();
         }
         onTargetScreenChanged: remap()
-        onClosed: remapTimer.restart()
+        onBackingWindowVisibleChanged: if (backingWindowVisible) closeRetries = 0
+        onClosed: {
+            // Back off and stop after a couple tries: if the compositor keeps
+            // closing the surface (e.g. stale output or 0 outputs), looping at
+            // 0 ms burns CPU and floods the journal until a real screen arrives.
+            if (!targetScreen || closeRetries >= 2) return;
+            closeRetries++;
+            remapTimer.interval = 250 * closeRetries;
+            remapTimer.restart();
+        }
         Timer {
             id: remapTimer
             interval: 0

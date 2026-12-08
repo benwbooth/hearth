@@ -16,24 +16,28 @@ ShellRoot {
     // Touch singletons that own IPC targets (or start daemons): singletons
     // are created on first use, so e.g. `session` (Super+L) wouldn't exist.
     Component.onCompleted: { void Notifications; void Session; void AppMenu; void Help; void Mouse; void Power; void Keyboard; void InputMethods; void Lock; void Displays; void WindowRules; void Binds; void Clipboard; void Search; void Voice; void Ai; void About; void ColorScheme; void TrayWindows; void DockMinimize; void Launchpad; void VolumeFeedback; void BehindNotice; }
+    // Ignore Qt's nameless placeholder screen while all outputs are absent
+    // (e.g. DisplayPort briefly dropping HPD on wake): creating bars/docks on
+    // it fails to map and spams layer_shell errors.
+    readonly property var realScreens: Quickshell.screens.filter(s => !!s.name)
     // The wallpaper (services/Wallpaper.qml): hearth's own background
     // surface on every screen.
     Variants {
-        model: Quickshell.screens
+        model: realScreens
         Background {}
     }
     // Layout "mac" (default): menu bar + dock; "panel": the classic bottom
     // panel. Settings > Layout, or settings.json `layout`.
     Variants {
-        model: Settings.mac ? Quickshell.screens : []
+        model: Settings.mac ? realScreens : []
         MenuBar {}
     }
     Variants {
-        model: Settings.mac ? Quickshell.screens : []
+        model: Settings.mac ? realScreens : []
         Dock {}
     }
     Variants {
-        model: Settings.mac ? [] : Quickshell.screens
+        model: Settings.mac ? [] : realScreens
         Bar {}
     }
 
