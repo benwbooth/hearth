@@ -66,7 +66,7 @@ Indicator {
         readonly property var range: mode === "month"
             ? { from: weekStart(new Date(anchor.getFullYear(), anchor.getMonth(), 1)), days: 42 }
             : { from: Matinee.day0(anchor), days: mode === "day" ? 1 : 7 }
-        function weekStart(d) { const x = Matinee.day0(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+        function weekStart(d) { const x = Matinee.day0(d); x.setDate(x.getDate() - x.getDay()); return x; }
         onRangeChanged: Matinee.ensure(range.from, range.days)
         Component.onCompleted: { Matinee.pick = Matinee.now; Matinee.ensure(range.from, range.days); Matinee.refresh(); }
         function step(dir) {
@@ -140,7 +140,7 @@ Indicator {
             rowSpacing: 0
             columnSpacing: 0
             Repeater {
-                model: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                model: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
                 Label {
                     required property var modelData
                     Layout.fillWidth: true
