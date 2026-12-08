@@ -37,7 +37,7 @@ Singleton {
             colorTrayApps: ["treetop"], // apps' tray icons kept in colour (their title or id, lowercased); the rest go monochrome
             showAppName: true,
             menuTitleIcons: false,      // icons beside the app's menu names (File, Edit…); the menus' own rows keep theirs
-            logo: "nixos",              // "nixos" | "penguin" | "none"   (shell/assets/<name>.svg)
+            logo: "benos",              // "benos" | "nixos" | "penguin" | "none"   (shell/assets/<name>.svg)
             clock24h: true,
             showDate: true,
             showWeekday: true,

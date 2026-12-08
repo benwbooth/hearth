@@ -66,7 +66,7 @@ Scope {
 
                 Logo {
                     Layout.alignment: Qt.AlignHCenter
-                    name: Settings.menubar.logo && Settings.menubar.logo !== "none" ? Settings.menubar.logo : "nixos"
+                    name: Settings.menubar.logo && Settings.menubar.logo !== "none" ? Settings.menubar.logo : "benos"
                     size: 96
                     color: Theme.fg
                 }

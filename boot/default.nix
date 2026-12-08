@@ -1,11 +1,10 @@
 # hearth's boot visuals: the Plymouth splash and the GRUB menu.
-# Built from source: logos rendered from nixos-icons' SVG with resvg, GRUB
+# Built from source: logos rendered from boot/icons/benos.svg with resvg, GRUB
 # fonts made from Inter with grub-mkfont.
 { pkgs }:
 let
   inherit (pkgs) lib;
   py = pkgs.python3.withPackages (p: [ p.pillow ]);
-  icons = "${pkgs.nixos-icons}/share/icons/hicolor/scalable/apps";
 
   plymouth-theme-hearth = pkgs.stdenvNoCC.mkDerivation {
     pname = "plymouth-theme-hearth";
@@ -16,7 +15,7 @@ let
       runHook preInstall
       dir=$out/share/plymouth/themes/hearth
       mkdir -p $dir
-      python3 mkassets.py $dir ${icons}/nix-snowflake.svg
+      python3 mkassets.py $dir ${./icons/benos.svg}
       cp hearth.script $dir/
       substitute hearth.plymouth $dir/hearth.plymouth --subst-var out
       runHook postInstall
@@ -39,7 +38,7 @@ let
     installPhase = ''
       runHook preInstall
       python3 grub/mktheme.py $out \
-        ${icons}/nix-snowflake.svg icons \
+        icons/benos.svg icons \
         ${pkgs.inter}/share/fonts/truetype/Inter.ttc \
         ${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf
       runHook postInstall

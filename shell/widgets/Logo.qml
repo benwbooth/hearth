@@ -7,7 +7,7 @@ import ".."
 // Apple logo in the macOS menu bar). The SVGs use the placeholder FILL.
 Item {
     id: root
-    property string name: "nixos"
+    property string name: "benos"
     property color color: Theme.fg
     property int size: 16
     implicitWidth: size

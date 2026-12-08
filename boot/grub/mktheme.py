@@ -2,7 +2,7 @@
 """Build hearth's GRUB theme: one theme per screen height, plus the script
 that picks a video mode and the theme drawn for it.
 
-Usage: mktheme.py OUT SNOWFLAKE_SVG ICON_DIR INTER_TTC MONO_TTF
+Usage: mktheme.py OUT LOGO_SVG ICON_DIR INTER_TTC MONO_TTF
 
 GRUB can't scale fonts or pick a theme by resolution, and its "auto" gfxmode
 falls back to 800x600 whenever the monitor's preferred mode is 4096 px or
@@ -23,7 +23,7 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-out, snowflake, icon_dir, inter, mono = sys.argv[1:6]
+out, logo_svg, icon_dir, inter, mono = sys.argv[1:6]
 
 # Theme heights, and the modes to try (largest first) with the theme each one
 # uses. A mode between two heights takes the smaller theme so nothing runs off
@@ -111,12 +111,14 @@ def build(height, tdir):
                        check=True)
 
 
-    render(snowflake, ICON, f"{tdir}/icons/nixos.png")
+    render(logo_svg, ICON, f"{tdir}/icons/benos.png")
     for name in ("windows", "efi", "submenu", "os"):
         render(f"{icon_dir}/{name}.svg", ICON, f"{tdir}/icons/{name}.png")
     # Other class names the same pictures should answer to.
-    for alias, src in (("uefi-firmware", "efi"), ("recovery", "submenu"),
-                       ("gnu-linux", "os"), ("linux", "os")):
+    for alias, src in (("benos-main", "benos"), ("nixos", "benos"),
+                       ("nixos-main", "benos"), ("uefi-firmware", "efi"),
+                       ("recovery", "submenu"), ("gnu-linux", "os"),
+                       ("linux", "os")):
         Image.open(f"{tdir}/icons/{src}.png").save(f"{tdir}/icons/{alias}.png")
 
 
@@ -288,8 +290,10 @@ def build_picture(height, tdir, px, m):
     LABEL_W = MENU_W - px(130)
     item_size = m["SIZES"]["item"][2]
     labels = {  # class -> (icon png, name)
-        "nixos-main": ("nixos", "NixOS"),
-        "nixos": ("nixos", "NixOS"),
+        "benos-main": ("benos", "benOS"),
+        "benos": ("benos", "benOS"),
+        "nixos-main": ("benos", "benOS"),
+        "nixos": ("benos", "benOS"),
         "windows": ("windows", "Windows"),
         "efi": ("efi", "Firmware Settings"),
         "uefi-firmware": ("efi", "Firmware Settings"),
@@ -381,10 +385,10 @@ def build_list(height, tdir, px, m):
     ITEM_H = px(56)
     ITEM_SPACE = 2 * RADIUS + px(4)
     LIST_W = px(1240, 600)
-    subprocess.run(["resvg", "-w", str(ICON), "-h", str(ICON), snowflake,
-                    f"{ldir}/icons/nixos.png"], check=True)
-    for alias in ("nixos-main",):
-        shutil.copy(f"{ldir}/icons/nixos.png", f"{ldir}/icons/{alias}.png")
+    subprocess.run(["resvg", "-w", str(ICON), "-h", str(ICON), logo_svg,
+                    f"{ldir}/icons/benos.png"], check=True)
+    for alias in ("benos-main", "nixos", "nixos-main"):
+        shutil.copy(f"{ldir}/icons/benos.png", f"{ldir}/icons/{alias}.png")
     m["glass_box"](RADIUS, ldir)
     shutil.copy(f"{tdir}/background.png", ldir)
     title, title_t = m["text_image"]("All Configurations", px(34, 16),
@@ -462,7 +466,7 @@ with open(f"{out}/theme.txt", "w") as f:
     f.write(t)
 shutil.copytree(f"{out}/h1600/icons", f"{out}/icons")  # GRUB looks in <theme dir>/icons
 
-# Boot splash per mode: Plymouth's first frame (black, the white snowflake at
+# Boot splash per mode: Plymouth's first frame (black, the white benOS logo at
 # hearth.script's size and place), shown as gfxterm's background from the
 # moment the mode is set. With the menu hidden it is all GRUB ever shows, and
 # it stays up while GRUB reads the kernel and initrd and until Plymouth draws
@@ -475,7 +479,7 @@ for m, _ in MODES:
     size = min(max(int(h * 0.094 / 8 + 0.5) * 8, 48), 512)
     if size not in logos:
         dst = f"{out}/splash/logo-{size}.png"
-        subprocess.run(["resvg", "-w", str(size), "-h", str(size), snowflake,
+        subprocess.run(["resvg", "-w", str(size), "-h", str(size), logo_svg,
                         dst], check=True)
         # Flat white silhouette, as mkassets.py makes Plymouth's.
         logos[size] = Image.open(dst).convert("RGBA").getchannel("A")

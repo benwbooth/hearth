@@ -8,9 +8,9 @@ import ".."
 // the launcher, and the session actions from services/Session.qml.
 BarButton {
     id: root
-    // The logo (Settings > Menu Bar): NixOS snowflake (default), a penguin,
-    // or "none" for a plain menu glyph.
-    readonly property string logo: Settings.menubar.logo || "nixos"
+    // The logo (Settings > Menu Bar): benOS mark (default), NixOS snowflake,
+    // a penguin, or "none" for a plain menu glyph.
+    readonly property string logo: Settings.menubar.logo || "benos"
     icon: logo === "none" ? "application-menu" : ""
     tooltip: "System menu: settings, sleep, restart, shut down, lock and log out"
     active: menu.open

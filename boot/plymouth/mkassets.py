@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Render hearth's Plymouth images.
 
-Usage: mkassets.py OUT SNOWFLAKE_SVG
+Usage: mkassets.py OUT LOGO_SVG
 
 Plymouth's script plugin can only scale images, which blurs them, so every
 image comes pre-rendered in a ladder of sizes and hearth.script picks the one
 that fits the screen:
-  logo-N.png   white snowflake, N px square (48..512 in steps of 8)
+  logo-N.png   white benOS logo, N px square (48..512 in steps of 8)
   capl-N.png   left/right half of an N px tall pill (even N, 2..128), for the
   capr-N.png   progress bar and the password field
   dot-N.png    filled circle, N px across (even N, 4..48), password bullets
@@ -19,14 +19,14 @@ import sys
 
 from PIL import Image, ImageDraw
 
-out, snowflake = sys.argv[1:3]
+out, logo_svg = sys.argv[1:3]
 os.makedirs(out, exist_ok=True)
 
-# The artwork's white logo carries shading where the lambdas overlap; macOS's
-# boot logo is a flat silhouette, so keep only the alpha of the colour logo.
+# macOS's boot logo is a flat silhouette, so keep only the alpha of the colour
+# logo and fill it with pure white.
 for n in range(48, 513, 8):
     dst = f"{out}/logo-{n}.png"
-    subprocess.run(["resvg", "-w", str(n), "-h", str(n), snowflake, dst],
+    subprocess.run(["resvg", "-w", str(n), "-h", str(n), logo_svg, dst],
                    check=True)
     alpha = Image.open(dst).convert("RGBA").getchannel("A")
     flat = Image.new("RGBA", alpha.size, (255, 255, 255, 255))
