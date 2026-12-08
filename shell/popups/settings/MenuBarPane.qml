@@ -91,7 +91,7 @@ ColumnLayout {
             label: "Menu logo"
             note: "The button at the far left that opens the system menu."
             Segmented {
-                options: [{ value: "nixos", label: "NixOS" }, { value: "penguin", label: "Penguin" }, { value: "none", label: "None" }]
+                options: [{ value: "benos", label: "benOS" }, { value: "nixos", label: "NixOS" }, { value: "penguin", label: "Penguin" }, { value: "none", label: "None" }]
                 value: pane.mb.logo
                 onPicked: v => pane.setMb("logo", v)
             }
