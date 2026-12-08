@@ -182,7 +182,7 @@ impl Provider {
             "claude" => vec!["default", "sonnet", "opus", "haiku"],
             "codex" => vec!["default"],
             "opencode" => vec!["default"],
-            _ => vec!["default", "gemini-2.5-flash", "gemini-2.5-pro"],
+            _ => vec!["default", "gemini-4-neon", "gemini-2.5-flash", "gemini-2.5-pro"],
         }
     }
 
@@ -286,7 +286,8 @@ impl Provider {
         let mut files = walk_files(&self.models_dir, &|n| n.ends_with(".gguf"));
         files.sort();
         for f in files {
-            if basename(&f).to_lowercase().contains("mmproj") { continue; }
+            let low = basename(&f).to_lowercase();
+            if low.contains("mmproj") || low.contains("-ngram") { continue; }
             let name = basename(&stem(&f));
             let size = file_size(&f).unwrap_or(0);
             on_disk.insert(name.clone(), json!({"name": name, "size": size, "sizeText": human_bytes(size as f64), "path": f,
