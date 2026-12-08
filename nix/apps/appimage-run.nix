@@ -65,6 +65,19 @@ let
          [ -n "$(find "$APPDIR" -name "libwayland-client.so.0*" -print -quit 2>/dev/null)" ]; then
         export LD_PRELOAD="/usr/lib64/libwayland-client.so.0''${LD_PRELOAD:+ $LD_PRELOAD}"
       fi
+      # Qt < 5.11 treats QT_QPA_PLATFORM="wayland;xcb" as a single literal
+      # plugin name and aborts even though xcb is bundled (86 AppImages in
+      # the survey). If the AppImage bundles libqxcb.so without any
+      # libqwayland*.so, fall back to xcb so it starts cleanly.
+      if [ "''${QT_QPA_PLATFORM:-}" = "wayland;xcb" ] \
+         && [ -n "$(find "$APPDIR" -name "libqxcb.so" -print -quit 2>/dev/null)" ] \
+         && [ -z "$(find "$APPDIR" -name "libqwayland*.so" -print -quit 2>/dev/null)" ]; then
+        export QT_QPA_PLATFORM=xcb
+      fi
+      # Let GStreamer inside AppImages find the FHS env gst-plugins-*.
+      if [ -d /usr/lib/gstreamer-1.0 ]; then
+        export GST_PLUGIN_SYSTEM_PATH_1_0="''${GST_PLUGIN_SYSTEM_PATH_1_0:+$GST_PLUGIN_SYSTEM_PATH_1_0:}/usr/lib/gstreamer-1.0"
+      fi
       # An Electron app (its app.asar or chrome-sandbox) on Wayland: some
       # bundled Chromiums fail eglCreateImage (0x3009) on their own buffers
       # under Mesa 26, now and then, and their GPU process crash-loops with
