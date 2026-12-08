@@ -69,6 +69,10 @@ in
     cp -L ${p.xdotool}/lib/libxdo.so.4 $out/lib/libxdo.so.3
     chmod u+w $out/lib/libxdo.so.3
     patchelf --set-soname libxdo.so.3 $out/lib/libxdo.so.3
+    # Debian/Ubuntu's GnuTLS curl variant (libcurl-gnutls.so.4; BenTo)
+    cp -L ${p.curlWithGnuTls.out}/lib/libcurl.so.4 $out/lib/libcurl-gnutls.so.4
+    chmod u+w $out/lib/libcurl-gnutls.so.4
+    patchelf --set-soname libcurl-gnutls.so.4 $out/lib/libcurl-gnutls.so.4
   '')) ] ++
 (let picked = pick [
   "libepoxy" "libxshmfence" "zstd" "libxcrypt-legacy" "libva" "elfutils" "lz4"
@@ -100,7 +104,7 @@ in
   "ffmpeg_7" "ffmpeg_6" "ffmpeg_4" "tk" "libxml2_13" "ncurses" "libqt5pas"
   # and the next library each of those then asked for
   "cjson" "libvpl" "openldap" "slang" "libdvdread" "geoclue2" "tcl" "fuse3" "libfontenc"
-  "game-music-emu" "libopenmpt" "poppler"
+  "game-music-emu" "libopenmpt" "poppler" "soapysdr" "librsvg"
   # A python3 in the FHS env's /usr/bin: AppImages that run their bundled
   # wheels on "the system Python" (Saccade) otherwise found the user's Nix
   # python on PATH, whose loader ignores the FHS ld.so cache ("libstdc++.so.6:
@@ -109,12 +113,12 @@ in
 ]
 # Qt 5 and 6 for AppImages that leave Qt to the system (6 in the survey).
 ++ (let q = p.qt6 or null; in
-  if q == null then [ ] else builtins.filter (x: x != null) [ (q.qtbase or null) (q.qtdeclarative or null) (q.qtwayland or null) ])
+  if q == null then [ ] else builtins.filter (x: x != null) [ (q.qtbase or null) (q.qtdeclarative or null) (q.qtwayland or null) (q.qtwebengine or null) ])
 ++ (let q = p.libsForQt5 or null; in if q == null then [ ] else builtins.filter (x: x != null) [ q.qtbase (q.qtserialport or null) ])
 # KF6 Config (KDE apps packaged without it; 1 in the survey)
 ++ (let k = p.kdePackages or null; in if k == null || !(k ? kconfig) then [ ] else [ k.kconfig (k.kcoreaddons or k.kconfig) (k.kwidgetsaddons or k.kconfig) ])
 # libgfortran.so.5 (numerical apps built with gfortran)
 ++ (let g = p.gfortran or null; in if g == null then [ ] else [ g.cc.lib ])
-# GStreamer's player library (gst-plugins-bad; Paperboy)
-++ (let g = p.gst_all_1 or null; in if g == null || !(g ? gst-plugins-bad) then [ ] else [ g.gst-plugins-bad ]);
+# GStreamer plugins (gst-plugins-base/good/bad; Paperboy, Portunus)
+++ (let g = p.gst_all_1 or null; in if g == null then [ ] else builtins.filter (x: x != null) [ (g.gst-plugins-base or null) (g.gst-plugins-good or null) (g.gst-plugins-bad or null) ]);
 in picked ++ [ (aliasSonames picked) ])

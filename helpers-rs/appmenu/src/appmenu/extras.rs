@@ -426,8 +426,26 @@ pub struct Mpris {
 
 impl Mpris {
     pub fn new(pid: i64, appid: &str, title: &str, sink: Weak<RefCell<X11Window>>) -> Rc<RefCell<Mpris>> {
-        let names: Vec<String> = [appid, title.split_whitespace().next().unwrap_or("")]
-            .iter().map(|s| norm_name(s)).filter(|s| s.len() >= 3).collect();
+        let words: Vec<&str> = title.split_whitespace().collect();
+        let mut raw = vec![
+            appid.to_owned(),
+            appid.strip_suffix(".bin").unwrap_or(appid).to_owned(),
+            appid.rsplit('.').next().unwrap_or("").to_owned(),
+            title.to_owned(),
+        ];
+        if let Some(w0) = words.first() {
+            raw.push((*w0).to_owned());
+        }
+        if words.len() >= 2 {
+            raw.push(format!("{}{}", words[0], words[1]));
+        }
+        let mut names: Vec<String> = Vec::new();
+        for s in raw {
+            let n = norm_name(&s);
+            if n.len() >= 3 && !names.contains(&n) {
+                names.push(n);
+            }
+        }
         let me = Rc::new_cyclic(|w: &Weak<RefCell<Mpris>>| {
             let w = w.clone();
             let owner_match = rt::subscribe(Rule::new("org.freedesktop.DBus", "NameOwnerChanged"), move |m| {
@@ -470,12 +488,36 @@ impl Mpris {
                 break;
             }
             // The window's pid is the X11 bridge's: a player named like the
-            // app (org.mpris.MediaPlayer2.metrolist for "Metrolist").
+            // app (org.mpris.MediaPlayer2.metrolist for "Metrolist",
+            // auryo_player for "Auryo", pcmtransport for "PCM Transport", or
+            // via the player's Identity / DesktopEntry property).
             if by_name && p != 0 {
-                let suffix = n[MPRIS_ROOT.len() + 1..].split('.').next().unwrap_or("");
-                if want.iter().any(|w| *w == norm_name(suffix)) {
+                let tail = &n[MPRIS_ROOT.len() + 1..];
+                let mut cands: Vec<String> = tail.split('.')
+                    .filter(|s| !s.starts_with("instance"))
+                    .map(norm_name)
+                    .filter(|s| s.len() >= 3)
+                    .collect();
+                let matches = |c: &str| want.iter().any(|w| c == w || (w.len() >= 4 && c.starts_with(w.as_str())));
+                if cands.iter().any(|c| matches(c)) {
                     found = Some(n);
                     break;
+                }
+                if let Ok(m) = rt::call_sync(&n, MPRIS_PATH, "org.freedesktop.DBus.Properties", "GetAll", (MPRIS_ROOT.to_owned(),), Duration::from_millis(300)) {
+                    if let Ok(d) = m.body().deserialize::<HashMap<String, OwnedValue>>() {
+                        for k in ["Identity", "DesktopEntry"] {
+                            if let Some(v) = d.get(k).and_then(|v| json_of(v).as_str().map(str::to_owned)) {
+                                let nv = norm_name(&v);
+                                if nv.len() >= 3 {
+                                    cands.push(nv);
+                                }
+                            }
+                        }
+                        if cands.iter().any(|c| matches(c)) {
+                            found = Some(n);
+                            break;
+                        }
+                    }
                 }
             }
         }
