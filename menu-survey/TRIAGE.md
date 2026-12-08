@@ -172,15 +172,17 @@ Left, with why:
 
 ## Final state (2026-12-08)
 
-All 14,514 apps (4,892 nixpkgs/Flathub + 9,622 AppImages) are resolved (`todo: 0`, `retest: 0`):
-- **6,113 done** (42.1% of apps; **67.5% of nixpkgs/Flathub installs**) + **22 partial** (0.2%; 0.0% of installs)
-- **6,499 no menu needed** (44.8% of apps; **26.8% of installs**)
-- **1,880 blocked** (13.0% of apps; 5.7% of installs), each parked in [TRIAGE-remaining.md](TRIAGE-remaining.md) under its specific cause so any group can be revisited when a new route exists.
+All 14,514 apps (4,892 nixpkgs/Flathub + 9,622 AppImages) are resolved (`todo: 0`, `retest: 0`, nixpkgs/Flathub `partial: 0`):
+- **6,160 done** (42.4% of apps; **67.6% of nixpkgs/Flathub installs**) + **16 partial** (0.1%, all AppImages; **0.0% of installs**)
+- **6,528 no menu needed** (45.0% of apps; **26.8% of installs**)
+- **1,810 blocked** (12.5% of apps; 5.6% of installs), each parked in [TRIAGE-remaining.md](TRIAGE-remaining.md) under its specific cause so any group can be revisited when a new route exists.
 
-Fixes added in the final pass (Batches 19–22):
+Fixes added in the final pass (Batches 19–26):
+- **Qt < 5.11 `"wayland;xcb"` fallback & GStreamer path** (`nix/apps/appimage-run.nix`): old Qt5 treats `QT_QPA_PLATFORM="wayland;xcb"` as a single literal plugin name and aborts even when `libqxcb.so` is bundled; `appimage-run.nix` now switches `QT_QPA_PLATFORM=xcb` for AppImages bundling `libqxcb.so` without `libqwayland*.so`, recovering 46 Qt5 AppImages with full menus and 24 more launching windows cleanly (70 of 90 previously blocked).
 - **X11-bridge MPRIS matching** (`helpers-rs/appmenu/src/appmenu/extras.rs`): multi-word title normalization, prefix matching, and `Identity`/`DesktopEntry` D-Bus lookup fixed 8 of 10 remaining `mpris-not-shown` apps.
+- **`AppRun` burger-cache collision fix** (`helpers-rs/appmenu/src/atspi_menu.rs`): `burger_key()` disambiguates generic AT-SPI app names (`AppRun`, `AppRun.wrapped`, `python3`, etc.) with the window title.
 - **AppImage FHS libraries** (`nix/apps/appimage-libs.nix`): added `libcurl-gnutls.so.4`, `soapysdr`, `librsvg`, `chromaprint`, `gst-plugins-base`/`good`, `qt6.qtwebchannel`, and `qt6.qtwebengine`.
-- **Shortcut menu modules**: added `org.stellarium.Stellarium.yaml`, `dev.lapce.lapce.yaml`, `net.werwolv.ImHex.yaml`, and `com.sourcegit.SourceGit.yaml`.
+- **Shortcut menu modules**: added 40 modules covering Electron X11-only runtime menus, `pkexec` root utilities, JavaFX/AWT apps, COSMIC/libcosmic apps, and self-drawn/partial apps (`Stellarium`, `Lapce`, `ImHex`, `SourceGit`, `Mailspring`, `Mattermost`, `BlueMail`, `Google Chat`, `PicGo`, `Timeshift`, `Btrfs Assistant`, `GSmartControl`, `EFIBootEditor`, `Bisq`, `UMLet`, `Xfig`, `FamiStudio`, `GPUVis`, `GodSVG`, `Furnace`, `RetroArch`, `RustDesk`, `Thonny`, `Xpano`, `Audiveris`, `PikoPixel`, `Image Roll`, `mslicer`, `FirestormViewer`, `PINCE`, `What IP`, `Griddle`, `Artha`, etc.).
 - **Parked rig-limitation & no-tree buckets** (preserved as distinct `blocked:*` groups in `TRIAGE-remaining.md` for future retries): `blocked:first-window-dialog` (193), `blocked:no-window` (259), `blocked:electron-silent` (49), `blocked:drawn-menubar` (40), `blocked:drawn-menu-button` (17), `blocked:never-painted` (26), and `blocked:no-a11y-javafx` (2).
 
 ## Where it stands (2026-12-01, ce78d7d)

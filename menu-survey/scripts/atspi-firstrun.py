@@ -28,9 +28,9 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi  # noqa: E402
 
 ORDER = [re.compile(p, re.I) for p in (
-    r"^(&)?(finish|done|skip( (this|setup|tour|for now))?|not now|maybe later|later|no,? thanks)\W*$",
-    r"^(&)?(next|continue|get started|start|let'?s go|begin)\W*[>›»]*$",
-    r"^(&)?(close|ok|got it|dismiss)\W*$",
+    r"^(&)?(finish|done|skip( (this|setup|tour|for now|onboarding))?|stay offline|not now|maybe later|later|no,? thanks)\W*$",
+    r"^(&)?(next|continue|(let'?s )?get started|start( using)?|let'?s go|begin)\W*[>›»]*$",
+    r"^(&)?(close|ok|okay|got it|dismiss)\W*$",
     # A yes/no question in front (DOSBox-X: "use this folder as the working
     # directory?"): No, the answer that changes nothing.
     r"^(&)?no\W*$",
@@ -41,7 +41,7 @@ if ACCEPT:
     sys.argv.remove("--accept-licenses")
     NEVER = re.compile(r"cancel|quit|exit|delete|remove|install|buy|sign ?in|log ?in|register|do not accept|don'?t accept|disagree|decline", re.I)
     ORDER = [re.compile(r"^(&)?(don'?t send|do not send)\W*$", re.I),
-             re.compile(r"^(&)?(i )?(accept|agree)( and continue)?\W*$", re.I)] + ORDER
+             re.compile(r"^(&)?(i )?(accept|agree)( (and|&) continue)?\W*$", re.I)] + ORDER
 # A checkbox confirming the agreement was read (JetBrains: "I confirm that
 # I have read and accept the terms"), ticked before Continue.
 READ_BOX = re.compile(r"(have read|read and accept|i accept|i agree|accept the terms|agree to)", re.I)

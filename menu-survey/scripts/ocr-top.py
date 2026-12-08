@@ -34,8 +34,8 @@ if BUTTONS:
 # Cancel, Quit, Exit, Install, Buy or a sign-in. Accept/Agree: the survey's
 # throwaway rig (Ben's OK, 2026-12-01).
 import re  # noqa: E402
-BUTTON = re.compile(r"^(skip|later|not now|no thanks|close|ok|okay|continue|next|done|finish|get started|"
-                    r"start|got it|dismiss|accept|agree|i agree|let's go|maybe later|remind me later)$", re.I)
+BUTTON = re.compile(r"^(skip|skip onboarding|stay offline|later|not now|no thanks|close|ok|okay|continue|next|done|finish|get started|"
+                    r"let's get started|start|got it|dismiss|accept|agree|i agree|let's go|maybe later|remind me later)$", re.I)
 
 window = int(sys.argv[1])
 s = o.Session(window)

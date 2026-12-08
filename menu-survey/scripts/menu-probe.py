@@ -93,17 +93,20 @@ if os.environ.get("MENU_PROBE_DEVLOOP") == "1":
 
 def hearth_python():
     """The Python hearth's helpers run with (dbus, gi, Atspi): from the
-    hearth-shell wrapper's PATH."""
+    hearth-shell wrapper's PATH, or the cached gi/Atspi env when hearth
+    switched to Rust helpers."""
     pkg = HEARTH_PKG or os.path.dirname(os.path.dirname(os.path.realpath(
         subprocess.run(["sh", "-c", "command -v hearth-ipc"], capture_output=True, text=True).stdout.strip())))
-    try:
-        text = open(os.path.join(pkg, "libexec", "hearth-shell")).read()
-        m = re.search(r"(/nix/store/[a-z0-9]{32}-python3-[^/:]*-env)/bin", text)
-        if m:
-            return m.group(1) + "/bin/python3"
-    except OSError:
-        pass
-    return "python3"
+    for p in (pkg, "/var/tmp/menu-rig-ben/hearth-overlay2"):
+        try:
+            text = open(os.path.join(p, "libexec", "hearth-shell")).read()
+            m = re.search(r"(/nix/store/[a-z0-9]{32}-python3-[^/:]*-env)/bin", text)
+            if m and os.path.exists(m.group(1) + "/bin/python3"):
+                return m.group(1) + "/bin/python3"
+        except OSError:
+            pass
+    fallback = "/nix/store/03xgkd2pa4anga81l8l7bvv5ixzyfaac-python3-3.14.10-env/bin/python3"
+    return fallback if os.path.exists(fallback) else "python3"
 
 
 def hearth_typelibs():
@@ -111,11 +114,14 @@ def hearth_typelibs():
     the hearth-shell wrapper)."""
     pkg = HEARTH_PKG or os.path.dirname(os.path.dirname(os.path.realpath(
         subprocess.run(["sh", "-c", "command -v hearth-ipc"], capture_output=True, text=True).stdout.strip())))
-    try:
-        m = re.search(r"HEARTH_ATSPI_TYPELIB-'([^']+)'", open(os.path.join(pkg, "libexec", "hearth-shell")).read())
-        return m.group(1) if m else ""
-    except OSError:
-        return ""
+    for p in (pkg, "/var/tmp/menu-rig-ben/hearth-overlay2"):
+        try:
+            m = re.search(r"HEARTH_ATSPI_TYPELIB-'([^']+)'", open(os.path.join(p, "libexec", "hearth-shell")).read())
+            if m:
+                return m.group(1)
+        except OSError:
+            pass
+    return ""
 
 
 def x11_app_pid(pid):
