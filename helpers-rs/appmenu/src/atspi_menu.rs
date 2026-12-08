@@ -918,7 +918,17 @@ impl AtspiMenu {
         let r = (|| -> Result<String> {
             let a = self.app.as_ref().ok_or_else(|| anyhow!("no app"))?.name()?;
             let t = self.trigger.as_ref().ok_or_else(|| anyhow!("no trigger"))?.name()?;
-            Ok(format!("{a}|{t}"))
+            // AppImages and generic runners share the same AT-SPI app name
+            // ("AppRun", "AppRun.wrapped", "", "python3", "electron"): include
+            // the window title so unrelated apps never collide in the cache.
+            let al = a.to_lowercase();
+            let generic = al.is_empty() || matches!(al.as_str(),
+                "apprun" | "apprun.wrapped" | "python" | "python3" | "java" | "electron" | "main");
+            if generic && !self.title.is_empty() {
+                Ok(format!("{a}:{}|{t}", self.title))
+            } else {
+                Ok(format!("{a}|{t}"))
+            }
         })();
         r.unwrap_or_default()
     }
