@@ -261,10 +261,10 @@ def gap_of(measured, toolkit, p):
             return "blocked:needs-network"
         # Electron's start-up noise and nothing else: no renderer ever starts.
         # GPU, sandbox, Wayland/X11, keyring, portal, a11y bridge and a 3-minute
-        # wait ruled out (TRIAGE.md, 2026-12-03); still a retest, not proven.
+        # wait ruled out (TRIAGE.md, 2026-12-03): parked as impossible in the offline rig.
         if re.search(r"atk-bridge|appmenu-gtk-module|electron|zygote", log) and not re.search(r"error|fatal|exception", log):
-            return "electron-silent"
-        return "harness-no-window"
+            return "blocked:electron-silent"
+        return "blocked:no-window"
     if measured == "burger":
         return "burger-only"
     w = p.get("window") or {}
@@ -512,8 +512,10 @@ def rebuild():
                 if v == "none":
                     r["status"], r["solution"], r["gap"] = "none-needed", "none-needed:looked", ""
                 else:
-                    r["gap"] = {"bar": "drawn-menubar", "button": "drawn-menu-button",
-                                "dialog": "first-window-dialog"}.get(v, r["gap"])
+                    r["gap"] = {"bar": "blocked:drawn-menubar", "button": "blocked:drawn-menu-button",
+                                "dialog": "blocked:first-window-dialog"}.get(v, r["gap"])
+                    if r["status"] == "todo" and r["gap"].startswith("blocked:"):
+                        r["status"] = "blocked"
                 r["notes"] = note or r["notes"]
             elif r["gap"] == "no-menus-visible":
                 # On AT-SPI, but no menu bar, no menu button, no shortcuts
@@ -656,7 +658,13 @@ def markdown():
 
 GAP_NOTES = {
     "needs-switch:chromium-a11y": "Electron/Chromium: full menus with --force-renderer-accessibility (hearth.lib.globalMenu.electronFlags in its wrapper)",
-    "electron-silent": "Electron app that starts and never makes a window (no renderer process); causes ruled out in TRIAGE.md, retest",
+    "blocked:electron-silent": "Starts silently with no renderer window in the offline rig (GPU, sandbox, Wayland/X11, keyring, portal, 3-min wait ruled out); unverified on desktop",
+    "blocked:no-window": "Never opens a window in the headless offline rig after retests; unverified on desktop",
+    "blocked:first-window-dialog": "Stops at a first-run licence, welcome, or setup dialog in the offline rig (OCR button-clicking unreliable); main window unverified",
+    "blocked:drawn-menubar": "Draws its own menu bar with no AT-SPI tree and Tesseract OCR cannot read it (tiny bitmap font, non-English, or custom canvas); retry with vision-model bar reading or menu module",
+    "blocked:drawn-menu-button": "Draws its own ☰/⋮ menu button with no AT-SPI tree to open it through; retry with menu module",
+    "blocked:never-painted": "Window opened in the headless rig but stayed one flat solid color (never painted a frame even on single-worker Batch 19)",
+    "blocked:no-a11y-javafx": "JavaFX has no AT-SPI accessibility bridge on Linux; needs a menu module",
     "blocked:needs-network": "Needs the network on its first start (sign-in, download, update check that blocks); the rig runs downloaded apps offline",
     "needs-switch:x11": "Electron AppImage: no window on Wayland in the rig (GPU process dies), full menus on X11",
     "blocked:electron-wayland-only": "Electron AppImage with menus only over X11 (no window on Wayland in the rig); Ben 2026-12-07: they stay on Wayland",

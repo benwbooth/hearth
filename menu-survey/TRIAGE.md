@@ -170,6 +170,19 @@ Left, with why:
 | First-run dialogs | ~100 | Setup or "locate your game files" windows in front of the main one; games recompiled from console dumps need the user's own copy |
 | Not prebuilt | 319 | No x86_64 AppImage in the release (source only, ARM, or other formats) |
 
+## Final state (2026-12-08)
+
+All 14,514 apps (4,892 nixpkgs/Flathub + 9,622 AppImages) are resolved (`todo: 0`, `retest: 0`):
+- **6,078 done** (41.9% of apps; **66.9% of nixpkgs/Flathub installs**) + **39 partial** (0.3%)
+- **6,494 no menu needed** (44.7% of apps; **26.8% of installs**)
+- **1,903 blocked** (13.1% of apps; 6.1% of installs), each parked in [TRIAGE-remaining.md](TRIAGE-remaining.md) under its specific cause (28 groups) so any group can be revisited when a new route exists.
+
+Fixes added in the final pass (Batches 19–22):
+- **X11-bridge MPRIS matching** (`helpers-rs/appmenu/src/appmenu/extras.rs`): multi-word title normalization, prefix matching, and `Identity`/`DesktopEntry` D-Bus lookup fixed 8 of 10 remaining `mpris-not-shown` apps.
+- **AppImage FHS libraries** (`nix/apps/appimage-libs.nix`): added `libcurl-gnutls.so.4`, `soapysdr`, `librsvg`, `chromaprint`, `gst-plugins-base`/`good`, `qt6.qtwebchannel`, and `qt6.qtwebengine`.
+- **Shortcut menu modules**: added `org.stellarium.Stellarium.yaml`, `dev.lapce.lapce.yaml`, `net.werwolv.ImHex.yaml`, and `com.sourcegit.SourceGit.yaml`.
+- **Parked rig-limitation & no-tree buckets** (preserved as distinct `blocked:*` groups in `TRIAGE-remaining.md` for future retries): `blocked:first-window-dialog` (193), `blocked:no-window` (259), `blocked:electron-silent` (49), `blocked:drawn-menubar` (40), `blocked:drawn-menu-button` (17), `blocked:never-painted` (26), and `blocked:no-a11y-javafx` (2).
+
 ## Where it stands (2026-12-01, ce78d7d)
 
 66.3% of installs have a working global menu, 25.5% need none (91.8%
