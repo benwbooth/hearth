@@ -173,9 +173,9 @@ Left, with why:
 ## Final state (2026-12-08)
 
 All 14,514 apps (4,892 nixpkgs/Flathub + 9,622 AppImages) are resolved (`todo: 0`, `retest: 0`):
-- **6,078 done** (41.9% of apps; **66.9% of nixpkgs/Flathub installs**) + **39 partial** (0.3%)
-- **6,494 no menu needed** (44.7% of apps; **26.8% of installs**)
-- **1,903 blocked** (13.1% of apps; 6.1% of installs), each parked in [TRIAGE-remaining.md](TRIAGE-remaining.md) under its specific cause (28 groups) so any group can be revisited when a new route exists.
+- **6,113 done** (42.1% of apps; **67.5% of nixpkgs/Flathub installs**) + **22 partial** (0.2%; 0.0% of installs)
+- **6,499 no menu needed** (44.8% of apps; **26.8% of installs**)
+- **1,880 blocked** (13.0% of apps; 5.7% of installs), each parked in [TRIAGE-remaining.md](TRIAGE-remaining.md) under its specific cause so any group can be revisited when a new route exists.
 
 Fixes added in the final pass (Batches 19–22):
 - **X11-bridge MPRIS matching** (`helpers-rs/appmenu/src/appmenu/extras.rs`): multi-word title normalization, prefix matching, and `Identity`/`DesktopEntry` D-Bus lookup fixed 8 of 10 remaining `mpris-not-shown` apps.
