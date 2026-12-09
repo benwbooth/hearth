@@ -116,8 +116,9 @@ PanelWindow {
     // take longer than the whole fade, which used to end before anything was
     // on screen, so menus just popped in.
     property bool painted: false
-    // On a switch from another menu bar menu, after that one is gone.
-    readonly property bool shown: open && painted && !(waitFor && waitFor.visible)
+    // On a switch from another menu bar menu, show at once without waiting for
+    // a blank first frame (painted only gates the first menu's fade-in).
+    readonly property bool shown: open && (swapIn || painted) && !(waitFor && waitFor.visible)
     property var waitFor: null
     Connections {
         target: popup.visible && !popup.painted ? frame.Window.window : null
@@ -423,17 +424,30 @@ PanelWindow {
                 const s = popup.shown;
                 fadeAnim.stop();
                 growAnim.stop();
-                fadeAnim.to = s ? 1 : 0;
                 // Switching between menu bar menus is instant, like macOS
-                // (Ben, 2026-12-02): only the first menu fades in.
-                fadeAnim.duration = s ? (popup.swapIn ? 0 : Theme.menuInMs)
-                                      : (popup.swapOut ? 0 : Theme.menuOutMs);
+                // (Ben, 2026-12-02): only the first menu fades in and the last
+                // fades out. Assign opacity directly instead of a 0ms
+                // NumberAnimation, which deferred the change to the next frame
+                // and left a blank intermediate frame between menus.
+                if (s && popup.swapIn) {
+                    popup.painted = true;
+                    frame.opacity = 1;
+                    frame.grow = 1;
+                    popup.swapIn = false;
+                    popup.waitFor = null;
+                    return;
+                }
+                if (!s && popup.swapOut) {
+                    frame.opacity = 0;
+                    popup.swapOut = false;
+                    return;
+                }
+                fadeAnim.to = s ? 1 : 0;
+                fadeAnim.duration = s ? Theme.menuInMs : Theme.menuOutMs;
                 fadeAnim.easing.type = s ? Easing.OutCubic : Easing.InOutQuad;
                 fadeAnim.start();
                 // Grows on the way in only; closes at full size, like macOS.
-                // Switched to from another menu bar menu: a plain crossfade.
-                if (s && popup.swapIn) frame.grow = 1;
-                else if (s) { frame.grow = 0; growAnim.to = 1; growAnim.start(); }
+                if (s) { frame.grow = 0; growAnim.to = 1; growAnim.start(); }
                 if (s) { popup.swapIn = false; popup.waitFor = null; }
                 else popup.swapOut = false;
             }
