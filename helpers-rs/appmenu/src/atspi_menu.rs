@@ -438,6 +438,8 @@ struct OcrBar {
 thread_local! {
     static OCR_NONE: std::cell::RefCell<HashSet<String>> = std::cell::RefCell::new(HashSet::new());
     static ENGAGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WEB_CACHE: std::cell::RefCell<HashMap<(i64, Vec<String>), HashMap<Path, Vec<(Path, Value)>>>> =
+        std::cell::RefCell::new(HashMap::new());
 }
 
 /// One window's menus over AT-SPI. Kinds:
@@ -545,6 +547,9 @@ impl AtspiMenu {
                 } else {
                     self.learn_pending = true;
                 }
+            }
+            if self.kind == Some(Kind::Web) {
+                self.learn_web();
             }
             self.emit();
             if self.kind == Some(Kind::Burger) && self.window != 0 && self.only_actions() {
@@ -1517,6 +1522,64 @@ impl AtspiMenu {
         self.probe(false);
         self.busy = false;
         self.refreshed = Some(Instant::now());
+    }
+
+    /// Pre-read all top-level menus of an HTML <button> web menu bar
+    /// (Antigravity) under one invisible ProbeWindow pass using AT-SPI press,
+    /// and remember them for the process lifetime so "…" never appears.
+    fn learn_web(&mut self) {
+        let Ok(tops) = self.tops() else { return };
+        if tops.is_empty() {
+            return;
+        }
+        let titles: Vec<String> = tops.iter().map(|(_, l, _)| l.clone()).collect();
+        let cache_key = (self.pid, titles);
+        if let Some(cached) = WEB_CACHE.with(|c| c.borrow().get(&cache_key).cloned()) {
+            for (parent, entries) in cached {
+                let kids: Vec<Value> = entries.into_iter().map(|(p, mut it)| {
+                    let nid = self.nid(&p);
+                    set(&mut it, "id", nid);
+                    it
+                }).collect();
+                self.cache.insert(parent, kids);
+            }
+            return;
+        }
+        let all_buttons = tops.iter().all(|(p, _, _)| {
+            self.node(p).is_some_and(|n| n.role().ok() == Some(R::PUSH_BUTTON))
+        });
+        if !all_buttons {
+            return;
+        }
+        self.busy = true;
+        self.probe(true);
+        let mut saved: HashMap<Path, Vec<(Path, Value)>> = HashMap::new();
+        for (path, _, _) in &tops {
+            if let Some(top) = self.node(path) {
+                if self.act(&top) {
+                    if let Some(menu) = self.wait(|s| s.page_menu(&top), 8) {
+                        let kids = self.read(&menu, path);
+                        let entries: Vec<(Path, Value)> = kids.into_iter().filter_map(|it| {
+                            let id = it.get("id").and_then(Value::as_i64)?;
+                            let p = self.paths.get(&id)?.clone();
+                            Some((p, it))
+                        }).collect();
+                        if !entries.is_empty() {
+                            saved.insert(path.clone(), entries);
+                        }
+                    }
+                    if self.page_menu(&top).is_some() {
+                        self.act(&top);
+                        self.wait(|s| s.page_menu(&top).is_none().then_some(()), 10);
+                    }
+                }
+            }
+        }
+        self.probe(false);
+        self.busy = false;
+        if !saved.is_empty() {
+            WEB_CACHE.with(|c| { c.borrow_mut().insert(cache_key, saved); });
+        }
     }
 
     /// The user is in the global menu: a read that waited for it runs.
