@@ -161,6 +161,7 @@ pub struct DbusMenu {
     pending: bool,
     pub alive: bool,
     wrap: bool,
+    pub tops: Vec<String>,
 }
 
 /// Tray menus: the whole menu under one item, the bold app menu.
@@ -172,7 +173,7 @@ impl DbusMenu {
         zbus::zvariant::ObjectPath::try_from(path).map_err(zbus::Error::from)?;
         let me = Rc::new(RefCell::new(DbusMenu {
             key: key.into(), service: service.into(), path: path.into(), dest: dest.clone(),
-            subs: vec![], pending: false, alive: true, wrap,
+            subs: vec![], pending: false, alive: true, wrap, tops: vec![],
         }));
         for sig in ["LayoutUpdated", "ItemsPropertiesUpdated", "ItemActivationRequested"] {
             let w = Rc::downgrade(&me);
@@ -222,22 +223,27 @@ impl DbusMenu {
             let w = Rc::downgrade(&me);
             rt::call(&dest, &path, DBUSMENU, "GetLayout", (0i32, -1i32, Vec::<String>::new()), move |r| {
                 let Some(me) = w.upgrade() else { return };
-                let b = me.borrow();
-                if !b.alive {
+                let (alive, wrap, key) = {
+                    let b = me.borrow();
+                    (b.alive, b.wrap, b.key.clone())
+                };
+                if !alive {
                     return;
                 }
                 match r {
                     Ok(m) => {
                         let Some(l) = layout_of(&m) else { return err("dbusmenu: bad layout") };
                         let Some(mut menu) = convert_layout(&l) else { return err("dbusmenu: bad layout") };
-                        if b.wrap {
+                        if wrap {
                             let kids = menu["children"].take();
                             let mut wrapped = submenu(WRAP, "", vec![]);
                             set(&mut wrapped, "children", kids);
                             menu = item(0, "");
                             set(&mut menu, "children", vec![wrapped]);
+                        } else {
+                            me.borrow_mut().tops = super::menu_titles(&menu);
                         }
-                        out(&json!({"type": "menu", "key": b.key, "source": if b.wrap { "tray" } else { "dbusmenu" }, "menu": menu}));
+                        out(&json!({"type": "menu", "key": key, "source": if wrap { "tray" } else { "dbusmenu" }, "menu": menu}));
                     }
                     Err(e) => err(e),
                 }

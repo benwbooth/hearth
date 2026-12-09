@@ -322,12 +322,31 @@ fn tray_menu_for_pid(pid: i64) -> Option<(String, String)> {
     None
 }
 
+/// Normalized top-level menu titles from a converted menu tree (for comparing
+/// a registered dbusmenu against a visible in-page web menu bar).
+pub(crate) fn menu_titles(menu: &J) -> Vec<String> {
+    menu.get("children")
+        .and_then(J::as_array)
+        .map(|kids| {
+            kids.iter()
+                .filter(|c| c.get("visible").and_then(J::as_bool).unwrap_or(true))
+                .filter(|c| c.get("type").and_then(J::as_str).unwrap_or("standard") != "separator")
+                .filter_map(|c| c.get("label").and_then(J::as_str))
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The focused X11 window (xwayland-satellite): resolve, then delegate.
 /// Also any Wayland window without an address for its menu.
 pub struct X11Window {
     pub key: String,
     title: String,
     inner: Option<Inner>,
+    web_probe: Option<Rc<RefCell<AtspiMenu>>>,
+    prefer_web: bool,
     xid: u32,
     alive: bool,
     tries: u32,
@@ -359,7 +378,8 @@ impl X11Window {
             let shortcuts = native.then(|| Shortcuts::new(pid, window, Some(gtk.clone()), w.clone()));
             let electron = native.then(|| ElectronMenus::new(pid, window, w.clone()));
             RefCell::new(X11Window {
-                key: key.into(), title: title.into(), inner: None, xid: 0, alive: true, tries: 0, extras: IndexMap::new(),
+                key: key.into(), title: title.into(), inner: None, web_probe: None, prefer_web: false,
+                xid: 0, alive: true, tries: 0, extras: IndexMap::new(),
                 actions, mpris, shortcuts, electron, module: None, pid, window, wayland: false,
             })
         });
@@ -382,9 +402,15 @@ impl X11Window {
     }
 
     fn replace_inner(me: &Rc<RefCell<X11Window>>, new: Option<Inner>) {
-        let old = std::mem::replace(&mut me.borrow_mut().inner, new);
+        let (old, probe) = {
+            let mut b = me.borrow_mut();
+            (std::mem::replace(&mut b.inner, new), b.web_probe.take())
+        };
         if let Some(o) = old {
             o.stop();
+        }
+        if let Some(p) = probe {
+            AtspiMenu::stop(&p);
         }
     }
 
@@ -399,29 +425,37 @@ impl X11Window {
             m.borrow_mut().rebuild();
             return;
         }
-        let pid = me.borrow().pid;
+        let (pid, prefer_web) = { let b = me.borrow(); (b.pid, b.prefer_web) };
         if X11Window::craft_route(me, pid) {
             return;
         }
-        if let Some((s, p)) = registered_for_pid(pid) {
-            let inner = me.borrow().inner.clone();
-            if let Some(Inner::Dbus(d)) = &inner {
-                if (d.borrow().service.clone(), d.borrow().path.clone()) == (s.clone(), p.clone()) {
-                    DbusMenu::fetch(d);
-                    return;
+        if !prefer_web {
+            if let Some((s, p)) = registered_for_pid(pid) {
+                let inner = me.borrow().inner.clone();
+                if let Some(Inner::Dbus(d)) = &inner {
+                    if (d.borrow().service.clone(), d.borrow().path.clone()) == (s.clone(), p.clone()) {
+                        DbusMenu::fetch(d);
+                        return;
+                    }
                 }
-            }
-            let key = me.borrow().key.clone();
-            if let Some(i) = inner {
-                i.stop();
-            }
-            match DbusMenu::new(&key, &s, &p, false) {
-                Ok(d) => {
-                    me.borrow_mut().inner = Some(Inner::Dbus(d.clone()));
-                    out(&json!({"type": "resolved", "key": key, "request": d.borrow().request()}));
-                    return;
+                let (key, title, window) = { let b = me.borrow(); (b.key.clone(), b.title.clone(), b.window) };
+                match DbusMenu::new(&key, &s, &p, false) {
+                    Ok(d) => {
+                        X11Window::replace_inner(me, Some(Inner::Dbus(d.clone())));
+                        out(&json!({"type": "resolved", "key": key, "request": d.borrow().request()}));
+                        // Custom-titlebar Electron apps (e.g. Antigravity) draw their real
+                        // menu bar in the web page while leaving Electron's hidden native
+                        // application menu registered on AppMenu.Registrar. Probe AT-SPI
+                        // in the background; if a visible web menu bar has different titles,
+                        // promote it over the stale dbusmenu.
+                        if !crate::electron::app_path(pid).is_empty() {
+                            let probe = AtspiMenu::new(&key, &title, pid, window, true);
+                            me.borrow_mut().web_probe = Some(probe);
+                        }
+                        return;
+                    }
+                    Err(e) => err(e),
                 }
-                Err(e) => err(e),
             }
         }
         let inner = me.borrow().inner.clone();
@@ -430,8 +464,51 @@ impl X11Window {
             return;
         }
         let (key, title, pid, window) = { let b = me.borrow(); (b.key.clone(), b.title.clone(), b.pid, b.window) };
-        let a = AtspiMenu::new(&key, &title, pid, window);
+        let a = AtspiMenu::new(&key, &title, pid, window, false);
         X11Window::replace_inner(me, Some(Inner::Atspi(a)));
+    }
+
+    fn check_web_probe(me: &Rc<RefCell<X11Window>>, m: J, waited: bool) {
+        let (alive, probe, inner) = {
+            let b = me.borrow();
+            (b.alive, b.web_probe.clone(), b.inner.clone())
+        };
+        if !alive {
+            return;
+        }
+        let Some(probe) = probe.filter(|p| p.borrow().alive) else { return };
+        let web_tops = m.get("menu").map(menu_titles).unwrap_or_default();
+        let Some(Inner::Dbus(d)) = inner else {
+            if let Some(p) = me.borrow_mut().web_probe.take() {
+                AtspiMenu::stop(&p);
+            }
+            return;
+        };
+        let dbus_tops = d.borrow().tops.clone();
+        if dbus_tops.is_empty() && !waited {
+            let w = Rc::downgrade(me);
+            rt::later(120, move || {
+                if let Some(x) = w.upgrade() {
+                    X11Window::check_web_probe(&x, m, true);
+                }
+            });
+            return;
+        }
+        if web_tops.is_empty() || web_tops == dbus_tops {
+            if let Some(p) = me.borrow_mut().web_probe.take() {
+                AtspiMenu::stop(&p);
+            }
+            return;
+        }
+        let _ = me.borrow_mut().web_probe.take();
+        let key = {
+            let mut b = me.borrow_mut();
+            b.prefer_web = true;
+            b.key.clone()
+        };
+        X11Window::replace_inner(me, Some(Inner::Atspi(probe.clone())));
+        out(&json!({"type": "resolved", "key": key, "request": null}));
+        AtspiMenu::from_worker(&probe, m);
     }
 
     /// An ArtCraft app started by hearth's launcher: its Mac menu over
@@ -556,7 +633,7 @@ impl X11Window {
             if matches!(inner, Some(Inner::Atspi(_))) {
                 return;
             }
-            new = Some(Inner::Atspi(AtspiMenu::new(&key, &title, if xpid != 0 { xpid } else { pid }, window)));
+            new = Some(Inner::Atspi(AtspiMenu::new(&key, &title, if xpid != 0 { xpid } else { pid }, window, false)));
         }
         if let (Some(i), Some(n)) = (&inner, &new) {
             if i.same(n) {
@@ -585,12 +662,13 @@ impl X11Window {
     }
 
     fn stop(me: &Rc<RefCell<X11Window>>) {
-        let (inner, actions, mpris, shortcuts, electron) = {
+        let (inner, probe, actions, mpris, shortcuts, electron) = {
             let mut b = me.borrow_mut();
             b.alive = false;
-            (b.inner.clone(), b.actions.clone(), b.mpris.clone(), b.shortcuts.clone(), b.electron.clone())
+            (b.inner.clone(), b.web_probe.take(), b.actions.clone(), b.mpris.clone(), b.shortcuts.clone(), b.electron.clone())
         };
         if let Some(i) = inner { i.stop() }
+        if let Some(p) = probe { AtspiMenu::stop(&p) }
         if let Some(a) = actions { a.borrow_mut().stop() }
         if let Some(m) = mpris { m.borrow_mut().stop() }
         if let Some(s) = shortcuts { s.borrow_mut().stop() }
@@ -696,11 +774,24 @@ fn on_worker(line: &str) {
         return out(&m);
     }
     let Some(x) = current_x11() else { return };
-    let inner = x.borrow().inner.clone();
+    let (inner, probe) = { let b = x.borrow(); (b.inner.clone(), b.web_probe.clone()) };
     if let Some(Inner::Atspi(a)) = inner {
         let ok = { let b = a.borrow(); b.alive && m.get("key").and_then(J::as_str) == Some(b.key.as_str()) };
         if ok {
             AtspiMenu::from_worker(&a, m);
+        }
+    } else if let Some(probe) = probe {
+        let ok = { let b = probe.borrow(); b.alive && m.get("key").and_then(J::as_str) == Some(b.key.as_str()) };
+        if ok {
+            let t = m.get("type").and_then(J::as_str).unwrap_or("");
+            let kind = m.get("kind").and_then(J::as_str).unwrap_or("");
+            if t == "menu" && kind == "web" {
+                X11Window::check_web_probe(&x, m, false);
+            } else if t == "none" || t == "menu" {
+                if let Some(p) = x.borrow_mut().web_probe.take() {
+                    AtspiMenu::stop(&p);
+                }
+            }
         }
     }
 }
@@ -801,11 +892,11 @@ pub struct AtspiMenu {
 }
 
 impl AtspiMenu {
-    fn new(key: &str, title: &str, pid: i64, window: i64) -> Rc<RefCell<AtspiMenu>> {
+    fn new(key: &str, title: &str, pid: i64, window: i64, probe: bool) -> Rc<RefCell<AtspiMenu>> {
         let serial = NEXT_SERIAL.get();
         NEXT_SERIAL.set(serial + 1);
         let me = Rc::new(RefCell::new(AtspiMenu { serial, key: key.into(), title: title.into(), pid, window, alive: true, tray: None }));
-        if screen_reader_need(pid) {
+        if !probe && screen_reader_need(pid) {
             // EFL registers on the bus a moment after the switch: look again.
             let w = Rc::downgrade(&me);
             rt::later(2500, move || {
@@ -816,7 +907,7 @@ impl AtspiMenu {
                 }
             });
         }
-        if !worker_send(&me.borrow().watch_cmd()) {
+        if !worker_send(&me.borrow().watch_cmd()) && !probe {
             out(&json!({"type": "none", "key": key}));
         }
         me
@@ -1214,4 +1305,18 @@ pub fn main(args: Vec<String>) -> anyhow::Result<i32> {
 mod tests {
     use super::*;
 
-        }
+    #[test]
+    fn menu_titles_extracts_visible_non_separator_labels() {
+        let m = json!({
+            "children": [
+                {"label": " Antigravity ", "visible": true, "type": "standard"},
+                {"label": "Hidden", "visible": false, "type": "standard"},
+                {"label": "---", "visible": true, "type": "separator"},
+                {"label": "Workspace", "visible": true, "type": "standard"},
+                {"label": "View"},
+                {"label": "Window"}
+            ]
+        });
+        assert_eq!(menu_titles(&m), vec!["antigravity", "workspace", "view", "window"]);
+    }
+}

@@ -220,6 +220,18 @@ enum Kind {
     OcrBar,
 }
 
+impl Kind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Kind::Kept => "kept",
+            Kind::Live => "live",
+            Kind::Web => "web",
+            Kind::Burger => "burger",
+            Kind::OcrBar => "ocrbar",
+        }
+    }
+}
+
 /// What `search` stops at: the test's answer for a node.
 type Test<'a> = dyn FnMut(&Acc, u32) -> Result<bool> + 'a;
 
@@ -1189,7 +1201,7 @@ impl AtspiMenu {
             }
             let mut root = item(0, "");
             set(&mut root, "children", tops);
-            out(&json!({"type": "menu", "key": self.key, "source": "atspi", "menu": root}));
+            out(&json!({"type": "menu", "key": self.key, "source": "atspi", "kind": "ocrbar", "menu": root}));
             return;
         }
         let mut tops = Vec::new();
@@ -1225,7 +1237,8 @@ impl AtspiMenu {
         }
         let mut root = item(0, "");
         set(&mut root, "children", tops);
-        out(&json!({"type": "menu", "key": self.key, "source": "atspi", "menu": root}));
+        let kind = self.kind.map(Kind::as_str).unwrap_or("");
+        out(&json!({"type": "menu", "key": self.key, "source": "atspi", "kind": kind, "menu": root}));
     }
 
     fn ocr_menu_items(&mut self, i: i64) -> Vec<Value> {
