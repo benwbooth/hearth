@@ -1566,12 +1566,24 @@ impl AtspiMenu {
             rest = if path[0] < 0 { path[1..].to_vec() } else { path.to_vec() };
         } else {
             let top = self.node(&path[..1])?;
-            if !self.press(&top) {
-                return None;
-            }
             if self.kind == Some(Kind::Web) {
-                menu = self.wait(|s| s.page_menu(&top), 30);
+                // MenuTitle opens on mouse press, so the first click-window can
+                // land while the pointer still has a button-down grab (arbor
+                // drops it). Retry once after the click releases, like open_burger.
+                menu = None;
+                for tries in [8, 25] {
+                    if !self.press(&top) {
+                        return None;
+                    }
+                    if let Some(m) = self.wait(|s| s.page_menu(&top), tries) {
+                        menu = Some(m);
+                        break;
+                    }
+                }
             } else {
+                if !self.press(&top) {
+                    return None;
+                }
                 menu = self.wait(|s| Some(s.popups()).filter(|m| !m.is_empty()), 30).and_then(|m| m.into_iter().next());
             }
             rest = path[1..].to_vec();
