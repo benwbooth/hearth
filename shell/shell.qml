@@ -15,7 +15,7 @@ import "services"
 ShellRoot {
     // Touch singletons that own IPC targets (or start daemons): singletons
     // are created on first use, so e.g. `session` (Super+L) wouldn't exist.
-    Component.onCompleted: { void Notifications; void Session; void AppMenu; void Help; void Mouse; void Power; void Keyboard; void InputMethods; void Lock; void Displays; void WindowRules; void Binds; void Clipboard; void Search; void Voice; void Ai; void About; void ColorScheme; void TrayWindows; void DockMinimize; void Launchpad; void VolumeFeedback; void BehindNotice; }
+    Component.onCompleted: { void Notifications; void Session; void AppMenu; void Help; void Mouse; void Power; void Keyboard; void InputMethods; void Lock; void Displays; void WindowRules; void Binds; void Clipboard; void Search; void Voice; void Ai; void About; void Benos; void ColorScheme; void TrayWindows; void DockMinimize; void Launchpad; void VolumeFeedback; void BehindNotice; }
     // Ignore Qt's nameless placeholder screen while all outputs are absent
     // (e.g. DisplayPort briefly dropping HPD on wake): creating bars/docks on
     // it fails to map and spams layer_shell errors.

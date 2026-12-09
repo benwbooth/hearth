@@ -201,6 +201,7 @@ Singleton {
         { title: "Docking: Float All Windows (undock everything, back to ordinary windows)", run: () => Docking.floatAll() },
         { title: "Docking: equal sizes for the docked windows", run: () => Docking.balance() },
         { title: "Settings: passwords & keys: see, copy, change or delete saved passwords, add one, lock the keyring, SSH key passphrases", pane: "passwords" },
+        { title: "Settings: benOS: system updates, switch, generations, rollback, store garbage collection, home & Flatpak sync", pane: "benos", benosOnly: true },
         { title: "Saved passwords: unlock the keyring, change its password", guide: "passwords" },
         { title: "App requests: camera/location permission, Open With, print, share your name, add web app, dark mode in apps", guide: "requests" },
         { title: "Getting started", guide: "welcome" }
@@ -213,7 +214,7 @@ Singleton {
         const words = q.split(/\s+/);
         const hit = s => words.every(w => s.toLowerCase().includes(w));
         const out = [];
-        for (const a of actions) if (hit(a.title + " " + (a.keys || ""))) out.push({ title: a.title, keys: a.keys || "", kind: "action", item: a });
+        for (const a of actions) if ((!a.benosOnly || Benos.isBenos) && hit(a.title + " " + (a.keys || ""))) out.push({ title: a.title, keys: a.keys || "", kind: "action", item: a });
         const seen = new Set(out.map(r => r.title.toLowerCase()));
         for (const s of shortcuts)
             if (hit(s.title + " " + s.keys + " " + s.group) && !seen.has(s.title.toLowerCase()))

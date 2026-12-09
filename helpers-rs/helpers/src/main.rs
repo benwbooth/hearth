@@ -44,6 +44,7 @@ mod ddc;
 mod ipp;
 mod wl;
 mod video;
+mod benos;
 
 type Main = fn(Vec<String>) -> anyhow::Result<i32>;
 
@@ -88,6 +89,7 @@ pub const HELPERS: &[(&str, Main)] = &[
     ("hearth-record", wl::record_main),
     ("hearth-gamma", wl::gamma_main),
     ("hearth-idle", wl::idle_main),
+    ("hearth-benos", benos::main),
 ];
 
 /// Other names a helper is started as, not linked by nix (`--list` leaves

@@ -14,7 +14,7 @@ import ".."
 Scope {
     id: root
     property bool open: false
-    readonly property var navItems: [
+    readonly property var baseNavItems: [
         { id: "users", label: "Users & Accounts", icon: "system-users" },
         { id: "accounts", label: "Internet Accounts", icon: "applications-internet" },
         { id: "passwords", label: "Passwords & Keys", icon: "dialog-password" },
@@ -44,6 +44,9 @@ Scope {
         { id: "clipboard", label: "Clipboard", icon: "klipper-symbolic" },
         { id: "screenshots", label: "Screenshots", icon: "camera-photo" }
     ]
+    readonly property var navItems: Benos.isBenos
+        ? [{ id: "benos", label: "benOS", icon: Quickshell.shellDir + "/assets/benos.svg" }].concat(baseNavItems)
+        : baseNavItems
 
     // ---- Search (the field at the top of the sidebar): pane names and every
     // row's label and note, read from the panes' own files when Settings
@@ -119,7 +122,8 @@ Scope {
         ai: "settings/AiPane.qml", voice: "settings/VoicePane.qml",
         bluetooth: "settings/BluetoothPane.qml", menubar: "settings/MenuBarPane.qml",
         accounts: "settings/AccountsPane.qml", passwords: "settings/PasswordsPane.qml",
-        printers: "settings/PrintersPane.qml", docking: "settings/DockingPane.qml"
+        printers: "settings/PrintersPane.qml", docking: "settings/DockingPane.qml",
+        benos: "settings/BenosPane.qml"
     })
     // What follows ":" in an opened pane name ("accounts:<id>").
     property string paneArg: ""
@@ -133,8 +137,11 @@ Scope {
         function onOpenRequested(pane) {
             if (pane) {
                 const i = pane.indexOf(":");
-                root.paneArg = i > 0 ? pane.slice(i + 1) : "";
-                root.pane = i > 0 ? pane.slice(0, i) : pane;
+                const target = i > 0 ? pane.slice(0, i) : pane;
+                if (target !== "benos" || Benos.isBenos) {
+                    root.paneArg = i > 0 ? pane.slice(i + 1) : "";
+                    root.pane = target;
+                }
             }
             root.open = true;
         }
