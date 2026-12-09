@@ -145,6 +145,7 @@ Row {
         Loader {
             // Kept while the menu fades out.
             active: ownAppPop.visible && !!root.ownAppMenu
+            onLoaded: item.settle()
             sourceComponent: DBusMenuList {
                 itemId: root.ownAppMenu ? root.ownAppMenu.id : 0
                 hostPopup: ownAppPop
@@ -323,6 +324,7 @@ Row {
                 Loader {
                     // Kept while the menu fades out.
                     active: pop.visible
+                    onLoaded: item.settle()
                     sourceComponent: DBusMenuList {
                         itemId: topItem.modelData.id
                         hostPopup: pop

@@ -82,7 +82,11 @@ Item {
     implicitHeight: Math.max(pane.height, sub.item ? sub.y + sub.item.implicitHeight : 0)
     readonly property real overlap: Math.round(3 * Theme.pt)
 
-    Component.onCompleted: if (!root.qsMenu) Qt.callLater(() => AppMenu.open(root.itemId))
+    Component.onCompleted: {
+        col.forceLayout();
+        if (!root.qsMenu) Qt.callLater(() => AppMenu.open(root.itemId));
+    }
+    onItemsChanged: col.forceLayout()
     Component.onDestruction: if (!root.qsMenu) AppMenu.close(root.itemId)
 
     onOpenSubChanged: {

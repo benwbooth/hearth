@@ -1623,6 +1623,8 @@ impl AtspiMenu {
                 if let Some(top) = self.node(&path[..1]) {
                     if self.page_menu(&top).is_some() {
                         self.press(&top); // its title again closes it
+                        self.wait(|s| s.page_menu(&top).is_none().then_some(()), 10);
+                        sleep(0.05); // let the app paint the closed frame before ProbeWindow unfreezes
                     }
                 }
             }
@@ -1749,6 +1751,10 @@ impl AtspiMenu {
                 self.emit();
                 return;
             }
+        }
+        if self.kind == Some(Kind::Web) && self.cache.get(&path).is_some_and(|c| !c.is_empty()) {
+            self.emit();
+            return;
         }
         self.busy = true;
         self.probe(true);
