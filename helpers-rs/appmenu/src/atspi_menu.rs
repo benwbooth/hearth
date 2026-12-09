@@ -715,6 +715,14 @@ impl AtspiMenu {
                             mb = search(&f, &mut |o, r| Ok(is_button_menu_row(o, r)), false, None);
                             if mb.is_some() {
                                 kind = Some(Kind::Web);
+                            } else {
+                                // A web app's custom HTML menu bar (Antigravity):
+                                // a top row of button titles (direct or in
+                                // single-child section wrappers) inside the page.
+                                mb = search(&f, &mut |o, r| Ok(is_web_button_menu_row(o, r)), true, None);
+                                if mb.is_some() {
+                                    kind = Some(Kind::Web);
+                                }
                             }
                         }
                     }
@@ -947,8 +955,11 @@ impl AtspiMenu {
 
     fn node(&self, path: &[i64]) -> Option<Acc> {
         let mut o = self.mb.clone();
-        for &i in path {
+        for (depth, &i) in path.iter().enumerate() {
             o = o.and_then(|x| x.child(i as i32).ok().flatten());
+            if depth == 0 && self.kind == Some(Kind::Web) {
+                o = o.map(|x| unwrap_title_btn(&x).unwrap_or(x));
+            }
         }
         o
     }
@@ -964,10 +975,11 @@ impl AtspiMenu {
         if kids.is_empty() || roles.iter().any(|r| r.is_some_and(|r| ROLES.contains(&r) || r == R::SEPARATOR)) {
             return kids;
         }
-        // AccessKit (egui) menus: their items are buttons ("New… Ctrl+N").
-        // (A search field may lead the menu: PhotoCraft's Help. Left out.)
+        // AccessKit (egui) and custom web button dropdowns: their items are
+        // buttons ("New… Ctrl+N"). (A search field may lead the menu.)
         let btn = |r: Option<u32>| matches!(r, Some(R::PUSH_BUTTON | R::TOGGLE_BUTTON | R::CHECK_BOX));
-        if menu.role().ok() == Some(R::MENU) && roles.iter().all(|&r| btn(r) || r == Some(R::ENTRY))
+        if matches!(menu.role().ok(), Some(R::MENU | R::SECTION | R::PANEL))
+            && roles.iter().all(|&r| btn(r) || r == Some(R::ENTRY) || r == Some(R::SEPARATOR))
             && roles.iter().any(|&r| btn(r)) {
             return kids.into_iter().zip(roles).filter(|(_, r)| *r != Some(R::ENTRY)).map(|(k, _)| k).collect();
         }
@@ -1145,9 +1157,14 @@ impl AtspiMenu {
         let n = mb.child_count()?;
         for i in 0..n {
             if let Some(c) = mb.child(i)? {
-                let name = c.name()?;
+                let target = if self.kind == Some(Kind::Web) {
+                    unwrap_title_btn(&c).unwrap_or(c)
+                } else {
+                    c
+                };
+                let name = target.name()?;
                 if is_title(&name) {
-                    let kept = (self.kind == Some(Kind::Kept)).then(|| c.clone());
+                    let kept = (self.kind == Some(Kind::Kept)).then(|| target.clone());
                     res.push((vec![i as i64], split_shortcut(&name).0, kept));
                 }
             }
@@ -1285,6 +1302,26 @@ impl AtspiMenu {
     /// A menu shown in the page (web kind): first under `near` (VS Code
     /// puts it in the title's element), else anywhere in its document.
     fn page_menu(&self, near: &Acc) -> Option<Acc> {
+        // Custom web button menu (Antigravity): clicking the title button adds
+        // a sibling section/panel popup of button/menu-item children inside its
+        // wrapper section.
+        if let Ok(Some(p)) = near.parent() {
+            if matches!(p.role().ok(), Some(R::SECTION | R::PANEL)) {
+                if let Ok(kids) = p.children(8) {
+                    for c in kids.into_iter().flatten() {
+                        if c == *near {
+                            continue;
+                        }
+                        if matches!(c.role().ok(), Some(R::SECTION | R::PANEL | R::MENU))
+                            && c.states().ok().is_some_and(|s| s.contains(S::SHOWING))
+                            && !self.items_of(&c).is_empty()
+                        {
+                            return Some(c);
+                        }
+                    }
+                }
+            }
+        }
         let mut test = |o: &Acc, r: u32| -> Result<bool> {
             Ok(r == R::MENU && o.child_count()? > 0 && o.states()?.contains(S::SHOWING))
         };
@@ -2703,6 +2740,72 @@ fn is_button_menu_row(o: &Acc, r: u32) -> bool {
 }
 
 // ---------------------------------------------------------------- commands
+
+/// Unwrap a title button directly or inside a single-button section/panel
+/// wrapper (HTML custom menu bars where each menu button sits in its own <div>).
+fn unwrap_title_btn(o: &Acc) -> Option<Acc> {
+    let r = o.role().ok()?;
+    if r == R::PUSH_BUTTON {
+        return Some(o.clone());
+    }
+    if matches!(r, R::SECTION | R::PANEL) {
+        let n = o.child_count().ok()?;
+        if (1..=2).contains(&n) {
+            if let Ok(Some(c)) = o.child(0) {
+                if c.role().ok() == Some(R::PUSH_BUTTON) {
+                    return Some(c);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// A custom HTML/React top menu bar inside a web document (Antigravity):
+/// a section/panel container near the top of the window whose children are
+/// titled buttons (or single-button section wrappers) on one horizontal row,
+/// with at least one standard menu title (View, Window, File, Edit, Help...).
+fn is_web_button_menu_row(o: &Acc, r: u32) -> bool {
+    if !matches!(r, R::SECTION | R::PANEL) {
+        return false;
+    }
+    let btns = (|| -> Result<Option<(usize, Vec<String>)>> {
+        let n = o.child_count()?;
+        if !(3..=12).contains(&n) {
+            return Ok(None);
+        }
+        let mut names = Vec::new();
+        let mut ys = Vec::new();
+        for c in o.children(n as usize)?.into_iter().flatten() {
+            if let Some(btn) = unwrap_title_btn(&c) {
+                if !btn.states()?.contains(S::SHOWING) {
+                    continue;
+                }
+                let nm = btn.name()?;
+                if is_title(&nm) {
+                    if let Ok(e) = btn.extents() {
+                        if e.y >= 0 && e.y < 100 && e.height > 8 && e.height < 60 {
+                            ys.push(e.y);
+                            names.push(nm);
+                        }
+                    }
+                }
+            }
+        }
+        if ys.len() < 3 {
+            return Ok(None);
+        }
+        let min_y = *ys.iter().min().unwrap();
+        let max_y = *ys.iter().max().unwrap();
+        if max_y - min_y > 12 {
+            return Ok(None);
+        }
+        Ok(Some((n as usize, names)))
+    })();
+    let Ok(Some((n, names))) = btns else { return false };
+    let std = names.iter().any(|x| STD_TITLES.contains(&x.trim().to_lowercase().replace('_', "").as_str()));
+    names.len() >= 3 && names.len() * 2 >= n && std
+}
 
 struct Timers(Vec<(Instant, u64, Timer)>);
 

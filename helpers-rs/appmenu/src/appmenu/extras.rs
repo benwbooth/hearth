@@ -988,7 +988,9 @@ impl ElectronMenus {
                 nid -= 1;
                 let id = nid;
                 let kids = conv(&m.items, &mut nid, &mut ids);
-                tops.push(submenu(id, &m.title, kids));
+                let mut top = submenu(id, &m.title, kids);
+                set(&mut top, "fallback", true);
+                tops.push(top);
             }
             b.ids = ids;
             (tops, b.sink.clone())

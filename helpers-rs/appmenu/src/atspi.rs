@@ -31,6 +31,7 @@ pub mod role {
     pub const MENU_ITEM: u32 = 35;
     pub const PAGE_TAB: u32 = 37;
     pub const PAGE_TAB_LIST: u32 = 38;
+    pub const PANEL: u32 = 39;
     pub const POPUP_MENU: u32 = 41;
     pub const PUSH_BUTTON: u32 = 43;
     pub const RADIO_BUTTON: u32 = 44;
@@ -48,6 +49,7 @@ pub mod role {
     pub const EMBEDDED: u32 = 78;
     pub const ENTRY: u32 = 79;
     pub const DOCUMENT_FRAME: u32 = 82;
+    pub const SECTION: u32 = 85;
     pub const LINK: u32 = 88;
     pub const DOCUMENT_WEB: u32 = 95;
     pub const LIST_BOX: u32 = 98;

@@ -132,9 +132,10 @@ Singleton {
         if (!ownTree && extrasAloneKey !== wanted && noneKey !== wanted) return null;
         const base = ownTree || { id: 0, label: "", children: [] };
         // An extra menu the window's own menus already have (a harvested
-        // File next to a real File) is left out.
+        // File next to a real File) is left out; fallback menus (Electron
+        // static templates) are skipped once the window's own menu bar loads.
         const have = (base.children || []).map(i => String(i.label || "").toLowerCase());
-        const add = extra.filter(m => !have.includes(String(m.label || "").toLowerCase()));
+        const add = extra.filter(m => !(m.fallback && have.length) && !have.includes(String(m.label || "").toLowerCase()));
         return Object.assign({}, base, { children: (base.children || []).concat(add) });
     }
     // One menu per title: LibreOffice's GMenuModel menu bar has its menus
