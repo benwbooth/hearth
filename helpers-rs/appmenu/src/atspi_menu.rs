@@ -1567,17 +1567,24 @@ impl AtspiMenu {
         } else {
             let top = self.node(&path[..1])?;
             if self.kind == Some(Kind::Web) {
-                // MenuTitle opens on mouse press, so the first click-window can
-                // land while the pointer still has a button-down grab (arbor
-                // drops it). Retry once after the click releases, like open_burger.
+                // Real HTML <button> menu titles (Antigravity) respond to
+                // AT-SPI press instantaneously inside Blink without touching
+                // the Wayland pointer (never blocked by button-down grabs or
+                // mouse motion). Fall back to click-window for mousedown-only
+                // web menus (VS Code).
                 menu = None;
-                for tries in [8, 25] {
-                    if !self.press(&top) {
-                        return None;
-                    }
-                    if let Some(m) = self.wait(|s| s.page_menu(&top), tries) {
-                        menu = Some(m);
-                        break;
+                if top.role().ok() == Some(R::PUSH_BUTTON) && self.act(&top) {
+                    menu = self.wait(|s| s.page_menu(&top), 8);
+                }
+                if menu.is_none() {
+                    for tries in [8, 25] {
+                        if !self.press(&top) {
+                            return None;
+                        }
+                        if let Some(m) = self.wait(|s| s.page_menu(&top), tries) {
+                            menu = Some(m);
+                            break;
+                        }
                     }
                 }
             } else {
@@ -1622,9 +1629,10 @@ impl AtspiMenu {
             Some(Kind::Web) => {
                 if let Some(top) = self.node(&path[..1]) {
                     if self.page_menu(&top).is_some() {
-                        self.press(&top); // its title again closes it
+                        if top.role().ok() != Some(R::PUSH_BUTTON) || !self.act(&top) {
+                            self.press(&top); // its title again closes it
+                        }
                         self.wait(|s| s.page_menu(&top).is_none().then_some(()), 10);
-                        sleep(0.05); // let the app paint the closed frame before ProbeWindow unfreezes
                     }
                 }
             }
@@ -2493,7 +2501,11 @@ impl AtspiMenu {
                     // frame or two (an immediate click is lost).
                     sleep(0.4);
                 }
-                self.press(&c);
+                if kind == Kind::Web && c.role().ok() == Some(R::PUSH_BUTTON) && self.act(&c) {
+                    // Instant DOM click for HTML <button> menu items.
+                } else {
+                    self.press(&c);
+                }
                 self.burger_open = false; // choosing an item closes the menu
             }
             _ => {
