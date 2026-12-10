@@ -28,9 +28,27 @@ Singleton {
 
     // Every notification the server holds (oldest first).
     readonly property var all: server.item ? server.item.trackedNotifications.values : []
-    // What Notification Center lists: not the transient ones, newest first.
-    readonly property var list: { void root.timesVersion; return all.filter(n => !n.transient).slice().reverse(); }
+    // Batching guard: while dismissing/expiring many notifications at once,
+    // freeze `list` so QML doesn't rebuild Notification Center O(N^2) times.
+    property bool _batching: false
+    property var _frozenList: []
+    // What Notification Center lists: not the ephemeral ones, newest first.
+    readonly property var list: {
+        if (_batching) return _frozenList;
+        void root.timesVersion;
+        return all.filter(n => !isEphemeral(n)).slice().reverse();
+    }
     readonly property int count: list.length
+
+    function _batch(fn) {
+        if (_batching) { fn(); return; }
+        _frozenList = list;
+        _batching = true;
+        try { fn(); } finally {
+            _batching = false;
+            _frozenList = [];
+        }
+    }
 
     // Banners on screen now, newest first.
     property var banners: []
@@ -55,7 +73,15 @@ Singleton {
         persist.json = JSON.stringify(t);
         timesVersion++;
     }
-    // Kept across shell reloads (as text: objects don't survive one).
+    function _pruneTimes() {
+        const live = new Set(all.map(x => x.id));
+        let changed = false;
+        const t = Object.assign({}, times);
+        for (const k in t) if (!live.has(Number(k))) { delete t[k]; changed = true; }
+        if (!changed) return;
+        times = t;
+        persist.json = JSON.stringify(t);
+    }
     PersistentProperties {
         id: persist
         reloadableId: "hearthNotificationTimes"
@@ -79,13 +105,16 @@ Singleton {
     function appKey(n) { return (n.desktopEntry || n.appName || "?").toLowerCase(); }
     function appLabel(n) { return n.appName || n.desktopEntry || "Notification"; }
 
-    // A minute clock for "5m ago".
+    // A minute clock for "5m ago", plus periodic expiry of routine notifications.
     property real now: Date.now()
     Timer {
         interval: 30000
         repeat: true
-        running: root.count > 0
-        onTriggered: root.now = Date.now()
+        running: root.count > 0 || root.all.length > 0
+        onTriggered: {
+            root.now = Date.now();
+            root.sweepExpired();
+        }
     }
     // macOS: "now", "5m ago", "2h ago", "Yesterday", "Mon", "12/3/26".
     function ago(n) {
@@ -101,6 +130,130 @@ Singleton {
         if (days === 1) return "Yesterday";
         if (days < 7) return d.toLocaleDateString(Qt.locale(), "ddd");
         return d.toLocaleDateString(Qt.locale(), Locale.ShortFormat);
+    }
+
+    // --- retention / expiry policy ---
+    // Categories that represent communications, reminders, or errors and should
+    // stick around in Notification Center.
+    function _category(n) {
+        if (!n || !n.hints) return "";
+        return String(n.hints.category || "").toLowerCase();
+    }
+    function _isStickyCategory(cat) {
+        if (!cat) return false;
+        if (cat.endsWith(".error")) return true;
+        return cat === "im" || cat.startsWith("im.")
+            || cat === "email" || cat.startsWith("email.")
+            || cat === "call" || cat.startsWith("call.")
+            || cat === "calendar" || cat.startsWith("calendar.")
+            || cat === "reminder" || cat.startsWith("reminder.")
+            || cat === "alarm" || cat.startsWith("alarm.");
+    }
+    function _isEphemeralCategory(cat) {
+        if (!cat || cat.endsWith(".error")) return false;
+        return cat === "presence" || cat.startsWith("presence.")
+            || cat === "device.added" || cat === "device.removed"
+            || cat === "network.connected" || cat === "network.disconnected"
+            || cat === "network.online" || cat === "network.offline"
+            || cat === "transfer.complete"
+            || cat === "x-gnome.music" || cat === "media" || cat === "music" || cat === "playback";
+    }
+    function _isOsdHint(n) {
+        const h = n && n.hints;
+        if (!h) return false;
+        return h.value !== undefined || !!h.synchronous || !!h["x-canonical-private-synchronous"];
+    }
+    function _isPermanent(n) {
+        if (!n) return false;
+        if (n.urgency === NotificationUrgency.Critical) return true;
+        if (n.resident) return true;
+        if (Number(n.expireTimeout) === 0) return true;
+        return _category(n).endsWith(".error");
+    }
+
+    // Banner-only: expires as soon as its banner goes away (never lingers in
+    // Notification Center). Explicit `transient` always applies; when autoExpire
+    // is enabled (default), also catches OSD/progress hints, status/media
+    // categories, and plain Low-urgency toasts.
+    function isEphemeral(n) {
+        if (!n) return true;
+        if (n.transient) return true;
+        if (cfg.autoExpire === false) return false;
+        if (_isPermanent(n)) return false;
+        if (_isOsdHint(n)) return true;
+        const cat = _category(n);
+        if (n.hasInlineReply || (n.actions && n.actions.length > 0) || _isStickyCategory(cat)) return false;
+        if (_isEphemeralCategory(cat)) return true;
+        return n.urgency === NotificationUrgency.Low;
+    }
+
+    // How long a notification that enters Notification Center stays before
+    // expiring automatically (ms); 0 = until dismissed or withdrawn.
+    //  - Critical, resident, never-expire (0), *.error: never auto-expire
+    //  - Actionable, inline-reply, or messages/reminders: 24 hours
+    //  - Plain informational (Normal, no actions/category): 15 minutes
+    function historyTtlMs(n) {
+        if (!n || cfg.autoExpire === false || _isPermanent(n)) return 0;
+        const cat = _category(n);
+        if (n.hasInlineReply || (n.actions && n.actions.length > 0) || _isStickyCategory(cat))
+            return 24 * 3600 * 1000;
+        return 15 * 60 * 1000;
+    }
+
+    function sweepExpired() {
+        if (root.centerOpen || cfg.autoExpire === false) return;
+        const now = Date.now();
+        const shown = new Set(banners);
+        const victims = [];
+        for (const n of all) {
+            if (!n || !n.tracked || shown.has(n)) continue;
+            if (isEphemeral(n)) { victims.push(n); continue; }
+            const ttl = historyTtlMs(n);
+            if (ttl > 0 && now - timeOf(n) >= ttl) victims.push(n);
+        }
+        if (!victims.length) return;
+        _batch(() => {
+            for (const n of victims) if (n && n.tracked) n.expire();
+        });
+        _pruneTimes();
+    }
+
+    readonly property int maxHistory: 100
+    readonly property int maxPerApp: 25
+    property bool _limitsPending: false
+    function scheduleLimits() {
+        if (_limitsPending) return;
+        _limitsPending = true;
+        Qt.callLater(() => {
+            _limitsPending = false;
+            enforceLimits();
+        });
+    }
+    function enforceLimits() {
+        if (cfg.autoExpire === false) return;
+        const shown = new Set(banners);
+        const evict = new Set();
+        // `all` is oldest first; evict oldest non-permanent notifications first.
+        const perApp = {};
+        for (let i = all.length - 1; i >= 0; i--) {
+            const n = all[i];
+            if (!n || !n.tracked || isEphemeral(n)) continue;
+            const k = appKey(n);
+            perApp[k] = (perApp[k] || 0) + 1;
+            if (perApp[k] > maxPerApp && !_isPermanent(n) && !shown.has(n)) evict.add(n);
+        }
+        let kept = 0;
+        for (let i = all.length - 1; i >= 0; i--) {
+            const n = all[i];
+            if (!n || !n.tracked || isEphemeral(n) || evict.has(n)) continue;
+            kept++;
+            if (kept > maxHistory && !_isPermanent(n) && !shown.has(n)) evict.add(n);
+        }
+        if (!evict.size) return;
+        _batch(() => {
+            for (const n of evict) if (n && n.tracked) n.expire();
+        });
+        _pruneTimes();
     }
 
     // How long a banner stays (ms): 0 = until dismissed.
@@ -124,7 +277,7 @@ Singleton {
 
     function pushBanner(n) {
         if (!showsBanner(n)) {
-            if (n.transient) n.expire();
+            if (isEphemeral(n) && n.tracked) n.expire();
             return;
         }
         const b = banners.filter(x => !!x && x !== n);
@@ -132,7 +285,7 @@ Singleton {
         // At most four at once; the oldest drop into Notification Center.
         while (b.length > 4) {
             const old = b.pop();
-            if (old.transient && old.tracked) old.expire();
+            if (old && isEphemeral(old) && old.tracked) old.expire();
         }
         banners = b;
         bannerShown(n);
@@ -142,7 +295,7 @@ Singleton {
     function hideBanner(n) {
         if (banners.indexOf(n) < 0) return;
         banners = banners.filter(x => !!x && x !== n);
-        if (n && n.transient && n.tracked) n.expire();
+        if (n && isEphemeral(n) && n.tracked) n.expire();
     }
 
     // --- actions ---
@@ -151,13 +304,26 @@ Singleton {
         if (n && n.tracked) n.dismiss();
     }
     function clearGroup(key) {
-        for (const n of list.filter(x => (grouped ? appKey(x) : "#" + x.id) === key)) dismiss(n);
+        const victims = list.filter(x => (grouped ? appKey(x) : "#" + x.id) === key);
+        if (!victims.length) return;
+        const victimSet = new Set(victims);
+        if (banners.some(b => victimSet.has(b)))
+            banners = banners.filter(b => !!b && !victimSet.has(b));
         setExpanded(key, false);
+        _batch(() => {
+            for (const n of victims) if (n && n.tracked) n.dismiss();
+        });
+        _pruneTimes();
     }
     function clearAll() {
-        for (const n of all.slice()) dismiss(n);
-        expanded = {};
+        const items = all.slice();
+        if (!items.length && !banners.length) return;
         banners = [];
+        expanded = {};
+        _batch(() => {
+            for (const n of items) if (n && n.tracked) n.dismiss();
+        });
+        _pruneTimes();
     }
     function setExpanded(key, on) {
         const e = Object.assign({}, expanded);
@@ -165,17 +331,18 @@ Singleton {
         expanded = e;
     }
     // Clicking a notification: its default action, or else the app's
-    // window comes to the front. Then it goes away, as on macOS.
+    // window comes to the front. Then it goes away, as on macOS (unless resident).
     function activate(n) {
         if (!n) return;
         const def = n.actions.find(a => a.identifier === "default");
-        if (def) { hideBanner(n); def.invoke(); if (n.tracked) n.dismiss(); }
-        else { focusApp(n); dismiss(n); }
+        if (def) { hideBanner(n); def.invoke(); if (n.tracked && !n.resident) n.dismiss(); }
+        else { focusApp(n); if (!n.resident) dismiss(n); else hideBanner(n); }
         closeCenter();
     }
     function invokeAction(n, a) {
         hideBanner(n);
         a.invoke();
+        if (n && n.tracked && !n.resident) n.dismiss();
     }
     function reply(n, text) {
         if (!n || !text) return;
@@ -194,16 +361,32 @@ Singleton {
 
     function setDnd(on) { Settings.set("notifications.dnd", !!on); }
     function toggleDnd() { setDnd(!dnd); }
-    onDndChanged: if (dnd) banners = banners.filter(n => n.urgency === NotificationUrgency.Critical && cfg.urgentInDnd !== false)
+    onDndChanged: if (dnd) {
+        const keep = [], dropped = [];
+        for (const n of banners) {
+            if (n && n.urgency === NotificationUrgency.Critical && cfg.urgentInDnd !== false) keep.push(n);
+            else if (n) dropped.push(n);
+        }
+        banners = keep;
+        _batch(() => {
+            for (const n of dropped) if (isEphemeral(n) && n.tracked) n.expire();
+        });
+    }
 
     function openCenter() {
         if (ShellState.activePopup && ShellState.activePopup.open) ShellState.activePopup.close();
+        const prev = banners;
         banners = [];
+        if (prev.length) {
+            _batch(() => {
+                for (const n of prev) if (n && isEphemeral(n) && n.tracked) n.expire();
+            });
+        }
         centerOpen = true;
     }
     function closeCenter() { centerOpen = false; }
     function toggleCenter() { if (centerOpen) closeCenter(); else openCenter(); }
-    onCenterOpenChanged: if (!centerOpen) expanded = {}
+    onCenterOpenChanged: if (!centerOpen) { expanded = {}; sweepExpired(); }
     // A menu or popover opening closes Notification Center.
     Connections {
         target: ShellState
@@ -242,11 +425,12 @@ Singleton {
 
             onNotification: n => {
                 n.tracked = true;
+                watch.createObject(root, { n: n });
                 // Kept across a shell reload: no banner again.
                 if (n.lastGeneration) return;
                 root.stamp(n);
                 root.pushBanner(n);
-                watch.createObject(root, { n: n });
+                root.scheduleLimits();
             }
         }
     }

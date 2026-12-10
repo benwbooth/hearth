@@ -702,6 +702,12 @@ Scope {
                     note: "Notification Center stacks each app's notifications; click a stack to see them all."
                     key: "notifications.group"
                 }
+                Divider {}
+                SwitchRow {
+                    label: "Auto-expire routine notifications"
+                    note: "Low-priority and status notifications clear after their banner; plain informational ones expire after 15 minutes. Urgent, actionable, and message notifications stay."
+                    key: "notifications.autoExpire"
+                }
             }
             Group {
                 Row_ {

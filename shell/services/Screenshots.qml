@@ -121,8 +121,11 @@ Singleton {
         run(["hearth-sys", "wait-file", path, "5000"], code => cb(code === 0));
     }
 
-    function notify(summary, body, icon) {
-        Quickshell.execDetached(["hearth-sys", "notify", "-a", "Screenshot", "-i", icon || "camera-photo", summary, body || ""]);
+    function notify(summary, body, icon, transient) {
+        const cmd = ["hearth-sys", "notify"];
+        if (transient) cmd.push("-e");
+        cmd.push("-a", "Screenshot", "-i", icon || "camera-photo", summary, body || "");
+        Quickshell.execDetached(cmd);
     }
 
     // --- captures ---------------------------------------------------------
@@ -180,7 +183,7 @@ Singleton {
         if (opt("copyOnCapture")) copyImage(file);
         if (opt("autoSave") || !editor) {
             saveFile(file, title, "", path => {
-                if (!editor) notify("Screenshot saved", path + (opt("copyOnCapture") ? "\nCopied to the clipboard" : ""), path);
+                if (!editor) notify("Screenshot saved", path + (opt("copyOnCapture") ? "\nCopied to the clipboard" : ""), path, true);
             });
         }
         if (editor) openEditor(file, title);
@@ -319,7 +322,7 @@ Singleton {
             root.run(["hearth-sys", "check", "nonempty:" + f], (c, o) => {
                 if (o.indexOf("true") >= 0) {
                     root.lastSaved = f;
-                    root.notify("Recording saved", f, "media-record");
+                    root.notify("Recording saved", f, "media-record", true);
                 } else {
                     root.failed("recording failed: " + recErr.text.trim().split("\n").slice(-3).join(" "));
                 }

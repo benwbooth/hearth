@@ -139,7 +139,7 @@ Scope {
                     }
 
                     Repeater {
-                        model: Notifications.groups
+                        model: win.visible ? Notifications.groups : []
                         NotificationStack {
                             required property var modelData
                             group: modelData

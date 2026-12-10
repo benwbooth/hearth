@@ -42,10 +42,13 @@ Scope {
         onTriggered: {
             const v = Quickshell.env("HEARTH_VERSION") || "";
             const update = root.kind === "update";
-            Quickshell.execDetached(["hearth-sys", "notify", "-a", "Hearth", "-i", update ? "system-software-update" : "dialog-warning",
+            const cmd = ["hearth-sys", "notify"];
+            if (update) cmd.push("-e");
+            cmd.push("-a", "Hearth", "-i", update ? "system-software-update" : "dialog-warning",
                 update ? "Hearth was updated" : "Hearth restarted after a crash",
                 update ? "A new version of the desktop shell is running" + (v ? " (" + v + ")" : "") + "."
-                       : (root.detail || "It stopped unexpectedly and was started again.") + " Details: journalctl --user -u devloop-hearth"]);
+                       : (root.detail || "It stopped unexpectedly and was started again.") + " Details: journalctl --user -u devloop-hearth");
+            Quickshell.execDetached(cmd);
         }
     }
 }

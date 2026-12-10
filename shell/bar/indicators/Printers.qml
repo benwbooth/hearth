@@ -57,8 +57,11 @@ Indicator {
         root.lastJobs = now;
     }
 
-    function notify(summary, body, icon) {
-        Quickshell.execDetached(["hearth-sys", "notify", "-a", "Printers", "-i", icon, summary, body]);
+    function notify(summary, body, icon, transient) {
+        const cmd = ["hearth-sys", "notify"];
+        if (transient) cmd.push("-e");
+        cmd.push("-a", "Printers", "-i", icon, summary, body);
+        Quickshell.execDetached(cmd);
     }
 
     // One pass over every queue (IPP, in hearth-printers).
@@ -87,7 +90,7 @@ Indicator {
                 const done = text.split("\n").map(l => l.split(/\s+/)[0]);
                 for (const j of completed.pending) {
                     const ok = done.some(d => d === j.printer + "-" + j.id);
-                    if (ok) root.notify("Printed", `${j.file} on ${j.printer}`, "printer");
+                    if (ok) root.notify("Printed", `${j.file} on ${j.printer}`, "printer", true);
                     else root.notify("Print job ended", `${j.file} on ${j.printer} was cancelled or failed`, "printer-error");
                 }
                 completed.pending = [];

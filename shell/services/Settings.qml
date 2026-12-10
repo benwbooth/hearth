@@ -101,7 +101,8 @@ Singleton {
             dnd: false,                 // Do Not Disturb: no banners
             urgentInDnd: true,          // urgent ones still show in Do Not Disturb
             behind: "new",              // a banner for windows that open behind: "new" | "all" (also apps asking for the front) | "off"
-            group: true                 // stack Notification Center by app
+            group: true,                // stack Notification Center by app
+            autoExpire: true            // expire status/informational notifications automatically
         },
         // Hot corners (services/HotCorners.qml): "none" | "overview" |
         // "desktop" | "lock" | "launcher" | "launchpad" | "notifications" | "displayoff"

@@ -879,7 +879,7 @@ Singleton {
         id: saveProc
         property string base: ""
         onExited: code => {
-            if (code === 0) Quickshell.execDetached(["hearth-sys", "notify", "-a", "Wallpaper", "-i", "image-x-generic",
+            if (code === 0) Quickshell.execDetached(["hearth-sys", "notify", "-e", "-a", "Wallpaper", "-i", "image-x-generic",
                                                      "Saved " + base, "in ~/Pictures"]);
         }
     }

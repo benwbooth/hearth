@@ -84,13 +84,15 @@ Item {
 
     Repeater {
         id: rep
-        model: stack.items
+        // Collapsed stacks only show the top card plus up to two peeking
+        // slivers: avoid instantiating hidden cards. Using an integer count
+        // lets Qt reuse cards 0..2 so the expand animation stays smooth.
+        model: stack.stacked ? Math.min(stack.count, 3) : stack.count
 
         NotificationCard {
             id: card
-            required property var modelData
             required property int index
-            n: modelData
+            n: stack.items[index] || null
             z: stack.count - index
             // Peeking out from under the top card of a collapsed stack:
             // blank glass, narrower and dimmer, only its bottom edge shows.
