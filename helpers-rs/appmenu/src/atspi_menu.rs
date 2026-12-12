@@ -549,7 +549,13 @@ impl AtspiMenu {
                 }
             }
             if self.kind == Some(Kind::Web) {
-                self.learn_web();
+                if !self.restore_web_cache() {
+                    if ENGAGED.get() {
+                        self.learn_web();
+                    } else {
+                        self.learn_pending = true;
+                    }
+                }
             }
             self.emit();
             if self.kind == Some(Kind::Burger) && self.window != 0 && self.only_actions() {
@@ -1338,6 +1344,12 @@ impl AtspiMenu {
                         }
                     }
                 }
+                // For HTML <button> menu titles in a wrapper section (Antigravity),
+                // the popup is always a sibling in that wrapper — don't fall through
+                // to a 1.5s full-document BFS just to confirm it closed.
+                if near.role().ok() == Some(R::PUSH_BUTTON) {
+                    return None;
+                }
             }
         }
         let mut test = |o: &Acc, r: u32| -> Result<bool> {
@@ -1524,27 +1536,42 @@ impl AtspiMenu {
         self.refreshed = Some(Instant::now());
     }
 
+    /// Populate `self.cache` from `WEB_CACHE` if this process's web menu bar
+    /// was already read. Returns true on a cache hit.
+    fn restore_web_cache(&mut self) -> bool {
+        let Ok(tops) = self.tops() else { return false };
+        if tops.is_empty() {
+            return false;
+        }
+        let titles: Vec<String> = tops.iter().map(|(_, l, _)| l.clone()).collect();
+        let cache_key = (self.pid, titles);
+        let Some(cached) = WEB_CACHE.with(|c| c.borrow().get(&cache_key).cloned()) else {
+            return false;
+        };
+        for (parent, entries) in cached {
+            let kids: Vec<Value> = entries.into_iter().map(|(p, mut it)| {
+                let nid = self.nid(&p);
+                set(&mut it, "id", nid);
+                it
+            }).collect();
+            self.cache.insert(parent, kids);
+        }
+        true
+    }
+
     /// Pre-read all top-level menus of an HTML <button> web menu bar
     /// (Antigravity) under one invisible ProbeWindow pass using AT-SPI press,
     /// and remember them for the process lifetime so "…" never appears.
     fn learn_web(&mut self) {
+        if self.restore_web_cache() {
+            return;
+        }
         let Ok(tops) = self.tops() else { return };
         if tops.is_empty() {
             return;
         }
         let titles: Vec<String> = tops.iter().map(|(_, l, _)| l.clone()).collect();
         let cache_key = (self.pid, titles);
-        if let Some(cached) = WEB_CACHE.with(|c| c.borrow().get(&cache_key).cloned()) {
-            for (parent, entries) in cached {
-                let kids: Vec<Value> = entries.into_iter().map(|(p, mut it)| {
-                    let nid = self.nid(&p);
-                    set(&mut it, "id", nid);
-                    it
-                }).collect();
-                self.cache.insert(parent, kids);
-            }
-            return;
-        }
         let all_buttons = tops.iter().all(|(p, _, _)| {
             self.node(p).is_some_and(|n| n.role().ok() == Some(R::PUSH_BUTTON))
         });
@@ -1555,6 +1582,9 @@ impl AtspiMenu {
         self.probe(true);
         let mut saved: HashMap<Path, Vec<(Path, Value)>> = HashMap::new();
         for (path, _, _) in &tops {
+            // Refresh the 3s ProbeWindow deadline before each menu so arbor
+            // never thaws mid-loop even if the app is slow to respond.
+            self.probe(true);
             if let Some(top) = self.node(path) {
                 if self.act(&top) {
                     if let Some(menu) = self.wait(|s| s.page_menu(&top), 8) {
@@ -1585,7 +1615,12 @@ impl AtspiMenu {
     /// The user is in the global menu: a read that waited for it runs.
     fn engaged(&mut self) {
         if self.learn_pending && !self.busy && self.alive {
-            self.learn_now();
+            if self.kind == Some(Kind::Web) {
+                self.learn_pending = false;
+                self.learn_web();
+            } else {
+                self.learn_now();
+            }
             self.emit();
         }
     }
