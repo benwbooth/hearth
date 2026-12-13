@@ -1,0 +1,266 @@
+## Hearth Desktop Shell (`hearth-ben`) — 100% Pure BenLang Entrypoint
+## Direct native replacement for Quickshell + Rust helpers:
+## - macOS 26 / KDE Plasma Liquid Glass MenuBar (GlobalMenu, BarItems, SystemMenu, ControlCenter, TrayWindows)
+## - Magnifying Dock (TaskButton, DockMinimize, magLevel) + LaunchpadWindow + SearchWindow
+## - SettingsWindow (28 panes -> settings.json), NotificationCenter / NotificationBanners / Overview / Switcher
+## - LockScreen (ext-session-lock) & GreeterSurface, ScreenshotEditor (hearth-screenshot, hearth-record)
+## - ArborBackend / ArborConfig (ARBOR_SOCKET), Wallpaper / Background (hearth-wallpaper)
+## - hearth-ai (Arbiter, ai-api.json), Voice (hearth-voice, hearth-kokoro, siri.frag),
+##   Portal (hearth-portal, KeyringPrompter, PolkitDialog), System Helpers (hearth-sys, hearth-clipboard, hearth-search, hearth-calendar)
+import env
+import fs
+import string
+import ui
+import ui_anim
+import config
+import services
+import cli
+import ui_popups
+import ui_shell
+
+def registered_subsystems -> Array[String]
+  [
+    "GlobalMenu:BarItems:hearth-appmenu",
+    "TaskButton:DockMinimize:magLevel",
+    "ControlCenter:SystemMenu:TrayWindows",
+    "SearchWindow:LaunchpadWindow",
+    "LockScreen:GreeterSurface:ext-session-lock",
+    "SettingsWindow:settings.json",
+    "NotificationCenter:NotificationBanners:Overview:Switcher",
+    "ScreenshotEditor:hearth-screenshot:hearth-record",
+    "ARBOR_SOCKET:ArborBackend:ArborConfig",
+    "Wallpaper:Background:hearth-wallpaper",
+    "hearth-ai:Arbiter:ai-api.json",
+    "hearth-voice:hearth-kokoro:siri.frag",
+    "hearth-portal:KeyringPrompter:PolkitDialog",
+    "hearth-sys:hearth-clipboard:hearth-search:hearth-calendar"
+  ]
+
+def main_run -> i64
+  args = cli_args
+  cli_rc = cli.try_handle_cli args
+  if cli_rc >= 0
+    return cli_rc
+
+  mut settings = config.load_settings
+  mut initial_popup = ""
+  mut initial_menu = ""
+  mut greeter = false
+  mut surface_mode = "shell"
+
+  mut i: i64 = 1
+  while i < args.length
+    a = args[i]
+    if a == "--greeter"
+      greeter = true
+      initial_popup = "greeter"
+    elif a == "--bar"
+      surface_mode = "bar"
+    elif a == "--dock"
+      surface_mode = "dock"
+    elif a == "--lock"
+      initial_popup = "lock"
+    elif a == "--settings"
+      initial_popup = "settings"
+    elif a == "--search"
+      initial_popup = "search"
+    elif a == "--launchpad"
+      initial_popup = "launchpad"
+    elif a == "--overview"
+      initial_popup = "overview"
+    elif a == "--screenshot"
+      initial_popup = "screenshot"
+    elif a == "--controlcenter"
+      initial_popup = "controlcenter"
+    elif a == "--notifications"
+      initial_popup = "notifications"
+    elif a == "--panel"
+      settings.layout = "panel"
+    elif a == "--menu" and (i + 1 < args.length)
+      initial_menu = args[i + 1]
+      i += 1
+    i += 1
+
+  ## Also respect HEARTH_OPEN_POPUP / HEARTH_OPEN_MENU env vars for testing
+  env_pop = (env.get "HEARTH_OPEN_POPUP") ?? ""
+  if not env_pop.is_empty
+    initial_popup = env_pop
+  env_menu = (env.get "HEARTH_OPEN_MENU") ?? ""
+  if not env_menu.is_empty
+    initial_menu = env_menu
+
+  tel = config.read_telemetry settings
+  arb = services.arbor_query_state
+  sys = services.query_live_system_state
+  services.sync_live_system_into_settings settings sys
+  apps = config.scan_installed_apps 32
+  notifs = services.live_notifications
+  clip = services.live_clipboard_history
+  _ = registered_subsystems
+
+  mut init_ws: i64 = 1
+  for w in arb.workspaces
+    if w.focused
+      init_ws = w.idx
+      break
+
+  mut st = ShellUiState {
+    settings: settings,
+    telemetry: tel,
+    arbor: arb,
+    sys: sys,
+    apps: apps,
+    notifs: notifs,
+    clipboard: clip,
+    active_menu: initial_menu,
+    active_popup: initial_popup,
+    settings_pane: "appearance",
+    settings_search: "",
+    search_query: "",
+    lock_password: "",
+    lock_error: "",
+    greeter_mode: greeter,
+    screenshot_mode: "region",
+    screenshot_delay: 0,
+    active_ws: init_ws,
+    focused_app: arb.focused_app,
+    osd_text: "",
+    osd_pct: 0,
+    osd_ticks: 0,
+    toast_msg: "",
+    scroll_y: 0,
+    should_quit: false
+  }
+
+  mut win_w: i64 = 1280
+  mut win_h: i64 = 720
+  mut opened = false
+  is_shot = not ((env.get "BENUI_SCREENSHOT") ?? "").is_empty
+
+  if surface_mode == "bar"
+    win_w = 1280
+    win_h = 28
+    ## layer=2 (top), anchor=13 (top|left|right), exclusive_zone=28
+    opened = ui.layer_window_open "hearth-menubar" 0 28 2 13 28
+  elif surface_mode == "dock"
+    win_w = 800
+    win_h = 112
+    ## layer=2 (top), anchor=2 (bottom), exclusive_zone=74 (extra headroom for hover tooltips & spring lift)
+    opened = ui.layer_window_open "hearth-dock" 800 112 2 2 74
+  else
+    opened = ui.window_open "Hearth Desktop Shell"
+
+  if opened
+    init_w = ui.window_width
+    init_h = ui.window_height
+    if surface_mode == "bar" or surface_mode == "dock"
+      if init_w >= 200 and init_h >= 20
+        win_w = init_w
+        win_h = init_h
+    elif init_w >= 640 and init_h >= 400
+      win_w = init_w
+      win_h = init_h
+
+    canvas = ui.canvas_new win_w win_h
+    mut dirty = true
+    mut hovered = (env.get "HEARTH_HOVER_ACTION") ?? ""
+    mut tick_count: i64 = 0
+    mut tree = ui_shell.render_shell_frame canvas st win_w win_h hovered
+    if surface_mode == "bar"
+      tree = ui_shell.render_bar_only_frame canvas st win_w win_h hovered
+    elif surface_mode == "dock"
+      tree = ui_shell.render_dock_only_frame canvas st win_w win_h hovered
+
+    while not st.should_quit
+      if dirty
+        ui_anim.repaint_begin_frame
+        if surface_mode == "bar"
+          tree = ui_shell.render_bar_only_frame canvas st win_w win_h hovered
+        elif surface_mode == "dock"
+          tree = ui_shell.render_dock_only_frame canvas st win_w win_h hovered
+        else
+          tree = ui_shell.render_shell_frame canvas st win_w win_h hovered
+        _ = ui.window_present canvas
+        dirty = false
+
+      mut ev: i64 = -1
+      mut wait_ms: i64 = 1000
+      anim_ms = ui_anim.next_repaint_timeout_ms
+      if anim_ms >= 0 and anim_ms < wait_ms
+        wait_ms = anim_ms
+      if is_shot
+        ev = ui.window_wait_event
+      else
+        ev = ui.window_wait_event_timeout wait_ms
+
+      if ev < 0
+        if ev == -1
+          st.should_quit = true
+        elif anim_ms >= 0
+          ## Animation frame tick (60fps spring/ease settle)
+          dirty = true
+        else
+          ## Periodic refresh every 1s for clock & /proc telemetry + OSD fade
+          tick_count += 1
+          if st.osd_ticks > 0
+            st.osd_ticks -= 1
+            if st.osd_ticks == 0
+              st.osd_text = ""
+              dirty = true
+          if (tick_count % 2) == 0
+            st.telemetry = config.read_telemetry st.settings
+            dirty = true
+          if (tick_count % 4) == 0
+            st.arbor = services.arbor_query_state
+            st.sys = services.query_live_system_state
+            services.sync_live_system_into_settings st.settings st.sys
+            st.focused_app = st.arbor.focused_app
+            for w in st.arbor.workspaces
+              if w.focused
+                st.active_ws = w.idx
+                break
+            dirty = true
+      elif ev == 1
+        act = ui.hit_test tree ui.mouse_x ui.mouse_y
+        if not act.is_empty
+          ui_anim.press_trigger act
+          if not (ui_shell.handle_slider_click st tree act ui.mouse_x)
+            ui_shell.dispatch_action st act
+          dirty = true
+        elif (not st.active_menu.is_empty) or (not st.active_popup.is_empty and st.active_popup != "lock" and st.active_popup != "greeter")
+          st.active_menu = ""
+          if st.active_popup == "controlcenter" or st.active_popup == "notifications" or st.active_popup == "clipboard"
+            st.active_popup = ""
+          dirty = true
+      elif ev == 2
+        nw = ui.window_width
+        nh = ui.window_height
+        mut ok_sz = (nw >= 640 and nh >= 400)
+        if surface_mode == "bar" or surface_mode == "dock"
+          ok_sz = (nw >= 200 and nh >= 20)
+        if ok_sz
+          win_w = nw
+          win_h = nh
+          ui.canvas_resize canvas win_w win_h
+          dirty = true
+      elif ev == 3
+        st.scroll_y += ui.ui_scroll_dy
+        if st.scroll_y < 0
+          st.scroll_y = 0
+        dirty = true
+      elif ev == 4
+        ui_shell.handle_key_event st ui.key_code ui.key_char
+        dirty = true
+      elif ev == 5
+        nhov = ui.hit_test tree ui.mouse_x ui.mouse_y
+        if ui.mouse_down and (nhov == "slider:brightness" or nhov == "slider:volume")
+          if ui_shell.handle_slider_click st tree nhov ui.mouse_x
+            dirty = true
+        if nhov != hovered
+          hovered = nhov
+          dirty = true
+  else
+    print "hearth-ben: headless mode (no Wayland display). Run with --help for CLI options."
+  0
+
+exit main_run

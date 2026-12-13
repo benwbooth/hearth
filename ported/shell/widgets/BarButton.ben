@@ -1,0 +1,139 @@
+## Auto-ported from BarButton.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import ..
+# qml_import ../services
+# qml:BarButton.qml:12 (MouseArea)
+ui.MouseArea
+  id = root
+  mut menuPopup: Any = null
+  menuBarItem: bool = !!hostWindow and hostWindow.pressTitle != = undefined
+  menuPress: bool = !!menuPopup and menuBarItem
+  onPressed = mouse => { ShellState.pressedIn(root); if(menuPress and mouse.button == = Qt.LeftButton) hostWindow.pressTitle(root, menuPopup, mouse); }
+  onPositionChanged = mouse => { if(menuPress and pressed) hostWindow.dragTitle(root, menuPopup, mouse); }
+  onReleased = mouse => { if(menuPress and mouse.button == = Qt.LeftButton) hostWindow.releaseTitle(root, menuPopup, mouse); }
+  onContainsMouseChanged = if(containsMouse and menuBarItem and menuPopup) hostWindow.hoverTitle(menuPopup)
+  mut registeredIn: Any = null
+  # qml:BarButton.qml:27
+  def syncTitle -> Any
+    { const want = menuPress ? hostWindow : null; if(registeredIn == = want) return; if(registeredIn) registeredIn.unregisterTitle(root); registeredIn = want; if(want) want.registerTitle(root); }
+  onMenuPressChanged = syncTitle()
+  Component.onCompleted = { syncTitle(); Qt.callLater(snapIcon); }
+  Component.onDestruction = if(registeredIn) registeredIn.unregisterTitle(root)
+  mut icon: String = ""
+  mut iconFallback: String = "application-x-executable"
+  mut text: String = ""
+  mut tooltip: String = ""
+  mut tooltipSub: String = ""
+  mut active: bool = false
+  mut overflowKey: String = ""
+  overflowHost: Any = parent and parent.overflowKeys != = undefined ? parent : null
+  overflowed: bool = overflowKey != = "" and !!overflowHost and overflowHost.overflowKeys.indexOf(overflowKey) >= 0
+  popupAnchor: Item = overflowed and overflowHost.overflowAnchor ? overflowHost.overflowAnchor : root
+  hostWindow: Any = root.QsWindow.window
+  hostHeight: i64 = hostWindow and hostWindow.barHeight ? hostWindow.barHeight : Theme.barHeight
+  mut iconSize: i64 = hostWindow and hostWindow.barIconSize ? hostWindow.barIconSize : Theme.iconSize
+  dpr: i64 = { const sc = hostWindow and hostWindow.screen ? hostWindow.screen : null; const o = sc ? Displays.live[sc.name] : null; if(o and o.logical and o.logical.scale > 0) return o.logical.scale; return sc and sc.devicePixelRatio > 0 ? sc.devicePixelRatio : 1; }
+  # qml:BarButton.qml:66
+  def crispSize s:Any -> Any
+    { if(!menuBarItem) return s; const px = s * dpr; let best = 22; for(const d of[16, 22, 24, 32]) if(Math.abs(d - px) < Math.abs(best - px)) best = d; return best / dpr; }
+  # qml:BarButton.qml:73
+  def snapIcon -> Any
+    { if(!menuBarItem or !iconItem.visible) return; const p = iconItem.mapToItem(null, 0, 0); const rx = p.x - iconSnap.x, ry = p.y - iconSnap.y; iconSnap.x = Math.round(rx * dpr) / dpr - rx; iconSnap.y = Math.round(ry * dpr) / dpr - ry; }
+  onXChanged = Qt.callLater(snapIcon)
+  onYChanged = Qt.callLater(snapIcon)
+  onWidthChanged = Qt.callLater(snapIcon)
+  onHeightChanged = Qt.callLater(snapIcon)
+  onDprChanged = Qt.callLater(snapIcon)
+  mut textColor: String = menuBarItem ? Theme.barFg : Theme.fg
+  mut monochrome: bool = Settings.menubar.monochromeIcons != = false
+  mut adaptive: bool = false
+  mut toneOnly: i64 = 0
+  mut overlay: Any = overlayItem.data
+  hoverEnabled = true
+  acceptedButtons = Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+  implicitHeight = hostHeight
+  implicitWidth = menuBarItem and text == = "" ? Theme.menuBarItemWidth : Math.max(hostHeight - 12, row.implicitWidth + 12)
+  # qml:BarButton.qml:99 (Rectangle)
+  ui.Rect
+    visible = !root.menuBarItem
+    anchors.fill = parent
+    anchors.topMargin = 4
+    anchors.bottomMargin = 4
+    radius = Theme.radius
+    color = root.pressed ? Theme.pressed :(root.containsMouse or root.active) ?
+    Theme.hover = "transparent"
+  # qml:BarButton.qml:110 (Rectangle)
+  ui.Rect
+    visible = root.menuBarItem
+    anchors.fill = parent
+    anchors.topMargin = 2
+    anchors.bottomMargin = 2
+    radius = height / 2
+    color = Theme.menuBarHighlight
+    opacity = root.active or(root.pressed and !root.menuPopup) ? 1 : 0 Behavior on
+    opacity:
+      duration = root.active ? 0 : 140
+      type = Easing.OutCubic
+# qml:BarButton.qml:121 (Row)
+ui.Row
+  id = row
+  anchors.centerIn = parent
+  spacing = 5
+  # qml:BarButton.qml:125 (Icon)
+  ui.Icon
+    id = iconItem
+    anchors.verticalCenter = parent.verticalCenter
+    visible = root.icon != = ""
+    name = root.icon
+    fallback = root.iconFallback
+    implicitSize = root.crispSize(root.iconSize)
+    rasterSize = root.menuBarItem ? Math.round(implicitSize * root.dpr) *(root.adaptive ? 2 : 1) : 0
+    layer.textureSize = root.menuBarItem ? Qt.size(rasterSize, rasterSize) : Qt.size(0, 0)
+    layer.smooth = root.adaptive
+    transform:
+      # qml:BarButton.qml:141 (Translate)
+      ui.Translate
+        id = iconSnap
+    onXChanged = Qt.callLater(root.snapIcon)
+    onYChanged = Qt.callLater(root.snapIcon)
+    onVisibleChanged = Qt.callLater(root.snapIcon)
+    layer.enabled = root.menuBarItem and(root.monochrome or root.adaptive)
+    layer.effect = root.monochrome ? exactMonoFx : adaptiveFx
+    # qml:BarButton.qml:157 (Component)
+    ui.Component
+      id = exactMonoFx
+      # qml:BarButton.qml:159 (ShaderEffect)
+      ui.ShaderEffect
+        fragmentShader = "../shaders/monoicon.frag.qsb"
+        target: String = Theme.barDark ? "#ffffff" : "#000000"
+    # qml:BarButton.qml:164 (Component)
+    ui.Component
+      id = adaptiveFx
+      # qml:BarButton.qml:166 (ShaderEffect)
+      ui.ShaderEffect
+        fragmentShader = "../shaders/trayicon.frag.qsb"
+        target: String = Theme.barFg
+        toneOnly: i64 = root.toneOnly
+        texel: vector2d = Qt.vector2d(1 / Math.max(1, iconItem.rasterSize), 1 / Math.max(1, iconItem.rasterSize))
+    # qml:BarButton.qml:174 (Item)
+    ui.Box
+      id = overlayItem
+      anchors.fill = parent
+  # qml:BarButton.qml:179 (Label)
+  ui.Label
+    anchors.verticalCenter = parent.verticalCenter
+    visible = root.text != = ""
+    text = root.text
+    color = root.textColor
+    font.pointSize = root.hostWindow and root.hostWindow.barFontSize ? root.hostWindow.barFontSize : Theme.fontSize
+# qml:BarButton.qml:188 (Tooltip)
+ui.Tooltip
+  anchorItem = root
+  text = root.tooltip
+  subtext = root.tooltipSub
+  hovered = root.containsMouse and !root.pressed and !root.active
+# qml:BarButton.qml:194 (})
+ui.}

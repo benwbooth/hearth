@@ -1,0 +1,21 @@
+## Auto-ported from Launch.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml:Launch.qml:11 (Singleton)
+ui.Singleton
+  id = root
+  # qml:Launch.qml:14
+  def app entry:Any idHint:Any -> Any
+    { if(!entry) return; const cmd =(entry.command or[]).filter(a => !/ ^ %[a - zA - Z] $ /.test(a)); if(cmd.length == = 0 or entry.runInTerminal) { entry.execute(); return; } start(cmd, entry.id or idHint or cmd[0].split("/").pop(), entry.workingDirectory or ""); }
+  # qml:Launch.qml:25
+  def run cmd:Any idHint:Any -> Any
+    { if(!cmd or cmd.length == = 0) return; start(cmd, idHint or cmd[0].split("/").pop(), ""); }
+  # qml:Launch.qml:30
+  def start cmd:Any idHint:Any workingDirectory:Any -> Any
+    { const id = String(idHint).replace(/[^ A - Za - z0 - 9 : _.] / g, "_"); const unit = "app-" + id + "-" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); const args =["systemd-run", "--user", "--collect", "--quiet", "--unit=" + unit, "-p", "ExitType=cgroup"]; for(const v of["WAYLAND_DISPLAY", "DISPLAY"]) { const val = Quickshell.env(v); if(val) args.push("--setenv=" + v + "=" + val); } if(workingDirectory) args.push("--working-directory=" + workingDirectory); if(Compositor.isArbor and Compositor.backend and Compositor.backend.socketPath) { args.push("--setenv=XDG_ACTIVATION_TOKEN", "--setenv=DESKTOP_STARTUP_ID"); Compositor.arborAction("Spawn", { command : args.concat(["--"], cmd) }); return; } Quickshell.execDetached(args.concat(["--"], cmd)); }
+  # qml:Launch.qml:59
+  def open target:Any -> Any
+    { run(["xdg-open", String(target)], "xdg-open"); }

@@ -1,0 +1,55 @@
+## Auto-ported from KeyCapture.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Wayland
+# qml_import ../services
+# qml_import ..
+# qml:KeyCapture.qml:12 (MouseArea)
+ui.MouseArea
+  id = root
+  mut keys: String = ""
+  mut emptyText: String = "Not set"
+  mut listening: bool = false
+  # signal captured(string combo)
+  implicitWidth = Math.max(150, lbl.implicitWidth + 24)
+  implicitHeight = 28
+  hoverEnabled = true
+  cursorShape = Qt.PointingHandCursor
+  opacity = enabled ? 1 : 0.4
+  onClicked = start()
+  # qml:KeyCapture.qml:24
+  def start -> Any
+    { listening = true; catcher.forceActiveFocus(); }
+  # qml:KeyCapture.qml:25
+  def stop -> Any
+    { listening = false; }
+  # qml:KeyCapture.qml:27 (ShortcutInhibitor)
+  ui.ShortcutInhibitor
+    window = root.QsWindow.window
+    enabled = root.listening
+  # qml:KeyCapture.qml:32 (Rectangle)
+  ui.Rect
+    anchors.fill = parent
+    radius = Theme.radius
+    color = root.listening ? Theme.accentDim : root.containsMouse ? Theme.hover : Theme.bgRaised
+    border.color = root.listening ? Theme.accent : Theme.border
+  # qml:KeyCapture.qml:38 (Label)
+  ui.Label
+    id = lbl
+    anchors.centerIn = parent
+    text = root.listening ? "Press the new keys…" : root.keys ? Binds.pretty(root.keys) : root.emptyText
+    color = root.listening or root.keys ? Theme.fg : Theme.fgDim
+    font.weight = root.keys and !root.listening ? Font.DemiBold : Font.Normal
+  # qml:KeyCapture.qml:45 (Tooltip)
+  ui.Tooltip
+    anchorItem = root
+    text = root.listening ? "Press a key together with Super, Ctrl, Alt or Shift. Esc cancels." : "Click, then press the keys you want for this."
+    hovered = root.containsMouse
+  # qml:KeyCapture.qml:50 (Item)
+  ui.Box
+    id = catcher
+    focus = root.listening
+    onActiveFocusChanged = if(!activeFocus) root.stop()
+    Keys.onPressed = ev => { if(!root.listening) return; ev.accepted = true; if(ev.key == = Qt.Key_Escape and !(ev.modifiers &(Qt.MetaModifier | Qt.ControlModifier | Qt.AltModifier | Qt.ShiftModifier))) { root.stop(); return; } const c = Binds.comboFromEvent(ev); if(!c) return; root.stop(); root.captured(c); }

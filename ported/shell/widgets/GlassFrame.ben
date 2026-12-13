@@ -1,0 +1,95 @@
+## Auto-ported from GlassFrame.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import ..
+# qml_import ../services
+# qml:GlassFrame.qml:23 (Item)
+ui.Box
+  id = root
+  mut tint: String = Theme.glassMenu
+  mut radius: i64 = Theme.menuRadius
+  mut rimVisible: bool = true
+  mut shadow: bool = Theme.glassShadows
+  mut shadowBlur: i64 = Theme.menuShadowBlur
+  mut shadowY: i64 = Theme.menuShadowY
+  mut shadowOpacity: i64 = Theme.shadowOpacity
+  mut rim: i64 = Theme.specular
+  mut glow: i64 = Theme.glassGlow
+  mut sheen: i64 = Theme.glassSheen
+  mut realGlassTint: i64 = Theme.realGlassTint
+  mut compositorGlass: bool = true
+  mut glassVariant: String = "Regular"
+  mut glassParams: Any = ({ }
+  realGlass: bool = compositorGlass and RealGlass.active
+  shadowPad: i64 = shadow ? Math.ceil(shadowBlur + Math.abs(shadowY)) : 2
+  transform:
+    # qml:GlassFrame.qml:46 (Translate)
+    ui.Translate
+      x = 0.001
+      y = 0.001
+  # qml:GlassFrame.qml:48 (ShaderEffect)
+  ui.ShaderEffect
+    id = fx
+    x = - root.shadowPad
+    y = - root.shadowPad
+    width = root.width + 2 * root.shadowPad
+    height = root.height + 2 * root.shadowPad
+    visible = root.width > 0 and root.height > 0
+    fragmentShader = "../shaders/glass.frag.qsb"
+    itemSize: size = Qt.size(width, height)
+    pane: rect = Qt.rect(root.shadowPad, root.shadowPad, root.width, root.height)
+    radius: i64 = Math.min(root.radius, root.width / 2, root.height / 2)
+    tint: String = root.realGlass ? Qt.rgba(root.tint.r, root.tint.g, root.tint.b, root.tint.a * root.realGlassTint) : root.tint
+    shadowColor: String = Qt.rgba(0, 0, 0, root.shadow ? root.shadowOpacity : 0)
+    shadowBlur: i64 = Math.max(1, root.shadowBlur)
+    shadowY: i64 = root.shadowY
+    rim: i64 = root.rimVisible ? root.rim *(root.realGlass ? 0.35 : 1) : 0
+    glow: i64 = root.rimVisible and !root.realGlass ? root.glow : 0
+    sheen: i64 = root.rimVisible and !root.realGlass ? root.sheen : 0
+    outline: i64 = root.rimVisible ? 1 : 0
+    dark: i64 = Theme.dark ? 1 : 0
+  hostWindow: Any = root.QsWindow.window
+  inPopup: bool = !!hostWindow and hostWindow.anchor != = undefined and hostWindow.exclusiveZone == = undefined
+  mut shownFrames: i64 = 0
+  # qml:GlassFrame.qml:83 (Connections)
+  ui.Connections
+    target = root.inPopup ? root.hostWindow : null
+    ignoreUnknownSignals = true
+    # qml:GlassFrame.qml:86
+    def onVisibleChanged -> Any
+      { root.shownFrames = 0; }
+  # qml:GlassFrame.qml:88 (Connections)
+  ui.Connections
+    target = root.inPopup and root.realGlass ? root.Window.window : null
+    ignoreUnknownSignals = true
+    # qml:GlassFrame.qml:91
+    def onFrameSwapped -> Any
+      { if(root.shownFrames < 2) { root.shownFrames + +; Qt.callLater(root.report); } }
+  # qml:GlassFrame.qml:94
+  def report -> Any
+    { const win = root.hostWindow; if(!root.realGlass or !win or !win.visible or !root.visible or root.width <= 0 or root.height <= 0 or(root.inPopup and root.shownFrames < 2)) { RealGlass.remove(root); return; } let op = 1; for(let it = root; it; it = it.parent) op *= it.opacity; if(op < 0.01) { RealGlass.remove(root); return; } const p0 = root.mapToItem(null, 0, 0); const p1 = root.mapToItem(null, root.width, root.height); const x = Math.min(p0.x, p1.x), y = Math.min(p0.y, p1.y); const w = Math.abs(p1.x - p0.x), h = Math.abs(p1.y - p0.y); if(x >= win.width or y >= win.height or x + w <= 0 or y + h <= 0) { RealGlass.remove(root); return; } const k = w / root.width; const r3 = v => Math.round(v * 1000) / 1000; const params = Object.assign({ variant : root.glassVariant, strength : r3(RealGlass.strength), opacity : r3(Math.min(1, op)) }, root.glassParams); RealGlass.put(root, win, { x : r3(x), y : r3(y), width : r3(w), height : r3(h), radius : r3(Math.min(root.radius, root.width / 2, root.height / 2) * k), params : params }); }
+  # qml:GlassFrame.qml:132 (Connections)
+  ui.Connections
+    target = root.realGlass ? root.Window.window : null
+    ignoreUnknownSignals = true
+    # qml:GlassFrame.qml:135
+    def onAfterAnimating -> Any
+      { root.report(); }
+  # qml:GlassFrame.qml:137 (Connections)
+  ui.Connections
+    target = root.hostWindow
+    ignoreUnknownSignals = true
+    # qml:GlassFrame.qml:140
+    def onVisibleChanged -> Any
+      { Qt.callLater(root.report); }
+    # qml:GlassFrame.qml:141
+    def onScreenChanged -> Any
+      { Qt.callLater(root.report); }
+  onRealGlassChanged = report()
+  onVisibleChanged = Qt.callLater(report)
+  onWidthChanged = Qt.callLater(report)
+  onHeightChanged = Qt.callLater(report)
+  Component.onCompleted = Qt.callLater(report)
+  Component.onDestruction = RealGlass.remove(root)

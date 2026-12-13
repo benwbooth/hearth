@@ -1,0 +1,319 @@
+## Auto-ported from BenosPane.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import Quickshell
+# qml_import ../../widgets
+# qml_import ../../services
+# qml_import ../..
+# qml:BenosPane.qml:10 (ColumnLayout)
+ui.Column
+  id = pane
+  spacing = 14
+  mut showAllGens: bool = false
+  st: Any = Benos.status or({ }
+  gens: Any = st.generations or[]
+  shownGens: Any = showAllGens ? gens : gens.slice(0, 8)
+  storeInfo: Any = st.store or({ }
+  hasBen: bool = !!st.benAvailable
+  Component.onCompleted = Benos.refresh()
+  # qml:BenosPane.qml:23 (Label)
+  ui.Label
+    Layout.fillWidth = true
+    text = "Manage your benOS system generations, updates, store garbage collection, and declarative home & Flatpak sync."
+    color = Theme.fgDim
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:BenosPane.qml:32 (SettingsGroup)
+  ui.SettingsGroup
+    # qml:BenosPane.qml:33 (SettingsRow)
+    ui.SettingsRow
+      label = (pane.st.prettyName or "benOS") +(pane.st.currentGeneration ?(" · Generation #" + pane.st.currentGeneration) : "")
+      note = { const parts =[]; if(pane.st.kernel) parts.push("Linux " + pane.st.kernel); if(pane.st.daemonRunning) parts.push("ben-daemon active"); else if(pane.hasBen) parts.push("ben CLI ready"); else parts.push("ben CLI not found on PATH"); return parts.join(" · "); }
+      # qml:BenosPane.qml:43 (Row)
+      ui.Row
+        spacing = 8
+        # qml:BenosPane.qml:45 (PushButton)
+        ui.PushButton
+          text = Benos.loading ? "Refreshing…" : "Refresh"
+          enabled = !Benos.loading
+          tooltip = "Re-read system generations, store size, and configuration status."
+          onClicked = Benos.refresh()
+    # qml:BenosPane.qml:53 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:BenosPane.qml:54 (SettingsRow)
+    ui.SettingsRow
+      label = "System configuration"
+      note = { if(!pane.st.configDir) return "No ben.tsh found in /etc/benos or ~/src/benos-config."; let s = pane.st.configDir; if(pane.st.gitBranch) { s += " (" + pane.st.gitBranch; if(pane.st.gitDirty > 0) s += ", " + pane.st.gitDirty + " uncommitted)"; else s += ", clean)"; } return s; }
+      # qml:BenosPane.qml:66 (Row)
+      ui.Row
+        spacing = 8
+        # qml:BenosPane.qml:68 (PushButton)
+        ui.PushButton
+          text = "Check"
+          enabled = pane.hasBen and !Benos.busy and !!pane.st.configDir
+          tooltip = "Run `ben check` to validate all .tsh files and evaluate system configs."
+          onClicked = Benos.runAction("check")
+        # qml:BenosPane.qml:74 (PushButton)
+        ui.PushButton
+          text = "Open Folder"
+          enabled = !!pane.st.configDir
+          tooltip = "Open your benOS configuration folder in the file manager."
+          onClicked = Benos.openConfigDir()
+  # qml:BenosPane.qml:85 (Label)
+  ui.Label
+    text = "Updates & System Switch"
+    font.weight = Font.DemiBold
+    color = Theme.fgDim
+  # qml:BenosPane.qml:90 (SettingsGroup)
+  ui.SettingsGroup
+    # qml:BenosPane.qml:91 (SettingsRow)
+    ui.SettingsRow
+      label = "Software updates"
+      note = "Check locked recipes, GitHub releases, AppImages, and Flatpaks for newer versions."
+      # qml:BenosPane.qml:94 (Row)
+      ui.Row
+        spacing = 8
+        # qml:BenosPane.qml:96 (PushButton)
+        ui.PushButton
+          text = "Check Updates"
+          enabled = pane.hasBen and !Benos.busy
+          tooltip = "Run `ben outdated` to see available updates."
+          onClicked = Benos.runAction("outdated")
+        # qml:BenosPane.qml:102 (PushButton)
+        ui.PushButton
+          text = "Update Lockfile"
+          enabled = pane.hasBen and !Benos.busy
+          tooltip = "Run `ben update` to refresh locked inputs in ben.lock."
+          onClicked = Benos.runAction("update")
+    # qml:BenosPane.qml:110 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:BenosPane.qml:111 (SettingsRow)
+    ui.SettingsRow
+      label = "Rebuild & switch"
+      note = "Build a new system generation from your ben.tsh configuration and activate it."
+      # qml:BenosPane.qml:114 (Row)
+      ui.Row
+        spacing = 8
+        # qml:BenosPane.qml:116 (PushButton)
+        ui.PushButton
+          text = "Dry Run"
+          enabled = pane.hasBen and !Benos.busy
+          tooltip = "Preview `ben switch --dry-run` without changing profiles or /etc."
+          onClicked = Benos.runAction("switch", { dryRun : true }
+        # qml:BenosPane.qml:122 (PushButton)
+        ui.PushButton
+          text = "Switch System"
+          primary = true
+          enabled = pane.hasBen and !Benos.busy
+          tooltip = "Build and activate a new benOS generation (asks for administrator password)."
+          onClicked = Benos.runAction("switch", { dryRun : false }
+    # qml:BenosPane.qml:131 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:BenosPane.qml:132 (SettingsRow)
+    ui.SettingsRow
+      label = "Home & Flatpak sync"
+      note = "Sync declarative dotfiles, session environment, and Flatpak apps from your config."
+      # qml:BenosPane.qml:135 (Row)
+      ui.Row
+        spacing = 8
+        # qml:BenosPane.qml:137 (PushButton)
+        ui.PushButton
+          text = "Sync Home"
+          enabled = pane.hasBen and !Benos.busy
+          tooltip = "Run `ben home sync` to update user dotfiles and environment."
+          onClicked = Benos.runAction("home-sync")
+        # qml:BenosPane.qml:143 (PushButton)
+        ui.PushButton
+          text = "Sync Flatpaks"
+          enabled = pane.hasBen and !Benos.busy
+          tooltip = "Run `ben flatpak sync` to reconcile installed Flatpak apps and overrides."
+          onClicked = Benos.runAction("flatpak-sync")
+  # qml:BenosPane.qml:154 (Rectangle)
+  ui.Rect
+    visible = Benos.busy or Benos.logLines.length > 0 or Benos.lastResult != = null
+    Layout.fillWidth = true
+    implicitHeight = outCol.implicitHeight + 20
+    radius = Theme.popupRadius
+    color = Theme.bgAlt
+    border.color = Benos.lastResult and !Benos.lastResult.ok ? Theme.bad : Benos.lastResult and Benos.lastResult.ok ?
+    Theme.good = Theme.border
+    # qml:BenosPane.qml:164 (ColumnLayout)
+    ui.Column
+      id = outCol
+      anchors.left = parent.left
+      anchors.right = parent.right
+      anchors.top = parent.top
+      anchors.margins = 12
+      spacing = 8
+      # qml:BenosPane.qml:172 (RowLayout)
+      ui.Row
+        Layout.fillWidth = true
+        spacing = 8
+        # qml:BenosPane.qml:175 (Label)
+        ui.Label
+          Layout.fillWidth = true
+          text = Benos.activeCommand or("ben " + Benos.activeAction)
+          font.family = Theme.monoFamily
+          font.pointSize = Theme.smallFontSize
+          color = Theme.fgDim
+        # qml:BenosPane.qml:182 (Rectangle)
+        ui.Rect
+          radius = 8
+          color = Benos.busy ? Theme.accentDim :(Benos.lastResult and Benos.lastResult.ok) ? Qt.rgba(Theme.good.r, Theme.good.g, Theme.good.b, 0.2) : Qt.rgba(Theme.bad.r, Theme.bad.g, Theme.bad.b, 0.2)
+          implicitWidth = statusLbl.implicitWidth + 14
+          implicitHeight = 20
+          # qml:BenosPane.qml:189 (Label)
+          ui.Label
+            id = statusLbl
+            anchors.centerIn = parent
+            font.pointSize = Theme.smallFontSize - 1
+            font.weight = Font.DemiBold
+            text = Benos.busy ? "Running…" :(Benos.lastResult and Benos.lastResult.ok) ?
+            Done = ("Failed (" +(Benos.lastResult ? Benos.lastResult.code : 1) + ")") color : Benos.busy ? Theme.accent :(Benos.lastResult and Benos.lastResult.ok) ? Theme.good : Theme.bad
+        # qml:BenosPane.qml:202 (PushButton)
+        ui.PushButton
+          visible = Benos.busy
+          text = "Stop"
+          destructive = true
+          tooltip = "Cancel the running ben command."
+          onClicked = Benos.cancel()
+        # qml:BenosPane.qml:209 (PushButton)
+        ui.PushButton
+          visible = !Benos.busy
+          text = "Clear"
+          tooltip = "Clear the command output log."
+          onClicked = Benos.clearLog()
+      # qml:BenosPane.qml:217 (Rectangle)
+      ui.Rect
+        Layout.fillWidth = true
+        implicitHeight = Math.min(240, Math.max(64, logCol.implicitHeight + 16))
+        radius = Theme.radius
+        color = Theme.dark ? Qt.rgba(0, 0, 0, 0.35) : Qt.rgba(0, 0, 0, 0.05)
+        border.color = Theme.border
+        clip = true
+        # qml:BenosPane.qml:225 (ScrollAssist)
+        ui.ScrollAssist
+          flickable = logFlick
+        # qml:BenosPane.qml:226 (Flickable)
+        ui.Scroll
+          id = logFlick
+          anchors.fill = parent
+          anchors.margins = 8
+          contentWidth = width
+          contentHeight = logCol.implicitHeight
+          boundsBehavior = Flickable.StopAtBounds
+          onContentHeightChanged = { if(contentHeight > height) contentY = contentHeight - height; }
+          # qml:BenosPane.qml:237 (Column)
+          ui.Column
+            id = logCol
+            width = logFlick.width
+            spacing = 2
+            # qml:BenosPane.qml:241 (Repeater)
+            ui.List
+              model = Benos.logLines
+              # qml:BenosPane.qml:243 (Label)
+              ui.Label
+                mut modelData: Any = None
+                width = logCol.width
+                text = modelData.text
+                font.family = Theme.monoFamily
+                font.pointSize = Theme.smallFontSize
+                color = modelData.stream == = "stderr" ? Theme.warn : Theme.fg
+                wrapMode = Text.WrapAnywhere
+                elide = Text.ElideNone
+  # qml:BenosPane.qml:261 (Label)
+  ui.Label
+    text = "System Generations" +(pane.gens.length > 0 ?(" (" + pane.gens.length + ")") : "") font.weight : Font.DemiBold color : Theme.fgDim
+  # qml:BenosPane.qml:266 (SettingsGroup)
+  ui.SettingsGroup
+    # qml:BenosPane.qml:267 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.gens.length == = 0
+      label = "No generations found"
+      note = "System generations appear under " +(pane.st.benRoot or "/ben") + "/profiles/system-* after your first switch."
+    # qml:BenosPane.qml:272 (Repeater)
+    ui.List
+      model = pane.shownGens
+      # qml:BenosPane.qml:274 (Column)
+      ui.Column
+        mut modelData: Any = None
+        mut index: i64 = None
+        width = parent ? parent.width : 400
+        # qml:BenosPane.qml:278 (SettingsDivider)
+        ui.SettingsDivider
+          visible = index > 0
+        # qml:BenosPane.qml:279 (SettingsRow)
+        ui.SettingsRow
+          label = "Generation #" + modelData.number +(modelData.current ? " (Current)" : "")
+          note = (modelData.date ?(modelData.date + " · ") : "") +(modelData.target or "")
+          # qml:BenosPane.qml:282 (Row)
+          ui.Row
+            spacing = 8
+            # qml:BenosPane.qml:284 (Rectangle)
+            ui.Rect
+              visible = !!modelData.current
+              anchors.verticalCenter = parent.verticalCenter
+              radius = 8
+              color = Theme.accentDim
+              implicitWidth = curLbl.implicitWidth + 14
+              implicitHeight = 22
+              # qml:BenosPane.qml:291 (Label)
+              ui.Label
+                id = curLbl
+                anchors.centerIn = parent
+                text = "Active"
+                font.pointSize = Theme.smallFontSize - 1
+                font.weight = Font.DemiBold
+                color = Theme.accent
+            # qml:BenosPane.qml:300 (PushButton)
+            ui.PushButton
+              visible = !modelData.current
+              text = "Roll Back"
+              enabled = pane.hasBen and !Benos.busy
+              tooltip = "Switch the system profile back to generation #" + modelData.number + "."
+              onClicked = Benos.runAction("rollback", { gen : modelData.number }
+    # qml:BenosPane.qml:311 (SettingsDivider)
+    ui.SettingsDivider
+      visible = pane.gens.length > 8
+    # qml:BenosPane.qml:312 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.gens.length > 8
+      label = pane.showAllGens ? "Showing all " + pane.gens.length + " generations" : "Showing latest 8 of " + pane.gens.length + " generations"
+      # qml:BenosPane.qml:315 (PushButton)
+      ui.PushButton
+        text = pane.showAllGens ? "Show Fewer" : "Show All"
+        onClicked = pane.showAllGens = !pane.showAllGens
+  # qml:BenosPane.qml:323 (Label)
+  ui.Label
+    text = "Store & Maintenance"
+    font.weight = Font.DemiBold
+    color = Theme.fgDim
+  # qml:BenosPane.qml:328 (SettingsGroup)
+  ui.SettingsGroup
+    # qml:BenosPane.qml:329 (SettingsRow)
+    ui.SettingsRow
+      label = "Content-addressed store"
+      note = { const path = pane.storeInfo.path or "/ben/store"; const count = pane.storeInfo.count or 0; const bytes = pane.storeInfo.bytes or 0; const prefix = pane.storeInfo.exact ? "" : "~"; return path + " · " + count + " paths" +(bytes > 0 ?(" · " + prefix + Benos.formatBytes(bytes)) : ""); }
+      # qml:BenosPane.qml:338 (Row)
+      ui.Row
+        spacing = 8
+        # qml:BenosPane.qml:340 (PushButton)
+        ui.PushButton
+          text = "Preview GC"
+          enabled = pane.hasBen and !Benos.busy
+          tooltip = "Run `ben gc --dry-run` to see unreachable store paths that can be freed."
+          onClicked = Benos.runAction("gc", { dryRun : true }
+        # qml:BenosPane.qml:346 (PushButton)
+        ui.PushButton
+          text = "Clean Store"
+          enabled = pane.hasBen and !Benos.busy
+          tooltip = "Run `ben gc` to remove unreachable store paths (asks for administrator password)."
+          onClicked = Benos.runAction("gc", { dryRun : false }
+        # qml:BenosPane.qml:352 (PushButton)
+        ui.PushButton
+          text = "Verify"
+          enabled = pane.hasBen and !Benos.busy
+          tooltip = "Run `ben store verify` to check BLAKE3 hashes of store paths."
+          onClicked = Benos.runAction("verify")

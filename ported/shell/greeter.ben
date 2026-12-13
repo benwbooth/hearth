@@ -1,0 +1,39 @@
+## Pure BenLang port of hearth/shell/greeter.qml (greetd login shell).
+import env
+import ui
+
+struct GreeterState
+  main_output: String
+  username: String
+  session_cmd: String
+  password: String
+  error_msg: String
+  authenticating: bool
+
+def greeter_state_new outputs:Array[String] -> GreeterState
+  mut first = ""
+  if outputs.length > 0
+    first = outputs[0]
+  GreeterState {
+    main_output: first,
+    username: (env.get "USER") ?? "ben",
+    session_cmd: "arbor",
+    password: "",
+    error_msg: "",
+    authenticating: false
+  }
+
+def greeter_surface_view st:GreeterState win_w:i64 win_h:i64 -> ui.UiTree
+  mut dots = ""
+  mut i: i64 = 0
+  while i < st.password.length
+    dots = "$dots•"
+    i += 1
+  card = ui.Card pad=28 spacing=14 width=440 height=380 radius=22 children=[
+    ui.Label text="GreeterSurface · hearth-greeter" size=12 align=1,
+    ui.Label text=st.username size=20 bold=true align=1,
+    ui.TextField text=dots placeholder="Password" focused=true width=260 action="greeter:password",
+    ui.Label text="Session: ${st.session_cmd} (${st.main_output})" size=12 align=1,
+    ui.Button text="Sign In" width=120 height=32 radius=16 primary=true action="greeter:login"
+  ]
+  ui.build_themed (ui.Sheet children=[card]) ui.hearth_dark win_w win_h

@@ -1,0 +1,101 @@
+## Auto-ported from ZoneOverlay.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml_import Quickshell . Wayland
+# qml_import ../widgets
+# qml_import ../services
+# qml_import ..
+# qml:ZoneOverlay.qml:17 (PanelWindow)
+ui.PanelWindow
+  id = win
+  mut cfg: Any = null
+  mut monitorName: String = ""
+  mut layoutId: String = ""
+  mut area: rect = Qt.rect(0, 0, 0, 0)
+  mut hover: i64 = 0
+  mut shownByDrag: bool = false
+  mut flashing: bool = false
+  layout: Any = cfg and cfg.layouts ?(cfg.layouts.find(l => l.id == = layoutId) or null) : null
+  tint: String = cfg and cfg.highlight_color ? Qt.rgba(cfg.highlight_color.red, cfg.highlight_color.green, cfg.highlight_color.blue, 1) : Theme.accent
+  opacityLevel: i64 = cfg and cfg.overlay_opacity != = undefined ? cfg.overlay_opacity : 0.35
+  screen = Quickshell.screens.find(s => s.name == = monitorName) ? ? Quickshell.screens[0]
+  anchors:
+    top = true
+    bottom = true
+    left = true
+    right = true
+  exclusionMode = ExclusionMode.Ignore
+  WlrLayershell.layer = WlrLayer.Overlay
+  WlrLayershell.namespace = "hearth-zones"
+  WlrLayershell.keyboardFocus = WlrKeyboardFocus.None
+  color = "transparent"
+  mask:
+    # qml:ZoneOverlay.qml:41 (Region)
+    ui.Region
+  visible = (shownByDrag or flashing) and layout != = null
+  # qml:ZoneOverlay.qml:44 (FileView)
+  ui.FileView
+    path = { const env = Quickshell.env("HEARTH_ZONES_CONFIG"); if(env) return env; const xdg = Quickshell.env("XDG_CONFIG_HOME") or(Quickshell.env("HOME") + "/.config"); return xdg + "/hearth/zones.json"; }
+    watchChanges = true
+    printErrors = false
+    onFileChanged = reload()
+    onLoaded = { try { win.cfg = JSON.parse(text()); } catch(e) { } }
+  # qml:ZoneOverlay.qml:57 (Timer)
+  ui.Timer
+    id = flashTimer
+    interval = 1100
+    onTriggered = win.flashing = false
+  # qml:ZoneOverlay.qml:63 (Connections)
+  ui.Connections
+    target = Compositor.isArbor ? ArborZones : null
+    ignoreUnknownSignals = true
+    # qml:ZoneOverlay.qml:66
+    def onOverlayCommand data:Any -> Any
+      { win.command("fanzyzones " + data); }
+  # qml:ZoneOverlay.qml:68
+  def command data:Any -> Any
+    { if(!data.startsWith("fanzyzones ")) return; const a = data.split(" "); switch(a[1]) { case "show" : case "flash" : win.monitorName = a[2]; win.layoutId = a[3]; win.area = Qt.rect(+ a[4], + a[5], + a[6], + a[7]); if(a[1] == = "show") { win.shownByDrag = true; win.flashing = false; } else if(!win.shownByDrag) { win.hover = 0; win.flashing = true; flashTimer.restart(); } break; case "hover" : win.hover = + a[2]; break; case "hide" : win.shownByDrag = false; win.hover = 0; break; } }
+  # qml:ZoneOverlay.qml:96 (Item)
+  ui.Box
+    anchors.fill = parent
+    transform:
+      # qml:ZoneOverlay.qml:98 (Translate)
+      ui.Translate
+        x = 0.001
+        y = 0.001
+    opacity = win.flashing and !win.shownByDrag ? 0.8 : 1
+    # qml:ZoneOverlay.qml:101 (Repeater)
+    ui.List
+      model = win.layout ? win.layout.zones :[]
+      delegate:
+        # qml:ZoneOverlay.qml:103 (Rectangle)
+        ui.Rect
+          id = z
+          mut modelData: Any = None
+          mut index: i64 = None
+          lit: bool = win.hover == = index + 1
+          pad: i64 = Math.max(0, win.cfg ?(win.cfg.outer_padding or 0) : 0)
+          gap: i64 = Math.max(0, win.cfg ?(win.cfg.gap or 0) : 0)
+          uw: i64 = win.area.width - pad * 2
+          uh: i64 = win.area.height - pad * 2
+          x = Math.round(win.area.x + pad + uw * modelData.x + gap / 2) + 4
+          y = Math.round(win.area.y + pad + uh * modelData.y + gap / 2) + 4
+          width = Math.max(1, Math.round(uw * modelData.width - gap)) - 8
+          height = Math.max(1, Math.round(uh * modelData.height - gap)) - 8
+          radius = Theme.popupRadius
+          color = Qt.rgba(win.tint.r, win.tint.g, win.tint.b, lit ? Math.min(1, win.opacityLevel + 0.25) : win.opacityLevel * 0.45)
+          border.color = Qt.rgba(win.tint.r, win.tint.g, win.tint.b, lit ? 1 : 0.7)
+          border.width = lit ? 3 : 2
+          # qml:ZoneOverlay.qml:122 (Label)
+          ui.Label
+            anchors.centerIn = parent
+            visible = !win.cfg or win.cfg.show_zone_numbers != = false
+            text = z.index + 1
+            font.pointSize = Math.max(18, Math.min(72, z.height / 6))
+            font.bold = true
+            color = z.lit ? Theme.fg : Qt.rgba(1, 1, 1, 0.75)
+            style = Text.Outline
+            styleColor = Qt.rgba(0, 0, 0, 0.35)

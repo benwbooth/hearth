@@ -1,0 +1,42 @@
+## Auto-ported from Pins.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml:Pins.qml:8 (Singleton)
+ui.Singleton
+  id = root
+  defaults: Any = ["hearth-settings", "grove", "almanac", "app.bluebubbles.BlueBubbles", "tessera", "brave-browser", "google-chrome", "org.keepassxc.KeePassXC", "code", "cursor", "chatgpt", "com.anthropic.Claude", "ai.opencode.desktop", "zcode", "spotify", "earshot", "org.kog.player", "home-services", "org.jellyfin.JellyfinDesktop", "com.stremio.Stremio", "com.nuvio.media.desktop", "org.kde.skanpage", "steam", "com.heroicgameslauncher.hgl", "info.exult.exult", "DoomRunner", "vkquake", "7th Heaven (2026)", "zzt-complete", "net.mkiol.SpeechNote", "org.pulseaudio.pavucontrol", "ns-usbloader", "com.benwbooth.treetop"]
+  replaced: Any = ({ "systemsettings" : "hearth-settings", "org.kde.systemsettings" : "hearth-settings", "org.kde.dolphin" : "grove", "org.kde.konsole" : "tessera" }
+  # qml:Pins.qml:26
+  def migrate list:Any -> Any
+    { const out =[]; for(const id of list) { const n = replaced[id] or id; if(out.indexOf(n) < 0) out.push(n); } return out; }
+  mut ids: list = defaults
+  # qml:Pins.qml:38
+  def isPinned id:Any -> Any
+    { return ids.indexOf(id) >= 0; }
+  # qml:Pins.qml:39
+  def pin id:Any -> Any
+    { if(!isPinned(id)) { ids = ids.concat([id]); save(); } }
+  # qml:Pins.qml:40
+  def unpin id:Any -> Any
+    { ids = ids.filter(x => x != = id); save(); }
+  # qml:Pins.qml:41
+  def move id:Any toIndex:Any -> Any
+    { const rest = ids.filter(x => x != = id); rest.splice(Math.max(0, Math.min(toIndex, rest.length)), 0, id); ids = rest; save(); }
+  # qml:Pins.qml:51
+  def moveAmong id:Any visibleIndex:Any shown:Any -> Any
+    { const rest = ids.filter(x => x != = id); const before = visibleIndex < shown.length ? shown[visibleIndex] : null; let at = before ? rest.indexOf(before) : - 1; if(at < 0) { const last = shown.length ? rest.indexOf(shown[shown.length - 1]) : - 1; at = last >= 0 ? last + 1 : rest.length; } rest.splice(at, 0, id); ids = rest; save(); }
+  # qml:Pins.qml:63
+  def save -> Any
+    { file.setText(JSON.stringify({ pins : root.ids }, null, 2)); }
+  # qml:Pins.qml:65 (FileView)
+  ui.FileView
+    id = file
+    path = Quickshell.statePath("pins.json")
+    blockLoading = true
+    printErrors = false
+    onLoaded = { try { const saved = JSON.parse(text()).pins; const m = root.migrate(saved); root.ids = m; if(JSON.stringify(m) != = JSON.stringify(saved)) root.save(); } catch(e) { root.ids = root.defaults; } }
+    onLoadFailed = root.ids = root.defaults

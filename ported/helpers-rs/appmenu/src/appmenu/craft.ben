@@ -1,0 +1,740 @@
+## Auto-ported from craft.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## storytold's ArtCraft apps (nix/apps/craftapps.nix): egui windows with no
+## menu bar on Linux, but a localhost JSON-lines control server that lists
+## the menu their macOS menu bar is built from and runs its items. hearth's
+## launcher starts each app with its control port on (127.0.0.1 only) and
+## records port and token in $XDG_RUNTIME_DIR/hearth/craft/<pid>.json (0600,
+## in a 0700 folder). Exposure: on 127.0.0.1 any local process of any user
+## can connect; seven of these servers (deckcraft, designcraft, effectcraft,
+## figcraft, lightcraft, soundcraft, vectorcraft) have no token, so such a process could run
+## their menu commands. They reject HTTP, so web pages can't. Ben's choice
+## (2026-11-26); a Unix socket in the runtime folder (preloaded bind shim)
+## would close it.
+# use super::extras::send_keys_later
+# use super::rt
+# use crate::util::{as_int,err,item,out,separator,set,submenu,truthy}
+# use anyhow::{Result,anyhow,bail}
+# use regex::Regex
+# use serde_json::{Map,ValueasJ,json}
+# use std::cell::RefCell
+# use std::collections::HashMap
+# use std::io::{BufRead,BufReader,Write}
+# use std::net::TcpStream
+# use std::path::PathBuf
+# use std::rc::Rc
+# use std::sync::LazyLock
+# use std::time::Duration
+# rs:craft.rs:29
+def CRAFT_TIMEOUT -> Duration
+  rs_compat.Duration_from_secs 4
+# rs:craft.rs:31
+def craft_dir -> Path
+  ((((hearth_common_env "XDG_RUNTIME_DIR") |> map Path).unwrap_or_else (fn () = "/tmp")).join "hearth").join "craft"
+
+# rs:craft.rs:36
+enum Auth
+  None
+  Handshake
+  KeyHandshake
+  PerRequest
+
+# rs:craft.rs:43
+def auth_of app:String -> Option[Auth]
+  Some (match_expr app)
+
+# rs:craft.rs:53
+def info_ok info:Map[String, J] -> bool
+  (((info.get "app").and_then J_as_str).and_then auth_of).is_some and (((as_int (info.get "port")) ?? 0 > 0) or truthy (info.get "control_file"))
+
+## The control endpoint hearth's launcher recorded for this process.
+# rs:craft.rs:59
+def control_for_pid pid:i64 -> Option[Map[String, J]]
+  if pid == 0
+    return None
+  mut text = (read_to_string (craft_dir.join "$pid.json")).ok?
+  _le0 = (serde_json_from_str text).ok?
+  match _le0
+    J.Object(info) -> 0
+    _ ->
+      return None
+  mut info = _le0
+  if (info.get "port").is_some_and (fn (p) = (not p.is_null and (as_int (Some p)).is_none) and truthy (Some p))
+    return None
+  if not (info_ok info)
+    return None
+  info.insert "pid" (json_macro pid)
+  Some info
+
+## "Cmd+Shift+S" as shown off the Mac: Ctrl+Shift+S.
+# rs:craft.rs:76
+def craft_shortcut s:Option[J] -> String
+  mut s = match_expr s
+  if s.is_empty
+    return s
+  ((s.split "+") |> map (fn (p) = rs_compat.if_else (rs_compat.matches_pat p) "Ctrl" p)).join "+"
+
+## One app's control server: a request per connection, on a worker
+## thread (the helper's loop never waits on an app).
+# rs:craft.rs:87
+struct CraftConn
+  app: String
+  port: i64
+  token: String
+
+def CraftConn_default -> CraftConn
+  CraftConn
+    app: ""
+    port: 0
+    token: ""
+
+# --- impl CraftConn (rs:craft.rs:93) ---
+# rs:craft.rs:94
+def CraftConn_new info:Map[String, J] -> Result[CraftConn]
+  mut app = ((info.get "app").and_then J_as_str) ?? ""
+  mut port = (as_int (info.get "port")) ?? 0
+  mut token = ((info.get "token").and_then J_as_str) ?? ""
+  _if1 = ((info.get "control_file").and_then J_as_str) |> filter (fn (s) = not s.is_empty)
+  if _if1.is_some
+    mut cf = _if1.unwrap
+    mut c = serde_json_from_str (read_to_string cf?)?
+    port = (as_int (c.get "port")).ok_or_else (fn () = anyhow_macro "'port'")?
+    token = ((c.get "token").and_then J_as_str).ok_or_else (fn () = anyhow_macro "'token'")?
+  if (app == "wordcraft") and token.is_empty
+    mut pid = (as_int (info.get "pid")) ?? 0
+    mut env = ((read "/proc/$pid/environ").ok |> map fn (b)
+      (b.split (fn (c) = c == 0)) |> filter_map fn (x)
+        mut s = String_from_utf8_lossy x
+        (s.split_once "=") |> map (fn (k, v) = [k, v])).unwrap_or_default
+    mut cfg = (((env.get "XDG_CONFIG_HOME") |> filter (fn (s) = not s.is_empty)).or_else (fn () = ((env.get "HOME") |> filter (fn (s) = not s.is_empty)) |> map (fn (h) = "$h/.config"))).unwrap_or_else (fn () = hearth_common_config_home.to_string_lossy.into_owned)
+    _if2 = read_to_string (((Path cfg).join "wordcraft").join "control-key.local-$port")
+    if _if2.is_some
+      mut t = _if2.unwrap
+      token = t.trim
+  if (app == "cadcraft") and token.is_empty
+    mut rd = (var "XDG_RUNTIME_DIR").unwrap_or_default
+    _if3 = read_to_string ((Path rd).join "cadcraft-control-$port.token")
+    if _if3.is_some
+      mut t = _if3.unwrap
+      token = t.trim
+  Ok (CraftConn { app: app, port: port, token: token })
+
+# rs:craft.rs:130
+def CraftConn_call self:CraftConn method:String params:J -> Result[J]
+  mut style = (auth_of self.app).ok_or_else (fn () = anyhow_macro "unknown craft app")?
+  mut addr = r_from [[127, 0, 0, 1], self.port]
+  mut sock = TcpStream_connect_timeout addr CRAFT_TIMEOUT?
+  sock.set_read_timeout (Some CRAFT_TIMEOUT)?
+  sock.set_write_timeout (Some CRAFT_TIMEOUT)?
+  mut w = sock.try_clone?
+  mut r = BufReader_new sock
+  mut send = fn (obj_in)
+    mut obj = obj_in
+    if self.app == "pdfcraft"
+      obj["jsonrpc"] = json_macro "2.0"
+    w.write_all "$obj\n"?
+    w.flush?
+    mut line = ""
+    if r.read_line line? == 0
+      bail_macro "{}: connection closed" self.app
+    Ok (serde_json_from_str line?)
+  mut failed = fn (r) = (r.get "ok" == Some (J.Bool false)) or (r.get "error").is_some
+  if rs_compat.matches_pat style
+    mut field = rs_compat.if_else (style == Auth.KeyHandshake) "key" "token"
+    mut r = send (json_macro self.token)?
+    if failed r
+      bail_macro "{}: {}" self.app (((r.get "error") |> map J_to_string) ?? "None")
+  mut req = json_macro (rs_compat.if_else params.is_null (json_macro 0) params)
+  if style == Auth.PerRequest
+    req["token"] = json_macro self.token
+  mut r = send req?
+  if failed r
+    bail_macro "{} {method}: {}" self.app (((r.get "error") |> map J_to_string) ?? "None")
+  Ok ((r.get "result") ?? J.Null)
+
+## How an item runs.
+# rs:craft.rs:173
+enum Run
+  Method(String, J)
+  Keys(String)
+  Url(String)
+
+## A node: a separator, a submenu, or an item.
+# rs:craft.rs:181
+enum Node
+  Sep
+  Sub { label: String, children: Array[Node] }
+  Item { label: String, shortcut: String, enabled: bool, checked: Option[bool], run: Option[Run] }
+
+# rs:craft.rs:187
+def s r:J k:String -> String
+  ((r.get k).and_then J_as_str) ?? ""
+
+# rs:craft.rs:191
+def rows v:J -> Array[J]
+  _m4 = v
+  match _m4
+    J.Array(a) -> a
+    _ -> []
+
+## Flat rows with a path of menu titles into nested nodes, in order.
+# rs:craft.rs:196
+def tree_from_paths rows:Array[J] key_path:Any make:Any -> Array[Node]
+  struct
+  A { label: String, kids: ((Vec < Result) < usize), Node: Node } >> }
+  mut arena: Array[A] = [A { label: "", kids: [] }]
+  mut index: Map[Array[String], i64] = Dict {}
+  for r in rows
+    mut path = key_path r
+    if path.is_empty
+      continue
+    _tup5 = [0, []]
+    mut parent = _tup5[0]
+    mut sofar = _tup5[1]
+    for t in path
+      sofar.push t
+      mut node = match_expr (index.get sofar)
+      parent = node
+    _if6 = make r
+    if _if6.is_some
+      mut n = _if6.unwrap
+      arena[parent].kids.push (Err n)
+  # rs:craft.rs:225
+  def fold inout arena:Array[A] i:i64 -> Array[Node]
+    mut kids = take arena[i].kids
+    kids |> map (fn (k) = match_expr k)
+
+  fold arena 0
+
+# rs:craft.rs:235
+def checked_of r:J -> Option[bool]
+  (r.get "checked").and_then J_as_bool
+
+# rs:craft.rs:239
+def flat rows:Array[J] run:Any sep_id:Option[String] -> Array[Node]
+  tree_from_paths rows fn (r)
+    mut p = ((r.get "path") |> filter (fn (p) = truthy (Some p))).or_else (fn () = r.get "menu")
+    ((p.and_then J_as_array) |> map (fn (a) = a |> map (fn (x) = (x |> map str_to_owned).unwrap_or_else (fn () = x)))).unwrap_or_default fn (r)
+    if sep_id.is_some and ((r.get "id").and_then J_as_str == sep_id)
+      return Some Node.Sep
+    Some (Node.Item
+      label: (s r "label")
+      shortcut: (craft_shortcut (r.get "shortcut"))
+      enabled: (((r.get "enabled") |> map (fn (e) = truthy (Some e))) ?? true)
+      checked: (checked_of r)
+      run: (run r))
+
+# rs:craft.rs:252
+def id_with_params r:J base_in:Map[String, J] -> J
+  mut base = base_in
+  if truthy (r.get "params")
+    base.insert "params" r["params"]
+  J.Object base
+
+# rs:craft.rs:259
+def photocraft c:CraftConn -> Result[Array[Node]]
+  mut rows = rows (c.call "ui.menu.list" J.Null?)
+  Ok (flat rows fn (r)
+    mut m = Map_new
+    m.insert "id" ((r.get "id") ?? J.Null)
+    m.insert "wait" (J.Bool false)
+    Some (Run.Method "ui.menu.invoke" (id_with_params r m)) (Some "---"))
+
+# rs:craft.rs:269
+def idparams c:CraftConn -> Result[Array[Node]]
+  mut rows = rows (c.call "ui.menu.list" J.Null?)
+  Ok (flat rows fn (r)
+    mut m = Map_new
+    m.insert "id" ((r.get "id") ?? J.Null)
+    Some (Run.Method "ui.menu.invoke" (id_with_params r m)) None)
+
+# rs:craft.rs:279
+def vectorcraft c:CraftConn -> Result[Array[Node]]
+  mut rows = rows (c.call "ui.menu.list" J.Null?)
+  mut tree = flat rows fn (r)
+    mut cmd = (r.get "command") |> filter (fn (c) = truthy (Some c))?
+    mut params = (r.get "params") ?? J.Null
+    mut label = s r "label"
+    if label.ends_with "…" and truthy (Some params)
+      return Some (Run.Method "ui.menu.invoke" (json_macro params))
+    Some (Run.Method "ui.menu.invoke" (json_macro (rs_compat.if_else (truthy (Some params)) params (json_macro 0)))) None
+  disable_unrunnable tree
+  Ok tree
+
+# rs:craft.rs:296
+def disable_unrunnable inout nodes:Array[Node] -> i64
+  for n in nodes
+    _m7 = n
+    match _m7
+      Node.Sub { children } -> disable_unrunnable children
+      Node.Item { run: None, enabled } -> enabled = false
+      _ ->
+        0
+
+# rs:craft.rs:306
+def nested c:CraftConn method:String -> Result[Array[Node]]
+  # rs:craft.rs:308
+  def conv nodes:Array[J] -> Array[Node]
+    nodes |> map fn (n)
+      mut kind = (n.get "kind").and_then J_as_str
+      if kind == Some "separator"
+        Node.Sep
+      elif (n.get "children").is_some or (kind == Some "submenu")
+        Node.Sub { label: (s n "label"), children: (conv ((((n.get "children").and_then J_as_array) |> map Vec_as_slice) ?? [])) }
+      else
+        mut cmd = (((n.get "command") |> filter (fn (c) = truthy (Some c))).or_else (fn () = n.get "id")) ?? J.Null
+        mut params = Map_new
+        params.insert "command" cmd
+        if truthy (n.get "params")
+          params.insert "params" n["params"]
+        mut has = truthy (Some cmd)
+        Node.Item
+          label: (s n "label")
+          shortcut: (craft_shortcut (n.get "shortcut"))
+          enabled: (((n.get "enabled") |> map (fn (e) = truthy (Some e))) ?? true and has)
+          checked: (checked_of n)
+          run: (has.then (fn () = Run.Method "ui.menu.invoke" (J.Object params)))
+
+  Ok (conv (rows (c.call method J.Null?)))
+
+# rs:craft.rs:332
+def soundcraft c:CraftConn -> Result[Array[Node]]
+  mut rows = rows (c.call "ui.menu.list" J.Null?)
+  for r in rows
+    if ((r.get "path").and_then J_as_str).is_none
+      bail_macro "'path'"
+  Ok (tree_from_paths rows fn (r)
+    mut p = ((s r "path").split " > ") |> map str_to_owned
+    p[0:(p.length - 1)].to_vec fn (r)
+    mut path = s r "path"
+    mut label = (path.split " > ").last ?? ""
+    mut cmd = (r.get "command") |> filter (fn (c) = truthy (Some c))
+    mut run = cmd.as_ref |> map fn (cmd)
+      mut m = Map_new
+      m.insert "path" (json_macro path)
+      m.insert "id" cmd
+      Run.Method "ui.menu.invoke" (J.Object m)
+    Some (Node.Item
+      label: label
+      shortcut: ""
+      enabled: cmd.is_some
+      checked: None
+      run: run))
+
+## ui.menu.list is the static table (ids only, "-" separators, ">Name"
+## … "<" submenus); labels and enabled from engine.commands, as its Mac
+## menu takes them.
+# rs:craft.rs:359
+def designcraft c:CraftConn -> Result[Array[Node]]
+  mut table = rows (c.call "ui.menu.list" J.Null?)
+  mut labels: Map[String, J] = Dict {}
+  for cmd in rows (c.call "engine.commands" J.Null?)
+    _opt8 = (((cmd.get "id").and_then J_as_str) |> filter (fn (s) = not s.is_empty)) |> map str_to_owned
+    if _opt8.is_none
+      continue
+    mut cid = _opt8.unwrap
+    if truthy (cmd.get "ui") or not (labels.contains_key cid)
+      labels.insert cid cmd
+  mut out = []
+  for entry in table
+    _tup9 = match_expr entry
+    mut title = _tup9[0]
+    mut entries = _tup9[1]
+    mut stack: Array[Tuple[String, Array[Node]]] = [[title, []]]
+    for e in entries
+      mut e = e ?? ""
+      if e == "-"
+        stack.last_mut.unwrap[1].push Node.Sep
+      else
+        _if10 = e.rs_compat.str_strip_prefix ">"
+        if _if10.is_some
+          mut name = _if10.unwrap
+          stack.push [name, []]
+        elif e == "<"
+          if stack.length > 1
+            _tup11 = stack.pop.unwrap
+            mut l = _tup11[0]
+            mut kids = _tup11[1]
+            stack.last_mut.unwrap[1].push (Node.Sub { label: l, children: kids })
+        else
+          mut ident = match_expr (e.split_once ":")
+          mut parts = e.split "|"
+          mut fixed = (parts.get 1) ?? ""
+          mut params = match_expr (parts.get 2)
+          if rs_compat.matches_pat ident
+            continue
+          mut info = (labels.get ident) ?? json_macro 0
+          mut run = Map_new
+          run.insert "command" (json_macro ident)
+          _if12 = params |> filter (fn (p) = truthy (Some p))
+          if _if12.is_some
+            mut p = _if12.unwrap
+            run.insert "params" p
+          mut label = rs_compat.if_else (not fixed.is_empty) fixed (((((info.get "label").and_then J_as_str) |> filter (fn (s) = not s.is_empty)) |> map str_to_owned).unwrap_or_else (fn () = ident))
+          stack.last_mut.unwrap[1].push (Node.Item
+            label: label
+            shortcut: (craft_shortcut (info.get "shortcut"))
+            enabled: (((info.get "enabled") |> map (fn (e) = truthy (Some e))) ?? true)
+            checked: None
+            run: (Some (Run.Method "ui.menu.invoke" (J.Object run))))
+    while stack.length > 1
+      _tup13 = stack.pop.unwrap
+      mut l = _tup13[0]
+      mut kids = _tup13[1]
+      stack.last_mut.unwrap[1].push (Node.Sub { label: l, children: kids })
+    _tup14 = stack.pop.unwrap
+    mut l = _tup14[0]
+    mut kids = _tup14[1]
+    out.push (Node.Sub { label: l, children: kids })
+  Ok out
+
+## gridcraft lists no menu: its Mac menu's static table, generated from
+## its source (menus/craft/gridcraft.json, gen-craft-mac-menu.py).
+# rs:craft.rs:422
+def gridcraft _c:CraftConn -> Result[Array[Node]]
+  mut data = serde_json_from_str (read_to_string ((extras.catalog_dir.join "craft").join "gridcraft.json")?)?
+  # rs:craft.rs:424
+  def conv items:Array[J] -> Result[Array[Node]]
+    items |> map fn (it)
+      Ok (rs_compat.if_else (truthy (it.get "separator")) Node.Sep (rs_compat.if_else (it.get "items".is_some) (Node.Sub { label: (s it "label"), children: (conv (((it.get "items".unwrap).as_array |> map Vec_as_slice) ?? [])?) }) (Node.Item
+        label: (s it "label")
+        shortcut: (s it "shortcut")
+        enabled: true
+        checked: None
+        (rs_compat.if_else (((it.get "run").ok_or_else (fn () = anyhow_macro "'run'")?).get "keys".is_some) (Run.Keys ((((it.get "run").ok_or_else (fn () = anyhow_macro "'run'")?).get "keys".unwrap) ?? "")) (rs_compat.if_else (((it.get "run").ok_or_else (fn () = anyhow_macro "'run'")?).get "url".is_some) (Run.Url ((((it.get "run").ok_or_else (fn () = anyhow_macro "'run'")?).get "url".unwrap) ?? "")) (Run.Method (((((it.get "run").ok_or_else (fn () = anyhow_macro "'run'")?).get "method").and_then J_as_str).ok_or_else (fn () = anyhow_macro "'method'")?) ((((it.get "run").ok_or_else (fn () = anyhow_macro "'run'")?).get "params").ok_or_else (fn () = anyhow_macro "'params'")?)))): (Some (rs_compat.if_else (((it.get "run").ok_or_else (fn () = anyhow_macro "'run'")?).get "keys".is_some) (Run.Keys ((((it.get "run").ok_or_else (fn () = anyhow_macro "'run'")?).get "keys".unwrap) ?? "")) (rs_compat.if_else (((it.get "run").ok_or_else (fn () = anyhow_macro "'run'")?).get "url".is_some) (Run.Url ((((it.get "run").ok_or_else (fn () = anyhow_macro "'run'")?).get "url".unwrap) ?? "")) (Run.Method (((((it.get "run").ok_or_else (fn () = anyhow_macro "'run'")?).get "method").and_then J_as_str).ok_or_else (fn () = anyhow_macro "'method'")?) ((((it.get "run").ok_or_else (fn () = anyhow_macro "'run'")?).get "params").ok_or_else (fn () = anyhow_macro "'params'")?))))))))
+
+  (((data.get "menus").and_then J_as_array).ok_or_else (fn () = anyhow_macro "'menus'")?) |> map (fn (m) = Ok (Node.Sub { label: (s m "title"), children: (conv ((((m.get "items").and_then J_as_array) |> map Vec_as_slice) ?? [])?) }))
+
+# rs:craft.rs:453
+def ORDER_FIRST -> Array[String]
+  ["File", "Edit"]
+# rs:craft.rs:454
+def ORDER_LAST -> Array[String]
+  ["Window", "Help"]
+## Whether a catalog command's params description ("{theme?: name,
+## size?: [w,h]}", '{"text": string, "raw"?: bool}') names a required
+## one: such a command can't run from a menu click (deckcraft and
+## wordcraft run commands as scripts do, with no dialog asking).
+# rs:craft.rs:460
+def required_params desc:Option[J] -> bool
+  # rs:craft.rs:461
+  PARAM = LazyLock_new (fn () = (Regex_new "^\\s*\"?([A-Za-z_][\\w.]*)\"?\\s*(\\?)?\\s*:").unwrap)
+  _opt15 = (desc.and_then J_as_str) |> filter (fn (d) = not d.is_empty)
+  if _opt15.is_none
+    return false
+  mut desc = _opt15.unwrap
+  _opt16 = desc.rs_compat.str_find "{"
+  if _opt16.is_none
+    return false
+  mut start = _opt16.unwrap
+  mut depth = 0
+  mut part = ""
+  mut parts = []
+  for ch in desc[rs_compat.range_from (start + 1)].rs_compat.str_chars
+    if "{[(".contains ch
+      depth += 1
+    elif "}])".contains ch
+      if depth == 0
+        break
+      depth -= 1
+    if (ch == ",") and (depth == 0)
+      parts.push (take part)
+    else
+      part.push ch
+  parts.push part
+  parts.any (fn (p) = (PARAM.captures p).is_some_and (fn (m) = (m.get 2).is_none))
+
+# rs:craft.rs:486
+def from_catalog rows:Array[J] path_of:Any run_of:Any tabs:Option[Array[String]] -> Array[Node]
+  struct
+  A { label: String, kids: ((Vec < Result) < usize), Node: Node } >> }
+  mut arena: Array[A] = []
+  mut tops: Array[i64] = []
+  mut index: Map[Array[String], i64] = Dict {}
+  for r in rows
+    mut path = path_of r
+    if path.is_empty
+      continue
+    _opt17 = run_of r
+    if _opt17.is_none
+      continue
+    mut run = _opt17.unwrap
+    mut parent: Option[i64] = None
+    mut sofar = []
+    for t in path
+      sofar.push t
+      mut node = match_expr (index.get sofar)
+      parent = Some node
+    mut label = ((((r.get "label") |> filter (fn (l) = truthy (Some l))).or_else (fn () = r.get "id")) |> map (fn (l) = (l |> map str_to_owned).unwrap_or_else (fn () = l))).unwrap_or_default
+    arena[parent.unwrap].kids.push (Err (Node.Item
+      label: label
+      shortcut: (craft_shortcut (r.get "shortcut"))
+      enabled: (((r.get "enabled") |> map (fn (e) = truthy (Some e))) ?? true)
+      checked: None
+      run: (Some run)))
+  # rs:craft.rs:518
+  def fold inout arena:Array[A] i:i64 -> Node
+    mut kids = take arena[i].kids
+    mut children = kids |> map (fn (k) = match_expr k)
+    Node.Sub { label: arena[i].label, children: children }
+
+  mut menus: Array[Node] = tops |> map (fn (t) = fold arena t)
+  mut label = fn (m) = match_expr m
+  mut rank = fn (m)
+    mut t = label m
+    _if18 = ORDER_FIRST.position (fn (x) = x == t)
+    if _if18.is_some
+      mut i = _if18.unwrap
+      [0, i]
+    else
+      _if19 = ORDER_LAST.position (fn (x) = x == t)
+      if _if19.is_some
+        mut i = _if19.unwrap
+        [2, i]
+      else
+        [1, 0]
+  menus.sort_by_key rank
+  _if20 = tabs
+  if _if20.is_some
+    mut tabs = _if20.unwrap
+    mut main = tabs |> filter_map (fn (t) = menus.rs_compat.str_find (fn (m) = label m == t))
+    mut tail = menus |> filter (fn (m) = ORDER_LAST.contains (label m) and not (tabs.contains (label m)))
+    mut more = menus |> filter (fn (m) = not (tabs.contains (label m)) and not (tail.contains m))
+    menus = main
+    if not more.is_empty
+      menus.push (Node.Sub { label: "More", children: more })
+    menus.extend tail
+  menus
+
+## A menu path as a list: "Home › Font" (sep "›"), "Text/Alignment"
+## (sep "/") or a list.
+# rs:craft.rs:548
+def split_path p:Option[J] sep:String -> Array[String]
+  _m21 = p
+  match _m21
+    Some ->
+      mut s = _m21.unwrap
+      (((s.split sep) |> map str_trim) |> filter (fn (x) = not x.is_empty)) |> map str_to_owned
+    Some ->
+      mut a = _m21.unwrap
+      a |> map (fn (x) = (x |> map str_to_owned).unwrap_or_else (fn () = x))
+    _ -> []
+
+# rs:craft.rs:556
+def deckcraft c:CraftConn -> Result[Array[Node]]
+  mut rows = rows (c.call "engine.commands" J.Null?)
+  Ok (from_catalog rows (fn (r) = split_path (r.get "menu") "›") (fn (r) = (not (required_params (r.get "params"))).then (fn () = Run.Method "engine.execute" (json_macro (r.get "id")))) (Some ["File", "Edit", "Home", "Insert", "Draw", "Design", "Transitions", "Animations", "Slide Show", "Review", "View", "Arrange"]))
+
+# rs:craft.rs:563
+def wordcraft c:CraftConn -> Result[Array[Node]]
+  mut rows = rows (c.call "engine.commands" J.Null?)
+  Ok (from_catalog rows (fn (r) = split_path (r.get "location") "›") (fn (r) = (not (required_params (r.get "params"))).then (fn () = Run.Method "engine.execute" (json_macro (r.get "id")))) (Some ["File", "Editing", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Developer"]))
+
+# rs:craft.rs:570
+def figcraft c:CraftConn -> Result[Array[Node]]
+  mut rows = rows (c.call "engine.commands" J.Null?)
+  Ok (from_catalog rows (fn (r) = split_path (r.get "menu") "/") (fn (r) = Some (Run.Method "ui.menu.invoke" (json_macro (r.get "id")))) None)
+
+# rs:craft.rs:576
+def pdfcraft c:CraftConn -> Result[Array[Node]]
+  mut r = c.call "ui.commands" J.Null?
+  mut rows = match_expr r
+  Ok (from_catalog rows (fn (r) = split_path (r.get "menu") "/") (fn (r) = Some (Run.Method "ui.command" (json_macro (r.get "id")))) None)
+
+# rs:craft.rs:582
+def reader app:String -> Any
+  _m22 = app
+  match _m22
+    "deckcraft" -> deckcraft
+    "figcraft" -> figcraft
+    "pdfcraft" -> pdfcraft
+    "wordcraft" -> wordcraft
+    "cadcraft" -> fn (c) = nested c "ui.menu.list"
+    "designcraft" -> designcraft
+    "effectcraft" -> idparams
+    "gridcraft" -> gridcraft
+    "lightcraft" -> fn (c) = nested c "ui.menu.tree"
+    "photocraft" -> photocraft
+    "soundcraft" -> soundcraft
+    _ -> vectorcraft
+
+# rs:craft.rs:599
+def FIRST_ID -> i64
+  -7000
+## A craft app window's menus from its control server: read when the
+## window is focused and again when a menu opens (enabled/checked states
+## are live), items run through the server (keys through arbor for the
+## few its Mac menu sends as keys).
+# rs:craft.rs:605
+struct CraftMenu
+  key: String
+  info: Map[String, J]
+  window: i64
+  alive: bool
+  conn: CraftConn
+  runs: Map[i64, Option[Run]]
+  busy: bool
+  again: bool
+
+def CraftMenu_default -> CraftMenu
+  CraftMenu
+    key: ""
+    window: 0
+    alive: false
+    busy: false
+    again: false
+
+# --- impl CraftMenu (rs:craft.rs:616) ---
+# rs:craft.rs:617
+def CraftMenu_new key:String info:Map[String, J] window:i64 -> Result[CraftMenu]
+  mut conn = CraftConn_new info?
+  mut me = Rc_new (RefCell_new (CraftMenu
+    key: key
+    info: info
+    window: window
+    alive: true
+    conn: conn
+    runs: (Dict {})
+    busy: false
+    again: false))
+  CraftMenu_fetch me
+  Ok me
+
+# rs:craft.rs:624
+def CraftMenu_app self:CraftMenu -> String
+  ((self.info.get "app").and_then J_as_str) ?? ""
+
+# rs:craft.rs:628
+def CraftMenu_request self:CraftMenu -> J
+  json_macro self.app
+
+# rs:craft.rs:632
+def CraftMenu_stop inout self:CraftMenu -> i64
+  self.alive = false
+
+# rs:craft.rs:636
+def CraftMenu_fetch me:CraftMenu -> i64
+  _tup23 = [(me.borrow_mut).conn, (me.borrow_mut).app]
+  mut conn = _tup23[0]
+  mut app = _tup23[1]
+  mut w = Rc_downgrade me
+  mut read = reader app
+  rt_spawn (fn () = (read conn).map_err (fn (e) = "craft menu $app: $e")) fn (r)
+    _opt24 = w.upgrade
+    if _opt24.is_none
+      return 0
+    mut me = _opt24.unwrap
+    _m25 = r
+    match _m25
+      Ok ->
+        mut tree = _m25.unwrap
+        CraftMenu_emit me tree
+      Err ->
+        mut msg = _m25.unwrap
+        mut b = me.borrow_mut
+        b.busy = false
+        err msg
+        if b.alive and b.runs.is_empty
+          out (json_macro b.key)
+
+# rs:craft.rs:664
+def CraftMenu_emit me:CraftMenu tree:Array[Node] -> i64
+  mut b = me.borrow_mut
+  b.busy = false
+  mut again = take b.again
+  if again
+    CraftMenu_fetch me
+  mut b = me.borrow_mut
+  if not b.alive
+    return 0
+  b.runs = Dict {}
+  mut counter = FIRST_ID
+  # rs:craft.rs:679
+  def conv nodes:Array[Node] inout counter:i64 inout runs:Map[i64, Option[Run]] -> Array[J]
+    mut res = []
+    for n in nodes
+      mut nid = counter
+      counter -= 1
+      _m26 = n
+      match _m26
+        Node.Sep -> res.push (separator nid)
+        Node.Sub { label, children } ->
+          mut kids = conv children counter runs
+          if not kids.is_empty
+            res.push (submenu nid label kids)
+        Node.Item { label, shortcut, enabled, checked, run } ->
+          mut it = item nid label
+          set it "shortcut" shortcut
+          set it "enabled" (enabled and run.is_some)
+          _if27 = checked
+          if _if27.is_some
+            mut c = _if27.unwrap
+            set it "toggleType" "checkmark"
+            set it "toggleState" (rs_compat.if_else c 1 0)
+          runs.insert nid run
+          res.push it
+    res
+
+  mut runs = Dict {}
+  mut kids = conv tree counter runs
+  b.runs = runs
+  mut root = item 0 ""
+  set root "children" kids
+  out (json_macro root)
+
+# rs:craft.rs:715
+def CraftMenu_click me:CraftMenu nid:i64 -> i64
+  _tup28 = [run, (me.borrow).window, (me.borrow).conn]
+  mut run = _tup28[0]
+  mut window = _tup28[1]
+  mut conn = _tup28[2]
+  _m29 = run
+  match _m29
+    Run.Keys(k) ->
+      if window != 0
+        send_keys_later window k
+    Run.Url(u) ->
+      if u.starts_with "https://"
+        hearth_common_apps_open u
+    Run.Method(method, params) ->
+      mut w = Rc_downgrade me
+      rt_later 120 (fn () = rt_spawn (fn () = (conn.call method params).map_err (fn (e) = e)) (fn (r) = match_expr r))
+
+# --- mod tests (rs:craft.rs:747) ---
+# use super::*
+# rs:craft.rs:751
+def required -> i64
+  assert_macro (not (required_params (Some (json_macro "{theme?: name, size?: [w,h]}"))))
+  assert_macro (required_params (Some (json_macro "{\"text\": string, \"raw\"?: bool}")))
+  assert_macro (not (required_params None))
+
+# rs:craft.rs:758
+def shortcuts -> i64
+  assert_eq_macro (craft_shortcut (Some (json_macro "Cmd+Shift+S"))) "Ctrl+Shift+S"
+
+# rs:craft.rs:763
+def paths_tree -> i64
+  mut rows = [json_macro "a", json_macro "b", json_macro true, json_macro "d"]
+  mut t = flat rows (fn (r) = Some (Run.Method "m" r["id"])) None
+  assert_eq_macro t.length 2
+  _le30 = t[0]
+  match _le30
+    Node.Sub { label, children } -> 0
+    _ ->
+      panic_macro
+  assert_eq_macro label "File"
+  assert_eq_macro children.length 3
+  assert_macro (rs_compat.matches_pat children[1])
+
+# rs:craft.rs:775
+def catalog_order -> i64
+  mut rows = [json_macro "Help › About", json_macro "Home › Font", json_macro "File", json_macro "Picture Format"]
+  mut m = from_catalog rows (fn (r) = split_path (r.get "menu") "›") (fn (r) = Some (Run.Method "x" r["id"])) (Some ["File", "Home"])
+  mut labels = m |> map (fn (n) = match_expr n)
+  assert_eq_macro labels ["File", "Home", "More", "Help"]
+

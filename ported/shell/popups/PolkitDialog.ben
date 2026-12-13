@@ -1,0 +1,220 @@
+## Auto-ported from PolkitDialog.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import Quickshell
+# qml_import Quickshell . Wayland
+# qml_import Quickshell . Services . Polkit
+# qml_import ../widgets
+# qml_import ../services
+# qml_import ..
+# qml:PolkitDialog.qml:18 (Scope)
+ui.Scope
+  id = root
+  enabled: bool = Quickshell.env("HEARTH_POLKIT") != = "0" and !Quickshell.env("HEARTH_GREETER")
+  # qml:PolkitDialog.qml:24 (LazyLoader)
+  ui.LazyLoader
+    id = agentLoader
+    active = root.enabled
+    # qml:PolkitDialog.qml:27 (PolkitAgent)
+    ui.PolkitAgent
+      path = "/org/hearth/PolkitAgent"
+  flow: Any = agentLoader.item ? agentLoader.item.flow : null
+  shown: bool = !!flow and !flow.isCompleted
+  mut sawFinger: bool = false
+  mut restarting: bool = false
+  onFlowChanged = { sawFinger = false; restarting = false; }
+  # qml:PolkitDialog.qml:40 (Connections)
+  ui.Connections
+    target = root.flow
+    ignoreUnknownSignals = true
+    # qml:PolkitDialog.qml:43
+    def onSupplementaryMessageChanged -> Any
+      { const m = root.flow ? String(root.flow.supplementaryMessage) : ""; if(/ finger / i.test(m)) { root.sawFinger = true; root.restarting = false; } }
+  # qml:PolkitDialog.qml:48
+  def useFingerprint -> Any
+    { const f = root.flow; if(!f or !f.isResponseRequired) return; root.restarting = true; const ids = Array.prototype.slice.call(f.identities or[]); const cur = f.selectedIdentity; const other = ids.find(i => i != = cur) or null; if(other and cur) { f.selectedIdentity = other; f.selectedIdentity = cur; } else { f.submit(""); } }
+  # qml:PolkitDialog.qml:67 (PanelWindow)
+  ui.PanelWindow
+    id = win
+    # qml:PolkitDialog.qml:70 (KeepShown)
+    ui.KeepShown
+      window = win
+      want = root.shown
+    screen = Compositor.focusedScreen
+    anchors:
+      top = true
+      bottom = true
+      left = true
+      right = true
+    exclusionMode = ExclusionMode.Ignore
+    WlrLayershell.layer = WlrLayer.Overlay
+    WlrLayershell.namespace = "hearth-polkit"
+    WlrLayershell.keyboardFocus = WlrKeyboardFocus.Exclusive
+    color = Qt.rgba(0, 0, 0, 0.25)
+    onVisibleChanged = if(visible) { pass.text = ""; pass.forceActiveFocus(); }
+    # qml:PolkitDialog.qml:80 (Connections)
+    ui.Connections
+      target = root.flow
+      ignoreUnknownSignals = true
+      # qml:PolkitDialog.qml:83
+      def onIsResponseRequiredChanged -> Any
+        { if(root.flow and root.flow.isResponseRequired) { pass.text = ""; pass.forceActiveFocus(); } }
+      # qml:PolkitDialog.qml:84
+      def onAuthenticationFailed -> Any
+        { if(!root.restarting) shake.restart(); pass.text = ""; }
+    # qml:PolkitDialog.qml:86
+    def submit -> Any
+      { if(root.flow and root.flow.isResponseRequired) root.flow.submit(pass.text); }
+    # qml:PolkitDialog.qml:87
+    def cancel -> Any
+      { if(root.flow) root.flow.cancelAuthenticationRequest(); }
+    # qml:PolkitDialog.qml:89 (GlassFrame)
+    ui.GlassFrame
+      id = card
+      width = 420
+      height = col.implicitHeight + 48
+      x = Math.round((win.width - width) / 2)
+      y = Math.round(win.height * 0.28)
+      radius = 22
+      tint = Theme.glassColor(Theme.dark ? Qt.rgba(0.13, 0.135, 0.15, 1) : Qt.rgba(0.97, 0.97, 0.975, 1), 0.85)
+      # qml:PolkitDialog.qml:97 (SequentialAnimation)
+      ui.SequentialAnimation
+        id = shake
+        loops = 1
+        # qml:PolkitDialog.qml:100 (NumberAnimation)
+        ui.NumberAnimation
+          target = card
+          mut x: : = None
+          to = card.x - 12
+          duration = 50
+        # qml:PolkitDialog.qml:101 (NumberAnimation)
+        ui.NumberAnimation
+          target = card
+          mut x: : = None
+          to = card.x + 12
+          duration = 70
+        # qml:PolkitDialog.qml:102 (NumberAnimation)
+        ui.NumberAnimation
+          target = card
+          mut x: : = None
+          to = card.x - 8
+          duration = 60
+        # qml:PolkitDialog.qml:103 (NumberAnimation)
+        ui.NumberAnimation
+          target = card
+          mut x: : = None
+          to = Math.round((win.width - card.width) / 2)
+          duration = 60
+      # qml:PolkitDialog.qml:106 (ColumnLayout)
+      ui.Column
+        id = col
+        x = 24
+        y = 24
+        width = parent.width - 48
+        spacing = 10
+        # qml:PolkitDialog.qml:113 (Icon)
+        ui.Icon
+          Layout.alignment = Qt.AlignHCenter
+          implicitSize = 56
+          name = root.flow and root.flow.iconName ? root.flow.iconName : "dialog-password"
+          fallback = "system-lock-screen"
+        # qml:PolkitDialog.qml:119 (Label)
+        ui.Label
+          Layout.fillWidth = true
+          horizontalAlignment = Text.AlignHCenter
+          text = "Authentication Required"
+          font.weight = Font.Bold
+          font.pointSize = Theme.fontSize + 2
+        # qml:PolkitDialog.qml:126 (Label)
+        ui.Label
+          Layout.fillWidth = true
+          horizontalAlignment = Text.AlignHCenter
+          text = root.flow ? root.flow.message : ""
+          wrapMode = Text.Wrap
+          elide = Text.ElideNone
+          color = Theme.fgDim
+        # qml:PolkitDialog.qml:134 (Label)
+        ui.Label
+          Layout.fillWidth = true
+          horizontalAlignment = Text.AlignHCenter
+          visible = text != = ""
+          text = root.flow ? root.flow.supplementaryMessage : ""
+          color = root.flow and root.flow.supplementaryIsError ? Theme.bad : Theme.fgSecondary
+          wrapMode = Text.Wrap
+          elide = Text.ElideNone
+          font.pointSize = Theme.smallFontSize
+        # qml:PolkitDialog.qml:144 (Label)
+        ui.Label
+          Layout.fillWidth = true
+          horizontalAlignment = Text.AlignHCenter
+          text = root.flow and root.flow.selectedIdentity ? "As " + String(root.flow.selectedIdentity.displayName or root.flow.selectedIdentity) : ""
+          visible = text != = ""
+          color = Theme.fgSecondary
+          font.pointSize = Theme.smallFontSize
+        # qml:PolkitDialog.qml:152 (TextBox)
+        ui.TextBox
+          id = pass
+          Layout.fillWidth = true
+          placeholder = root.flow and root.flow.inputPrompt ? root.flow.inputPrompt.replace(/ : \ s * $ /, "") : "Password"
+          enabled = !!root.flow and root.flow.isResponseRequired
+          input.echoMode = root.flow and root.flow.responseVisible ? TextInput.Normal : TextInput.Password
+          onAccepted = win.submit()
+          Keys.onEscapePressed = win.cancel()
+        # qml:PolkitDialog.qml:161 (RowLayout)
+        ui.Row
+          Layout.fillWidth = true
+          spacing = 8
+          # qml:PolkitDialog.qml:164 (Item)
+          ui.Box
+            Layout.fillWidth = true
+          # qml:PolkitDialog.qml:166 (Item)
+          ui.Box
+            id = fpButton
+            visible = root.sawFinger and !!root.flow and root.flow.isResponseRequired and !root.restarting
+            implicitWidth = 32
+            implicitHeight = 32
+            # qml:PolkitDialog.qml:171 (Rectangle)
+            ui.Rect
+              anchors.fill = parent
+              radius = width / 2
+              color = Theme.fg
+              opacity = fpMouse.pressed ? 0.18 : fpMouse.containsMouse ? 0.1 : 0
+            # qml:PolkitDialog.qml:177 (Icon)
+            ui.Icon
+              anchors.centerIn = parent
+              implicitSize = 22
+              name = "fingerprint-symbolic"
+              fallback = "fingerprint"
+            # qml:PolkitDialog.qml:183 (MouseArea)
+            ui.MouseArea
+              id = fpMouse
+              anchors.fill = parent
+              hoverEnabled = true
+              cursorShape = Qt.PointingHandCursor
+              onClicked = root.useFingerprint()
+            # qml:PolkitDialog.qml:190 (Tooltip)
+            ui.Tooltip
+              anchorItem = fpButton
+              hovered = fpMouse.containsMouse
+              text = "Use your fingerprint"
+              subtext = "Turns the fingerprint reader on again, if you missed it"
+          # qml:PolkitDialog.qml:197 (Label)
+          ui.Label
+            visible = root.restarting
+            text = "Starting the fingerprint reader…"
+            color = Theme.fgSecondary
+            font.pointSize = Theme.smallFontSize
+          # qml:PolkitDialog.qml:203 (PushButton)
+          ui.PushButton
+            text = "Cancel"
+            tooltip = "Don't allow it (Esc)"
+            onClicked = win.cancel()
+          # qml:PolkitDialog.qml:204 (PushButton)
+          ui.PushButton
+            text = "OK"
+            primary = true
+            enabled = !!root.flow and root.flow.isResponseRequired
+            tooltip = "Allow it with your password (Return)"
+            onClicked = win.submit()

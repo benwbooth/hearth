@@ -1,0 +1,218 @@
+## Auto-ported from hfdl.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## Hugging Face downloads for Get More, straight over HTTP (the Python hub
+## ran `hf download`). Whole repos go into the standard cache layout
+## (~/.cache/huggingface/hub/models--org--name/{blobs,snapshots/<commit>,
+## refs/main}, as huggingface_hub writes it), so Python apps, ComfyUI,
+## faster-whisper and the inventory find them as if `hf download` had run;
+## LM Studio's picks go to plain files in its own folder (`--local-dir`).
+## 
+## A file downloads to `<blob>.incomplete` and resumes from there with a
+## Range request; it's renamed into place when complete. Gated repos use the
+## user's token (HF_TOKEN, else the file `hf auth login` writes).
+# use crate::models::{hf_cache_dir,hf_token,http_json}
+# use crate::util::*
+# use anyhow::{bail,Context,Result}
+# use serde_json::Value
+# use std::io::{Read,Write}
+# type Progress = Any
+# rs:hfdl.rs:20
+struct RepoFile
+  name: String
+  size: i64
+  etag: String
+
+def RepoFile_default -> RepoFile
+  RepoFile
+    name: ""
+    size: 0
+    etag: ""
+
+## The repo's commit and files at `revision` (?blobs=true lists sizes and ids).
+# rs:hfdl.rs:28
+def repo_files repo:String revision:String -> Result[Tuple[String, Array[RepoFile]]]
+  mut url = "https://huggingface.co/api/models/" + (quote repo "/") + "/revision/" + (quote revision "") + "?blobs=true"
+  mut d = (http_json url 30.0).map_err (fn (e) = explain repo e)?
+  parse_repo d
+
+# rs:hfdl.rs:34
+def parse_repo d:Value -> Result[Tuple[String, Array[RepoFile]]]
+  mut sha = d.s "sha"
+  if sha.is_empty
+    bail_macro "Hugging Face didn't say which commit to download"
+  mut files = ((d.arr "siblings") |> filter (fn (s) = not (s.s "rfilename").is_empty)) |> map fn (s)
+    mut lfs = s.g "lfs"
+    mut etag = rs_compat.if_else (lfs.t "sha256") (lfs.s "sha256") (s.s "blobId")
+    mut size = rs_compat.if_else (s.has "size") (s.i "size") (lfs.i "size")
+    RepoFile { name: (s.s "rfilename"), size: size, etag: etag }
+  Ok [sha, files]
+
+# rs:hfdl.rs:46
+def explain repo:String e:Error -> Error
+  _if0 = e.downcast_ref
+  if _if0.is_some
+    _m1 = code
+    match _m1
+      401 -> return anyhow_macro "{repo} is gated: accept its terms on huggingface.co and sign in (hf auth login)"
+      404 -> return anyhow_macro "{repo} isn't on Hugging Face (or it's private)"
+      _ ->
+        0
+  e
+
+## The cache folder of a repo.
+# rs:hfdl.rs:58
+def repo_dir hub:String repo:String -> String
+  "$hub/models--" + (repo.replace ["/", "--"]) + ""
+
+## The relative link from a snapshot file to its blob
+## (`../../blobs/<etag>`, one more `../` per folder in the file's name).
+# rs:hfdl.rs:64
+def blob_link name:String etag:String -> String
+  mut depth = (name.matches "/").count
+  "" + ("../".rs_compat.str_repeat (depth + 2)) + "blobs/$etag"
+
+## Download a whole repo into the Hugging Face cache.
+# rs:hfdl.rs:70
+def download_repo repo:String progress:Progress -> Result[i64]
+  download_repo_to hf_cache_dir repo "https://huggingface.co" progress
+
+# rs:hfdl.rs:74
+def download_repo_to hub:String repo:String site:String progress:Progress -> Result[i64]
+  progress "downloading" 0 0 ""
+  _tup2 = rs_compat.if_else (site == "https://huggingface.co") (repo_files repo "main"?) (parse_repo (http_json "$site/api/models/$repo/revision/main?blobs=true" 30.0?)?)
+  mut sha = _tup2[0]
+  mut files = _tup2[1]
+  mut dir = repo_dir hub repo
+  mut blobs = "$dir/blobs"
+  mut snap = "$dir/snapshots/$sha"
+  create_dir_all blobs?
+  create_dir_all snap?
+  mut total = (files |> map (fn (f) = f.size)).sum
+  mut done: i64 = 0
+  for f in files
+    if f.etag.is_empty or f.name.contains ".."
+      continue
+    mut blob = "$blobs/${f.etag}"
+    mut link = "$snap/${f.name}"
+    if not (exists blob)
+      mut url = "$site/$repo/resolve/$sha/" + (quote f.name "/") + ""
+      ((fetch url blob f.size done total progress).map_err (fn (e) = explain repo e)).with_context (fn () = "downloading ${f.name}")?
+    done += f.size
+    progress "downloading" done total ""
+    create_dir_all (dirname link)?
+    remove_file link
+    symlink (blob_link f.name f.etag) link?
+  create_dir_all "$dir/refs"?
+  write "$dir/refs/main" sha?
+  Ok 
+
+## Download some files of a repo as plain files into `dest`
+## (`hf download REPO FILES --local-dir DEST`).
+# rs:hfdl.rs:109
+def download_files repo:String names:Array[String] dest:String progress:Progress -> Result[i64]
+  progress "downloading" 0 0 ""
+  _tup3 = repo_files repo "main"?
+  mut sha = _tup3[0]
+  mut files = _tup3[1]
+  mut want = files |> filter (fn (f) = names.contains f.name)
+  if want.length != names.length
+    mut missing = names |> filter (fn (n) = not (files.any (fn (f) = f.name == n)))
+    bail_macro "{repo} has no {}" ((missing |> map (fn (s) = s)).join ", ")
+  mut total = (want |> map (fn (f) = f.size)).sum
+  mut done = 0
+  for f in want
+    if f.name.contains ".."
+      continue
+    mut out = "$dest/${f.name}"
+    create_dir_all (dirname out)?
+    if (file_size out) |> map (fn (s) = s) != Some f.size
+      mut url = "https://huggingface.co/$repo/resolve/$sha/" + (quote f.name "/") + ""
+      ((fetch url out f.size done total progress).map_err (fn (e) = explain repo e)).with_context (fn () = "downloading ${f.name}")?
+    done += f.size
+    progress "downloading" done total ""
+  Ok 
+
+## One file to `out`, through `out.incomplete` (resumed when it's there).
+# rs:hfdl.rs:135
+def fetch url:String out:String size:i64 before:i64 total:i64 progress:Progress -> Result[i64]
+  mut part = "$out.incomplete"
+  mut have = (file_size part) ?? 0
+  mut auth = rs_compat.if_else (url.starts_with "https://huggingface.co/") (hf_token |> map (fn (t) = "Bearer $t")) None
+  mut range = "bytes=$have-"
+  mut headers: Array[Array[String]] = []
+  _if4 = auth
+  if _if4.is_some
+    mut a = _if4.unwrap
+    headers.push ["Authorization", a]
+  if (have > 0) and ((size == 0) or (have < size))
+    headers.push ["Range", range]
+  mut resp = send "GET" url None headers None?
+  mut status = resp.status.as_u16
+  if status >= 400
+    return Err (HttpError.Status status (reason_phrase status) [])
+  mut resumed = status == 206
+  mut f = ((((rs_compat.open_options_new.create true).write true).append resumed).truncate (not resumed)).open part?
+  mut got = rs_compat.if_else resumed have 0
+  mut rd = (resp.body_mut.with_config.limit 9223372036854775807).reader
+  mut buf = array_repeat 0 (1 << 20)
+  mut last = now
+  while true
+    mut n = rd.read buf?
+    if n == 0
+      break
+    f.write_all buf[0:n]?
+    got += n
+    if (now - last) > 0.5
+      last = now
+      progress "downloading" (before + got) total ""
+  f.flush?
+  drop f
+  if (size > 0) and (got != size)
+    bail_macro "the download stopped at {got} of {size} bytes"
+  rename part out?
+  Ok 
+
+# --- mod tests (rs:hfdl.rs:172) ---
+# use super::*
+# use serde_json::json
+# rs:hfdl.rs:177
+def cache_layout -> i64
+  assert_eq_macro (repo_dir "/h" "Org/Name") "/h/models--Org--Name"
+  assert_eq_macro (blob_link "config.json" "abc") "../../blobs/abc"
+  assert_eq_macro (blob_link "a/b/model.bin" "e") "../../../../blobs/e"
+  _tup5 = (parse_repo (json_macro ])).unwrap
+  mut sha = _tup5[0]
+  mut files = _tup5[1]
+  assert_eq_macro sha "c0ffee"
+  assert_eq_macro [files[0].etag, files[1].etag, files[1].size] ["gitsha", "lfssha", 99]
+
+## A stand-in Hugging Face: the repo's file list and its files, one of
+## them in a folder; the download lands in the cache layout.
+# rs:hfdl.rs:191
+def downloads_into_the_cache_layout -> i64
+  mut l = (bind "127.0.0.1:0").unwrap
+  mut port = l.local_addr.unwrap.port
+  spawn fn ()
+    for c in l.incoming
+      mut s = c.unwrap
+      mut req = (crate_api_read_request s).unwrap
+      mut body = rs_compat.if_else (req.path.starts_with "/api/models/org/m/revision/main") ((crate_util_dumps (json_macro ]) PY).into_bytes) (rs_compat.if_else (req.path == "/org/m/resolve/c0ffee/config.json") "{}".to_vec (rs_compat.if_else (req.path == "/org/m/resolve/c0ffee/sub/w.bin") "hello".to_vec "no".to_vec))
+      crate_api_head s 200 [["Content-Length", body.length]]
+      s.write_all body
+  mut hub = temp_dir.join "hearth-hfdl-$id"
+  mut hub = hub.to_string_lossy.into_owned
+  mut seen = rs_compat.default_new []
+  (download_repo_to hub "org/m" "http://127.0.0.1:$port" (fn (_, d, t, _) = seen.lock.unwrap.push [d, t])).unwrap
+  mut d = "$hub/models--org--m"
+  assert_eq_macro (read_to_string "$d/refs/main").unwrap "c0ffee"
+  assert_eq_macro (read_to_string "$d/snapshots/c0ffee/sub/w.bin").unwrap "hello"
+  assert_eq_macro (read_link "$d/snapshots/c0ffee/sub/w.bin").unwrap.to_string_lossy "../../../blobs/s256"
+  assert_eq_macro (read_to_string "$d/blobs/b1").unwrap "{}"
+  assert_eq_macro seen.lock.unwrap.last (Some [7, 7])
+  (remove_dir_all hub).unwrap
+

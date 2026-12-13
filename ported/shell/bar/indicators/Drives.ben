@@ -1,0 +1,182 @@
+## Auto-ported from Drives.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml_import ../../widgets
+# qml_import ../../services
+# qml_import ../..
+# qml:Drives.qml:13 (Indicator)
+ui.Indicator
+  id = root
+  icon = menuBarItem ? Symbols.eject : "drive-removable-media"
+  shown = devices.length > 0
+  tooltip = devices.length == = 1 ? devices[0].title : devices.length + " removable drives"
+  tooltipSub = devices.map(d => d.filesystems.map(f => f.label +(f.mountpoint ? " — " + f.mountpoint : " (not mounted)")).join("\n")).join("\n")
+  mut devices: Any = []
+  mut busyPath: String = ""
+  mut error: String = ""
+  # qml:Drives.qml:25
+  def fmtSize b:Any -> Any
+    { if(!b and b != = 0) return ""; const u =["B", "KiB", "MiB", "GiB", "TiB", "PiB"]; let i = 0; while(b >= 1024 and i < u.length - 1) { b /= 1024; i + +; } return(b >= 100 or i == = 0 ? Math.round(b) : b.toFixed(1)) + " " + u[i]; }
+  # qml:Drives.qml:33
+  def run path:Any cmd:Any -> Any
+    { if(action.running) return; root.busyPath = path; root.error = ""; action.command = cmd; action.running = true; }
+  # qml:Drives.qml:40
+  def mount fs:Any -> Any
+    { run(fs.path,["hearth-drives", "mount", fs.path]); }
+  # qml:Drives.qml:41
+  def unmount fs:Any -> Any
+    { run(fs.path,["hearth-drives", "unmount", fs.path]); }
+  # qml:Drives.qml:42
+  def open fs:Any -> Any
+    { Launch.open(fs.mountpoint); root.popup.close(); }
+  # qml:Drives.qml:44
+  def safelyRemove dev:Any -> Any
+    { run(dev.path,["hearth-drives", "remove", dev.path]); }
+  # qml:Drives.qml:48 (Process)
+  ui.Process
+    id = watch
+    command = ["hearth-drives", "watch"]
+    running = true
+    stdout:
+      # qml:Drives.qml:52 (SplitParser)
+      ui.SplitParser
+        onRead = line => { try { root.devices = JSON.parse(line).devices or[]; } catch(e) { } }
+    onExited = watchRestart.start()
+  # qml:Drives.qml:59 (Timer)
+  ui.Timer
+    id = watchRestart
+    interval = 5000
+    onTriggered = watch.running = true
+  # qml:Drives.qml:64 (Process)
+  ui.Process
+    id = action
+    stderr:
+      # qml:Drives.qml:66 (StdioCollector)
+      ui.StdioCollector
+        id = actionErr
+    onExited = (code, status) => { if(code != = 0) root.error = actionErr.text.trim() or "Failed (exit " + code + ")"; root.busyPath = ""; }
+  # qml:Drives.qml:75 (Connections)
+  ui.Connections
+    target = root.popup
+    # qml:Drives.qml:77
+    def onOpenChanged -> Any
+      { if(root.popup.open) root.error = ""; }
+  popupContent:
+    # qml:Drives.qml:80 (ColumnLayout)
+    ui.Column
+      spacing = 10
+      # qml:Drives.qml:83 (Label)
+      ui.Label
+        text = "Removable drives"
+        font.weight = Font.DemiBold
+        Layout.minimumWidth = 340
+      # qml:Drives.qml:89 (Repeater)
+      ui.List
+        model = root.devices
+        delegate:
+          # qml:Drives.qml:91 (ColumnLayout)
+          ui.Column
+            id = dev
+            mut modelData: Any = None
+            Layout.fillWidth = true
+            spacing = 4
+            # qml:Drives.qml:97 (RowLayout)
+            ui.Row
+              Layout.fillWidth = true
+              spacing = 8
+              # qml:Drives.qml:100 (Icon)
+              ui.Icon
+                implicitSize = 32
+                name = dev.modelData.tran == = "usb" ? "drive-removable-media-usb" : "drive-removable-media"
+                fallback = "drive-removable-media"
+              # qml:Drives.qml:105 (ColumnLayout)
+              ui.Column
+                Layout.fillWidth = true
+                spacing = 0
+                # qml:Drives.qml:108 (Label)
+                ui.Label
+                  Layout.fillWidth = true
+                  text = dev.modelData.title
+                # qml:Drives.qml:112 (Label)
+                ui.Label
+                  Layout.fillWidth = true
+                  text = root.fmtSize(dev.modelData.size) +(dev.modelData.tran ? " · " + dev.modelData.tran.toUpperCase() : "")
+                  color = Theme.fgDim
+                  font.pointSize = Theme.smallFontSize
+              # qml:Drives.qml:119 (BarButton)
+              ui.BarButton
+                implicitHeight = 32
+                icon = "media-eject"
+                tooltip = "Safely remove"
+                enabled = root.busyPath == = ""
+                opacity = enabled ? 1 : 0.5
+                onClicked = root.safelyRemove(dev.modelData)
+            # qml:Drives.qml:129 (Repeater)
+            ui.List
+              model = dev.modelData.filesystems
+              delegate:
+                # qml:Drives.qml:131 (RowLayout)
+                ui.Row
+                  id = fs
+                  mut modelData: Any = None
+                  mounted: bool = modelData.mountpoint != = ""
+                  busy: bool = root.busyPath == = modelData.path or root.busyPath == = dev.modelData.path
+                  Layout.fillWidth = true
+                  Layout.leftMargin = 40
+                  spacing = 8
+                  # qml:Drives.qml:140 (ColumnLayout)
+                  ui.Column
+                    Layout.fillWidth = true
+                    spacing = 2
+                    # qml:Drives.qml:143 (Label)
+                    ui.Label
+                      Layout.fillWidth = true
+                      text = fs.modelData.label + "  " + root.fmtSize(fs.modelData.size) + " " + fs.modelData.fstype
+                      font.pointSize = Theme.smallFontSize
+                    # qml:Drives.qml:148 (Rectangle)
+                    ui.Rect
+                      Layout.fillWidth = true
+                      Layout.preferredHeight = 4
+                      visible = fs.mounted and fs.modelData.total > 0
+                      radius = 2
+                      color = Theme.border
+                      # qml:Drives.qml:154 (Rectangle)
+                      ui.Rect
+                        width = parent.width *(fs.modelData.used / Math.max(1, fs.modelData.total))
+                        height = parent.height
+                        radius = 2
+                        color = fs.modelData.used / Math.max(1, fs.modelData.total) > 0.9 ? Theme.warn : Theme.accent
+                    # qml:Drives.qml:161 (Label)
+                    ui.Label
+                      Layout.fillWidth = true
+                      text = fs.busy ? "Working…" : fs.mounted ? root.fmtSize(fs.modelData.total - fs.modelData.used) + " free · " + fs.
+                      modelData.mountpoint = "Not mounted"
+                      color = Theme.fgDim
+                      font.pointSize = Theme.smallFontSize
+                  # qml:Drives.qml:170 (BarButton)
+                  ui.BarButton
+                    implicitHeight = 30
+                    visible = fs.mounted
+                    icon = "document-open-folder"
+                    tooltip = "Open in file manager"
+                    onClicked = root.open(fs.modelData)
+                  # qml:Drives.qml:177 (BarButton)
+                  ui.BarButton
+                    implicitHeight = 30
+                    text = fs.mounted ? "Unmount" : "Mount"
+                    enabled = root.busyPath == = ""
+                    opacity = enabled ? 1 : 0.5
+                    onClicked = fs.mounted ? root.unmount(fs.modelData) : root.mount(fs.modelData)
+      # qml:Drives.qml:189 (Label)
+      ui.Label
+        Layout.fillWidth = true
+        Layout.maximumWidth = 420
+        visible = root.error != = ""
+        text = root.error
+        color = Theme.bad
+        wrapMode = Text.Wrap
+        font.pointSize = Theme.smallFontSize

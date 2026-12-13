@@ -1,0 +1,172 @@
+## Ported from `ported/helpers-rs/common/src/arbor.ben` (originally `arbor.rs`).
+## Speaks Arbor's Unix domain socket IPC ($ARBOR_SOCKET / $NIRI_SOCKET) directly in pure BenLang:
+## one JSON request line, one JSON reply line.
+import env
+import fs
+import json
+import net
+import string
+
+def socket_path -> String
+  p = (env.get "ARBOR_SOCKET") ?? ""
+  if not p.is_empty
+    return p
+  (env.get "NIRI_SOCKET") ?? ""
+
+## Sends `req_json` (`"Workspaces"`, `"Windows"`, `{"Action":{"FocusWorkspace":...}}`) and
+## returns the raw JSON reply line (or "" on error / disconnected).
+def request_raw req_json:String timeout_ms:i64=250 -> String
+  path = socket_path
+  if path.is_empty or (not (fs.path_exists path))
+    return ""
+  fd = net.unix_connect path timeout_ms
+  if fd < 0
+    return ""
+  _ = net.unix_write fd "${req_json}\n"
+  mut acc = ""
+  mut chunks: i64 = 0
+  while chunks < 32
+    chunk = net.net_read fd 8192
+    if chunk.is_empty
+      break
+    acc = "${acc}${chunk}"
+    if chunk.contains "\n"
+      break
+    chunks += 1
+  net.unix_close fd
+  acc.trim
+
+## Sends an Arbor IPC action by CamelCase name and JSON object body, e.g.:
+##   action "FocusWindow" "{\"id\":42}"
+def action name:String args_json:String -> bool
+  req = "{\"Action\":{\"${name}\":${args_json}}}"
+  reply = request_raw req 500
+  (not reply.is_empty) and (reply.contains "\"Ok\"")
+
+## Ported from `arbor.ben::action_args`: converts kebab-case action name + `--key val` flags
+## into an Arbor JSON Action and dispatches it over $ARBOR_SOCKET.
+def _to_camel kebab:String -> String
+  mut out = ""
+  for part in string.split kebab "-"
+    if part.is_empty
+      continue
+    b0 = str_byte_at part 0
+    mut first = part[0:1]
+    if b0 >= 97 and b0 <= 122
+      first = str_from_byte (b0 - 32)
+    rest = part[1:]
+    out = "${out}${first}${rest}"
+  out
+
+def _is_int_str s:String -> bool
+  if s.is_empty
+    return false
+  mut i: i64 = 0
+  if (str_byte_at s 0) == 45
+    if s.length == 1
+      return false
+    i = 1
+  while i < s.length
+    b = str_byte_at s i
+    if b < 48 or b > 57
+      return false
+    i += 1
+  true
+
+def action_args args:Array[String] -> bool
+  if args.length == 0
+    return false
+  camel = _to_camel args[0]
+  mut fields: Array[String] = []
+  mut i: i64 = 1
+  while i < args.length
+    tok = args[i]
+    if not (tok.starts_with "--")
+      i += 1
+      continue
+    key = tok[2:].replacen "-" "_" 64
+    mut has_val = false
+    mut val_raw = "true"
+    if i + 1 < args.length and (not (args[i + 1].starts_with "--"))
+      v = args[i + 1]
+      has_val = true
+      if v == "true" or v == "false" or (_is_int_str v)
+        val_raw = v
+      else
+        val_raw = json.quote v
+    fields.push "${json.quote key}:${val_raw}"
+    if has_val
+      i += 2
+    else
+      i += 1
+  action camel (json.obj fields)
+
+## Extracts the JSON array `[...]` for `"key":[...]` from a reply string (quote-aware).
+def extract_json_array raw:String key:String -> String
+  needle = "\"${key}\":"
+  idx = string.index_of raw needle
+  if idx < 0
+    return ""
+  n = raw.length
+  mut pos = idx + needle.length
+  while pos < n and (str_byte_at raw pos) != 91
+    pos += 1
+  if pos >= n
+    return ""
+  start = pos
+  mut depth: i64 = 0
+  mut in_str = false
+  mut esc = false
+  while pos < n
+    b = str_byte_at raw pos
+    if in_str
+      if esc
+        esc = false
+      elif b == 92
+        esc = true
+      elif b == 34
+        in_str = false
+    else
+      if b == 34
+        in_str = true
+      elif b == 91
+        depth += 1
+      elif b == 93
+        depth -= 1
+        if depth == 0
+          return raw[start:(pos + 1)]
+    pos += 1
+  ""
+
+## Splits a JSON array of objects `[{...},{...}]` into individual top-level `{...}` strings.
+def split_json_objects arr_raw:String -> Array[String]
+  mut out: Array[String] = []
+  n = arr_raw.length
+  mut pos: i64 = 0
+  mut depth: i64 = 0
+  mut start: i64 = -1
+  mut in_str = false
+  mut esc = false
+  while pos < n
+    b = str_byte_at arr_raw pos
+    if in_str
+      if esc
+        esc = false
+      elif b == 92
+        esc = true
+      elif b == 34
+        in_str = false
+    else
+      if b == 34
+        in_str = true
+      elif b == 123
+        if depth == 0
+          start = pos
+        depth += 1
+      elif b == 125
+        depth -= 1
+        if depth == 0 and start >= 0
+          out.push arr_raw[start:(pos + 1)]
+          start = -1
+    pos += 1
+  out

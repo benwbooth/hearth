@@ -1,0 +1,408 @@
+## Auto-ported from DevApps.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Effects
+# qml_import QtQuick . Layouts
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml_import ../widgets
+# qml_import ../services
+# qml_import ..
+# qml:DevApps.qml:16 (Indicator)
+ui.Indicator
+  id = root
+  cli: String = Quickshell.env("HOME") + "/.local/bin/devloop"
+  mut projects: Any = []
+  mut now: i64 = Date.now() / 1000
+  anyBusy: bool = projects.some(p => p.building or p.deploying)
+  anyFailed: bool = projects.some(p => p.failed or p.deployFailed)
+  icon = "applications-development"
+  iconSize = Theme.taskIconSize
+  implicitWidth = Theme.barHeight
+  tooltip = "Dev apps"
+  tooltipSub = summary()
+  # qml:DevApps.qml:31 (IpcHandler)
+  ui.IpcHandler
+    target = ShellState.isActiveScreen(QsWindow.window ? QsWindow.window.screen : null) ? "devapps" : ""
+    # qml:DevApps.qml:33
+    def toggle -> Any
+      : void { root.popup.toggle(); }
+    # qml:DevApps.qml:34
+    def open -> Any
+      : void { root.popup.open = true; }
+    # qml:DevApps.qml:35
+    def close -> Any
+      : void { root.popup.close(); }
+  # qml:DevApps.qml:42 (Spinner)
+  ui.Spinner
+    parent = root
+    visible = root.anyBusy
+    z = 2
+    anchors.centerIn = parent
+    anchors.horizontalCenterOffset = Math.round(root.iconSize * 0.4)
+    anchors.verticalCenterOffset = Math.round(root.iconSize * 0.35)
+    size = Math.max(10, Math.round(root.iconSize * 0.6))
+  # qml:DevApps.qml:51 (Rectangle)
+  ui.Rect
+    parent = root
+    visible = root.anyFailed and !root.anyBusy
+    z = 2
+    anchors.centerIn = parent
+    anchors.horizontalCenterOffset = Math.round(root.iconSize * 0.4)
+    anchors.verticalCenterOffset = Math.round(root.iconSize * 0.35)
+    width = Math.max(6, Math.round(root.iconSize * 0.35))
+    height = width
+    radius = width / 2
+    color = Theme.bad
+    border.color = Theme.bg
+    border.width = 1
+  # qml:DevApps.qml:67 (Process)
+  ui.Process
+    id = statusProc
+    command = [root.cli, "status", "--json"]
+    stdout:
+      # qml:DevApps.qml:70 (StdioCollector)
+      ui.StdioCollector
+        onStreamFinished = { if(!text.trim()) return; try { root.projects = root.group(JSON.parse(text)); } catch(e) { console.warn("devloop status:", e); } }
+  # qml:DevApps.qml:78
+  def refresh -> Any
+    { if(!statusProc.running) statusProc.running = true; }
+  # qml:DevApps.qml:85
+  def act args:Any -> Any
+    { if(args[0] == = "start" or args[0] == = "logs-window") Launch.run([cli].concat(args), "devloop"); else Quickshell.execDetached([cli].concat(args)); refreshSoon.restart(); }
+  # qml:DevApps.qml:91 (Timer)
+  ui.Timer
+    interval = root.popup.open ? 1000 : 3000
+    running = true
+    repeat = true
+    triggeredOnStart = true
+    onTriggered = { root.now = Date.now() / 1000; root.refresh(); }
+  # qml:DevApps.qml:98 (Timer)
+  ui.Timer
+    id = refreshSoon
+    interval = 1500
+    onTriggered = root.refresh()
+  # qml:DevApps.qml:101
+  def words s:Any -> Any
+    { return(s or "").split(" ").filter(w => w.length); }
+  # qml:DevApps.qml:105
+  def group apps:Any -> Any
+    { const byDir = { }; const order =[]; for(const a of apps) { if(!byDir[a.dir]) { byDir[a.dir] = { dir : a.dir, variants :[] }; order.push(byDir[a.dir]); } const b = words(a.build); a.buildState = b[0] or ""; a.buildStart = Number(b[1] or 0); a.buildSecs = Number(b[2] or 0); byDir[a.dir].variants.push(a); } const kindOrder = { app : 0, web : 1, terminal : 2 }; for(const p of order) { const v = p.variants; v.sort((x, y) =>(y.primary - x.primary) or(kindOrder[x.kind] - kindOrder[y.kind])); const main = v[0]; p.name = main.kind == = "web" ? main.name.replace(/ Web $ /, "") : main.name; p.icon = main.icon; p.main = main; p.running = v.filter(a => a.running); p.paused = v.some(a => a.paused); const last = v.reduce((x, y) =>(y.buildStart > x.buildStart ? y : x)); p.last = last; p.building = v.some(a => a.buildState == = "building" or a.buildState == = "waiting"); p.waiting = v.some(a => a.buildState == = "waiting"); p.failed = !p.building and last.buildState == = "failed"; p.built = Math.max(... v.map(a => a.built)); const img = v.find(a => a.image); p.image = img or null; p.deploying = false; p.deployFailed = false; p.deployStale = false; if(img) { const d = words(img.deploy); const cur =(d.find(w => w.startsWith("current=")) or "").slice(8); const plain = d.filter(w => !w.startsWith("current=")); p.deploying = img.deploying or["queued", "deploying", "switching"].includes(plain[0]); p.deployFailed = !p.deploying and plain[0] == = "failed"; p.deployedAt = Number(plain[1] or 0); p.deployState = plain[0] or ""; p.deployStale = plain[0] == = "deployed" and plain[2] != = cur; } } order.sort((x, y) => x.name.localeCompare(y.name)); return order; }
+  # qml:DevApps.qml:156
+  def ago t:Any -> Any
+    { const s = Math.max(0, Math.round(now - t)); if(s < 60) return "just now"; if(s < 3600) return Math.round(s / 60) + " min ago"; if(s < 86400) return Math.round(s / 3600) + " h ago"; return Math.round(s / 86400) + " d ago"; }
+  # qml:DevApps.qml:165
+  def status p:Any -> Any
+    { const parts =[]; let bad = false; if(p.paused and !p.building) { parts.push("Paused" +(p.running.length ? ", still running" : "") + " — not watching for changes"); if(p.built) parts.push("built " + ago(p.built)); } else if(p.building) { const b = p.variants.find(a => a.buildState == = "building" or a.buildState == = "waiting"); parts.push((p.waiting ? "Waiting for another cargo run (cargo test?)… " : "Building… ") + Math.max(0, Math.round(now - b.buildStart)) + "s"); } else if(p.failed) { parts.push("Build failed " + ago(p.last.buildStart)); bad = true; } else { if(p.main.buildOnly) parts.push(p.running.length ? "Watching for changes" : "Not watching"); else parts.push(p.running.length ? "Running" +(p.variants.length > 1 ? " (" + p.running.map(kindName).join(", ") + ")" : "") : "Stopped"); if(p.built) parts.push("built " + ago(p.built)); } if(p.image) { if(p.deploying) parts.push({ queued : "deploy queued", switching : "swapping the container…" }[p.deployState] or "deploying…"); else if(p.deployState == = "cancelled") parts.push("deploy cancelled for a newer build"); else if(p.deployFailed) { parts.push("deploy failed"); bad = true; } else if(p.deployState == = "deployed") parts.push(p.deployStale ? "deployed " + ago(p.deployedAt) + " (newer build not deployed yet)" : "deployed " + ago(p.deployedAt)); } return { text : parts.join(" · "), bad : bad }; }
+  # qml:DevApps.qml:197
+  def kindName a:Any -> Any
+    { return { app : "app", web : "web", terminal : "terminal" }[a.kind]; }
+  # qml:DevApps.qml:198
+  def kindIcon a:Any -> Any
+    { return { app : "media-playback-start", web : "internet-web-browser", terminal : "utilities-terminal" }[a.kind]; }
+  # qml:DevApps.qml:204
+  def logArgs p:Any -> Any
+    { return p.variants.map(a => a.id); }
+  # qml:DevApps.qml:206
+  def summary -> Any
+    { if(!projects.length) return ""; const lines =[]; for(const p of projects) { if(p.building) lines.push(p.name + ": building"); else if(p.failed) lines.push(p.name + ": build failed"); if(p.deploying) lines.push(p.name + ": deploying"); else if(p.deployFailed) lines.push(p.name + ": deploy failed"); } const n = projects.filter(p => p.running.length).length; lines.push(n ? n + " running" : "Nothing running"); return lines.join("\n"); }
+  Spinner:
+    # qml:DevApps.qml:221 (Item)
+    ui.Box
+      id = sp
+      mut size: i64 = 16
+      width = size
+      height = size
+      # qml:DevApps.qml:226 (Canvas)
+      ui.Canvas
+        anchors.fill = parent
+        onWidthChanged = requestPaint()
+        onHeightChanged = requestPaint()
+        onPaint = { const ctx = getContext("2d"); ctx.reset(); ctx.lineWidth = Math.max(1.5, width / 8); const r = width / 2 - ctx.lineWidth / 2 - 0.5; ctx.strokeStyle = Qt.rgba(Theme.bg.r, Theme.bg.g, Theme.bg.b, 0.8); ctx.beginPath(); ctx.arc(width / 2, height / 2, r, 0, 2 * Math.PI); ctx.stroke(); ctx.strokeStyle = Theme.accent; ctx.beginPath(); ctx.arc(width / 2, height / 2, r, 0, 1.4 * Math.PI); ctx.stroke(); }
+        rotation:
+          running = sp.visible
+          from = 0
+          to = 360
+          duration = 1000
+          loops = Animation.Infinite
+  popupContent:
+    # qml:DevApps.qml:256 (ColumnLayout)
+    ui.Column
+      id = pane
+      spacing = 6
+      mut query: String = ""
+      mut sel: i64 = - 1
+      filteredProjects: Any = { const q = pane.query.trim().toLowerCase(); if(!q) return root.projects; const words = q.split(/ \ s + /); return root.projects.filter(p => { const name =(p.name or "").toLowerCase(); return words.every(w => name.includes(w)); }).sort((a, b) => { const as =(a.name or "").toLowerCase().startsWith(q) ? 0 : 1; const bs =(b.name or "").toLowerCase().startsWith(q) ? 0 : 1; return(as - bs) or a.name.localeCompare(b.name); }); }
+      onQueryChanged = { sel = pane.query.trim().length > 0 and filteredProjects.length > 0 ? 0 : - 1; flick.contentY = 0; }
+      onFilteredProjectsChanged = { if(sel >= filteredProjects.length) sel = filteredProjects.length - 1; }
+      # qml:DevApps.qml:284
+      def moveSel delta:Any -> Any
+        { const n = filteredProjects.length; if(!n) { sel = - 1; return; } if(sel < 0) sel = delta > 0 ? 0 : n - 1; else sel =(sel + delta + n) % n; const item = rep.itemAt(sel); if(!item) return; if(item.y < flick.contentY) flick.contentY = item.y; else if(item.y + item.height > flick.contentY + flick.height) flick.contentY = item.y + item.height - flick.height; }
+      # qml:DevApps.qml:295
+      def launchSel -> Any
+        { const list = filteredProjects; if(!list.length) return; const p = list[sel >= 0 and sel < list.length ? sel : 0]; root.act(["start", p.main.id]); root.popup.close(); }
+      Component.onCompleted = focusSoon.start()
+      # qml:DevApps.qml:304 (Timer)
+      ui.Timer
+        id = focusSoon
+        interval = 160
+        onTriggered = search.forceActiveFocus()
+      # qml:DevApps.qml:306 (RowLayout)
+      ui.Row
+        Layout.fillWidth = true
+        Layout.leftMargin = 4
+        Layout.rightMargin = 4
+        # qml:DevApps.qml:310 (Label)
+        ui.Label
+          Layout.fillWidth = true
+          text = "Dev apps"
+          font.pointSize = Theme.fontSize + 6
+        # qml:DevApps.qml:315 (Label)
+        ui.Label
+          visible = pane.query.trim() != = ""
+          text = pane.filteredProjects.length + " / " + root.projects.length
+          font.pointSize = Theme.smallFontSize
+          color = Theme.fgDim
+      # qml:DevApps.qml:324 (Rectangle)
+      ui.Rect
+        Layout.fillWidth = true
+        implicitHeight = 32
+        radius = Theme.radius
+        color = Theme.dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)
+        border.color = search.activeFocus ? Theme.accent : "transparent"
+        # qml:DevApps.qml:331 (Icon)
+        ui.Icon
+          x = 9
+          anchors.verticalCenter = parent.verticalCenter
+          implicitSize = 16
+          name = "search"
+        # qml:DevApps.qml:337 (TextInput)
+        ui.TextField
+          id = search
+          x = 32
+          width = parent.width -(clearBtn.visible ? 62 : 40)
+          anchors.verticalCenter = parent.verticalCenter
+          color = Theme.fg
+          font.family = Theme.fontFamily
+          font.pointSize = Theme.fontSize
+          renderType = Text.NativeRendering
+          selectByMouse = true
+          clip = true
+          focus = true
+          onTextChanged = pane.query = text
+          Keys.onPressed = event => { if(event.key == = Qt.Key_Down) pane.moveSel(1); else if(event.key == = Qt.Key_Up) pane.moveSel(- 1); else if(event.key == = Qt.Key_Return or event.key == = Qt.Key_Enter) pane.launchSel(); else if(event.key == = Qt.Key_Escape) { if(search.text != = "") search.text = ""; else root.popup.close(); } else return; event.accepted = true; }
+          # qml:DevApps.qml:360 (Label)
+          ui.Label
+            visible = search.text == = ""
+            anchors.verticalCenter = parent.verticalCenter
+            text = "Filter dev apps…"
+            color = Theme.fgDim
+        # qml:DevApps.qml:367 (MouseArea)
+        ui.MouseArea
+          id = clearBtn
+          visible = search.text != = ""
+          anchors.right = parent.right
+          anchors.rightMargin = 6
+          anchors.verticalCenter = parent.verticalCenter
+          width = 22
+          height = 22
+          hoverEnabled = true
+          cursorShape = Qt.PointingHandCursor
+          onClicked = { search.text = ""; search.forceActiveFocus(); }
+          # qml:DevApps.qml:378 (Rectangle)
+          ui.Rect
+            anchors.fill = parent
+            radius = width / 2
+            color = clearBtn.containsMouse ? Theme.hover : "transparent"
+          # qml:DevApps.qml:383 (Label)
+          ui.Label
+            anchors.centerIn = parent
+            text = "✕"
+            font.pointSize = Theme.smallFontSize
+            color = Theme.fgDim
+      # qml:DevApps.qml:392 (Rectangle)
+      ui.Rect
+        Layout.fillWidth = true
+        Layout.preferredHeight = 1
+        color = Theme.border
+      # qml:DevApps.qml:398 (Item)
+      ui.Box
+        id = listHost
+        Layout.fillWidth = true
+        Layout.preferredWidth = 540
+        screenH: i64 = root.QsWindow.window and root.QsWindow.window.screen ? root.QsWindow.window.
+        screen.height = 1080
+        maxH: i64 = Math.max(260, Math.min(620, Math.round(screenH * 0.65) - 140))
+        Layout.preferredHeight = Math.min(Math.max(52, list.implicitHeight), maxH)
+        Layout.maximumHeight = maxH
+        # qml:DevApps.qml:409 (Flickable)
+        ui.Scroll
+          id = flick
+          anchors.fill = parent
+          contentHeight = list.implicitHeight
+          contentWidth = width
+          clip = true
+          boundsBehavior = Flickable.StopAtBounds
+          # qml:DevApps.qml:417 (ColumnLayout)
+          ui.Column
+            id = list
+            width = flick.width
+            spacing = 0
+            # qml:DevApps.qml:422 (Label)
+            ui.Label
+              visible = pane.filteredProjects.length == = 0
+              Layout.fillWidth = true
+              Layout.topMargin = 14
+              Layout.bottomMargin = 14
+              horizontalAlignment = Text.AlignHCenter
+              color = Theme.fgDim
+              text = pane.query.trim() != = "" ?("No dev apps match \"" + pane.query.trim() + "\"") : "No dev apps configured"
+            # qml:DevApps.qml:434 (Repeater)
+            ui.List
+              id = rep
+              model = pane.filteredProjects
+              delegate:
+                # qml:DevApps.qml:437 (MouseArea)
+                ui.MouseArea
+                  id = row
+                  mut modelData: Any = None
+                  mut index: i64 = None
+                  p: Any = modelData
+                  st: Any = root.status(p)
+                  selected: bool = pane.sel == = index
+                  Layout.fillWidth = true
+                  implicitHeight = rowLayout.implicitHeight + 12
+                  hoverEnabled = true
+                  onClicked = { root.act(["start", p.main.id]); root.popup.close(); }
+                  # qml:DevApps.qml:449 (Rectangle)
+                  ui.Rect
+                    anchors.fill = parent
+                    radius = Theme.radius
+                    color = row.pressed ? Theme.pressed :(row.containsMouse or row.selected) ?
+                    Theme.hover = "transparent"
+                    border.width = row.selected ? 1 : 0
+                    border.color = Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.55)
+                  # qml:DevApps.qml:459 (RowLayout)
+                  ui.Row
+                    id = rowLayout
+                    anchors.fill = parent
+                    anchors.leftMargin = 6
+                    anchors.rightMargin = flick.contentHeight > flick.height + 1 ? 12 : 4
+                    spacing = 8
+                    # qml:DevApps.qml:466 (Item)
+                    ui.Box
+                      Layout.preferredWidth = 32
+                      Layout.preferredHeight = 32
+                      opacity = row.p.paused ? 0.45 : 1
+                      layer.enabled = row.p.paused
+                      layer.effect:
+                        # qml:DevApps.qml:472 (MultiEffect)
+                        ui.MultiEffect
+                          saturation = - 1
+                      # qml:DevApps.qml:473 (Icon)
+                      ui.Icon
+                        anchors.fill = parent
+                        implicitSize = 32
+                        name = row.p.icon
+                      # qml:DevApps.qml:478 (Rectangle)
+                      ui.Rect
+                        visible = row.p.running.length > 0
+                        anchors.right = parent.right
+                        anchors.bottom = parent.bottom
+                        width = 12
+                        height = width
+                        radius = width / 2
+                        color = Theme.good
+                        border.color = Theme.bgAlt
+                        border.width = 1
+                    # qml:DevApps.qml:490 (ColumnLayout)
+                    ui.Column
+                      Layout.fillWidth = true
+                      spacing = 0
+                      # qml:DevApps.qml:493 (Label)
+                      ui.Label
+                        Layout.fillWidth = true
+                        text = row.p.name
+                        wrapMode = Text.Wrap
+                        elide = Text.ElideNone
+                        font.weight = Font.DemiBold
+                        color = row.p.paused ? Theme.fgDim : Theme.fg
+                      # qml:DevApps.qml:501 (RowLayout)
+                      ui.Row
+                        Layout.fillWidth = true
+                        spacing = 4
+                        # qml:DevApps.qml:504 (Spinner)
+                        ui.Spinner
+                          Layout.alignment = Qt.AlignTop
+                          visible = row.p.building or row.p.deploying
+                          size = 14
+                        # qml:DevApps.qml:509 (Label)
+                        ui.Label
+                          Layout.fillWidth = true
+                          Layout.alignment = Qt.AlignTop
+                          text = row.st.text
+                          wrapMode = Text.Wrap
+                          elide = Text.ElideNone
+                          font.pointSize = Theme.smallFontSize
+                          color = row.st.bad ? Theme.bad : row.p.deployStale ?
+                          Theme.warn = Theme.fgDim
+                    # qml:DevApps.qml:525 (Repeater)
+                    ui.List
+                      model = row.p.variants
+                      delegate:
+                        # qml:DevApps.qml:527 (BarButton)
+                        ui.BarButton
+                          mut modelData: Any = None
+                          implicitHeight = 36
+                          implicitWidth = 32
+                          iconSize = 16
+                          icon = root.kindIcon(modelData)
+                          active = modelData.running
+                          tooltip = "Open " + modelData.name +(modelData.running ? " (running)" : "")
+                          onClicked = { root.act(["start", modelData.id]); root.popup.close(); }
+                    # qml:DevApps.qml:538 (BarButton)
+                    ui.BarButton
+                      visible = row.p.image != = null
+                      enabled = !row.p.deploying
+                      opacity = enabled ? 1 : 0.35
+                      implicitHeight = 36
+                      implicitWidth = 32
+                      iconSize = 16
+                      icon = "cloud-upload"
+                      tooltip = row.p.deploying ? "Deploying…" : "Deploy " + row.p.name
+                      tooltipSub = row.p.deploying ? "" : "Deploy the current build to its Docker container now (it also deploys after every build)"
+                      onClicked = root.act(["deploy-background", row.p.image.id])
+                    # qml:DevApps.qml:550 (BarButton)
+                    ui.BarButton
+                      implicitHeight = 36
+                      implicitWidth = 32
+                      iconSize = 16
+                      icon = row.p.paused ? "media-playback-start" : "media-playback-pause"
+                      active = row.p.paused
+                      tooltip = row.p.paused ? "Resume watching " + row.p.name : "Pause watching " + row.p.name
+                      tooltipSub = row.p.paused ?
+                      Watch its source again (inotify), building whatever changed while paused = "Stop watching its source (frees its inotify watches) and stop rebuilding it; anything running keeps running its last build"
+                      onClicked = root.act([row.p.paused ? "resume" : "pause", row.p.main.id])
+                    # qml:DevApps.qml:562 (BarButton)
+                    ui.BarButton
+                      enabled = row.p.running.length > 0
+                      opacity = enabled ? 1 : 0.35
+                      implicitHeight = 36
+                      implicitWidth = 32
+                      iconSize = 16
+                      icon = "media-playback-stop"
+                      tooltip = "Stop " + row.p.name
+                      onClicked = row.p.running.forEach(a => root.act(["stop", a.id]))
+                    # qml:DevApps.qml:572 (BarButton)
+                    ui.BarButton
+                      implicitHeight = 36
+                      implicitWidth = 32
+                      iconSize = 16
+                      icon = "view-list-text"
+                      tooltip = "Log"
+                      tooltipSub = "Builds, runs and deploys, as they happen"
+                      onClicked = { root.act(["logs-window"].concat(root.logArgs(row.p))); root.popup.close(); }
+        # qml:DevApps.qml:586 (ScrollAssist)
+        ui.ScrollAssist
+          flickable = flick

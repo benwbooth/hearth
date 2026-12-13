@@ -1,0 +1,78 @@
+## Auto-ported from Camera.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml_import Quickshell . Services . Pipewire
+# qml_import ../../widgets
+# qml_import ../..
+# qml:Camera.qml:16 (Indicator)
+ui.Indicator
+  id = root
+  camLinks: Any = Pipewire.links.values.filter(l => l.source and l.target and l.source.type == = PwNodeType.VideoSource)
+  pwUsers: Any = { const out =[]; for(const l of root.camLinks) { const src = l.source, dst = l.target; const p = dst.properties or { }; const name = p["application.name"] or p["application.process.binary"] or dst.description or dst.name; if(!out.some(u => u.name == = name)) out.push({ name : name, camera : src.description or src.nickname or src.name }); } return out; }
+  # qml:Camera.qml:33 (PwObjectTracker)
+  ui.PwObjectTracker
+    objects = root.camLinks.map(l => l.target)
+  mut v4lUsers: Any = []
+  users: Any = { const out = root.pwUsers.slice(); for(const u of root.v4lUsers) { if(!out.some(o => o.name.toLowerCase() == = u.name.toLowerCase())) out.push({ name : u.name, camera : u.device }); } return out; }
+  shown = users.length > 0
+  icon = "camera-on"
+  iconFallback = "camera-web"
+  tooltip = "Camera in use"
+  tooltipSub = users.map(u => u.name).join(", ")
+  # qml:Camera.qml:51 (Process)
+  ui.Process
+    id = scan
+    command = ["hearth-camera-users"]
+    stdout:
+      # qml:Camera.qml:54 (StdioCollector)
+      ui.StdioCollector
+        onStreamFinished = { try { const v = JSON.parse(text); if(JSON.stringify(v) != = JSON.stringify(root.v4lUsers)) root.v4lUsers = v; } catch(e) { } }
+  # qml:Camera.qml:63 (Timer)
+  ui.Timer
+    interval = 3000
+    running = true
+    repeat = true
+    triggeredOnStart = true
+    onTriggered = if(!scan.running) scan.running = true
+  popupContent:
+    # qml:Camera.qml:70 (ColumnLayout)
+    ui.Column
+      spacing = 4
+      # qml:Camera.qml:72 (Label)
+      ui.Label
+        Layout.preferredWidth = 260
+        text = "Camera in use"
+        font.weight = Font.DemiBold
+      # qml:Camera.qml:77 (Repeater)
+      ui.List
+        model = root.users
+        delegate:
+          # qml:Camera.qml:79 (RowLayout)
+          ui.Row
+            mut modelData: Any = None
+            Layout.fillWidth = true
+            spacing = 8
+            # qml:Camera.qml:83 (Icon)
+            ui.Icon
+              implicitSize = 22
+              name = { const e = DesktopEntries.heuristicLookup(parent.modelData.name); return e and e.icon ? e.icon : "camera-web"; }
+              fallback = "camera-web"
+            # qml:Camera.qml:91 (ColumnLayout)
+            ui.Column
+              Layout.fillWidth = true
+              spacing = 0
+              # qml:Camera.qml:94 (Label)
+              ui.Label
+                Layout.fillWidth = true
+                text = parent.parent.modelData.name
+              # qml:Camera.qml:95 (Label)
+              ui.Label
+                Layout.fillWidth = true
+                text = parent.parent.modelData.camera or ""
+                visible = text != = ""
+                color = Theme.fgDim
+                font.pointSize = Theme.smallFontSize

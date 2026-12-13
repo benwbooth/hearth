@@ -1,0 +1,84 @@
+## Auto-ported from Calendar.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml:Calendar.qml:11 (Singleton)
+ui.Singleton
+  id = root
+  enabled: bool = Settings.menubar.showCalendar != = false
+  mut available: bool = false
+  mut reason: String = ""
+  mut calendars: Any = []
+  mut events: Any = []
+  mut byDay: Any = ({ }
+  mut month: date = new Date(clock.date.getFullYear(), clock.date.getMonth(), 1)
+  today: String = iso(clock.date)
+  # qml:Calendar.qml:26 (SystemClock)
+  ui.SystemClock
+    id = clock
+    precision = SystemClock.Minutes
+  # qml:Calendar.qml:28
+  def pad n:Any -> Any
+    { return n < 10 ? "0" + n : "" + n; }
+  # qml:Calendar.qml:29
+  def iso d:Any -> Any
+    { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+  # qml:Calendar.qml:30
+  def addDays d:Any n:Any -> Any
+    { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+  # qml:Calendar.qml:31
+  def parse s:Any -> Any
+    { const m = / ^(\ d +) -(\ d +) -(\ d +)(? : T(\ d +) :(\ d +)) ? /.exec(s or ""); return m ? new Date(+ m[1], + m[2] - 1, + m[3], +(m[4] or 0), +(m[5] or 0)) : new Date(NaN); }
+  # qml:Calendar.qml:36
+  def dayEvents d:Any -> Any
+    { return root.byDay[typeof d == = "string" ? d : iso(d)] or[]; }
+  rangeText: String = { const t = clock.date; const today0 = new Date(t.getFullYear(), t.getMonth(), t.getDate()); const gridStart = addDays(month, - 7); const gridEnd = addDays(month, 43); const from = gridStart < today0 ? gridStart : today0; const weekOut = addDays(today0, 8); const to = gridEnd > weekOut ? gridEnd : weekOut; return iso(from) + " " + iso(to); }
+  onRangeTextChanged = send("range " + rangeText)
+  onTodayChanged = send("refresh")
+  # qml:Calendar.qml:53
+  def send line:Any -> Any
+    { if(proc.running) proc.write(line + "\n"); }
+  # qml:Calendar.qml:54
+  def openEvent e:Any -> Any
+    { send("open " + e.id + " " + e.start); }
+  # qml:Calendar.qml:55
+  def newEvent day:Any -> Any
+    { send("new " +(typeof day == = "string" ? day : iso(day))); }
+  nextEvent: Any = { const now = clock.date; let best = null; for(const e of root.events) { if(e.allDay) continue; const s = parse(e.start); if(s <= now or s - now > 36 * 3600 * 1000) continue; if(!best or s < parse(best.start)) best = e; } return best; }
+  nextInMinutes: i64 = nextEvent ? Math.max(0, Math.round((parse(nextEvent.start) - clock.date) / 60000)) : - 1
+  # qml:Calendar.qml:71
+  def take d:Any -> Any
+    { root.available = !!d.available; root.reason = d.reason or ""; root.calendars = d.calendars or[]; const list = d.events or[]; root.events = list; const map = { }; for(const e of list) { const s = parse(e.start), en = parse(e.end); let day = new Date(s.getFullYear(), s.getMonth(), s.getDate()); let guard = 0; do { const k = iso(day);(map[k] = map[k] or[]).push(e); day = addDays(day, 1); } while(day < en and + + guard < 400); } root.byDay = map; }
+  # qml:Calendar.qml:92 (IpcHandler)
+  ui.IpcHandler
+    target = "calendar"
+    # qml:Calendar.qml:94
+    def newEvent day:Any ::Any string:Any -> Any
+      : void { root.newEvent(day or root.today); }
+    # qml:Calendar.qml:95
+    def openNext -> Any
+      : void { if(root.nextEvent) root.openEvent(root.nextEvent); }
+    # qml:Calendar.qml:96
+    def refresh -> Any
+      : void { root.send("refresh"); }
+  # qml:Calendar.qml:99 (Process)
+  ui.Process
+    id = proc
+    command = ["hearth-calendar"]
+    running = root.enabled
+    stdinEnabled = true
+    onStarted = root.send("range " + root.rangeText)
+    stdout:
+      # qml:Calendar.qml:105 (SplitParser)
+      ui.SplitParser
+        onRead = line => { try { root.take(JSON.parse(line)); } catch(e) { } }
+    onExited = if(root.enabled) restart.start()
+  # qml:Calendar.qml:110 (Timer)
+  ui.Timer
+    id = restart
+    interval = 10000
+    onTriggered = proc.running = root.enabled
+  onEnabledChanged = if(!enabled) take({ }

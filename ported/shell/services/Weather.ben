@@ -1,0 +1,88 @@
+## Auto-ported from Weather.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml:Weather.qml:9 (Singleton)
+ui.Singleton
+  id = root
+  mut location: Any = null
+  mut imperial: bool = Qt.locale().name == = "en_US"
+  hasLocation: bool = location != = null
+  mut loading: bool = false
+  mut error: String = ""
+  mut current: Any = null
+  mut hourly: Any = []
+  mut daily: Any = []
+  mut updated: date = None
+  tempUnit: String = imperial ? "°F" : "°C"
+  windUnit: String = imperial ? "mph" : "km/h"
+  icon: String = !hasLocation ? "weather-none-available" : current ?
+  current.icon = "weather-none-available"
+  locationName: String = location ? location.name : ""
+  # qml:Weather.qml:30
+  def setLocation loc:Any -> Any
+    { root.location = loc ? { name : loc.name, admin1 : loc.admin1 or "", country : loc.country or "", latitude : loc.latitude, longitude : loc.longitude } : null; root.current = null; root.hourly =[]; root.daily =[]; root.save(); root.refresh(); }
+  # qml:Weather.qml:42 (IpcHandler)
+  ui.IpcHandler
+    target = "weather"
+    # qml:Weather.qml:44
+    def refresh -> Any
+      : void { root.refresh(); }
+    # qml:Weather.qml:45
+    def setPlace query:Any ::Any string:Any -> Any
+      : void { root.search(query.split(",")[0],(res, err) => { const parts = query.split(",").slice(1).map(s => s.trim().toLowerCase()).filter(s => s); const hit = res.find(r => parts.every(p =>(r.admin1 + " " + r.country).toLowerCase().includes(p))); if(hit) root.setLocation(hit); else console.warn("hearth weather: no place matches", query, err); }); }
+    # qml:Weather.qml:53
+    def clearPlace -> Any
+      : void { root.setLocation(null); }
+    # qml:Weather.qml:54
+    def setImperial on:Any ::Any bool:Any -> Any
+      : void { root.setImperial(on); }
+    # qml:Weather.qml:55
+    def get -> Any
+      : string { return root.current ? ` $ { root.locationName } : $ { Math.round(root.current.temp) } $ { root.tempUnit } $ { root.current.text } ` : root.error; }
+  # qml:Weather.qml:60
+  def setImperial on:Any -> Any
+    { if(root.imperial == = on) return; root.imperial = on; root.save(); root.refresh(); }
+  # qml:Weather.qml:68
+  def describe code:Any isDay:Any -> Any
+    { const n = isDay ? "" : "-night"; switch(code) { case 0 : return { icon : "weather-clear" + n, text : "Clear" }; case 1 : return { icon : "weather-few-clouds" + n, text : "Mainly clear" }; case 2 : return { icon : "weather-clouds" + n, text : "Partly cloudy" }; case 3 : return { icon : "weather-overcast", text : "Overcast" }; case 45 : return { icon : "weather-fog", text : "Fog" }; case 48 : return { icon : "weather-fog", text : "Freezing fog" }; case 51 : return { icon : "weather-showers-scattered" +(isDay ? "-day" : "-night"), text : "Light drizzle" }; case 53 : return { icon : "weather-showers-scattered", text : "Drizzle" }; case 55 : return { icon : "weather-showers-scattered", text : "Heavy drizzle" }; case 56 : case 57 : return { icon : "weather-freezing-scattered-rain", text : "Freezing drizzle" }; case 61 : return { icon : "weather-showers-scattered", text : "Light rain" }; case 63 : return { icon : "weather-showers", text : "Rain" }; case 65 : return { icon : "weather-showers", text : "Heavy rain" }; case 66 : case 67 : return { icon : "weather-freezing-rain", text : "Freezing rain" }; case 71 : return { icon : "weather-snow-scattered" +(isDay ? "-day" : "-night"), text : "Light snow" }; case 73 : return { icon : "weather-snow", text : "Snow" }; case 75 : return { icon : "weather-snow", text : "Heavy snow" }; case 77 : return { icon : "weather-snow-scattered", text : "Snow grains" }; case 80 : return { icon : "weather-showers-scattered" +(isDay ? "-day" : "-night"), text : "Light showers" }; case 81 : return { icon : "weather-showers" +(isDay ? "-day" : "-night"), text : "Showers" }; case 82 : return { icon : "weather-showers", text : "Heavy showers" }; case 85 : return { icon : "weather-snow-scattered" +(isDay ? "-day" : "-night"), text : "Snow showers" }; case 86 : return { icon : "weather-snow", text : "Heavy snow showers" }; case 95 : return { icon : "weather-storm" +(isDay ? "-day" : "-night"), text : "Thunderstorm" }; case 96 : case 99 : return { icon : "weather-hail", text : "Thunderstorm with hail" }; default : return { icon : "weather-none-available", text : "Unknown" }; } }
+  # qml:Weather.qml:100
+  def compass deg:Any -> Any
+    { const d =["N", "NE", "E", "SE", "S", "SW", "W", "NW"]; return d[Math.round(((deg % 360) + 360) % 360 / 45) % 8]; }
+  # qml:Weather.qml:105
+  def get url:Any cb:Any -> Any
+    { const xhr = new XMLHttpRequest(); xhr.onreadystatechange =() => { if(xhr.readyState != = XMLHttpRequest.DONE) return; if(xhr.status == = 200) { try { cb(JSON.parse(xhr.responseText), ""); } catch(e) { cb(null, "Bad response: " + e); } } else { cb(null, xhr.status ? "HTTP " + xhr.status : "Network error"); } }; xhr.open("GET", url); xhr.send(); }
+  # qml:Weather.qml:122
+  def search query:Any cb:Any -> Any
+    { const q = encodeURIComponent(query.trim()); if(!q) { cb([], ""); return; } const lang = Qt.locale().name.split("_")[0] or "en"; get(` https :(d, err) => cb(d and d.results ? d.results.map(r =>({ name : r.name, admin1 : r.admin1 or "", country : r.country or "", latitude : r.latitude, longitude : r.longitude })) :[], err)); }
+  # qml:Weather.qml:133
+  def refresh -> Any
+    { if(!root.location) return; const loc = root.location; const units = root.imperial ? "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch" : ""; const url = "https://api.open-meteo.com/v1/forecast" + ` ? latitude = $ { loc.latitude } & longitude = $ { loc.longitude } ` + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m,wind_direction_10m" + "&hourly=temperature_2m,weather_code,is_day,precipitation_probability" + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset" + "&timezone=auto&forecast_days=7&forecast_hours=48" + units; root.loading = true; get(url,(d, err) => { root.loading = false; if(root.location != = loc) return; if(!d) { root.error = err; return; } root.error = ""; const c = d.current; const today = d.daily; const cd = root.describe(c.weather_code, c.is_day == = 1); root.current = { temp : c.temperature_2m, feels : c.apparent_temperature, humidity : c.relative_humidity_2m, wind : c.wind_speed_10m, windDir : root.compass(c.wind_direction_10m), precip : c.precipitation, code : c.weather_code, isDay : c.is_day == = 1, icon : cd.icon, text : cd.text, high : today.temperature_2m_max[0], low : today.temperature_2m_min[0], time : c.time }; const h = d.hourly; const now = c.time.substring(0, 13); const hs =[]; for(let i = 0; i < h.time.length and hs.length < 24; i + +) { if(h.time[i].substring(0, 13) < now) continue; const hd = root.describe(h.weather_code[i], h.is_day[i] == = 1); hs.push({ time : h.time[i], temp : h.temperature_2m[i], code : h.weather_code[i], icon : hd.icon, pop : h.precipitation_probability[i] }); } root.hourly = hs; const ds =[]; for(let i = 0; i < today.time.length; i + +) { const dd = root.describe(today.weather_code[i], true); ds.push({ date : today.time[i], min : today.temperature_2m_min[i], max : today.temperature_2m_max[i], code : today.weather_code[i], icon : dd.icon, text : dd.text, pop : today.precipitation_probability_max[i], sunrise : today.sunrise[i], sunset : today.sunset[i] }); } root.daily = ds; root.updated = new Date(); }); }
+  # qml:Weather.qml:185 (Timer)
+  ui.Timer
+    interval = 30 * 60 * 1000
+    running = root.hasLocation
+    repeat = true
+    onTriggered = root.refresh()
+  # qml:Weather.qml:194 (Timer)
+  ui.Timer
+    interval = 20 * 1000
+    running = root.loading
+    onTriggered = { root.loading = false; root.error = "No answer from the weather service"; }
+  # qml:Weather.qml:203 (Timer)
+  ui.Timer
+    interval = 2 * 60 * 1000
+    running = root.hasLocation and root.error != = "" and !root.loading
+    onTriggered = root.refresh()
+  # qml:Weather.qml:209
+  def save -> Any
+    { file.setText(JSON.stringify({ location : root.location, imperial : root.imperial }, null, 2)); }
+  # qml:Weather.qml:213 (FileView)
+  ui.FileView
+    id = file
+    path = Quickshell.statePath("weather.json")
+    printErrors = false
+    onLoaded = { try { const s = JSON.parse(text()); if(typeof s.imperial == = "boolean") root.imperial = s.imperial; root.location = s.location or null; } catch(e) { } root.refresh(); }

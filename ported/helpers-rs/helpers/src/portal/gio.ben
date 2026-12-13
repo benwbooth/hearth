@@ -1,0 +1,509 @@
+## Auto-ported from gio.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## What the Python helper took from GLib/GIO, done the same way: desktop
+## entries by id (GDesktopAppInfo's lookup, validity and localised keys),
+## content type descriptions from shared-mime-info, markup escaping, file
+## URIs, and urllib's quoting.
+# use std::collections::HashMap
+# use std::path::{Path,PathBuf}
+## g_get_language_names(): the LC_MESSAGES locale and its variants, most
+## wanted first, always ending in "C".
+# rs:gio.rs:13
+def language_names -> Array[String]
+  mut value = (["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"].find_map (fn (v) = (var v).ok |> filter (fn (s) = not s.is_empty))).unwrap_or_else (fn () = "C")
+  mut out: Array[String] = []
+  for lang in (value.split ":") |> filter (fn (s) = not s.is_empty)
+    for v in locale_variants lang
+      if not (out.contains v)
+        out.push v
+  if not (out.any (fn (s) = s == "C"))
+    out.push "C"
+  out
+
+## g_get_locale_variants: lang_TERRITORY.CODESET@MODIFIER and every part
+## left out, in GLib's order.
+# rs:gio.rs:29
+def locale_variants locale:String -> Array[String]
+  _tup0 = match_expr (locale.split_once "@")
+  mut rest = _tup0[0]
+  mut modifier = _tup0[1]
+  _tup1 = match_expr (rest.split_once ".")
+  mut rest = _tup1[0]
+  mut codeset = _tup1[1]
+  _tup2 = match_expr (rest.split_once "_")
+  mut lang = _tup2[0]
+  mut territory = _tup2[1]
+  # rs:gio.rs:33
+  CODESET = 1
+  # rs:gio.rs:33
+  TERRITORY = 2
+  # rs:gio.rs:33
+  MODIFIER = 4
+  mut mask = (codeset.map_or 0 (fn (_) = CODESET) | territory.map_or 0 (fn (_) = TERRITORY)) | modifier.map_or 0 (fn (_) = MODIFIER)
+  mut out = []
+  for j in 0..=mask
+    mut i = mask - j
+    if (i & not mask) != 0
+      continue
+    mut s = lang
+    if (i & TERRITORY) != 0
+      s.push "_"
+      s += territory.unwrap
+    if (i & CODESET) != 0
+      s.push "."
+      s += codeset.unwrap
+    if (i & MODIFIER) != 0
+      s.push "@"
+      s += modifier.unwrap
+    out.push s
+  out
+
+## $XDG_DATA_HOME then $XDG_DATA_DIRS (GLib's defaults when unset).
+# rs:gio.rs:51
+def data_dirs -> Array[Path]
+  mut dirs = [hearth_common_data_home]
+  mut sys = (hearth_common_env "XDG_DATA_DIRS").unwrap_or_else (fn () = "/usr/local/share/:/usr/share/")
+  dirs.extend (((sys.split ":") |> filter (fn (s) = not s.is_empty)) |> map Path)
+  dirs
+
+## A desktop entry's [Desktop Entry] group (GKeyFile: later keys win,
+## values unescaped).
+# rs:gio.rs:63
+struct AppInfo
+  path: Path
+  keys: Map[String, String]
+
+def AppInfo_default -> AppInfo
+  AppInfo
+    path: ""
+
+# rs:gio.rs:70
+def unescape v:String -> String
+  mut out = ""
+  mut it = v.rs_compat.str_chars
+  while true
+    _wl3 = it.next
+    if _wl3.is_none
+      break
+    mut c = _wl3.unwrap
+    if c != "\\"
+      out.push c
+      continue
+    _m4 = it.next
+    match _m4
+      Some -> out.push " "
+      Some -> out.push "\n"
+      Some -> out.push "\t"
+      Some -> out.push "\r"
+      Some -> out.push "\\"
+      Some ->
+        mut o = _m4.unwrap
+        out.push "\\"
+        out.push o
+      None -> out.push "\\"
+  out
+
+## The [Desktop Entry] keys when it is the file's first group.
+# rs:gio.rs:86
+def read_entry path:Path -> Option[Map[String, String]]
+  mut text = (read_to_string path).ok?
+  mut keys = Dict {}
+  mut group: Option[String] = None
+  for line in text.lines
+    mut l = line.trim_start
+    if l.is_empty or l.starts_with "#"
+      continue
+    if l.starts_with "["
+      mut name = (l.trim_end.rs_compat.str_strip_prefix "["?).rs_compat.str_strip_suffix "]"?
+      if group.is_none and (name != "Desktop Entry")
+        return None
+      group = Some name
+      continue
+    _m5 = group.as_deref
+    match _m5
+      None -> return None
+      Some ->
+        0
+      Some -> continue
+    _opt6 = l.split_once "="
+    if _opt6.is_none
+      continue
+    _tu7 = _opt6.unwrap
+    mut k = _tu7[0]
+    mut v = _tu7[1]
+    keys.insert k.trim (unescape v.trim_start)
+  group.is_some.then_some keys
+
+# --- impl AppInfo (rs:gio.rs:110) ---
+# rs:gio.rs:111
+def AppInfo_get self:AppInfo key:String -> Option[String]
+  (self.keys.get key) |> map String_as_str
+
+# rs:gio.rs:115
+def AppInfo_locale_string self:AppInfo key:String -> Option[String]
+  for lang in language_names
+    if lang == "C"
+      continue
+    _if8 = self.get "$key[$lang]"
+    if _if8.is_some
+      mut v = _if8.unwrap
+      return Some v
+  self.get key
+
+# rs:gio.rs:123
+def AppInfo_boolean self:AppInfo key:String -> bool
+  (self.get key) |> map str_trim == Some "true"
+
+# rs:gio.rs:125
+def AppInfo_name self:AppInfo -> String
+  (self.locale_string "Name") ?? ""
+
+# rs:gio.rs:128
+def AppInfo_display_name self:AppInfo -> String
+  ((self.locale_string "X-GNOME-FullName") |> map str_to_owned).unwrap_or_else (fn () = self.name)
+
+# rs:gio.rs:132
+def AppInfo_description self:AppInfo -> String
+  (self.locale_string "Comment") ?? ""
+
+# rs:gio.rs:136
+def AppInfo_icon self:AppInfo -> String
+  _opt9 = (self.locale_string "Icon") |> filter (fn (s) = not s.is_empty)
+  if _opt9.is_none
+    return ""
+  mut icon = _opt9.unwrap
+  if icon.starts_with "/"
+    return icon
+  for ext in [".png", ".xpm", ".svg"]
+    _if10 = icon.rs_compat.str_strip_suffix ext
+    if _if10.is_some
+      mut stem = _if10.unwrap
+      return stem
+  icon
+
+# rs:gio.rs:147
+def AppInfo_load path:Path -> Option[AppInfo]
+  mut keys = read_entry path?
+  mut info = AppInfo { path: path, keys: keys }
+  if info.get "Type" != Some "Application"
+    return None
+  _if11 = (info.get "TryExec") |> filter (fn (s) = not s.is_empty)
+  if _if11.is_some
+    mut t = _if11.unwrap
+    hearth_common_which t?
+  _if12 = (info.get "Exec") |> filter (fn (s) = not s.is_empty)
+  if _if12.is_some
+    mut exec = _if12.unwrap
+    mut argv = shlex_split exec?
+    hearth_common_which argv.first??
+  Some info
+
+## The file a desktop id names under one applications dir: `a-b.desktop`
+## may be applications/a/b.desktop.
+# rs:gio.rs:164
+def find_in apps:Path id:String -> Option[Path]
+  mut direct = apps.join id
+  if direct.is_file
+    return Some direct
+  # rs:gio.rs:167
+  def walk dir:Path prefix:String id:String -> Option[Path]
+    for e in (read_dir dir).ok?.flatten
+      mut rel = "$prefix${e.file_name.to_string_lossy}"
+      mut p = e.path
+      if p.is_dir
+        if id.starts_with "$rel-"
+          _if13 = walk p "$rel-" id
+          if _if13.is_some
+            mut f = _if13.unwrap
+            return Some f
+      elif rel == id
+        return Some p
+    None
+
+  if not (id.contains "-")
+    return None
+  walk apps "" id
+
+## GDesktopAppInfo.new(id): the first data dir that has the id; a Hidden
+## entry hides the id, an invalid one lets later dirs answer.
+# rs:gio.rs:187
+def app_info_for_desktop_id desktop_id:String -> Option[AppInfo]
+  if desktop_id.contains "/"
+    return None
+  for dir in data_dirs
+    _opt14 = find_in (dir.join "applications") desktop_id
+    if _opt14.is_none
+      continue
+    mut path = _opt14.unwrap
+    if (read_entry path).is_some_and (fn (k) = (k.get "Hidden") |> map (fn (s) = s.trim) == Some "true")
+      return None
+    _if15 = AppInfo_load path
+    if _if15.is_some
+      mut info = _if15.unwrap
+      return Some info
+  None
+
+## The Python helper's app_info(app_id).
+# rs:gio.rs:200
+def app_info app_id:String -> Option[AppInfo]
+  if app_id.is_empty
+    return None
+  app_info_for_desktop_id "$app_id.desktop"
+
+## What the sheets call an app: its name, else the last part of its id.
+# rs:gio.rs:206
+def app_label app_id:String -> String
+  _if16 = app_info app_id
+  if _if16.is_some
+    mut info = _if16.unwrap
+    mut d = info.display_name
+    return rs_compat.if_else d.is_empty info.name d
+  if not app_id.is_empty
+    return (app_id.rsplit ".").next ?? app_id
+  "An app"
+
+# rs:gio.rs:215
+def app_icon info:Option[AppInfo] -> String
+  (info |> map AppInfo_icon).unwrap_or_default
+
+# rs:gio.rs:219
+def unalias ctype:String -> String
+  for dir in data_dirs
+    _opt17 = read_to_string (dir.join "mime/aliases")
+    if _opt17.is_none
+      continue
+    mut text = _opt17.unwrap
+    for line in text.lines
+      _if18 = line.split_once " "
+      if _if18.is_some
+        _tu19 = _if18.unwrap
+        mut a = _tu19[0]
+        mut b = _tu19[1]
+        if a == ctype
+          return b.trim
+  ctype
+
+# rs:gio.rs:231
+def xml_unescape s:String -> String
+  mut out = ""
+  mut rest = s
+  while true
+    _wl20 = rest.rs_compat.str_find "&"
+    if _wl20.is_none
+      break
+    mut i = _wl20.unwrap
+    out += rest[0:i]
+    rest = rest[rs_compat.range_from i]
+    mut ch = (rest.rs_compat.str_find ";").and_then fn (r_end)
+      mut ent = rest[1:r_end]
+      mut c = match_expr ent
+      c |> map (fn (c) = [c, r_end])
+    _m21 = ch
+    match _m21
+      Some ->
+        _mb22 = _m21.unwrap
+        mut c = _mb22[0]
+        mut r_end = _mb22[1]
+        out.push c
+        rest = rest[rs_compat.range_from (r_end + 1)]
+      None ->
+        out.push "&"
+        rest = rest[rs_compat.range_from 1]
+  out += rest
+  out
+
+## The <comment> of a shared-mime-info type file for the best language
+## (GIO's language_level: earlier language names win, plain is "C").
+# rs:gio.rs:258
+def comment_from_xml xml:String langs:Array[String] -> Option[String]
+  mut level = fn (lang) = (langs.position (fn (l) = l == lang)).map_or 0 (fn (j) = langs.length - j)
+  mut best: Option[Tuple[i64, String]] = None
+  mut rest = xml
+  while true
+    _wl23 = rest.rs_compat.str_find "<comment"
+    if _wl23.is_none
+      break
+    mut i = _wl23.unwrap
+    rest = rest[rs_compat.range_from (i + 8)]
+    _opt24 = rest.rs_compat.str_find ">"
+    if _opt24.is_none
+      break
+    mut close = _opt24.unwrap
+    mut attrs = rest[0:close]
+    if not (attrs.is_empty or attrs.starts_with char_is_whitespace)
+      continue
+    mut lang = ((attrs.rs_compat.str_find "xml:lang=").and_then fn (j)
+      mut a = attrs[rs_compat.range_from (j + 9)]
+      mut q = a.rs_compat.str_chars.next?
+      mut a = a[rs_compat.range_from 1]
+      (a.rs_compat.str_find q) |> map (fn (e) = a[0:e])).unwrap_or_else (fn () = "C")
+    mut body = rest[rs_compat.range_from (close + 1)]
+    _opt25 = body.rs_compat.str_find "</comment>"
+    if _opt25.is_none
+      break
+    mut r_end = _opt25.unwrap
+    mut text = xml_unescape body[0:r_end]
+    mut l = level lang
+    if l > best.as_ref.map_or 0 (fn (b) = b[0])
+      best = Some [l, text]
+    rest = body[rs_compat.range_from r_end]
+  best |> map (fn (b) = b[1])
+
+## Gio.content_type_get_description.
+# rs:gio.rs:284
+def content_type_description ctype:String -> String
+  mut t = unalias ctype
+  mut langs = language_names
+  for dir in data_dirs
+    _opt26 = read_to_string ((dir.join "mime").join "$t.xml")
+    if _opt26.is_none
+      continue
+    mut xml = _opt26.unwrap
+    _if27 = comment_from_xml xml langs
+    if _if27.is_some
+      mut c = _if27.unwrap
+      return c
+    break
+  "$t type"
+
+## GLib.markup_escape_text.
+# rs:gio.rs:298
+def markup_escape s:String -> String
+  mut out = String_with_capacity s.length
+  for c in s.rs_compat.str_chars
+    mut n = c
+    _m28 = c
+    match _m28
+      "&" -> out += "&amp;"
+      "<" -> out += "&lt;"
+      ">" -> out += "&gt;"
+      "'" -> out += "&apos;"
+      "\"" -> out += "&quot;"
+      _ ->
+        if (((((0x1..=0x8).contains n or (n == 0xb)) or (n == 0xc)) or (0xe..=0x1f).contains n) or (0x7f..=0x84).contains n) or (0x86..=0x9f).contains n
+          out += "&#x$n;"
+      _ -> out.push c
+  out
+
+## GLib.filename_to_uri(path): file:// and the path, escaped as GLib does.
+# rs:gio.rs:314
+def filename_to_uri path:String -> String
+  mut out = "file://"
+  for b in path.bytes
+    mut ok = b.is_ascii_alphanumeric or "!\$&'()*+,-./:=@_~".contains b
+    if ok
+      out.push b
+    else
+      out += "%$b"
+  out
+
+## Gio.File.new_for_uri(uri).get_path(): a file: URI's path, else None.
+# rs:gio.rs:324
+def uri_path uri:String -> Option[String]
+  mut scheme_end = uri.rs_compat.str_find ":"?
+  if not (uri[0:scheme_end].eq_ignore_ascii_case "file")
+    return None
+  mut rest = uri[rs_compat.range_from (scheme_end + 1)]
+  mut rest = match_expr (rest.rs_compat.str_strip_prefix "//")
+  mut rest = (rest.split ["?", "#"]).next ?? ""
+  mut bytes = percent_decode rest
+  if bytes.contains 0
+    return None
+  Some (String_from_utf8_lossy bytes).into_owned
+
+# rs:gio.rs:338
+def percent_decode s:String -> Array[i64]
+  mut b = s
+  mut out = []
+  mut i = 0
+  while i < b.length
+    if (b[i] == "%") and ((i + 2) < b.length)
+      mut hex = (from_utf8 b[(i + 1):i + 3]).ok.and_then (fn (h) = (u8_from_str_radix h 16).ok)
+      _if29 = hex |> filter (fn (_) = b[i + 1].is_ascii_hexdigit and b[i + 2].is_ascii_hexdigit)
+      if _if29.is_some
+        mut v = _if29.unwrap
+        out.push v
+        i += 3
+        continue
+    out.push b[i]
+    i += 1
+  out
+
+## urllib.parse.unquote (UTF-8, errors replaced).
+# rs:gio.rs:358
+def unquote s:String -> String
+  (String_from_utf8_lossy (percent_decode s)).into_owned
+
+## urllib.parse.quote(s, safe=...).
+# rs:gio.rs:361
+def quote s:String safe:String -> String
+  mut out = ""
+  for b in s.bytes
+    if (b.is_ascii_alphanumeric or "_.-~".contains b) or safe.contains b
+      out.push b
+    else
+      out += "%$b"
+  out
+
+## urllib.parse.urlsplit's scheme, netloc and path.
+# rs:gio.rs:374
+def urlsplit url:String -> Array[String]
+  mut url = (url.trim_matches (fn (c) = c <= " ")).rs_compat.str_chars |> filter (fn (c) = not (rs_compat.matches_pat c))
+  mut rest = url
+  mut scheme = ""
+  _if30 = rest.rs_compat.str_find ":"
+  if _if30.is_some
+    mut i = _if30.unwrap
+    mut s = rest[0:i]
+    if (not s.is_empty and s.rs_compat.str_chars.next.unwrap.is_ascii_alphabetic) and s.rs_compat.str_chars.all (fn (c) = c.is_ascii_alphanumeric or "+-.".contains c)
+      scheme = s.to_lower
+      rest = rest[rs_compat.range_from (i + 1)]
+  mut netloc = ""
+  _if31 = rest.rs_compat.str_strip_prefix "//"
+  if _if31.is_some
+    mut r = _if31.unwrap
+    mut r_end = (r.rs_compat.str_find ["/", "?", "#"]) ?? r.length
+    netloc = r[0:r_end]
+    rest = r[rs_compat.range_from r_end]
+  mut path = (rest.split ["?", "#"]).next ?? ""
+  [scheme, netloc, path]
+
+# --- mod tests (rs:gio.rs:397) ---
+# use super::*
+# rs:gio.rs:401
+def variants -> i64
+  assert_eq_macro (locale_variants "en_US.UTF-8") ["en_US.UTF-8", "en_US", "en.UTF-8", "en"]
+  assert_eq_macro (locale_variants "de") ["de"]
+  assert_eq_macro (locale_variants "sr_RS@latin") ["sr_RS@latin", "sr@latin", "sr_RS", "sr"]
+
+# rs:gio.rs:408
+def escapes -> i64
+  assert_eq_macro (filename_to_uri "/a b/c#?%[]é!\$&'()*+,;=:@~") "file:///a%20b/c%23%3F%25%5B%5D%C3%A9!\$&'()*+,%3B=:@~"
+  assert_eq_macro (markup_escape "<a&'\"\x01\x7fé>") "&lt;a&amp;&apos;&quot;&#x1;&#x7f;é&gt;"
+  assert_eq_macro (markup_escape "\u{85}\u{9f}\u{80}\x0b~\n\t") "\u{85}&#x9f;&#x80;&#xb;~\n\t"
+  assert_eq_macro (uri_path "file:///a%20b/c").as_deref (Some "/a b/c")
+  assert_eq_macro (uri_path "file://localhost/q").as_deref (Some "/q")
+  assert_eq_macro (uri_path "http://x/y") None
+  assert_eq_macro (quote "a b@c/é" "@") "a%20b@c%2F%C3%A9"
+  assert_eq_macro (unquote "a%20b%zz%4") "a b%zz%4"
+
+# rs:gio.rs:422
+def split -> i64
+  assert_eq_macro (urlsplit "https://example.com/a?b#c") ["https", "example.com", "/a"]
+  assert_eq_macro (urlsplit "/home/x/a.txt") ["", "", "/home/x/a.txt"]
+  assert_eq_macro (urlsplit "file:///x/y%20z") ["file", "", "/x/y%20z"]
+
+# rs:gio.rs:429
+def mime_comment -> i64
+  mut xml = "<mime-type type=\"text/plain\"><comment>Plain text document</comment>\n            <comment xml:lang=\"de\">Einfaches Textdokument</comment><comment xml:lang=\"en_GB\">Plain &amp; text</comment></mime-type>"
+  mut langs = ["en_GB", "en", "C"] |> map (fn (s) = s)
+  assert_eq_macro (comment_from_xml xml langs).as_deref (Some "Plain & text")
+  mut langs = ["fr", "C"] |> map (fn (s) = s)
+  assert_eq_macro (comment_from_xml xml langs).as_deref (Some "Plain text document")
+

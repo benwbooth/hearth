@@ -1,0 +1,40 @@
+## Pure BenLang port of hearth/shell/lock/LockScreen.qml (ext-session-lock & PAM/fprintd).
+import env
+import ui
+
+struct LockState
+  locked: bool
+  secure: bool
+  unlocking: bool
+  password: String
+  fprint_prompt: String
+  error_msg: String
+  caps_lock: bool
+
+def lock_state_new -> LockState
+  LockState {
+    locked: false,
+    secure: false,
+    unlocking: false,
+    password: "",
+    fprint_prompt: "Touch the fingerprint reader",
+    error_msg: "",
+    caps_lock: false
+  }
+
+def lock_on_compositor_ended inout st:LockState -> ()
+  if st.locked and (not st.unlocking)
+    st.error_msg = "hearth lock: compositor ended ext-session-lock"
+
+def lock_screen_tree st:LockState clock_str:String date_str:String win_w:i64 win_h:i64 -> ui.UiTree
+  user = (env.get "USER") ?? "ben"
+  card = ui.Card pad=28 spacing=14 width=440 height=400 radius=22 children=[
+    ui.Label text="LockScreen · ext-session-lock" size=11 align=1,
+    ui.Label text=clock_str size=48 bold=true height=60 align=1,
+    ui.Label text=date_str size=14 align=1,
+    ui.Label text=user size=16 bold=true align=1,
+    ui.TextField text="" placeholder="Password" focused=true width=260 action="lock:password",
+    ui.Label text=st.fprint_prompt size=12 align=1,
+    ui.Button text="Unlock" width=110 height=30 radius=15 primary=true action="lock:unlock"
+  ]
+  ui.build_themed (ui.Sheet children=[card]) ui.hearth_dark win_w win_h

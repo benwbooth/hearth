@@ -1,0 +1,65 @@
+## Auto-ported from camera_users.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## hearth-camera-users: which processes have a camera open, for the menu
+## bar's camera indicator (bar/indicators/Camera.qml). One JSON line:
+## `[{"pid": n, "name": comm, "device": "<v4l2 name or /dev/videoN>"}]`.
+## PipeWire and WirePlumber keep every camera open, so they don't count.
+# use hearth_common::{emit,Value,json}
+# use std::fs
+# use std::path::Path
+# rs:camera_users.rs:10
+def main _args:Array[String] -> Result[i64]
+  mut out = []
+  _opt0 = fs_read_dir "/proc"
+  if _opt0.is_none
+    emit (Value.Array out)
+    return Ok 0
+  mut procs = _opt0.unwrap
+  for p in procs.flatten
+    mut name = p.file_name
+    _opt1 = name.to_str.and_then (fn (s) = s.parse.ok)
+    if _opt1.is_none
+      continue
+    mut pid = _opt1.unwrap
+    _opt2 = video_fd pid
+    if _opt2.is_none
+      continue
+    mut dev = _opt2.unwrap
+    _opt3 = fs_read_to_string "/proc/$pid/comm"
+    if _opt3.is_none
+      continue
+    mut comm = _opt3.unwrap
+    mut comm = comm.trim
+    if skipped comm
+      continue
+    mut base = ((Path_new dev).file_name |> map (fn (s) = s.to_string_lossy.into_owned)).unwrap_or_default
+    mut device = ((fs_read_to_string "/sys/class/video4linux/$base/name") |> map (fn (s) = s.trim)) ?? dev
+    out.push (json_macro device)
+  emit (Value.Array out)
+  Ok 0
+
+## The first /dev/video* among a process's open files.
+# rs:camera_users.rs:30
+def video_fd pid:i64 -> Option[String]
+  mut fds = (fs_read_dir "/proc/$pid/fd").ok?
+  fds.flatten.find_map fn (fd)
+    mut t = (fs_read_link fd.path).ok?
+    mut t = t.to_string_lossy.into_owned
+    (t.starts_with "/dev/video").then_some t
+
+# rs:camera_users.rs:39
+def skipped comm:String -> bool
+  rs_compat.matches_pat comm or comm.starts_with ".pipewire"
+
+# --- mod tests (rs:camera_users.rs:44) ---
+# rs:camera_users.rs:46
+def skips_pipewire -> i64
+  assert_macro (skipped "pipewire")
+  assert_macro (skipped ".pipewire-wrapped")
+  assert_macro (not (skipped "zoom"))
+

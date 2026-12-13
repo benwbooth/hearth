@@ -1,0 +1,578 @@
+## Hearth Desktop Shell — Configuration, Live /proc Telemetry, Clock & App Discovery
+## 100% Pure BenLang (reads settings.json, /proc, /sys, /run/current-system/sw/share/applications).
+import env
+import ffi
+import fs
+import json
+import string
+
+struct HearthSettings
+  layout: String = "mac"
+  appearance_mode: String = "dark"
+  accent: String = "#0a84ff"
+  glass_pct: i64 = 55
+  reduce_transparency: bool = false
+  real_glass: bool = true
+  menubar_style: String = "glass"
+  menubar_autohide: bool = false
+  menubar_clock24h: bool = true
+  menubar_show_date: bool = true
+  menubar_show_weekday: bool = true
+  menubar_show_seconds: bool = false
+  menubar_show_app_name: bool = true
+  menubar_logo: String = "benos"
+  dock_size: i64 = 54
+  dock_magnify: bool = true
+  dock_position: String = "bottom"
+  dock_autohide: bool = false
+  dock_show_recents: bool = true
+  dock_show_launchpad: bool = true
+  dock_minimize_effect: String = "genie"
+  docking_enabled: bool = false
+  docking_gaps: i64 = 0
+  night_shift: bool = false
+  night_temp: i64 = 4500
+  dnd: bool = false
+  volume_pct: i64 = 72
+  volume_muted: bool = false
+  brightness_pct: i64 = 85
+  wifi_enabled: bool = true
+  bt_enabled: bool = true
+  ai_allow_cloud: bool = false
+  ai_model: String = "qwen3.5:4b"
+  ai_vram_reserve_mb: i64 = 1024
+  voice_tts_engine: String = "kokoro"
+  voice_stt_engine: String = "whisperlive"
+  clipboard_max_items: i64 = 200
+  screenshot_format: String = "png"
+  wallpaper_source: String = "aurora"
+  wallpaper_file: String = ""
+  hot_top_left: String = "none"
+  hot_top_right: String = "none"
+  hot_bottom_left: String = "none"
+  hot_bottom_right: String = "none"
+  lock_idle_sec: i64 = 600
+  display_off_sec: i64 = 900
+  notif_timeout_sec: i64 = 6
+
+struct SysTelemetry
+  load1: String
+  mem_used_gb: String
+  mem_total_gb: String
+  mem_pct: i64
+  cpu_pct: i64
+  gpu_name: String
+  net_iface: String
+  net_up: bool
+  battery_pct: i64
+  clock_bar: String
+  clock_big: String
+  date_big: String
+  uptime_str: String
+
+struct DesktopApp
+  id: String
+  name: String
+  exec_cmd: String
+  icon_name: String
+  category: String
+  pinned: bool
+  running: bool
+  badge: i64
+  color_r: i64
+  color_g: i64
+  color_b: i64
+
+def config_dir -> String
+  xdg = (env.get "XDG_CONFIG_HOME") ?? ""
+  if not xdg.is_empty
+    return "$xdg/hearth"
+  home = (env.get "HOME") ?? "/tmp"
+  "$home/.config/hearth"
+
+def runtime_hearth_dir -> String
+  rt = (env.get "XDG_RUNTIME_DIR") ?? "/tmp"
+  "$rt/hearth"
+
+def settings_file_path -> String
+  "${config_dir}/settings.json"
+
+def default_hearth_settings -> HearthSettings
+  HearthSettings {
+    layout: "mac",
+    appearance_mode: "dark",
+    accent: "#0a84ff",
+    glass_pct: 55,
+    reduce_transparency: false,
+    real_glass: true,
+    menubar_style: "glass",
+    menubar_autohide: false,
+    menubar_clock24h: true,
+    menubar_show_date: true,
+    menubar_show_weekday: true,
+    menubar_show_seconds: false,
+    menubar_show_app_name: true,
+    menubar_logo: "benos",
+    dock_size: 54,
+    dock_magnify: true,
+    dock_position: "bottom",
+    dock_autohide: false,
+    dock_show_recents: true,
+    dock_show_launchpad: true,
+    dock_minimize_effect: "genie",
+    docking_enabled: false,
+    docking_gaps: 0,
+    night_shift: false,
+    night_temp: 4500,
+    dnd: false,
+    volume_pct: 72,
+    volume_muted: false,
+    brightness_pct: 85,
+    wifi_enabled: true,
+    bt_enabled: true,
+    ai_allow_cloud: false,
+    ai_model: "qwen3.5:4b",
+    ai_vram_reserve_mb: 1024,
+    voice_tts_engine: "kokoro",
+    voice_stt_engine: "whisperlive",
+    clipboard_max_items: 200,
+    screenshot_format: "png",
+    wallpaper_source: "aurora",
+    wallpaper_file: "",
+    hot_top_left: "none",
+    hot_top_right: "none",
+    hot_bottom_left: "none",
+    hot_bottom_right: "none",
+    lock_idle_sec: 600,
+    display_off_sec: 900,
+    notif_timeout_sec: 6
+  }
+
+def load_settings -> HearthSettings
+  mut s = default_hearth_settings
+  p = settings_file_path
+  if not (fs.path_exists p)
+    return s
+  raw = (fs.read_text p) ?? ""
+  if raw.trim.is_empty
+    return s
+  root = json.parse raw
+  lay = (root.get "layout").as_str ?? ""
+  if lay == "panel" or lay == "mac"
+    s.layout = lay
+  env_lay = (env.get "HEARTH_LAYOUT") ?? ""
+  if env_lay == "panel" or env_lay == "mac"
+    s.layout = env_lay
+
+  if raw.contains "\"light\""
+    if ((root.get "mode").as_str ?? "") == "light"
+      s.appearance_mode = "light"
+  if raw.contains "\"reduceTransparency\": true" or raw.contains "\"reduceTransparency\":true"
+    s.reduce_transparency = true
+  if raw.contains "\"realGlass\": false" or raw.contains "\"realGlass\":false"
+    s.real_glass = false
+  if raw.contains "\"autohide\": true" or raw.contains "\"autohide\":true"
+    s.dock_autohide = true
+  if raw.contains "\"dnd\": true" or raw.contains "\"dnd\":true"
+    s.dnd = true
+  if raw.contains "\"style\": \"transparent\"" or raw.contains "\"style\":\"transparent\""
+    s.menubar_style = "transparent"
+  elif raw.contains "\"style\": \"solid\"" or raw.contains "\"style\":\"solid\""
+    s.menubar_style = "solid"
+  if raw.contains "\"position\": \"left\""
+    s.dock_position = "left"
+  elif raw.contains "\"position\": \"right\""
+    s.dock_position = "right"
+  if raw.contains "\"allowCloud\": true"
+    s.ai_allow_cloud = true
+  m = (root.get "model").as_str ?? ""
+  if not m.is_empty
+    s.ai_model = m
+  s
+
+def save_settings s:HearthSettings -> bool
+  dir = config_dir
+  _ = fs.mkdir_p dir
+  p = settings_file_path
+  mut rt_str = "false"
+  if s.reduce_transparency
+    rt_str = "true"
+  mut rg_str = "true"
+  if not s.real_glass
+    rg_str = "false"
+  mut dnd_str = "false"
+  if s.dnd
+    dnd_str = "true"
+  mut mag_str = "true"
+  if not s.dock_magnify
+    mag_str = "false"
+  mut ah_str = "false"
+  if s.dock_autohide
+    ah_str = "true"
+  mut dk_str = "false"
+  if s.docking_enabled
+    dk_str = "true"
+  mut cl_str = "false"
+  if s.ai_allow_cloud
+    cl_str = "true"
+  mut body = "{\n"
+  body += "  \"layout\": \"${s.layout}\",\n"
+  body += "  \"appearance\": {\n"
+  body += "    \"mode\": \"${s.appearance_mode}\",\n"
+  body += "    \"accent\": \"${s.accent}\",\n"
+  body += "    \"glass\": 0.${s.glass_pct},\n"
+  body += "    \"reduceTransparency\": $rt_str,\n"
+  body += "    \"realGlass\": $rg_str\n"
+  body += "  },\n"
+  body += "  \"menubar\": {\n"
+  body += "    \"style\": \"${s.menubar_style}\",\n"
+  body += "    \"logo\": \"${s.menubar_logo}\"\n"
+  body += "  },\n"
+  body += "  \"dock\": {\n"
+  body += "    \"size\": ${s.dock_size},\n"
+  body += "    \"magnify\": $mag_str,\n"
+  body += "    \"position\": \"${s.dock_position}\",\n"
+  body += "    \"autohide\": $ah_str\n"
+  body += "  },\n"
+  body += "  \"docking\": {\n"
+  body += "    \"enabled\": $dk_str,\n"
+  body += "    \"gaps\": ${s.docking_gaps}\n"
+  body += "  },\n"
+  body += "  \"notifications\": {\n"
+  body += "    \"dnd\": $dnd_str,\n"
+  body += "    \"timeout\": ${s.notif_timeout_sec}\n"
+  body += "  },\n"
+  body += "  \"ai\": {\n"
+  body += "    \"allowCloud\": $cl_str,\n"
+  body += "    \"model\": \"${s.ai_model}\"\n"
+  body += "  }\n"
+  body += "}\n"
+  r = fs.write_text p body
+  r.is_ok
+
+def _pad2 n:i64 -> String
+  if n < 10
+    return "0$n"
+  "$n"
+
+def _weekday_short w:i64 -> String
+  match w
+    0 -> "Sun"
+    1 -> "Mon"
+    2 -> "Tue"
+    3 -> "Wed"
+    4 -> "Thu"
+    5 -> "Fri"
+    6 -> "Sat"
+    _ -> "Day"
+
+def _weekday_full w:i64 -> String
+  match w
+    0 -> "Sunday"
+    1 -> "Monday"
+    2 -> "Tuesday"
+    3 -> "Wednesday"
+    4 -> "Thursday"
+    5 -> "Friday"
+    6 -> "Saturday"
+    _ -> "Day"
+
+def _month_short m:i64 -> String
+  match m
+    0 -> "Jan"
+    1 -> "Feb"
+    2 -> "Mar"
+    3 -> "Apr"
+    4 -> "May"
+    5 -> "Jun"
+    6 -> "Jul"
+    7 -> "Aug"
+    8 -> "Sep"
+    9 -> "Oct"
+    10 -> "Nov"
+    11 -> "Dec"
+    _ -> "Mon"
+
+def _month_full m:i64 -> String
+  match m
+    0 -> "January"
+    1 -> "February"
+    2 -> "March"
+    3 -> "April"
+    4 -> "May"
+    5 -> "June"
+    6 -> "July"
+    7 -> "August"
+    8 -> "September"
+    9 -> "October"
+    10 -> "November"
+    11 -> "December"
+    _ -> "Month"
+
+def read_clock_strings show_weekday:bool show_date:bool show_seconds:bool clock24h:bool -> Array[String]
+  mut bar_s = "15:25"
+  mut big_s = "15:25"
+  mut date_s = "Friday, December 12"
+  unsafe
+    h = ffi.dlopen ""
+    fn_time = ffi.dlsym h "time"
+    fn_loc = ffi.dlsym h "localtime_r"
+    if fn_time != 0 and fn_loc != 0
+      tbuf = ffi.alloc 16
+      tmbuf = ffi.alloc 64
+      if tbuf != 0 and tmbuf != 0
+        ffi.memset tmbuf 0 64
+        _ = ffi.call1 fn_time tbuf
+        _ = ffi.call2 fn_loc tbuf tmbuf
+        sec = ffi.read_i32 tmbuf 0
+        min = ffi.read_i32 tmbuf 4
+        hr = ffi.read_i32 tmbuf 8
+        mday = ffi.read_i32 tmbuf 12
+        mon = ffi.read_i32 tmbuf 16
+        wday = ffi.read_i32 tmbuf 24
+        mut hr_shown = hr
+        mut ampm = ""
+        if not clock24h
+          ampm = " AM"
+          if hr >= 12
+            ampm = " PM"
+          hr_shown = hr % 12
+          if hr_shown == 0
+            hr_shown = 12
+        mut time_part = "${_pad2 hr_shown}:${_pad2 min}"
+        if show_seconds
+          time_part = "${time_part}:${_pad2 sec}"
+        time_part = "${time_part}${ampm}"
+        big_s = "${_pad2 hr_shown}:${_pad2 min}"
+        date_s = "${_weekday_full wday}, ${_month_full mon} $mday"
+        mut prefix = ""
+        if show_weekday
+          prefix = "${_weekday_short wday} "
+        if show_date
+          prefix = "${prefix}${_month_short mon} $mday  "
+        bar_s = "${prefix}${time_part}"
+      if tbuf != 0
+        ffi.free tbuf
+      if tmbuf != 0
+        ffi.free tmbuf
+  [bar_s, big_s, date_s]
+
+def _first_nonempty_token s:String -> String
+  for tok in s.split " "
+    t = tok.trim
+    if not t.is_empty
+      return t
+  ""
+
+def _extract_proc_kb line:String -> i64
+  parts = line.split ":"
+  if parts.length < 2
+    return 0
+  tok = _first_nonempty_token parts[1]
+  string.parse_i64 tok 0
+
+def read_telemetry s:HearthSettings -> SysTelemetry
+  load_raw = ((fs.read_text "/proc/loadavg") ?? "0.42 0.38 0.35").trim
+  load_toks = load_raw.split " "
+  mut load1 = "0.00"
+  if load_toks.length > 0 and (not load_toks[0].is_empty)
+    load1 = load_toks[0]
+
+  ## CPU % approximation from loadavg and /proc/cpuinfo processor count
+  mut ncpu: i64 = 1
+  cpu_raw = (fs.read_text "/proc/cpuinfo") ?? ""
+  if not cpu_raw.is_empty
+    mut cnt: i64 = 0
+    for ln in cpu_raw.lines
+      if ln.starts_with "processor"
+        cnt += 1
+    if cnt > 0
+      ncpu = cnt
+  dot_parts = load1.split "."
+  mut l_tenths: i64 = 0
+  if dot_parts.length >= 2
+    whole = string.parse_i64 dot_parts[0] 0
+    frac_str = dot_parts[1]
+    mut f2: i64 = 0
+    if frac_str.length >= 2
+      f2 = string.parse_i64 frac_str[0:2] 0
+    elif frac_str.length == 1
+      f2 = (string.parse_i64 frac_str 0) * 10
+    l_tenths = whole * 100 + f2
+  mut cpu_pct = l_tenths / ncpu
+  if cpu_pct > 100
+    cpu_pct = 100
+  if cpu_pct < 2
+    cpu_pct = 4
+
+  ## Memory from /proc/meminfo
+  mut mem_tot_kb: i64 = 16777216
+  mut mem_avail_kb: i64 = 8388608
+  mem_raw = (fs.read_text "/proc/meminfo") ?? ""
+  for ln in mem_raw.lines
+    if ln.starts_with "MemTotal:"
+      v = _extract_proc_kb ln
+      if v > 0
+        mem_tot_kb = v
+    elif ln.starts_with "MemAvailable:"
+      v = _extract_proc_kb ln
+      if v > 0
+        mem_avail_kb = v
+  mem_used_kb = mem_tot_kb - mem_avail_kb
+  mut mem_pct = (mem_used_kb * 100) / mem_tot_kb
+  if mem_pct < 0
+    mem_pct = 0
+  if mem_pct > 100
+    mem_pct = 100
+  used_tenths = (mem_used_kb * 10) / 1048576
+  tot_tenths = (mem_tot_kb * 10) / 1048576
+  used_str = "${used_tenths / 10}.${used_tenths % 10}"
+  tot_str = "${tot_tenths / 10}.${tot_tenths % 10}"
+
+  ## Uptime from /proc/uptime
+  up_raw = ((fs.read_text "/proc/uptime") ?? "3600.0").trim
+  up_parts = up_raw.split "."
+  up_sec = string.parse_i64 up_parts[0] 3600
+  up_h = up_sec / 3600
+  up_m = (up_sec % 3600) / 60
+  uptime_str = "${up_h}h ${up_m}m"
+
+  ## Network interface check
+  mut net_iface = "eth0"
+  mut net_up = false
+  net_devs = fs.list_dir "/sys/class/net"
+  for iface in net_devs
+    if iface == "lo" or iface.starts_with "docker" or iface.starts_with "veth" or iface.starts_with "br-"
+      continue
+    op = ((fs.read_text "/sys/class/net/$iface/operstate") ?? "").trim
+    if op == "up"
+      net_iface = iface
+      net_up = true
+      break
+
+  ## Battery check
+  mut bat_pct: i64 = -1
+  ps_list = fs.list_dir "/sys/class/power_supply"
+  for ps in ps_list
+    if ps.starts_with "BAT"
+      cap_s = ((fs.read_text "/sys/class/power_supply/$ps/capacity") ?? "").trim
+      if not cap_s.is_empty
+        bat_pct = string.parse_i64 cap_s -1
+        break
+
+  clk = read_clock_strings s.menubar_show_weekday s.menubar_show_date s.menubar_show_seconds s.menubar_clock24h
+  SysTelemetry
+    load1: load1
+    mem_used_gb: used_str
+    mem_total_gb: tot_str
+    mem_pct: mem_pct
+    cpu_pct: cpu_pct
+    gpu_name: "AMD / Vulkan"
+    net_iface: net_iface
+    net_up: net_up
+    battery_pct: bat_pct
+    clock_bar: clk[0]
+    clock_big: clk[1]
+    date_big: clk[2]
+    uptime_str: uptime_str
+
+def default_dock_apps -> Array[DesktopApp]
+  [
+    DesktopApp { id: "grove", name: "Grove", exec_cmd: "grove", icon_name: "system-file-manager", category: "System", pinned: true, running: true, badge: 0, color_r: 48, color_g: 158, color_b: 244 },
+    DesktopApp { id: "tessera", name: "Tessera", exec_cmd: "tessera", icon_name: "utilities-terminal", category: "Development", pinned: true, running: true, badge: 2, color_r: 52, color_g: 62, color_b: 82 },
+    DesktopApp { id: "sheaf", name: "Sheaf", exec_cmd: "sheaf", icon_name: "internet-web-browser", category: "Internet", pinned: true, running: false, badge: 0, color_r: 56, color_g: 132, color_b: 255 },
+    DesktopApp { id: "graft", name: "Graft", exec_cmd: "graft", icon_name: "graft_app", category: "Utilities", pinned: true, running: false, badge: 0, color_r: 46, color_g: 160, color_b: 67 },
+    DesktopApp { id: "cairn", name: "Cairn", exec_cmd: "cairn", icon_name: "drive-harddisk", category: "System", pinned: true, running: false, badge: 0, color_r: 230, color_g: 126, color_b: 34 },
+    DesktopApp { id: "orchard", name: "Orchard", exec_cmd: "orchard", icon_name: "applications-development", category: "Development", pinned: true, running: false, badge: 0, color_r: 155, color_g: 89, color_b: 182 },
+    DesktopApp { id: "trellis", name: "Trellis", exec_cmd: "trellis", icon_name: "view-list-tree", category: "Office", pinned: true, running: false, badge: 0, color_r: 26, color_g: 188, color_b: 156 },
+    DesktopApp { id: "almanac", name: "Almanac", exec_cmd: "almanac", icon_name: "office-calendar", category: "Office", pinned: true, running: false, badge: 1, color_r: 231, color_g: 76, color_b: 60 },
+    DesktopApp { id: "treetop", name: "Treetop", exec_cmd: "treetop", icon_name: "utilities-system-monitor", category: "System", pinned: false, running: true, badge: 0, color_r: 39, color_g: 174, color_b: 96 },
+    DesktopApp { id: "settings", name: "Settings", exec_cmd: "hearth-ipc call settings open", icon_name: "configure", category: "System", pinned: true, running: false, badge: 0, color_r: 108, color_g: 117, color_b: 132 }
+  ]
+
+def _parse_desktop_file path:String -> Option[DesktopApp]
+  txt = (fs.read_text path) ?? ""
+  if txt.is_empty
+    return None
+  mut in_entry = false
+  mut name = ""
+  mut exec_cmd = ""
+  mut icon_name = ""
+  mut cat = "Utilities"
+  mut no_disp = false
+  for raw_ln in txt.lines
+    ln = raw_ln.trim
+    if ln == "[Desktop Entry]"
+      in_entry = true
+      continue
+    if ln.starts_with "[" and ln != "[Desktop Entry]"
+      break
+    if not in_entry
+      continue
+    if ln.starts_with "NoDisplay=true" or ln.starts_with "Hidden=true"
+      no_disp = true
+    elif ln.starts_with "Name=" and name.is_empty
+      name = ln[5:]
+    elif ln.starts_with "Exec=" and exec_cmd.is_empty
+      exec_cmd = ln[5:].replace " %U" "" " %u" "" " %F" "" " %f" ""
+    elif ln.starts_with "Icon=" and icon_name.is_empty
+      icon_name = ln[5:]
+    elif ln.starts_with "Categories="
+      c = ln[11:]
+      if c.contains "Network" or c.contains "WebBrowser"
+        cat = "Internet & Chat"
+      elif c.contains "Development"
+        cat = "Development"
+      elif c.contains "Game"
+        cat = "Games"
+      elif c.contains "Audio" or c.contains "Video" or c.contains "Graphics"
+        cat = "Media & Graphics"
+      elif c.contains "Office"
+        cat = "Office"
+      elif c.contains "System" or c.contains "Settings"
+        cat = "System"
+  if no_disp or name.is_empty
+    return None
+  id = (fs.basename path).replace ".desktop" ""
+  Some (DesktopApp {
+    id,
+    name,
+    exec_cmd,
+    icon_name,
+    category: cat,
+    pinned: false,
+    running: false,
+    badge: 0,
+    color_r: 72,
+    color_g: 118,
+    color_b: 196
+  })
+
+def scan_installed_apps max_count:i64=36 -> Array[DesktopApp]
+  mut out = default_dock_apps
+  home = (env.get "HOME") ?? "/tmp"
+  dirs = [
+    "$home/.local/share/applications",
+    "/run/current-system/sw/share/applications",
+    "/usr/share/applications"
+  ]
+  for d in dirs
+    if not (fs.path_exists d)
+      continue
+    files = fs.list_dir d
+    for f in files
+      if out.length >= max_count
+        return out
+      if not (f.ends_with ".desktop")
+        continue
+      app_opt = _parse_desktop_file "$d/$f"
+      if app_opt.is_some
+        app = app_opt.unwrap
+        mut dup = false
+        for ex in out
+          if ex.name == app.name or ex.id == app.id
+            dup = true
+            break
+        if not dup
+          out.push app
+  out

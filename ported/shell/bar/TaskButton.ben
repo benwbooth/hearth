@@ -1,0 +1,672 @@
+## Auto-ported from TaskButton.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml_import Quickshell . Wayland
+# qml_import Quickshell . Services . SystemTray
+# qml_import ../widgets
+# qml_import ../services
+# qml_import ..
+# qml:TaskButton.qml:15 (MouseArea)
+ui.MouseArea
+  id = task
+  mut modelData: Any = None
+  mut dock: bool = false
+  mut vertical: bool = false
+  mut iconSize: i64 = Theme.taskIconSize
+  mut cellLength: i64 = Theme.barHeight + 4
+  mut thickness: i64 = Theme.barHeight
+  mut zoom: i64 = 1
+  mut maxZoom: i64 = 1
+  mut showIndicator: bool = true
+  mut dragHost: Any = null
+  mut hostHovered: bool = true
+  mut hot: bool = false
+  pointed: bool = containsMouse or hot
+  onHostHoveredChanged = if(!hostHovered) previewHide.restart()
+  menuOpen: bool = menu.open
+  previewOpen: bool = preview.visible
+  entry: Any = modelData.entry
+  windows: Any = modelData.windows
+  running: bool = windows.length > 0
+  focused: bool = windows.some(w => w.activated)
+  urgent: bool = windows.some(w => { const c = Compositor.windowForToplevel(w); return c and c.urgent; }
+  badge: Any = Badges.forApp(modelData.key)
+  edge: String = { const w = task.QsWindow.window; return w and w.edge ? w.edge : "bottom"; }
+  mut cycle: i64 = 0
+  mut wsOpen: bool = false
+  # qml:TaskButton.qml:51 (Connections)
+  ui.Connections
+    target = menu
+    # qml:TaskButton.qml:51
+    def onOpenChanged -> Any
+      { if(!menu.open) task.wsOpen = false; }
+  mut dragging: bool = false
+  mut pressPos: point = None
+  implicitWidth = vertical ? thickness : cellLength * zoom
+  implicitHeight = vertical ? cellLength * zoom : thickness
+  hoverEnabled = true
+  acceptedButtons = Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+  # qml:TaskButton.qml:60
+  def launch -> Any
+    { if(entry) Launch.app(entry); if(dock) { launching = true; bounces = 0; launchTimeout.restart(); if(!bounce.running) bounce.start(); } }
+  mut launching: bool = false
+  mut bounces: i64 = 0
+  mut bounceLimit: i64 = 10
+  onRunningChanged = if(running) launching = false
+  onUrgentChanged = if(urgent and dock and !bounce.running) { bounces = 0; bounceLimit = 3; bounce.start(); }
+  # qml:TaskButton.qml:72 (Timer)
+  ui.Timer
+    id = launchTimeout
+    interval = 6000
+    onTriggered = task.launching = false
+  # qml:TaskButton.qml:80
+  def trayItem -> Any
+    { const norm = s => String(s or "").toLowerCase().replace(/ \.desktop $ /, "").replace(/ ^ image : \ / \ / icon \ const keys =[entry and entry.id, entry and entry.name, modelData.key].map(norm).filter(k => k); if(!keys.length) return null; return SystemTray.items.values.find(i =>[i.id, i.title, i.icon].map(norm).some(v => v and keys.some(k => v == = k or v == = k.split(".").pop()))) or null; }
+  # qml:TaskButton.qml:87
+  def trigger -> Any
+    { if(!running) { const tray = trayItem(); if(tray) { tray.activate(); return; } launch(); return; } if(windows.length == = 1) { const w = windows[0]; if(w.activated) Compositor.minimizeToplevel(w); else w.activate(); return; } cycle =(cycle + 1) % windows.length; windows[cycle].activate(); }
+  onPressed = mouse => { ShellState.pressedIn(task); pressPos = Qt.point(mouse.x, mouse.y); dragging = false; previewShow.stop(); }
+  onPositionChanged = mouse => { if(task.dock and task.pointed and !preview.visible and !task.pressed and !previewShow.running) previewShow.begin(); if(!task.dragHost or !task.pressed or !(task.pressedButtons & Qt.LeftButton)) return; const p = task.mapToItem(null, mouse.x, mouse.y); if(!task.dragging) { if(Math.hypot(mouse.x - pressPos.x, mouse.y - pressPos.y) < 10) return; task.dragging = true; preview.visible = false; task.dragHost.begin(task, p); } task.dragHost.move(task, p); }
+  onReleased = mouse => { if(task.dragging) { task.dragHost.end(task, task.mapToItem(null, mouse.x, mouse.y)); Qt.callLater(() => task.dragging = false); } }
+  onCanceled = if(task.dragging) { task.dragHost.cancel(task); task.dragging = false; }
+  Component.onDestruction = if(task.dragging and task.dragHost) task.dragHost.cancel(task)
+  onClicked = mouse => { if(task.dragging) return; if(mouse.button == = Qt.MiddleButton) launch(); else if(mouse.button == = Qt.RightButton) { preview.visible = false; menu.toggle(); } else trigger(); }
+  onWheel = w => { if(windows.length < 2) return; cycle =(cycle +(w.angleDelta.y < 0 ? 1 : windows.length - 1)) % windows.length; windows[cycle].activate(); }
+  # qml:TaskButton.qml:142 (Rectangle)
+  ui.Rect
+    visible = !task.dock
+    anchors.fill = parent
+    anchors.margins = 3
+    radius = Theme.radius
+    color = task.urgent ? Qt.rgba(0.96, 0.45, 0, 0.35) : task.focused ?
+    Theme.selected = task.containsMouse ? Theme.hover : task.running ? Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0.05) : "transparent"
+  iconItem: Item = iconImage
+  # qml:TaskButton.qml:161 (Item)
+  ui.Box
+    id = icon
+    size: i64 = task.iconSize * task.zoom
+    width = size
+    height = size
+    opacity = task.dragging ? 0.25 : task.pressed ? 0.7 : 1
+    # qml:TaskButton.qml:167 (Icon)
+    ui.Icon
+      id = iconImage
+      full: i64 = Math.ceil(task.iconSize * Math.max(1, task.maxZoom))
+      implicitSize = full
+      x = (parent.width - width) / 2
+      y = (parent.height - height) / 2
+      scale = icon.size / full
+      smooth = true
+      mipmap = true
+      name = task.entry ? task.entry.icon :(task.windows.length ? task.windows[0].appId : "")
+    x = !task.dock or !task.vertical ?(parent.width - width) / 2 : task.edge == = "left" ?(task.thickness - task.iconSize) / 2 +
+    bounceOffset.value = (task.thickness + task.iconSize) / 2 - width - bounceOffset.value
+    y = !task.dock ?(parent.height - height) / 2 : task.vertical ?(parent.height - height) /
+    2 = (task.thickness + task.iconSize) / 2 - height - bounceOffset.value
+    # qml:TaskButton.qml:190 (Rectangle)
+    ui.Rect
+      visible = task.badge.countVisible and task.badge.count > 0
+      anchors.right = parent.right
+      anchors.top = parent.top
+      anchors.rightMargin = - 6
+      anchors.topMargin = - 4
+      height = 16 * Math.max(1, task.zoom * 0.8)
+      width = Math.max(height, countLabel.implicitWidth + 8)
+      radius = height / 2
+      color = Theme.bad
+      # qml:TaskButton.qml:200 (Label)
+      ui.Label
+        id = countLabel
+        anchors.centerIn = parent
+        text = task.badge.count > 99 ? "99+" : String(task.badge.count)
+        color = "#ffffff"
+        font.pointSize = Theme.smallFontSize
+        font.weight = Font.Bold
+    # qml:TaskButton.qml:209 (Rectangle)
+    ui.Rect
+      visible = task.badge.progressVisible
+      anchors.left = parent.left
+      anchors.right = parent.right
+      anchors.bottom = parent.bottom
+      anchors.bottomMargin = - 3
+      height = 4
+      radius = 2
+      color = Qt.rgba(0, 0, 0, 0.6)
+      # qml:TaskButton.qml:218 (Rectangle)
+      ui.Rect
+        width = parent.width * Math.max(0, Math.min(1, task.badge.progress))
+        height = parent.height
+        radius = 2
+        color = Theme.accent
+  # qml:TaskButton.qml:227 (QtObject)
+  ui.QtObject
+    id = bounceOffset
+    mut value: i64 = 0
+  # qml:TaskButton.qml:228 (SequentialAnimation)
+  ui.SequentialAnimation
+    id = bounce
+    loops = Animation.Infinite
+    # qml:TaskButton.qml:232 (NumberAnimation)
+    ui.NumberAnimation
+      target = bounceOffset
+      mut value: : = None
+      to = task.iconSize * 0.5
+      duration = 300
+      easing.type = Easing.OutQuad
+    # qml:TaskButton.qml:233 (NumberAnimation)
+    ui.NumberAnimation
+      target = bounceOffset
+      mut value: : = None
+      to = 0
+      duration = 300
+      easing.type = Easing.InQuad
+    # qml:TaskButton.qml:234 (ScriptAction)
+    ui.ScriptAction
+      script = { task.bounces + +; const more = task.launching ? task.bounces < task.bounceLimit :(task.urgent and task.bounces < task.bounceLimit); if(!more) { bounce.stop(); bounceOffset.value = 0; task.bounceLimit = 10; } }
+  # qml:TaskButton.qml:245 (Row)
+  ui.Row
+    visible = !task.dock
+    anchors.horizontalCenter = parent.horizontalCenter
+    anchors.bottom = parent.bottom
+    anchors.bottomMargin = 4
+    spacing = 3
+    # qml:TaskButton.qml:251 (Repeater)
+    ui.List
+      model = task.dock ? 0 : Math.min(task.windows.length, 4)
+      # qml:TaskButton.qml:253 (Rectangle)
+      ui.Rect
+        width = task.windows.length > 1 ? 6 : 14
+        height = 2
+        radius = 1
+        color = task.focused ? Theme.accent : Theme.fgDim
+  # qml:TaskButton.qml:261 (Rectangle)
+  ui.Rect
+    visible = opacity > 0
+    opacity = task.dock and task.running and task.showIndicator ?(Theme.dark ? 0.85 : 0.7) : 0 Behavior on
+    opacity:
+      duration = 250
+  width = Math.round(4 * Theme.pt)
+  height = width
+  radius = width / 2
+  color = task.urgent ? Theme.warn : Theme.dark ? "#ffffff" : "#000000"
+  x = !task.vertical ?(parent.width - width) / 2 : task.edge == = "left" ?
+  2 = parent.width - width - 2
+  y = task.vertical ?(parent.height - height) / 2 : parent.height - height - 2
+# qml:TaskButton.qml:276 (PopupWindow)
+ui.PopupWindow
+  id = preview
+  mut hovered: bool = false
+  mut framesShown: i64 = 0
+  # qml:TaskButton.qml:280 (Connections)
+  ui.Connections
+    target = preview.visible and preview.framesShown < 3 ? previewFrame.Window.window : null
+    ignoreUnknownSignals = true
+    # qml:TaskButton.qml:287
+    def onFrameSwapped -> Any
+      { preview.framesShown + +; const w = previewFrame.Window.window; if(preview.framesShown < 3 and w) Qt.callLater(() => w.update()); }
+  mut at: rect = Qt.rect(0, 0, 1, 1)
+  mut atGap: i64 = 0
+  # qml:TaskButton.qml:298
+  def place -> Any
+    { const p = task.mapToItem(null, 0, 0); at = Qt.rect(p.x, p.y, task.width, task.height); atGap = gap; }
+  anchor.window = task.QsWindow.window
+  anchor.rect = at
+  anchor.edges = task.edge == = "top" ? Edges.Bottom : task.edge == = "left" ? Edges.Right : task.edge == = "right" ?
+  Edges.Left = Edges.Top
+  anchor.gravity = anchor.edges
+  anchor.adjustment = PopupAdjustment.Slide
+  pad: i64 = previewFrame.shadowPad
+  gap: i64 = 8 + task.iconSize *(task.zoom - 1) - pad anchor.
+  margins.top = task.edge == = "bottom" ? - atGap : task.edge == = "top" ? atGap : 0 anchor.
+  margins.left = task.edge == = "left" ? atGap : task.edge == = "right" ? - atGap : 0
+  color = "transparent"
+  visible = false
+  onVisibleChanged = { framesShown = 0; if(!task.dock) return; ShellState.dockPreviews += visible ? 1 : - 1; if(visible) { const prev = ShellState.dockPreview; if(prev and prev != = preview and prev.visible) prev.visible = false; ShellState.dockPreview = preview; } else ShellState.dockPreviewWarmUntil = Date.now() + 500; }
+  Component.onDestruction = if(task.dock and visible) ShellState.dockPreviews -= 1
+  implicitWidth = previewFrame.implicitWidth + 2 * pad
+  implicitHeight = previewFrame.implicitHeight + 2 * pad
+  mask:
+    # qml:TaskButton.qml:331 (Region)
+    ui.Region
+      item = previewFrame
+  # qml:TaskButton.qml:333 (Timer)
+  ui.Timer
+    id = previewShow
+    interval = task.dock ? 150 : 450
+    # qml:TaskButton.qml:340
+    def begin -> Any
+      { interval = !task.dock ? 450 :(ShellState.dockPreviews > 0 or Date.now() < ShellState.dockPreviewWarmUntil) ? 30 : 150; restart(); }
+    onTriggered = { const show =((task.pointed and task.hostHovered) or previewHover.hovered) and !(task.dock and !task.running) and !menu.open and !task.dragging and !task.pressed; if(show and !preview.visible) { preview.place(); preview.anchor.updateAnchor(); } preview.visible = show; }
+  # qml:TaskButton.qml:356 (Timer)
+  ui.Timer
+    id = previewHide
+    interval = 250
+    onTriggered = if((!task.pointed or !task.hostHovered) and !previewHover.hovered) preview.visible = false
+  # qml:TaskButton.qml:362 (GlassFrame)
+  ui.GlassFrame
+    id = previewFrame
+    x = preview.pad
+    y = preview.pad
+    width = implicitWidth
+    height = implicitHeight
+    opacity = preview.framesShown >= 3 ? 1 : 0 Behavior on
+    opacity:
+      duration = 90
+      type = Easing.OutCubic
+  implicitWidth = previewCol.implicitWidth + 16
+  implicitHeight = previewCol.implicitHeight + 16
+  tint = Theme.glassTip
+  radius = Theme.menuRadius
+  # qml:TaskButton.qml:381 (HoverHandler)
+  ui.HoverHandler
+    id = previewHover
+    onHoveredChanged = if(!hovered) previewHide.restart()
+  # qml:TaskButton.qml:383 (Column)
+  ui.Column
+    id = previewCol
+    x = 8
+    y = 8
+    spacing = 6
+    # qml:TaskButton.qml:388 (Label)
+    ui.Label
+      visible = !task.running
+      text = task.entry ? task.entry.name : task.modelData.key
+      font.weight = Font.DemiBold
+    # qml:TaskButton.qml:393 (Label)
+    ui.Label
+      visible = !task.running and !task.dock and task.entry and task.entry.comment != = ""
+      text = task.entry ? task.entry.comment : ""
+      color = Theme.fg
+      opacity = 0.72
+      width = Math.min(implicitWidth, 360)
+    # qml:TaskButton.qml:402 (Label)
+    ui.Label
+      visible = task.running and task.dock
+      text = task.entry ? task.entry.name : task.modelData.key
+      font.weight = Font.DemiBold
+    # qml:TaskButton.qml:408 (Label)
+    ui.Label
+      visible = task.dock
+      text = (task.running ?(task.windows.length > 1 ? "Click to switch between its windows" : "Click to switch to it") : "Click to open") + " · right-click for options"
+      color = Theme.fg
+      opacity = 0.72
+      font.pointSize = Theme.smallFontSize
+    # qml:TaskButton.qml:416 (Row)
+    ui.Row
+      spacing = 8
+      visible = task.running
+      # qml:TaskButton.qml:419 (Repeater)
+      ui.List
+        model = preview.visible ? task.windows :[]
+        # qml:TaskButton.qml:421 (MouseArea)
+        ui.MouseArea
+          id = thumb
+          mut modelData: Any = None
+          width = 240
+          height = 170
+          hoverEnabled = true
+          acceptedButtons = Qt.LeftButton | Qt.MiddleButton
+          onClicked = mouse => { if(mouse.button == = Qt.MiddleButton) modelData.close(); else { modelData.activate(); preview.visible = false; } }
+          # qml:TaskButton.qml:432 (Rectangle)
+          ui.Rect
+            anchors.fill = parent
+            radius = Theme.radius
+            color = thumb.containsMouse ? Theme.hover : "transparent"
+            border.color = thumb.modelData.activated ? Theme.accent : "transparent"
+          # qml:TaskButton.qml:438 (Label)
+          ui.Label
+            x = 6
+            y = 4
+            width = parent.width - 30
+            text = thumb.modelData.title
+            font.pointSize = Theme.smallFontSize
+          # qml:TaskButton.qml:445 (MouseArea)
+          ui.MouseArea
+            anchors.right = parent.right
+            anchors.top = parent.top
+            anchors.margins = 2
+            width = 20
+            height = 20
+            visible = thumb.containsMouse
+            onClicked = thumb.modelData.close()
+            # qml:TaskButton.qml:453 (Icon)
+            ui.Icon
+              anchors.centerIn = parent
+              implicitSize = 16
+              name = "window-close"
+          # qml:TaskButton.qml:455 (ScreencopyView)
+          ui.ScreencopyView
+            anchors.fill = parent
+            anchors.margins = 6
+            anchors.topMargin = 24
+            captureSource = thumb.modelData
+            live = true
+            constraintSize = Qt.size(width, height)
+# qml:TaskButton.qml:468 (})
+ui.}
+# qml:TaskButton.qml:470 (onPointedChanged)
+ui.onPointedChanged
+# qml:TaskButton.qml:470 (:)
+ui.:
+  ):
+  else:
+# qml:TaskButton.qml:479 (readonly)
+ui.readonly
+# qml:TaskButton.qml:479 (property)
+ui.property
+# qml:TaskButton.qml:479 (string)
+ui.string
+# qml:TaskButton.qml:479 (ruleAppId)
+ui.ruleAppId
+# qml:TaskButton.qml:479 (:)
+ui.:
+# qml:TaskButton.qml:479 (windows.length)
+ui.windows.length
+# qml:TaskButton.qml:479 (&&)
+ui.&&
+# qml:TaskButton.qml:479 (windows)
+ui.windows
+# qml:TaskButton.qml:479 ([)
+ui.[
+# qml:TaskButton.qml:479 (0)
+ui.0
+# qml:TaskButton.qml:479 (].appId)
+ui.].appId
+# qml:TaskButton.qml:479 (?)
+ui.?
+# qml:TaskButton.qml:479 (windows)
+ui.windows
+# qml:TaskButton.qml:479 ([)
+ui.[
+# qml:TaskButton.qml:479 (0)
+ui.0
+# qml:TaskButton.qml:479 (].appId)
+ui.].appId
+# qml:TaskButton.qml:480 (:)
+ui.:
+# qml:TaskButton.qml:480 (entry)
+ui.entry
+# qml:TaskButton.qml:480 (?)
+ui.?
+# qml:TaskButton.qml:480 (()
+ui.(
+# qml:TaskButton.qml:480 (entry.startupClass)
+ui.entry.startupClass
+# qml:TaskButton.qml:480 (||)
+ui.||
+# qml:TaskButton.qml:480 (entry.id)
+ui.entry.id
+# qml:TaskButton.qml:480 ())
+ui.)
+# qml:TaskButton.qml:480 (:)
+ui.:
+# qml:TaskButton.qml:480 (modelData.key)
+ui.modelData.key
+# qml:TaskButton.qml:481 (readonly)
+ui.readonly
+# qml:TaskButton.qml:481 (property)
+ui.property
+# qml:TaskButton.qml:481 (int)
+ui.int
+# qml:TaskButton.qml:481 (ruleIndex)
+ui.ruleIndex
+# qml:TaskButton.qml:481 (:)
+ui.:
+# qml:TaskButton.qml:481 (WindowRules.rules.findIndex)
+ui.WindowRules.rules.findIndex
+# qml:TaskButton.qml:481 (()
+ui.(
+# qml:TaskButton.qml:481 (r)
+ui.r
+# qml:TaskButton.qml:481 (=>)
+ui.=>
+# qml:TaskButton.qml:481 (r.appId)
+ui.r.appId
+# qml:TaskButton.qml:481 (==)
+ui.==
+# qml:TaskButton.qml:481 (=)
+ui.=
+# qml:TaskButton.qml:481 (ruleAppId)
+ui.ruleAppId
+# qml:TaskButton.qml:481 ())
+ui.)
+# qml:TaskButton.qml:482 (readonly)
+ui.readonly
+# qml:TaskButton.qml:482 (property)
+ui.property
+# qml:TaskButton.qml:482 (string)
+ui.string
+# qml:TaskButton.qml:482 (assigned)
+ui.assigned
+# qml:TaskButton.qml:482 (:)
+ui.:
+# qml:TaskButton.qml:482 (ruleIndex)
+ui.ruleIndex
+# qml:TaskButton.qml:482 (>=)
+ui.>=
+# qml:TaskButton.qml:482 (0)
+ui.0
+# qml:TaskButton.qml:482 (?)
+ui.?
+# qml:TaskButton.qml:482 (()
+ui.(
+# qml:TaskButton.qml:482 (WindowRules.rules)
+ui.WindowRules.rules
+# qml:TaskButton.qml:482 ([)
+ui.[
+# qml:TaskButton.qml:482 (ruleIndex)
+ui.ruleIndex
+# qml:TaskButton.qml:482 (].workspace)
+ui.].workspace
+# qml:TaskButton.qml:482 (||)
+ui.||
+# qml:TaskButton.qml:482 ()
+ui.
+# qml:TaskButton.qml:482 ())
+ui.)
+# qml:TaskButton.qml:482 (:)
+ui.:
+# qml:TaskButton.qml:482 ()
+ui.
+# qml:TaskButton.qml:483 (property)
+ui.property
+# qml:TaskButton.qml:483 (bool)
+ui.bool
+# qml:TaskButton.qml:483 (assignOpen)
+ui.assignOpen
+# qml:TaskButton.qml:483 (:)
+ui.:
+# qml:TaskButton.qml:483 (false)
+ui.false
+# qml:TaskButton.qml:484 (Connections)
+ui.Connections
+  target = menu
+  # qml:TaskButton.qml:484
+  def onOpenChanged -> Any
+    { if(!menu.open) task.assignOpen = false; }
+# qml:TaskButton.qml:485 (function)
+ui.function
+# qml:TaskButton.qml:485 (assignTo)
+ui.assignTo
+# qml:TaskButton.qml:485 (()
+ui.(
+# qml:TaskButton.qml:485 (ws)
+ui.ws
+# qml:TaskButton.qml:485 ())
+ui.)
+  ):
+    name = ruleAppId, entry ? entry.icon : "");
+# qml:TaskButton.qml:493 (BarPopup)
+ui.BarPopup
+  id = menu
+  anchorItem = task
+  padding = Theme.menuPadding
+  # qml:TaskButton.qml:497 (Column)
+  ui.Column
+    width = Math.round(230 * Theme.pt)
+    spacing = 0
+    menuGutter: bool = true
+    # qml:TaskButton.qml:502 (MenuHeader)
+    ui.MenuHeader
+      text = task.entry ? task.entry.name : task.modelData.key
+    # qml:TaskButton.qml:506 (Repeater)
+    ui.List
+      model = task.windows.length > 1 ? task.windows :[]
+      # qml:TaskButton.qml:508 (MenuItem)
+      ui.MenuItem
+        mut modelData: Any = None
+        text = modelData.title
+        checkable = true
+        checked = modelData.activated
+        onTriggered = { modelData.activate(); menu.close(); }
+    # qml:TaskButton.qml:516 (MenuSeparator)
+    ui.MenuSeparator
+      visible = task.windows.length > 1
+    # qml:TaskButton.qml:518 (Repeater)
+    ui.List
+      model = task.entry ? task.entry.actions :[]
+      # qml:TaskButton.qml:520 (MenuItem)
+      ui.MenuItem
+        mut modelData: Any = None
+        text = modelData.name
+        icon = modelData.icon
+        onTriggered = { Launch.app(modelData, task.entry ? task.entry.id : ""); menu.close(); }
+    # qml:TaskButton.qml:527 (MenuItem)
+    ui.MenuItem
+      visible = !!task.entry
+      text = task.running ? "New Window" : "Open"
+      icon = task.running ? "window-new" : "system-run"
+      onTriggered = { task.launch(); menu.close(); }
+    # qml:TaskButton.qml:535 (MenuSeparator)
+    ui.MenuSeparator
+      visible = task.running
+    # qml:TaskButton.qml:536 (MenuItem)
+    ui.MenuItem
+      visible = task.running and task.dock
+      text = "Show All Windows"
+      icon = "view-grid"
+      onTriggered = { menu.close(); ShellState.overviewRequested(); }
+    # qml:TaskButton.qml:542 (MenuItem)
+    ui.MenuItem
+      visible = task.running
+      allMin: bool = task.windows.every(w => w.minimized)
+      text = allMin ? "Show" :(task.dock ? "Hide" : "Minimize")
+      icon = allMin ? "window-restore" : "window-minimize"
+      onTriggered = { menu.close(); if(allMin) { for(const w of task.windows) w.activate(); } else { for(const w of task.windows) Compositor.minimizeToplevel(w); } }
+    # qml:TaskButton.qml:553 (MenuItem)
+    ui.MenuItem
+      visible = task.windows.length == = 1
+      text = "Maximize"
+      checkable = true
+      checked = visible and task.windows[0].maximized
+      onTriggered = { menu.close(); const w = task.windows[0]; w.maximized = !w.maximized; }
+    # qml:TaskButton.qml:560 (MenuItem)
+    ui.MenuItem
+      visible = task.windows.length == = 1
+      text = "Full Screen"
+      checkable = true
+      checked = visible and task.windows[0].fullscreen
+      onTriggered = { menu.close(); const w = task.windows[0]; w.fullscreen = !w.fullscreen; }
+    # qml:TaskButton.qml:567 (MenuItem)
+    ui.MenuItem
+      id = wsItem
+      spaces: Any = Compositor.workspaces.filter(ws => !task.QsWindow.window or !task.QsWindow.window.screen or ws.output == = "" or ws.output == = task.QsWindow.window.screen.name)
+      visible = task.running and spaces.length > 1
+      text = (task.wsOpen ? "▾  " : "▸  ") +(task.windows.length > 1 ? "Move All to Workspace" : "Move to Workspace")
+      icon = "virtual-desktops"
+      onTriggered = task.wsOpen = !task.wsOpen
+    # qml:TaskButton.qml:576 (Repeater)
+    ui.List
+      model = task.wsOpen and wsItem.visible ? wsItem.spaces :[]
+      # qml:TaskButton.qml:578 (MenuItem)
+      ui.MenuItem
+        mut modelData: Any = None
+        cws: Any = task.windows.map(w => Compositor.windowForToplevel(w)).filter(c => !!c)
+        text = "      " +(modelData.name and modelData.name != = String(modelData.idx) ? modelData.name : "Workspace " + modelData.idx)
+        checkable = true
+        checked = cws.length > 0 and cws.every(c => c.workspaceId == = modelData.id)
+        onTriggered = { menu.close(); for(const c of cws) Compositor.moveWindowToWorkspace(c.id, modelData.id); }
+    # qml:TaskButton.qml:592 (MenuSeparator)
+    ui.MenuSeparator
+    # qml:TaskButton.qml:593 (MenuHeader)
+    ui.MenuHeader
+      text = "Options"
+    # qml:TaskButton.qml:595 (MenuItem)
+    ui.MenuItem
+      visible = task.dock and !!task.modelData.recent and !task.running
+      text = "Remove from Dock"
+      icon = "list-remove"
+      onTriggered = { menu.close(); TaskGroups.forgetRecent(task.modelData.key); }
+    # qml:TaskButton.qml:601 (MenuItem)
+    ui.MenuItem
+      visible = !!task.entry or Pins.isPinned(task.modelData.key)
+      pinned: bool = Pins.isPinned(task.modelData.key)
+      text = pinned ?(task.dock ? "Remove from Dock" : "Unpin from Taskbar") :(task.dock ? "Keep in Dock" : "Pin to Taskbar")
+      icon = pinned ? "list-remove" : "list-add"
+      onTriggered = { menu.close(); if(pinned) Pins.unpin(task.modelData.key); else Pins.pin(task.modelData.key); }
+    # qml:TaskButton.qml:613 (MenuItem)
+    ui.MenuItem
+      visible = !!task.entry
+      text = "Open at Login"
+      checkable = true
+      checked = Autostart.isOn(task.modelData.key)
+      onTriggered = { Autostart.set(task.modelData.key, !checked); menu.close(); }
+    # qml:TaskButton.qml:620 (MenuItem)
+    ui.MenuItem
+      visible = !!task.entry
+      text = "Show in Files"
+      icon = "grove"
+      onTriggered = { menu.close(); Launchpad.showInFiles(task.modelData.key); }
+    # qml:TaskButton.qml:628 (MenuItem)
+    ui.MenuItem
+      id = assignItem
+      named: Any = Compositor.workspaces.filter(ws => ws.name and ws.name != = String(ws.idx)).map(ws => ws.name).filter((n, i, a) => a.indexOf(n) == = i)
+      visible = Compositor.isArbor and named.length > 0
+      text = (task.assignOpen ? "▾  " : "▸  ") + "Assign To" +(task.assigned ? ": " + task.assigned : "")
+      icon = "virtual-desktops"
+      onTriggered = task.assignOpen = !task.assignOpen
+    # qml:TaskButton.qml:637 (Repeater)
+    ui.List
+      model = task.assignOpen and assignItem.visible ?[""].concat(assignItem.named) :[]
+      # qml:TaskButton.qml:639 (MenuItem)
+      ui.MenuItem
+        mut modelData: String = None
+        text = "      " +(modelData or "None (any workspace)")
+        checkable = true
+        checked = task.assigned == = modelData
+        onTriggered = { menu.close(); task.assignTo(modelData); }
+    # qml:TaskButton.qml:647 (MenuItem)
+    ui.MenuItem
+      visible = !!task.entry
+      text = "Edit Application…"
+      icon = "document-edit"
+      onTriggered = { menu.close(); editProc.command =["hearth-sys", "desktop-file-local", task.modelData.key]; editProc.running = true; }
+    # qml:TaskButton.qml:658 (Process)
+    ui.Process
+      id = editProc
+      stdout:
+        # qml:TaskButton.qml:660 (StdioCollector)
+        ui.StdioCollector
+          onStreamFinished = { const f = text.trim(); if(f) Quickshell.execDetached(["tessera", "--new-window", "--run",(Quickshell.env("EDITOR") or "nano") + " \"" + f + "\""]); }
+    # qml:TaskButton.qml:670 (MenuSeparator)
+    ui.MenuSeparator
+      visible = task.running
+    # qml:TaskButton.qml:671 (MenuItem)
+    ui.MenuItem
+      visible = task.windows.length > 0
+      text = task.dock ? "Quit" : task.windows.length > 1 ? ` Close all $ { task.windows.length }
+      ` = "Close"
+      icon = task.dock ? "application-exit" : "window-close"
+      onTriggered = { for(const w of task.windows) w.close(); menu.close(); }
+    # qml:TaskButton.qml:677 (MenuItem)
+    ui.MenuItem
+      pids: Any = [... new Set(task.windows.map(w => Compositor.windowForToplevel(w)).filter(c => c and c.pid > 0).map(c => String(c.pid)))]
+      visible = pids.length > 0
+      text = "Force Quit"
+      icon = "process-stop"
+      onTriggered = { menu.close(); Quickshell.execDetached(["hearth-sys", "kill", "-KILL"].concat(pids)); }
+# qml:TaskButton.qml:689 (})
+ui.}

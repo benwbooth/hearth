@@ -1,0 +1,177 @@
+## Auto-ported from NotificationBanners.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Wayland
+# qml_import ../widgets
+# qml_import ../services
+# qml_import ..
+# qml:NotificationBanners.qml:18 (PanelWindow)
+ui.PanelWindow
+  id = win
+  edge: String = Settings.mac ? "top" : "bottom"
+  fromTop: bool = edge == = "top"
+  shadowPad: i64 = Math.ceil(Theme.menuShadowBlur + Theme.menuShadowY)
+  gap: i64 = Math.round(10 * Theme.pt)
+  barGap: i64 = fromTop and Settings.menubar.autohide ? Theme.menuBarHeight : 0
+  screen = Compositor.focusedScreen or Quickshell.screens[0] or null
+  anchors.top = fromTop
+  anchors.bottom = !fromTop
+  anchors.right = true
+  exclusionMode = ExclusionMode.Normal
+  exclusiveZone = 0
+  margins.top = barGap
+  WlrLayershell.layer = WlrLayer.Top
+  WlrLayershell.namespace = "hearth-notifications"
+  WlrLayershell.keyboardFocus = Notifications.replying > 0 ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+  color = "transparent"
+  implicitWidth = Theme.notificationWidth + shadowPad + Math.round(16 * Theme.pt)
+  implicitHeight = screen ? Math.round(screen.height * 0.85) : 1200
+  visible = Notifications.wanted and(model.count > 0 or hold.running)
+  mask:
+    # qml:NotificationBanners.qml:43 (Region)
+    ui.Region
+      item = hitArea
+  # qml:NotificationBanners.qml:45 (Item)
+  ui.Box
+    id = hitArea
+    h: i64 = Math.min(list.height, list.contentHeight + 16)
+    x = list.x - 12
+    width = list.width + 12
+    y = win.fromTop ? list.y : list.y + list.height - h
+    height = model.count > 0 ? h : 0
+  # qml:NotificationBanners.qml:55 (Timer)
+  ui.Timer
+    id = hold
+    interval = Theme.bannerOutMs + 80
+  # qml:NotificationBanners.qml:59 (ListModel)
+  ui.ListModel
+    id = model
+  # qml:NotificationBanners.qml:60
+  def sync -> Any
+    { const ids = Notifications.banners.filter(n => !!n).map(n => n.id); for(let i = model.count - 1; i >= 0; i - -) if(ids.indexOf(model.get(i).nid) < 0) { model.remove(i); hold.restart(); } for(let j = 0; j < ids.length; j + +) { let at = - 1; for(let i = 0; i < model.count; i + +) if(model.get(i).nid == = ids[j]) { at = i; break; } if(at < 0) model.insert(j, { nid : ids[j] }); else if(at != = j) model.move(at, j, 1); } }
+  # qml:NotificationBanners.qml:72 (Connections)
+  ui.Connections
+    target = Notifications
+    # qml:NotificationBanners.qml:74
+    def onBannersChanged -> Any
+      { win.sync(); }
+  Component.onCompleted = sync()
+  # qml:NotificationBanners.qml:78 (ListView)
+  ui.List
+    id = list
+    x = win.shadowPad
+    y = win.fromTop ? win.gap : 0
+    width = Theme.notificationWidth
+    height = parent.height -(win.fromTop ? win.gap : win.gap + win.shadowPad)
+    verticalLayoutDirection = win.fromTop ? ListView.TopToBottom : ListView.BottomToTop
+    spacing = Math.round(8 * Theme.pt)
+    interactive = false
+    model = model
+    topMargin = 8
+    bottomMargin = 8
+    leftMargin = 0
+    add:
+      # qml:NotificationBanners.qml:93 (Transition)
+      ui.Transition
+        # qml:NotificationBanners.qml:94 (ParallelAnimation)
+        ui.ParallelAnimation
+          # qml:NotificationBanners.qml:95 (NumberAnimation)
+          ui.NumberAnimation
+            mut x: : = None
+            from = Theme.notificationWidth + win.gap + win.shadowPad
+            to = 0
+            duration = Theme.bannerInMs
+            easing.type = Easing.OutCubic
+          # qml:NotificationBanners.qml:96 (NumberAnimation)
+          ui.NumberAnimation
+            mut opacity: : = None
+            from = 0
+            to = 1
+            duration = Theme.bannerInMs * 0.6
+    remove:
+      # qml:NotificationBanners.qml:99 (Transition)
+      ui.Transition
+        # qml:NotificationBanners.qml:100 (ParallelAnimation)
+        ui.ParallelAnimation
+          # qml:NotificationBanners.qml:101 (NumberAnimation)
+          ui.NumberAnimation
+            mut opacity: : = None
+            to = 0
+            duration = Theme.bannerOutMs
+            easing.type = Easing.InOutQuad
+          # qml:NotificationBanners.qml:102 (NumberAnimation)
+          ui.NumberAnimation
+            mut x: : = None
+            to = Math.round(24 * Theme.pt)
+            duration = Theme.bannerOutMs
+            easing.type = Easing.InCubic
+    displaced:
+      # qml:NotificationBanners.qml:105 (Transition)
+      ui.Transition
+        # qml:NotificationBanners.qml:106 (NumberAnimation)
+        ui.NumberAnimation
+          properties = "x,y"
+          duration = Theme.bannerInMs
+          easing.type = Easing.OutCubic
+        # qml:NotificationBanners.qml:107 (NumberAnimation)
+        ui.NumberAnimation
+          mut opacity: : = None
+          to = 1
+          duration = 120
+    move:
+      # qml:NotificationBanners.qml:109 (Transition)
+      ui.Transition
+        # qml:NotificationBanners.qml:110 (NumberAnimation)
+        ui.NumberAnimation
+          properties = "y"
+          duration = Theme.bannerInMs
+          easing.type = Easing.OutCubic
+    delegate:
+      # qml:NotificationBanners.qml:113 (NotificationCard)
+      ui.NotificationCard
+        id = banner
+        mut nid: i64 = None
+        n = Notifications.banners.find(x => !!x and x.id == = nid) or Notifications.byId(nid)
+        inBanner = true
+        width = Theme.notificationWidth
+        visible = !!n
+        height = n ? fullHeight : 0
+        closeTip = "Clear this notification (it won't stay in Notification Center)"
+        onClicked = if(Math.abs(dragX.x) < 4) Notifications.activate(n)
+        onCloseClicked = Notifications.dismiss(n)
+        timeout: i64 = n ? Notifications.bannerTimeout(n) : 0
+        # qml:NotificationBanners.qml:131 (Timer)
+        ui.Timer
+          id = life
+          interval = banner.timeout
+          running = banner.timeout > 0 and !banner.hovered and !banner.replying
+          onTriggered = Notifications.hideBanner(banner.n)
+        # qml:NotificationBanners.qml:137 (Connections)
+        ui.Connections
+          target = Notifications
+          # qml:NotificationBanners.qml:140
+          def onBannerShown n:Any -> Any
+            { if(n == = banner.n and banner.timeout > 0) life.restart(); }
+        transform:
+          # qml:NotificationBanners.qml:144 (Translate)
+          ui.Translate
+            id = dragX
+            x = 0
+        # qml:NotificationBanners.qml:145 (DragHandler)
+        ui.DragHandler
+          id = drag
+          target = null
+          xAxis.enabled = true
+          yAxis.enabled = false
+          onTranslationChanged = dragX.x = Math.max(0, translation.x)
+          onActiveChanged = { if(active) return; if(dragX.x > Theme.notificationWidth * 0.25) Notifications.hideBanner(banner.n); else backAnim.start(); }
+        # qml:NotificationBanners.qml:157 (NumberAnimation)
+        ui.NumberAnimation
+          id = backAnim
+          target = dragX
+          mut x: : = None
+          to = 0
+          duration = 200
+          easing.type = Easing.OutCubic

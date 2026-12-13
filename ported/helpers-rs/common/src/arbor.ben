@@ -1,0 +1,78 @@
+## Auto-ported from arbor.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## arbor's IPC socket ($ARBOR_SOCKET) in process, instead of `arbor msg`
+## (CLAUDE.md: no external tools): one JSON request line, one reply line.
+# use serde_json::Value
+# use std::io::{BufRead,BufReader,Write}
+# use std::os::unix::net::UnixStream
+# use std::time::Duration
+## Sends `request` (`json!("Windows")`, `json!({"Action": {...}})`) and
+## returns the reply's payload: `{"Ok": {"Windows": [...]}}` -> `[...]`,
+## `{"Ok": "Handled"}` -> `"Handled"`; Err(message) for `{"Err": ...}`.
+# rs:arbor.rs:12
+def request request:Value timeout:Duration -> Result[Value, String]
+  mut path = ((crate_env "ARBOR_SOCKET").or_else (fn () = crate_env "NIRI_SOCKET")).ok_or "ARBOR_SOCKET isn't set"?
+  mut s = (UnixStream_connect path).map_err (fn (e) = "$path: $e")?
+  s.set_read_timeout (Some timeout)
+  s.set_write_timeout (Some timeout)
+  mut line = (serde_json_to_string request).map_err (fn (e) = e)?
+  line.push "\n"
+  (s.write_all line).map_err (fn (e) = e)?
+  s.flush
+  mut reply = ""
+  ((BufReader_new s).read_line reply).map_err (fn (e) = e)?
+  mut v = (serde_json_from_str reply).map_err (fn (e) = "arbor's reply: $e")?
+  _if0 = v.get "Err"
+  if _if0.is_some
+    mut err = _if0.unwrap
+    return Err ((err |> map String_from).unwrap_or_else (fn () = err))
+  _m1 = v.get "Ok"
+  match _m1
+    Some ->
+      mut m = _m1.unwrap
+      if m.length == 1
+        Ok (m.values.next ?? Value.Null)
+    Some ->
+      mut other = _m1.unwrap
+      Ok other
+    None -> Err "arbor's reply: $reply"
+
+## An action (`"FocusWindow", json!({"id": 3})`).
+# rs:arbor.rs:33
+def action name:String args:Value -> Result[i64, String]
+  mut a = serde_json_Map_new
+  a.insert name args
+  (request (json_macro a) (rs_compat.Duration_from_secs 5)) |> map (fn (_) = )
+
+## An action written as `arbor msg action` takes it (`["click-window",
+## "--id", "3", "--x", "10", "--geometry"]`), sent over the socket: the name
+## in CamelCase, `--key value` as fields (numbers and true/false typed), a
+## flag with no value as true.
+# rs:arbor.rs:43
+def action_args args:Array[String] -> Result[i64, String]
+  _tup2 = args.split_first.ok_or "no action"?
+  mut name = _tup2[0]
+  mut rest = _tup2[1]
+  mut camel = (name.split "-") |> map fn (w)
+    mut c = w.rs_compat.str_chars
+    (c.next |> map (fn (f) = f.to_upper + c)).unwrap_or_default
+  mut fields = serde_json_Map_new
+  mut i = 0
+  while i < rest.length
+    _opt3 = rest[i].rs_compat.str_strip_prefix "--"
+    if _opt3.is_none
+      i += 1
+      continue
+    mut key = _opt3.unwrap
+    mut key = key.replace ["-", "_"]
+    mut next = (rest.get (i + 1)) |> filter (fn (v) = not (v.starts_with "--"))
+    mut value = match_expr next
+    fields.insert key value
+    i += 1
+  action camel (Value.Object fields)
+

@@ -1,0 +1,532 @@
+## Auto-ported from CloudDriveWizard.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import ../../widgets
+# qml_import ../..
+# qml_import RcloneGuides.js as Guides
+# qml:CloudDriveWizard.qml:20 (ColumnLayout)
+ui.Column
+  id = wiz
+  mut host: Any = None
+  mut provider: Any = None
+  mut editName: String = ""
+  # signal finished(string created)
+  spacing = 12
+  guide: Any = Guides.guides[provider.key] or Guides.guides[provider.name] or({ }
+  providerValue: String = values.provider or(provider.preset or { }
+  subGuide: Any = provider.name == = "s3" and providerValue ?(Guides.guides["s3:" + providerValue] or { }
+  ) = { }
+  fields: Any = Object.assign({ }
+  ||:
+  ||:
+  steps: Any = guide.steps or[]
+  mut page: String = "name"
+  mut stepIndex: i64 = 0
+  mut options: Any = []
+  mut values: Any = ({ }
+  mut original: Any = ({ }
+  mut secrets: Any = []
+  mut showAdvanced: bool = false
+  mut busy: bool = false
+  mut waitingLong: bool = false
+  mut created: bool = false
+  mut error: String = ""
+  mut step: Any = ({ }
+  mut answer: String = ""
+  mut lastAsked: String = ""
+  mut testResult: String = ""
+  mut testOk: bool = false
+  mut opened: Any = ({ }
+  # qml:CloudDriveWizard.qml:53
+  def hintFor n:Any -> Any
+    { return fields[n] or ""; }
+  # qml:CloudDriveWizard.qml:54
+  def matches p:Any -> Any
+    { if(!p) return true; const neg = p.startsWith("!"); const has =(neg ? p.slice(1) : p).split(",").indexOf(providerValue) >= 0; return neg ? !has : has; }
+  # qml:CloudDriveWizard.qml:62
+  def shown advanced:Any -> Any
+    { const seen = { }, res =[]; for(const o of options) { if(!!o.Advanced != = advanced or seen[o.Name] or !matches(o.Provider)) continue; if((provider.preset or { })[o.Name] != = undefined) continue; seen[o.Name] = true; res.push(o); } return res; }
+  basicOptions: Any = { void values; return shown(false); }
+  advancedOptions: Any = { void values; return shown(true); }
+  missing: Any = basicOptions.filter(o => o.Required and !(values[o.Name] or o.DefaultStr))
+  # qml:CloudDriveWizard.qml:75
+  def valueOf o:Any -> Any
+    { return values[o.Name] != = undefined ? values[o.Name] :(o.IsPassword ? "" :(o.DefaultStr or "")); }
+  # qml:CloudDriveWizard.qml:76
+  def hintFor2 o:Any -> Any
+    { const h = hintFor(o.Name); return editName != = "" and secrets.indexOf(o.Name) >= 0 ? "Already set; leave empty to keep it. " + h : h; }
+  # qml:CloudDriveWizard.qml:80
+  def setValue n:Any v:Any -> Any
+    { const c = Object.assign({ }, values); c[n] = v; values = c; }
+  Component.onCompleted = { if(editName != = "") { nameField.text = editName; page = "form"; host.call(["get", editName], r => { if(!r.ok) { wiz.error = r.error; return; } wiz.original = r.values; wiz.values = Object.assign({ }, r.values); wiz.secrets = r.secrets; }); host.call(["options", provider.name], r => { if(r.ok) wiz.options = r.options; else wiz.error = r.error; }); return; } nameField.text =(guide.title or provider.title).replace(/[: \ / \ \,] / g, " ").replace(/ \ s + / g, " ").trim(); nameField.input.forceActiveFocus(); nameField.input.selectAll(); host.call(["options", provider.name], r => { if(r.ok) wiz.options = r.options; else wiz.error = r.error; }); }
+  # qml:CloudDriveWizard.qml:100
+  def showStep i:Any -> Any
+    { page = "step"; stepIndex = i; error = ""; const s = steps[i]; if(s and s.url and !opened[i]) { const o = Object.assign({ }, opened); o[i] = true; opened = o; host.openUrl(s.url); } }
+  # qml:CloudDriveWizard.qml:105
+  def next -> Any
+    { error = ""; if(page == = "name") { const n = nameField.text.trim(); if(!n or /[: \ / \ \] /.test(n) or n.startsWith("-")) { error = "Give the drive a name without “:”, “/” or “\\”."; return; } if(host.drives.some(d => d.name == = n)) { error = "There's already a drive called “" + n + "”."; return; } if(steps.length) showStep(0); else page = "form"; } else if(page == = "step") { if(stepIndex + 1 < steps.length) showStep(stepIndex + 1); else page = "form"; } else if(page == = "form") { connect(); } else if(page == = "ask") { send(answer); } }
+  # qml:CloudDriveWizard.qml:120
+  def back -> Any
+    { error = ""; if(page == = "step") { if(stepIndex > 0) showStep(stepIndex - 1); else page = "name"; } else if(page == = "form") { if(steps.length) showStep(steps.length - 1); else page = "name"; } }
+  # qml:CloudDriveWizard.qml:127 (Timer)
+  ui.Timer
+    id = longWait
+    interval = 1500
+    onTriggered = wiz.waitingLong = true
+  # qml:CloudDriveWizard.qml:128
+  def run req:Any -> Any
+    { busy = true; waitingLong = false; error = ""; longWait.restart(); host.call(["step"], r => { wiz.busy = false; wiz.waitingLong = false; longWait.stop(); if(!r.ok) { wiz.error = r.error; return; } wiz.created = true; if(r.done) { wiz.page = "done"; wiz.error = r.error or ""; wiz.test(); return; } if(r.option and r.option.Name == = "config_is_local") { wiz.step = r; wiz.send("true"); return; } wiz.step = r; wiz.error = r.error or ""; wiz.answer = r.option ?(r.option.IsPassword ? "" :(r.option.ValueStr or r.option.DefaultStr or "")) : ""; wiz.page = "ask"; }, JSON.stringify(req)); }
+  # qml:CloudDriveWizard.qml:143
+  def connect -> Any
+    { if(editName != = "") { const changed = { }, pw =[]; for(const o of options) { const v = values[o.Name]; if(v == = undefined or v == =(original[o.Name] != = undefined ? original[o.Name] : "")) continue; if(o.IsPassword and v == = "") continue; if(v == = o.DefaultStr and original[o.Name] == = undefined) continue; changed[o.Name] = v; if(o.IsPassword) pw.push(o.Name); } created = true; run({ name : editName, type : provider.name, update : true, params : changed, passwords : pw }); return; } if(missing.length) { error = "Fill in: " + missing.map(o => o.Name).join(", ") + "."; return; } const params = Object.assign({ }, provider.preset or { }), pw =[]; for(const o of options) { const v = values[o.Name]; if(v == = undefined or v == = "" or(v == = o.DefaultStr and !o.IsPassword)) continue; if(!matches(o.Provider)) continue; params[o.Name] = v; if(o.IsPassword) pw.push(o.Name); } run({ name : nameField.text.trim(), type : provider.name, params : params, passwords : pw }); }
+  # qml:CloudDriveWizard.qml:169
+  def send result:Any -> Any
+    { const o = step.option or { }; lastAsked = o.Name or ""; run({ name : nameField.text.trim(), type : provider.name, state : step.state or "", result : String(result), password : !!o.IsPassword, started : true }); }
+  # qml:CloudDriveWizard.qml:174
+  def test -> Any
+    { testResult = "Checking that it answers…"; testOk = false; host.call(["test", nameField.text.trim()], r => { wiz.testOk = !!r.ok; wiz.testResult = r.ok ? r.summary : r.error; }); }
+  # qml:CloudDriveWizard.qml:178
+  def cancel -> Any
+    { if(busy) host.call(["cancel"],() => { }); if(created and page != = "done" and editName == = "") host.call(["delete", nameField.text.trim()],() => host.refresh()); finished(""); }
+  signingIn: bool = busy and waitingLong and(lastAsked == = "config_is_local" or !!guide.signin)
+  signin: Any = guide.signin or { address : "the sign-in page", heading : "Allow rclone to access your account", allow : "Allow" }
+  signinPages: Any = signin.pages and signin.pages.length ? signin.pages :[{ title : "Allow access", address : signin.address, heading : signin.heading, say : "Sign in there and click " + signin.allow + ".", rows :[{ kind : "text", label : "Signed in as you@example.com" }, { kind : "text", label : "rclone wants to see, edit, create and delete your files." }, { kind : "button", label : signin.allow, hot : true }] }
+  mut signinPage: i64 = 0
+  onSigningInChanged = if(signingIn) signinPage = 0
+  oauth: bool = !!guide.signin
+  plan: Any = { const p = steps.map(s => s.title); p.push(editName != = "" ? "Change its settings" : "Answer a few questions (most can stay as they are)"); if(oauth) p.push("Sign in in your browser" +(signinPages.length > 1 ? " (" + signinPages.length + " pages, shown here as you go)" : "")); p.push("Check that the drive answers"); return p; }
+  # qml:CloudDriveWizard.qml:209 (RowLayout)
+  ui.Row
+    Layout.fillWidth = true
+    spacing = 10
+    # qml:CloudDriveWizard.qml:212 (Icon)
+    ui.Icon
+      implicitSize = 32
+      name = wiz.host.iconFor(wiz.provider.name == = "s3" and wiz.providerValue ? "s3:" + wiz.providerValue : wiz.provider.key or wiz.provider.name)
+      fallback = "folder-cloud"
+    # qml:CloudDriveWizard.qml:213 (ColumnLayout)
+    ui.Column
+      Layout.fillWidth = true
+      spacing = 0
+      # qml:CloudDriveWizard.qml:216 (Label)
+      ui.Label
+        text = wiz.editName != = "" ? "“" + wiz.editName + "”: " +(wiz.guide.title or wiz.provider.title) : "Add " +(wiz.guide.title or wiz.provider.title)
+        font.pointSize = Theme.fontSize + 2
+        font.weight = Font.Bold
+      # qml:CloudDriveWizard.qml:217 (Label)
+      ui.Label
+        Layout.fillWidth = true
+        color = Theme.fgDim
+        font.pointSize = Theme.smallFontSize
+        text = wiz.page == = "name" ? "Name the drive" : wiz.page == = "step" ? "Step " +(wiz.stepIndex + 1) + " of " + wiz.steps.length + ": " +(wiz.steps[wiz.stepIndex].title or "") : wiz.page == = "form" ?(wiz.editName != = "" ? "All of its settings" : "Details for rclone") : wiz.signingIn ?
+        Signing in = wiz.page == = "ask" ? "One more question" : "Ready"
+  # qml:CloudDriveWizard.qml:232 (ColumnLayout)
+  ui.Column
+    visible = wiz.page == = "name"
+    Layout.fillWidth = true
+    spacing = 8
+    # qml:CloudDriveWizard.qml:236 (Label)
+    ui.Label
+      Layout.fillWidth = true
+      visible = !!wiz.guide.need
+      text = wiz.guide.need or ""
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+    # qml:CloudDriveWizard.qml:243 (Label)
+    ui.Label
+      Layout.fillWidth = true
+      text = "How it goes" +(wiz.steps.length ? " (website steps open their page for you):" : ":")
+      color = Theme.fgDim
+    # qml:CloudDriveWizard.qml:248 (Repeater)
+    ui.List
+      model = wiz.page == = "name" ? wiz.plan :[]
+      # qml:CloudDriveWizard.qml:250 (RowLayout)
+      ui.Row
+        mut modelData: String = None
+        mut index: i64 = None
+        Layout.fillWidth = true
+        spacing = 8
+        # qml:CloudDriveWizard.qml:255 (Rectangle)
+        ui.Rect
+          implicitWidth = 20
+          implicitHeight = 20
+          radius = 10
+          color = Theme.accent
+          Layout.alignment = Qt.AlignTop
+          # qml:CloudDriveWizard.qml:259 (Label)
+          ui.Label
+            anchors.centerIn = parent
+            text = parent.parent.index + 1
+            color = Theme.accentText
+            font.pointSize = Theme.smallFontSize
+            font.weight = Font.DemiBold
+        # qml:CloudDriveWizard.qml:261 (Label)
+        ui.Label
+          Layout.fillWidth = true
+          text = parent.modelData
+          wrapMode = Text.Wrap
+          elide = Text.ElideNone
+    # qml:CloudDriveWizard.qml:264 (RowLayout)
+    ui.Row
+      spacing = 8
+      # qml:CloudDriveWizard.qml:266 (Label)
+      ui.Label
+        text = "Name:"
+      # qml:CloudDriveWizard.qml:267 (TextBox)
+      ui.TextBox
+        id = nameField
+        implicitWidth = 280
+        placeholder = "e.g. My Google Drive"
+        onAccepted = wiz.next()
+        # qml:CloudDriveWizard.qml:272 (HoverHandler)
+        ui.HoverHandler
+          id = nHov
+        # qml:CloudDriveWizard.qml:273 (Tooltip)
+        ui.Tooltip
+          anchorItem = nameField
+          hovered = nHov.hovered
+          text = "How apps show this drive. Letters, numbers, spaces, - _ . (no “:” or “/”)."
+  # qml:CloudDriveWizard.qml:279 (ColumnLayout)
+  ui.Column
+    visible = wiz.page == = "step"
+    Layout.fillWidth = true
+    spacing = 10
+    s: Any = wiz.steps[wiz.stepIndex] or({ }
+    # qml:CloudDriveWizard.qml:284 (Label)
+    ui.Label
+      Layout.fillWidth = true
+      text = parent.s.say or ""
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+    # qml:CloudDriveWizard.qml:290 (Picture)
+    ui.Picture
+      visible = !!(parent.s.rows and parent.s.rows.length)
+      Layout.fillWidth = true
+      Layout.maximumWidth = 560
+      address = parent.s.address or ""
+      heading = parent.s.heading or ""
+      rows = parent.s.rows or[]
+    # qml:CloudDriveWizard.qml:298 (PushButton)
+    ui.PushButton
+      visible = !!parent.s.url
+      text = "Open This Page Again"
+      tooltip = parent.s.url or ""
+      onClicked = wiz.host.openUrl(parent.s.url)
+  # qml:CloudDriveWizard.qml:307 (ColumnLayout)
+  ui.Column
+    visible = wiz.page == = "form"
+    Layout.fillWidth = true
+    spacing = 10
+    # qml:CloudDriveWizard.qml:311 (Label)
+    ui.Label
+      Layout.fillWidth = true
+      visible = wiz.options.length == = 0 and wiz.error == = ""
+      text = "Asking rclone what it needs…"
+      color = Theme.fgDim
+    # qml:CloudDriveWizard.qml:317 (Label)
+    ui.Label
+      Layout.fillWidth = true
+      visible = wiz.options.length > 0 and wiz.basicOptions.length == = 0
+      text = "Nothing to fill in here. Press Connect."
+      color = Theme.fgDim
+    # qml:CloudDriveWizard.qml:323 (SettingsGroup)
+    ui.SettingsGroup
+      visible = wiz.basicOptions.length > 0
+      # qml:CloudDriveWizard.qml:325 (Repeater)
+      ui.List
+        model = wiz.page == = "form" ? wiz.basicOptions :[]
+        # qml:CloudDriveWizard.qml:327 (Item)
+        ui.Box
+          id = fr
+          mut modelData: Any = None
+          mut index: i64 = None
+          width = parent.width
+          implicitHeight = orow.implicitHeight + 20
+          height = implicitHeight
+          # qml:CloudDriveWizard.qml:334 (SettingsDivider)
+          ui.SettingsDivider
+            visible = fr.index > 0
+          # qml:CloudDriveWizard.qml:335 (OptionRow)
+          ui.OptionRow
+            id = orow
+            y = 10
+            width = parent.width
+            opt = fr.modelData
+            hint = wiz.hintFor2(fr.modelData)
+            providerValue = wiz.providerValue
+            value = wiz.valueOf(fr.modelData)
+            onEdited = v => wiz.setValue(fr.modelData.Name, v)
+            onSubmitted = wiz.next()
+    # qml:CloudDriveWizard.qml:349 (MouseArea)
+    ui.MouseArea
+      visible = wiz.advancedOptions.length > 0
+      Layout.fillWidth = true
+      implicitHeight = 26
+      cursorShape = Qt.PointingHandCursor
+      onClicked = wiz.showAdvanced = !wiz.showAdvanced
+      # qml:CloudDriveWizard.qml:355 (Row)
+      ui.Row
+        spacing = 6
+        anchors.verticalCenter = parent.verticalCenter
+        # qml:CloudDriveWizard.qml:358 (Icon)
+        ui.Icon
+          implicitSize = 12
+          name = wiz.showAdvanced ? "arrow-down" : "arrow-right"
+          anchors.verticalCenter = parent.verticalCenter
+        # qml:CloudDriveWizard.qml:359 (Label)
+        ui.Label
+          text = "Advanced settings (" + wiz.advancedOptions.length + "): leave them as they are unless you know you need one"
+          color = Theme.fgDim
+    # qml:CloudDriveWizard.qml:362 (SettingsGroup)
+    ui.SettingsGroup
+      visible = wiz.showAdvanced and wiz.advancedOptions.length > 0
+      # qml:CloudDriveWizard.qml:364 (Repeater)
+      ui.List
+        model = wiz.showAdvanced and wiz.page == = "form" ? wiz.advancedOptions :[]
+        # qml:CloudDriveWizard.qml:366 (Item)
+        ui.Box
+          id = ar
+          mut modelData: Any = None
+          mut index: i64 = None
+          width = parent.width
+          implicitHeight = arow.implicitHeight + 20
+          height = implicitHeight
+          # qml:CloudDriveWizard.qml:373 (SettingsDivider)
+          ui.SettingsDivider
+            visible = ar.index > 0
+          # qml:CloudDriveWizard.qml:374 (OptionRow)
+          ui.OptionRow
+            id = arow
+            y = 10
+            width = parent.width
+            opt = ar.modelData
+            hint = wiz.hintFor2(ar.modelData)
+            providerValue = wiz.providerValue
+            value = wiz.valueOf(ar.modelData)
+            onEdited = v => wiz.setValue(ar.modelData.Name, v)
+  # qml:CloudDriveWizard.qml:390 (SettingsGroup)
+  ui.SettingsGroup
+    visible = wiz.page == = "ask" and !wiz.signingIn
+    # qml:CloudDriveWizard.qml:392 (Repeater)
+    ui.List
+      model = wiz.page == = "ask" and wiz.step.option ?[wiz.step] :[]
+      # qml:CloudDriveWizard.qml:394 (Item)
+      ui.Box
+        id = qr
+        mut modelData: Any = None
+        width = parent.width
+        implicitHeight = qrow.implicitHeight + 20
+        height = implicitHeight
+        # qml:CloudDriveWizard.qml:400 (OptionRow)
+        ui.OptionRow
+          id = qrow
+          y = 10
+          width = parent.width
+          opt = qr.modelData.option
+          hint = wiz.hintFor(qr.modelData.option.Name)
+          providerValue = wiz.providerValue
+          value = wiz.answer
+          onEdited = v => wiz.answer = v
+          onSubmitted = wiz.next()
+          onLoaded = focusField()
+  # qml:CloudDriveWizard.qml:417 (ColumnLayout)
+  ui.Column
+    visible = wiz.busy and wiz.waitingLong
+    Layout.fillWidth = true
+    spacing = 10
+    sp: Any = wiz.signinPages[Math.min(wiz.signinPage, wiz.signinPages.length - 1)] or({ }
+    # qml:CloudDriveWizard.qml:422 (Label)
+    ui.Label
+      Layout.fillWidth = true
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+      text = wiz.signingIn ? "Your browser opened " + wiz.signin.address +
+      . (The pages name rclone: that's the tool hearth uses for cloud drives.) When it says Success, come back here: this page moves on by itself. = "Waiting for rclone…"
+    # qml:CloudDriveWizard.qml:430 (Label)
+    ui.Label
+      visible = wiz.signingIn
+      Layout.fillWidth = true
+      text = (wiz.signinPages.length > 1 ? "Page " +(wiz.signinPage + 1) + " of " + wiz.signinPages.length + ": " : "") +(parent.sp.title or "")
+      font.weight = Font.DemiBold
+    # qml:CloudDriveWizard.qml:436 (Label)
+    ui.Label
+      visible = wiz.signingIn and !!parent.sp.say
+      Layout.fillWidth = true
+      text = parent.sp.say or ""
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+    # qml:CloudDriveWizard.qml:443 (Picture)
+    ui.Picture
+      visible = wiz.signingIn and !!(parent.sp.rows and parent.sp.rows.length)
+      Layout.fillWidth = true
+      Layout.maximumWidth = 560
+      address = parent.sp.address or wiz.signin.address
+      heading = parent.sp.heading or ""
+      rows = parent.sp.rows or[]
+    # qml:CloudDriveWizard.qml:451 (RowLayout)
+    ui.Row
+      visible = wiz.signingIn and wiz.signinPages.length > 1
+      spacing = 8
+      # qml:CloudDriveWizard.qml:454 (PushButton)
+      ui.PushButton
+        text = "Previous Page"
+        enabled = wiz.signinPage > 0
+        tooltip = "The page before this one in your browser"
+        onClicked = wiz.signinPage - -
+      # qml:CloudDriveWizard.qml:455 (PushButton)
+      ui.PushButton
+        text = "Next Page"
+        enabled = wiz.signinPage + 1 < wiz.signinPages.length
+        tooltip = "What your browser shows after this page"
+        onClicked = wiz.signinPage + +
+  # qml:CloudDriveWizard.qml:460 (ColumnLayout)
+  ui.Column
+    visible = wiz.page == = "done"
+    Layout.fillWidth = true
+    spacing = 6
+    # qml:CloudDriveWizard.qml:464 (Label)
+    ui.Label
+      text = "“" + nameField.text.trim() + "” is saved."
+      font.weight = Font.DemiBold
+    # qml:CloudDriveWizard.qml:465 (Label)
+    ui.Label
+      Layout.fillWidth = true
+      text = wiz.testResult
+      color = wiz.testResult.startsWith("Checking") ? Theme.fgDim : wiz.testOk ? Theme.good : Theme.bad
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+    # qml:CloudDriveWizard.qml:472 (Label)
+    ui.Label
+      Layout.fillWidth = true
+      text = wiz.testOk or wiz.testResult.startsWith("Checking") ? "Apps that use rclone (Files, backups) can open it now." : "If a detail was wrong, remove the drive in the list and add it again; if the server is just off, it works once it's back."
+      color = Theme.fgDim
+      wrapMode = Text.Wrap
+  # qml:CloudDriveWizard.qml:481 (Label)
+  ui.Label
+    Layout.fillWidth = true
+    visible = wiz.error != = ""
+    text = wiz.error
+    color = Theme.bad
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:CloudDriveWizard.qml:491 (RowLayout)
+  ui.Row
+    Layout.fillWidth = true
+    spacing = 8
+    # qml:CloudDriveWizard.qml:494 (PushButton)
+    ui.PushButton
+      visible = wiz.page != = "done"
+      text = "Cancel"
+      tooltip = wiz.editName != = "" ? "Close without changing anything" : wiz.created ? "Stop; the half-made drive is removed" : "Stop without adding a drive"
+      onClicked = wiz.cancel()
+    # qml:CloudDriveWizard.qml:500 (Item)
+    ui.Box
+      Layout.fillWidth = true
+    # qml:CloudDriveWizard.qml:501 (PushButton)
+    ui.PushButton
+      visible = wiz.page == = "step" or(wiz.page == = "form" and wiz.editName == = "")
+      enabled = !wiz.busy
+      text = "Back"
+      onClicked = wiz.back()
+    # qml:CloudDriveWizard.qml:507 (PushButton)
+    ui.PushButton
+      visible = wiz.page != = "done" and !wiz.signingIn
+      enabled = !wiz.busy and !(wiz.page == = "form" and wiz.options.length == = 0)
+      primary = true
+      text = wiz.page == = "form" ?(wiz.editName != = "" ? "Save" : "Connect") : "Next"
+      tooltip = wiz.page == = "form" ? "Save the drive in rclone's settings (signing in opens your browser when needed)" : ""
+      onClicked = wiz.next()
+    # qml:CloudDriveWizard.qml:515 (PushButton)
+    ui.PushButton
+      visible = wiz.page == = "done"
+      text = "Check Again"
+      onClicked = wiz.test()
+    # qml:CloudDriveWizard.qml:520 (PushButton)
+    ui.PushButton
+      visible = wiz.page == = "done"
+      primary = true
+      text = "Done"
+      onClicked = wiz.finished(nameField.text.trim())
+  Picture:
+    # qml:CloudDriveWizard.qml:529 (Loader)
+    ui.Loader
+      id = pic
+      mut address: String = None
+      mut heading: String = None
+      mut rows: Any = []
+      Layout.preferredHeight = item ? item.implicitHeight : 0
+      source = "StepPicture.qml"
+      # qml:CloudDriveWizard.qml:536 (Binding)
+      ui.Binding
+        target = pic.item
+        mut address: : = None
+        value = pic.address
+        when = !!pic.item
+      # qml:CloudDriveWizard.qml:537 (Binding)
+      ui.Binding
+        target = pic.item
+        mut heading: : = None
+        value = pic.heading
+        when = !!pic.item
+      # qml:CloudDriveWizard.qml:538 (Binding)
+      ui.Binding
+        target = pic.item
+        mut rows: : = None
+        value = pic.rows
+        when = !!pic.item
+  OptionRow:
+    # qml:CloudDriveWizard.qml:540 (Loader)
+    ui.Loader
+      id = ol
+      mut opt: Any = ({ }
+      mut hint: String = None
+      mut value: String = None
+      mut providerValue: String = None
+      # signal edited(string v)
+      # signal submitted()
+      # qml:CloudDriveWizard.qml:548
+      def focusField -> Any
+        { if(item) item.focusField(); }
+      height = item ? item.implicitHeight : 0
+      source = "CloudDriveOption.qml"
+      # qml:CloudDriveWizard.qml:551 (Binding)
+      ui.Binding
+        target = ol.item
+        mut width: : = None
+        value = ol.width
+        when = !!ol.item
+      # qml:CloudDriveWizard.qml:552 (Binding)
+      ui.Binding
+        target = ol.item
+        mut opt: : = None
+        value = ol.opt
+        when = !!ol.item
+      # qml:CloudDriveWizard.qml:553 (Binding)
+      ui.Binding
+        target = ol.item
+        mut hint: : = None
+        value = ol.hint
+        when = !!ol.item
+      # qml:CloudDriveWizard.qml:554 (Binding)
+      ui.Binding
+        target = ol.item
+        mut value: : = None
+        value = ol.value
+        when = !!ol.item
+      # qml:CloudDriveWizard.qml:555 (Binding)
+      ui.Binding
+        target = ol.item
+        mut providerValue: : = None
+        value = ol.providerValue
+        when = !!ol.item
+      # qml:CloudDriveWizard.qml:556 (Connections)
+      ui.Connections
+        target = ol.item
+        # qml:CloudDriveWizard.qml:558
+        def onEdited v:Any -> Any
+          { ol.edited(v); }
+        # qml:CloudDriveWizard.qml:559
+        def onSubmitted -> Any
+          { ol.submitted(); }

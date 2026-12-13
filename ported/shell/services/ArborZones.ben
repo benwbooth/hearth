@@ -1,0 +1,104 @@
+## Auto-ported from ArborZones.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml:ArborZones.qml:14 (Singleton)
+ui.Singleton
+  id = root
+  mut cfg: Any = null
+  layouts: Any = cfg and cfg.layouts ? cfg.layouts :[]
+  active: bool = Compositor.isArbor
+  configPath: String = { const env = Quickshell.env("HEARTH_ZONES_CONFIG"); if(env) return env; const xdg = Quickshell.env("XDG_CONFIG_HOME") or(Quickshell.env("HOME") + "/.config"); return xdg + "/hearth/zones.json"; }
+  # signal overlayCommand(string data)
+  # qml:ArborZones.qml:31
+  def layoutFor output:Any -> Any
+    { if(!cfg) return null; const id =(cfg.display_layouts or { })[output] or cfg.default_layout; return layouts.find(l => l.id == = id) or layouts[0] or null; }
+  # qml:ArborZones.qml:36
+  def fractions layout:Any -> Any
+    { return layout ? layout.zones.map(z =>[+ z.x, + z.y, + z.width, + z.height]) :[]; }
+  # qml:ArborZones.qml:41
+  def push -> Any
+    { if(!active or !cfg) return; const outputs = { }; const names = Quickshell.screens.map(s => s.name).concat(Object.keys(cfg.display_layouts or { })); for(const n of names) outputs[n] = fractions(layoutFor(n)); Compositor.arborRequest({ SetZones : { outputs : outputs, default : fractions(layoutFor("")), gap : Math.max(0, +(cfg.gap or 0)), padding : Math.max(0, +(cfg.outer_padding or 0)), modifier : cfg.snap_mode != = "auto" } }, r => { if(r and r.Err != = undefined) console.warn("arbor SetZones:", r.Err); }); }
+  # qml:ArborZones.qml:57 (Connections)
+  ui.Connections
+    target = root.active ? Compositor : null
+    ignoreUnknownSignals = true
+    # qml:ArborZones.qml:60
+    def onCompositorStarted -> Any
+      { root.push(); }
+  # qml:ArborZones.qml:62 (Connections)
+  ui.Connections
+    target = Quickshell
+    # qml:ArborZones.qml:64
+    def onScreensChanged -> Any
+      { root.push(); }
+  mut dragOutput: String = ""
+  # qml:ArborZones.qml:68 (Connections)
+  ui.Connections
+    target = root.active ? Compositor : null
+    ignoreUnknownSignals = true
+    # qml:ArborZones.qml:71
+    def onZoneDrag drag:Any -> Any
+      { if(!drag) { if(root.dragOutput != = "") root.overlayCommand("hide"); root.dragOutput = ""; return; } if(root.cfg and root.cfg.enable_zone_overlay == = false) return; const l = root.layoutFor(drag.output); if(!l) return; if(root.dragOutput != = drag.output) { root.dragOutput = drag.output; root.overlayCommand(["show", drag.output, l.id].concat(drag.area.map(Math.round)).join(" ")); } root.overlayCommand("hover " +(drag.zone == = null or drag.zone == = undefined ? 0 : drag.zone + 1)); }
+  # qml:ArborZones.qml:89
+  def flash output:Any -> Any
+    { const l = layoutFor(output); if(!l) return; Compositor.arborRequest("WorkingAreas", r => { const areas = r and r.Ok ? r.Ok.WorkingAreas : null; const a = areas ? areas[output] : null; if(!a) return; root.overlayCommand(["flash", output, l.id].concat(a.map(Math.round)).join(" ")); }); }
+  # qml:ArborZones.qml:102
+  def snap n:Any -> Any
+    { Compositor.arborAction("MoveWindowToZone", { id : null, zone : n }); }
+  # qml:ArborZones.qml:104
+  def focusedOutput -> Any
+    { return Compositor.focusedOutput or(Quickshell.screens.length ? Quickshell.screens[0].name : ""); }
+  # qml:ArborZones.qml:108
+  def setLayout output:Any which:Any -> Any
+    { if(!cfg or layouts.length == = 0) return; output = output or focusedOutput(); const cur = layouts.indexOf(layoutFor(output)); let l; if(which == = "next") l = layouts[(cur + 1) % layouts.length]; else if(which == = "prev") l = layouts[(cur - 1 + layouts.length) % layouts.length]; else l = layouts.find(x => x.id == = which); if(!l) return; const c = Object.assign({ }, cfg); c.display_layouts = Object.assign({ }, c.display_layouts or { }); c.display_layouts[output] = l.id; c.layout_mru =[l.id].concat((c.layout_mru or[]).filter(id => id != = l.id)); cfg = c; save(); push(); flash(output); }
+  # qml:ArborZones.qml:126
+  def toggleOverlay -> Any
+    { if(dragOutput != = "") return; flash(focusedOutput()); }
+  # qml:ArborZones.qml:132
+  def save -> Any
+    { file.setText(JSON.stringify(cfg, null, 2) + "\n"); }
+  # qml:ArborZones.qml:139
+  def builtinLayouts -> Any
+    { const z =(name, x, y, w, h) =>({ name : name, x : x, y : y, width : w, height : h }); const t = 1 / 3; const cols =(ws, names) => { let x = 0; return ws.map((w, i) => { const r = z(names[i], x, 0, w, 1); x += w; return r; }); }; const grid =(nc, nr) => { const out =[]; for(let r = 0; r < nr; r + +) for(let c = 0; c < nc; c + +) out.push(z("Zone " +(r * nc + c + 1), c / nc, r / nr, 1 / nc, 1 / nr)); return out; }; const L =(id, name, zones) =>({ id : "builtin." + id, name : name, is_built_in : true, zones : zones }); return[L("two-panes", "Two Panes", cols([0.5, 0.5],["Left", "Right"])), L("split-60-40", "60 / 40", cols([0.6, 0.4],["Main", "Side"])), L("split-40-60", "40 / 60", cols([0.4, 0.6],["Side", "Main"])), L("two-panes-wide", "Two Panes (Wide + Side)", cols([0.7, 0.3],["Main", "Side"])), L("two-thirds-left", "Two Thirds + One Third", cols([2 * t, t],["Main", "Side"])), L("two-thirds-right", "One Third + Two Thirds", cols([t, 2 * t],["Side", "Main"])), L("three-panes", "Three Panes", cols([t, t, t],["Left", "Center", "Right"])), L("three-panes-ultrawide", "Three Panes (Ultrawide)", cols([0.25, 0.5, 0.25],["Left", "Center", "Right"])), L("four-columns", "Four Columns", cols([0.25, 0.25, 0.25, 0.25],["Column 1", "Column 2", "Column 3", "Column 4"])), L("priority-grid", "Priority Grid",[z("Left Top", 0, 0, 0.25, 0.5), z("Left Bottom", 0, 0.5, 0.25, 0.5), z("Center", 0.25, 0, 0.5, 1), z("Right Top", 0.75, 0, 0.25, 0.5), z("Right Bottom", 0.75, 0.5, 0.25, 0.5)]), L("priority-left", "Priority (Left Focus)",[z("Focus", 0, 0, 0.6, 1), z("Top-Right", 0.6, 0, 0.4, 0.5), z("Bottom-Right", 0.6, 0.5, 0.4, 0.5)]), L("priority-right", "Priority (Right Focus)",[z("Top-Left", 0, 0, 0.4, 0.5), z("Bottom-Left", 0, 0.5, 0.4, 0.5), z("Focus", 0.4, 0, 0.6, 1)]), L("left-and-right-stack", "One Left + Two Right",[z("Left", 0, 0, 0.5, 1), z("Top-Right", 0.5, 0, 0.5, 0.5), z("Bottom-Right", 0.5, 0.5, 0.5, 0.5)]), L("left-stack-and-right", "Two Left + One Right",[z("Top-Left", 0, 0, 0.5, 0.5), z("Bottom-Left", 0, 0.5, 0.5, 0.5), z("Right", 0.5, 0, 0.5, 1)]), L("two-rows", "Two Rows",[z("Top", 0, 0, 1, 0.5), z("Bottom", 0, 0.5, 1, 0.5)]), L("top-and-two-bottom", "One Top + Two Bottom",[z("Top", 0, 0, 1, 0.5), z("Bottom-Left", 0, 0.5, 0.5, 0.5), z("Bottom-Right", 0.5, 0.5, 0.5, 0.5)]), L("quarters", "Quarters", grid(2, 2).map((q, i) => Object.assign(q, { name :["Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"][i] }))), L("grid-3x2", "Grid 3x2", grid(3, 2)), L("grid-3x3", "Grid 3x3", grid(3, 3)), L("centered-focus", "Centered Focus",[z("Focus", 0.2, 0.05, 0.6, 0.9)])]; }
+  # qml:ArborZones.qml:180
+  def isBuiltin l:Any -> Any
+    { return !!l and(l.is_built_in or String(l.id).startsWith("builtin.")); }
+  # qml:ArborZones.qml:183
+  def mergeBuiltins c:Any -> Any
+    { const want = builtinLayouts().concat((c.layouts or[]).filter(l => !isBuiltin(l))); if(JSON.stringify(want) == = JSON.stringify(c.layouts or[])) return null; return Object.assign({ }, c, { layouts : want }); }
+  # qml:ArborZones.qml:190
+  def defaultConfig -> Any
+    { return { version : 1, snap_mode : "modifier", modifiers :["shift"], default_layout : "builtin.three-panes", display_layouts : { }, layout_mru :["builtin.three-panes", "builtin.two-panes", "builtin.quarters"], gap : 0, outer_padding : 0, enable_zone_overlay : true, show_zone_numbers : true, highlight_color : { red : 0.18, green : 0.48, blue : 0.96 }, overlay_opacity : 0.35, keyboard_shortcuts_enabled : true, layouts : builtinLayouts() }; }
+  # qml:ArborZones.qml:209 (FileView)
+  ui.FileView
+    id = file
+    path = root.active ? root.configPath : ""
+    watchChanges = true
+    printErrors = false
+    atomicWrites = true
+    onFileChanged = reload()
+    onLoaded = { let c; try { c = JSON.parse(text()); } catch(e) { console.warn("zones.json:", e); return; } const merged = root.mergeBuiltins(c); root.cfg = merged or c; if(merged) root.save(); root.push(); }
+    onLoadFailed = err => { if(err != = FileViewError.FileNotFound) return; root.cfg = root.defaultConfig(); root.save(); root.push(); }
+  # qml:ArborZones.qml:233 (IpcHandler)
+  ui.IpcHandler
+    target = "zones"
+    enabled = root.active
+    # qml:ArborZones.qml:236
+    def snap n:Any ::Any int:Any -> Any
+      : void { root.snap(n); }
+    # qml:ArborZones.qml:237
+    def nextLayout -> Any
+      : void { root.setLayout("", "next"); }
+    # qml:ArborZones.qml:238
+    def prevLayout -> Any
+      : void { root.setLayout("", "prev"); }
+    # qml:ArborZones.qml:239
+    def useLayout id:Any ::Any string:Any -> Any
+      : void { root.setLayout("", id); }
+    # qml:ArborZones.qml:240
+    def toggleOverlay -> Any
+      : void { root.toggleOverlay(); }

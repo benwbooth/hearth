@@ -1,0 +1,203 @@
+## Auto-ported from Switcher.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml_import Quickshell . Wayland
+# qml_import ../widgets
+# qml_import ../services
+# qml_import ..
+# qml:Switcher.qml:16 (Scope)
+ui.Scope
+  id = root
+  mut active: bool = false
+  mut shown: bool = false
+  mut appMode: bool = false
+  mut items: Any = []
+  mut index: i64 = 0
+  # qml:Switcher.qml:25
+  def addr t:Any -> Any
+    { return t.id; }
+  # qml:Switcher.qml:26
+  def klass t:Any -> Any
+    { return t.appId; }
+  # qml:Switcher.qml:28
+  def windowList -> Any
+    { return Compositor.windowsByRecency(); }
+  # qml:Switcher.qml:30
+  def begin app:Any -> Any
+    { let list = windowList(); if(app and list.length) { const c = klass(list[0]); list = list.filter(t => klass(t) == = c); } items = list; appMode = app; active = list.length > 0; return active; }
+  # qml:Switcher.qml:42
+  def step delta:Any app:Any -> Any
+    { if(!active or appMode != = app) { if(!begin(app)) return; index = items.length > 1 ?(delta > 0 ? 1 : items.length - 1) : 0; if(!shown) showTimer.restart(); return; } const n = items.length; index =((index + delta) % n + n) % n; }
+  # qml:Switcher.qml:53
+  def commit -> Any
+    { if(!active) return; const t = items[index]; finish(); if(t) activate(t); }
+  # qml:Switcher.qml:60
+  def cancel -> Any
+    { finish(); }
+  # qml:Switcher.qml:62
+  def finish -> Any
+    { showTimer.stop(); active = false; shown = false; items =[]; }
+  # qml:Switcher.qml:69
+  def activate t:Any -> Any
+    { Compositor.focusWindow(t.id); }
+  # qml:Switcher.qml:73
+  def run cmd:Any -> Any
+    { switch(cmd) { case "next" : step(1, false); break; case "prev" : step(- 1, false); break; case "nextApp" : step(1, true); break; case "prevApp" : step(- 1, true); break; case "commit" : commit(); break; case "cancel" : cancel(); break; } }
+  # qml:Switcher.qml:84 (Timer)
+  ui.Timer
+    id = showTimer
+    interval = 150
+    onTriggered = if(root.active) root.shown = true
+  # qml:Switcher.qml:90 (Connections)
+  ui.Connections
+    target = Compositor
+    # qml:Switcher.qml:93
+    def onWindowsChanged -> Any
+      { if(!root.active) return; const ids = new Set(Compositor.windows.map(w => w.id)); if(root.items.every(t => ids.has(t.id))) return; root.items = root.items.filter(t => ids.has(t.id)); if(!root.items.length) root.finish(); else root.index = Math.min(root.index, root.items.length - 1); }
+  # qml:Switcher.qml:103 (IpcHandler)
+  ui.IpcHandler
+    target = "switcher"
+    # qml:Switcher.qml:105
+    def next -> Any
+      : void { root.run("next"); }
+    # qml:Switcher.qml:106
+    def prev -> Any
+      : void { root.run("prev"); }
+    # qml:Switcher.qml:107
+    def nextApp -> Any
+      : void { root.run("nextApp"); }
+    # qml:Switcher.qml:108
+    def prevApp -> Any
+      : void { root.run("prevApp"); }
+    # qml:Switcher.qml:109
+    def commit -> Any
+      : void { root.run("commit"); }
+    # qml:Switcher.qml:110
+    def cancel -> Any
+      : void { root.run("cancel"); }
+    # qml:Switcher.qml:112
+    def state -> Any
+      : string { return JSON.stringify({ active : root.active, shown : root.shown, appMode : root.appMode, index : root.index, items : root.items.map(t =>({ address : root.addr(t), title : t.title, class : root.klass(t) })), mru : Compositor.mru }); }
+  # qml:Switcher.qml:119 (PanelWindow)
+  ui.PanelWindow
+    id = win
+    visible = root.shown
+    screen = Compositor.focusedScreen
+    anchors:
+      top = true
+      bottom = true
+      left = true
+      right = true
+    exclusionMode = ExclusionMode.Ignore
+    WlrLayershell.layer = WlrLayer.Overlay
+    WlrLayershell.namespace = "hearth-switcher"
+    WlrLayershell.keyboardFocus = WlrKeyboardFocus.Exclusive
+    color = "transparent"
+    count: i64 = root.items.length
+    maxW: i64 = width * 0.85
+    maxH: i64 = height * 0.8
+    cellScale: i64 = { for(let s = 1; s > 0.3; s -= 0.05) { const cols = Math.max(1, Math.floor((maxW - 24) /(360 * s))); const rows = Math.ceil(count / cols); if(rows * 280 * s + 24 <= maxH) return s; } return 0.3; }
+    cellW: i64 = Math.round(360 * cellScale)
+    cellH: i64 = Math.round(280 * cellScale)
+    cols: i64 = Math.max(1, Math.min(count, Math.floor((maxW - 24) / cellW)))
+    mut lastPointer: Any = null
+    onVisibleChanged = if(visible) { lastPointer = null; keys.forceActiveFocus(); }
+    # qml:Switcher.qml:150 (MouseArea)
+    ui.MouseArea
+      anchors.fill = parent
+      onClicked = root.cancel()
+    # qml:Switcher.qml:155 (Item)
+    ui.Box
+      id = keys
+      anchors.fill = parent
+      focus = true
+      transform:
+        # qml:Switcher.qml:159 (Translate)
+        ui.Translate
+          x = 0.001
+          y = 0.001
+      Keys.onPressed = event => { const n = root.items.length; switch(event.key) { case Qt.Key_Right : root.index =(root.index + 1) % n; break; case Qt.Key_Left : root.index =(root.index + n - 1) % n; break; case Qt.Key_Down : root.index = Math.min(n - 1, root.index + win.cols); break; case Qt.Key_Up : root.index = Math.max(0, root.index - win.cols); break; case Qt.Key_Home : root.index = 0; break; case Qt.Key_End : root.index = n - 1; break; case Qt.Key_Return : case Qt.Key_Enter : case Qt.Key_Space : root.commit(); break; case Qt.Key_Escape : root.cancel(); break; default : return; } event.accepted = true; }
+      Keys.onReleased = event => { if(event.key == = Qt.Key_Alt or event.key == = Qt.Key_Meta or event.key == = Qt.Key_Super_L or event.key == = Qt.Key_Super_R) { root.commit(); event.accepted = true; } }
+      # qml:Switcher.qml:188 (Rectangle)
+      ui.Rect
+        id = panel
+        anchors.centerIn = parent
+        width = grid.width + 24
+        height = grid.height + 24 +(root.appMode ? 28 : 0)
+        radius = Theme.popupRadius
+        color = Qt.rgba(0.125, 0.137, 0.149, 0.94)
+        border.color = Theme.border
+        # qml:Switcher.qml:198 (MouseArea)
+        ui.MouseArea
+          anchors.fill = parent
+        # qml:Switcher.qml:200 (Label)
+        ui.Label
+          visible = root.appMode
+          x = 14
+          y = 8
+          width = parent.width - 28
+          text = { if(!root.items.length) return ""; const c = root.klass(root.items[0]); const e = DesktopEntries.heuristicLookup(c); return "Windows of " +(e ? e.name :(c or "this application")); }
+          color = Theme.fgDim
+        # qml:Switcher.qml:214 (Grid)
+        ui.Grid
+          id = grid
+          x = 12
+          y = 12 +(root.appMode ? 28 : 0)
+          columns = win.cols
+          # qml:Switcher.qml:219 (Repeater)
+          ui.List
+            model = root.shown ? root.items :[]
+            delegate:
+              # qml:Switcher.qml:221 (MouseArea)
+              ui.MouseArea
+                id = cell
+                mut modelData: Any = None
+                mut index: i64 = None
+                selected: bool = index == = root.index
+                entry: Any = DesktopEntries.heuristicLookup(root.klass(modelData))
+                width = win.cellW
+                height = win.cellH
+                hoverEnabled = true
+                acceptedButtons = Qt.LeftButton | Qt.MiddleButton
+                onPositionChanged = mouse => { const p = mapToItem(null, mouse.x, mouse.y); const last = win.lastPointer; win.lastPointer = p; if(last and(Math.abs(p.x - last.x) > 2 or Math.abs(p.y - last.y) > 2)) root.index = index; }
+                onClicked = mouse => { if(mouse.button == = Qt.MiddleButton) { Compositor.closeWindow(modelData.id); return; } root.index = index; root.commit(); }
+                # qml:Switcher.qml:246 (Rectangle)
+                ui.Rect
+                  anchors.fill = parent
+                  anchors.margins = 3
+                  radius = Theme.radius
+                  color = cell.selected ? Qt.rgba(0.24, 0.68, 0.91, 0.22) : "transparent"
+                  border.color = cell.selected ? Theme.accent : "transparent"
+                  border.width = 2
+                # qml:Switcher.qml:255 (ScreencopyView)
+                ui.ScreencopyView
+                  id = thumb
+                  anchors.horizontalCenter = parent.horizontalCenter
+                  y = 10
+                  width = parent.width - 20
+                  height = parent.height - 52
+                  captureSource = cell.modelData.toplevel or null
+                  visible = !!cell.modelData.toplevel
+                  live = true
+                  constraintSize = Qt.size(width, height)
+                # qml:Switcher.qml:267 (Row)
+                ui.Row
+                  anchors.horizontalCenter = parent.horizontalCenter
+                  anchors.bottom = parent.bottom
+                  anchors.bottomMargin = 10
+                  spacing = 6
+                  width = Math.min(implicitWidth, parent.width - 20)
+                  # qml:Switcher.qml:273 (Icon)
+                  ui.Icon
+                    id = icon
+                    implicitSize = 22
+                    name = cell.entry ? cell.entry.icon : root.klass(cell.modelData)
+                  # qml:Switcher.qml:278 (Label)
+                  ui.Label
+                    width = Math.min(implicitWidth, cell.width - 48)
+                    height = icon.height
+                    text = cell.modelData.title or root.klass(cell.modelData)
+                    font.weight = cell.selected ? Font.DemiBold : Font.Normal

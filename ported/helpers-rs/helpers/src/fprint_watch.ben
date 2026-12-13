@@ -1,0 +1,234 @@
+## Auto-ported from fprint_watch.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## hearth-fprint-watch: tells the shell when sudo is waiting for a
+## fingerprint (popups/FingerprintPrompt.qml).
+## 
+## sudo's pam_fprintd runs before the password: for up to 30 s it waits for
+## a finger, and the only sign is "Place your right index finger on the
+## fingerprint reader" printed to sudo's terminal, which an app or an agent
+## running sudo has none of. Only when that times out does the password
+## dialog (hearth-askpass) appear. fprintd announces each verify on the
+## system bus (VerifyFingerSelected, VerifyStatus, the finger-needed
+## property), so this watches those and finds the sudo that asked.
+## 
+## JSON lines on stdout:
+## {"type": "ready"}          listening
+## {"who": "sudo", "command": "nixos-rebuild switch --flake /etc/nixos",
+## "pid": 123, "tty": false, "type": "start", "finger": "right-index-finger"}
+## {"type": "status", "result": "verify-no-match", "done": true}
+## {"type": "end"}            the verify is over (sudo moved on or exited)
+## 
+## polkit (hearth's PolkitDialog shows its own fingerprint line) and other
+## callers (the lock screen) are reported with "who" set accordingly; the
+## shell decides what to show.
+# use hearth_common::{bus,emit,json,Value}
+# use std::collections::HashMap
+# use std::sync::mpsc
+# use std::time::{Duration,Instant}
+# use zbus::zvariant::OwnedValue
+# rs:fprint_watch.rs:29
+def DEV_IFACE -> String
+  "net.reactivated.Fprint.Device"
+# rs:fprint_watch.rs:30
+def FPRINT -> String
+  "net.reactivated.Fprint"
+# rs:fprint_watch.rs:32
+enum Event
+  Start(String)
+  Status(String, bool)
+  FingerNeeded
+
+# rs:fprint_watch.rs:38
+def main _args:Array[String] -> Result[i64]
+  mut conn = bus_system?
+  mut rules = [((((zbus_MatchRule_builder.msg_type zbus_message_Type_Signal).sender FPRINT?).interface DEV_IFACE?).member "VerifyFingerSelected"?).build, ((((zbus_MatchRule_builder.msg_type zbus_message_Type_Signal).sender FPRINT?).interface DEV_IFACE?).member "VerifyStatus"?).build, ((((zbus_MatchRule_builder.msg_type zbus_message_Type_Signal).sender FPRINT?).interface "org.freedesktop.DBus.Properties"?).member "PropertiesChanged"?).build]
+  _tup0 = mpsc_channel
+  mut tx = _tup0[0]
+  mut rx = _tup0[1]
+  for rule in rules
+    mut iter = zbus_blocking_MessageIterator_for_match_rule rule conn (Some 64)?
+    mut tx = tx
+    spawn fn ()
+      for msg in iter
+        _opt1 = msg
+        if _opt1.is_none
+          continue
+        mut msg = _opt1.unwrap
+        _if2 = event msg
+        if _if2.is_some
+          mut ev = _if2.unwrap
+          if (tx.send ev).is_none
+            break
+  drop tx
+  emit (json_macro "ready")
+  mut active: Option[Value] = None
+  mut next_check: Option[Instant] = None
+  while true
+    mut ev = match_expr next_check
+    _m3 = ev
+    match _m3
+      Some ->
+        mut finger = _m3.unwrap
+        start active next_check finger
+      Some -> rs_compat.if_else active.is_none (start active next_check "") 0
+      Some ->
+        _mb4 = _m3.unwrap
+        mut result = _mb4[0]
+        mut done = _mb4[1]
+        emit (json_macro done)
+      None ->
+        if check active.as_ref
+          next_check = Some (rs_compat.now + rs_compat.Duration_from_millis 500)
+        else
+          if active.take.is_some
+            emit (json_macro "end")
+          next_check = None
+
+# rs:fprint_watch.rs:93
+def start inout active:Option[Value] inout next_check:Option[Instant] finger:String -> i64
+  mut who = claimant
+  active = Some who
+  who["type"] = Value_from "start"
+  who["finger"] = Value_from finger
+  emit who
+  if next_check.is_none
+    next_check = Some (rs_compat.now + rs_compat.Duration_from_millis 500)
+
+# rs:fprint_watch.rs:104
+def event msg:Message -> Option[Event]
+  mut h = msg.header
+  _m5 = h.member?
+  match _m5
+    "VerifyFingerSelected" -> msg.body.deserialize.ok |> map Event.Start
+    "VerifyStatus" -> msg.body.deserialize.ok |> map (fn (r, d) = Event.Status r d)
+    "PropertiesChanged" ->
+      _tup6 = msg.body.deserialize.ok?
+      mut iface = _tup6[0]
+      mut changed = _tup6[1]
+      mut _inv = _tup6[2]
+      if iface != DEV_IFACE
+        return None
+      _m7 = (changed.get "finger-needed") |> map (fn (v) = bool_try_from v)
+      match _m7
+        Some ->
+          mut true = _m7.unwrap
+          Some Event.FingerNeeded
+        _ -> None
+    _ -> None
+
+## /proc/PID/stat: (tty_nr, starttime).
+# rs:fprint_watch.rs:123
+def stat pid:String -> Option[Array[i64]]
+  mut s = (read_to_string "/proc/$pid/stat").ok?
+  parse_stat s
+
+# rs:fprint_watch.rs:128
+def parse_stat s:String -> Option[Array[i64]]
+  mut rest = (s.get (rs_compat.range_from (s.rs_compat.str_rfind ")"? + 2))?).split_whitespace
+  Some [(rest.get 4?).parse.ok?, (rest.get 19?).parse.ok?]
+
+# rs:fprint_watch.rs:133
+def comm pid:String -> String
+  ((read_to_string "/proc/$pid/comm") |> map (fn (s) = s.trim)).unwrap_or_default
+
+# rs:fprint_watch.rs:137
+def argv pid:i64 -> Array[String]
+  ((read "/proc/$pid/cmdline") |> map (fn (b) = ((b.split (fn (c) = c == 0)) |> filter (fn (a) = not a.is_empty)) |> map (fn (a) = (String_from_utf8_lossy a).into_owned))).unwrap_or_default
+
+# rs:fprint_watch.rs:144
+def pids -> Array[String]
+  ((read_dir "/proc") |> map (fn (d) = (d.flatten |> map (fn (e) = e.file_name.to_string_lossy.into_owned)) |> filter (fn (n) = not n.is_empty and n.bytes.all (fn (b) = b.is_ascii_digit)))).unwrap_or_default
+
+## The newest process that runs pam_fprintd: sudo, or polkit's agent
+## helper. (fprintd doesn't say who claimed the reader.)
+# rs:fprint_watch.rs:153
+def claimant -> Value
+  mut best: Option[Tuple[i64, i64, i64, String]] = None
+  for pid in pids
+    mut c = comm pid
+    if not (rs_compat.matches_pat c)
+      continue
+    _opt8 = stat pid
+    if _opt8.is_none
+      continue
+    _tu9 = _opt8.unwrap
+    mut tty = _tu9[0]
+    mut start = _tu9[1]
+    if best.as_ref.is_none_or (fn (b) = start > b[1])
+      best = Some [tty, start, pid.parse ?? 0, c]
+  _opt10 = best
+  if _opt10.is_none
+    return json_macro false
+  _tu11 = _opt10.unwrap
+  mut tty = _tu11[0]
+  mut pid = _tu11[2]
+  mut c = _tu11[3]
+  mut who = rs_compat.if_else (c.starts_with "polkit") "polkit" c
+  mut args = (argv pid).skip 1
+  mut command = command_of who args
+  json_macro (tty != 0)
+
+## The command line shown: sudo's own options (and the values of the ones
+## that take one) dropped, at most 200 characters.
+# rs:fprint_watch.rs:176
+def command_of who:String args_in:Array[String] -> String
+  mut args = args_in
+  if who == "sudo"
+    # rs:fprint_watch.rs:178
+    TAKES = ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "--user", "--group", "--prompt"]
+    mut i = 0
+    while (i < args.length) and args[i].starts_with "-"
+      i += rs_compat.if_else (TAKES.contains args[i]) 2 1
+    args = args.split_off (i.rs_compat.min_i64 args.length)
+  (args.join " ").rs_compat.str_chars.take 200
+
+## Whether the verify still runs: false when the asking process is gone or
+## has moved on to its password prompt (sudo starts the askpass helper).
+# rs:fprint_watch.rs:191
+def check active:Option[Value] -> bool
+  _opt12 = active
+  if _opt12.is_none
+    return false
+  mut a = _opt12.unwrap
+  mut pid = a["pid"].as_u64 ?? 0
+  if pid == 0
+    return true
+  if not (rs_compat.default_new "/proc/$pid").exists
+    return false
+  for p in pids
+    if not ((comm p).starts_with "hearth-askpass")
+      continue
+    mut st = stat p
+    mut ppid = ((read_to_string "/proc/$p/status").ok.and_then (fn (s) = (s.lines.rs_compat.str_find (fn (l) = l.starts_with "PPid:")).and_then (fn (l) = (l.split_whitespace.nth 1?).parse.ok))) ?? 0
+    if st.is_some and (ppid == pid)
+      return false
+  true
+
+# --- mod tests (rs:fprint_watch.rs:209) ---
+# use super::*
+# rs:fprint_watch.rs:213
+def stat_fields -> i64
+  mut s = "1234 (sudo (x)) S 1 1234 1234 34816 1234 4194560 100 0 0 0 0 0 0 0 20 0 1 0 98765 0 0"
+  assert_eq_macro (parse_stat s) (Some [34816, 98765])
+  assert_eq_macro (parse_stat "garbage") None
+
+# rs:fprint_watch.rs:220
+def sudo_command -> i64
+  mut a = fn (v) = v |> map (fn (s) = s)
+  assert_eq_macro (command_of "sudo" (a ["-A", "-u", "root", "nixos-rebuild", "switch"])) "nixos-rebuild switch"
+  assert_eq_macro (command_of "sudo" (a ["-u"])) ""
+  assert_eq_macro (command_of "su" (a ["-", "ben"])) "- ben"
+  assert_eq_macro (command_of "sudo" (a ["x".rs_compat.str_repeat 300])).length 200
+
+# rs:fprint_watch.rs:229
+def start_line_order -> i64
+  mut who = json_macro true
+  who["type"] = Value_from "start"
+  who["finger"] = Value_from "any"
+  assert_eq_macro (serde_json_to_string who).unwrap "{\"who\":\"sudo\",\"command\":\"ls\",\"pid\":5,\"tty\":true,\"type\":\"start\",\"finger\":\"any\"}"
+

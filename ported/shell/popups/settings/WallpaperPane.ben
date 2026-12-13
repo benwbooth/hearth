@@ -1,0 +1,874 @@
+## Auto-ported from WallpaperPane.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import QtQuick . Dialogs
+# qml_import Quickshell
+# qml_import ../../widgets
+# qml_import ../../services
+# qml_import ../..
+# qml:WallpaperPane.qml:13 (ColumnLayout)
+ui.Column
+  id = pane
+  spacing = 14
+  cfg: Any = Wallpaper.cfg
+  screens: Any = Quickshell.screens
+  mut display: String = "*"
+  viewOutput: String = display == = "*" ?(screens.length ? screens[0].name : "") : display
+  view: Any = Wallpaper.views[viewOutput] or null
+  spec: Any = Wallpaper.specFor(viewOutput)
+  srcInfo: Any = spec.type == = "potd" ? Wallpaper.sourceInfo(spec.source) : null
+  srcOpts: Any = { void pane.cfg; return spec.type == = "potd" ? Wallpaper.srcOpts(spec.source) : { }; }
+  # qml:WallpaperPane.qml:27
+  def choose s:Any -> Any
+    { Wallpaper.setSpec(s, pane.display); }
+  # qml:WallpaperPane.qml:28
+  def setSrcOpt k:Any v:Any -> Any
+    { const all = JSON.parse(JSON.stringify(pane.cfg.sources or { })); all[spec.source] = Object.assign({ }, all[spec.source] or { }, {[k] : v }); Settings.set("wallpaper.sources", all); }
+  # qml:WallpaperPane.qml:33
+  def isCurrent s:Any -> Any
+    { return Wallpaper.sameSpec(s, pane.spec); }
+  # qml:WallpaperPane.qml:34
+  def baseName p:Any -> Any
+    { return(p or "").split("/").pop().replace(/ \.[^.] + $ /, ""); }
+  Component.onCompleted = Wallpaper.scanCatalog()
+  # qml:WallpaperPane.qml:40 (RowLayout)
+  ui.Row
+    Layout.fillWidth = true
+    spacing = 18
+    # qml:WallpaperPane.qml:43 (Rectangle)
+    ui.Rect
+      id = previewBox
+      Layout.preferredWidth = 360
+      Layout.preferredHeight = Math.round(360 *(pane.screens.length ? pane.screens[0].height / pane.screens[0].width : 0.5625))
+      radius = Theme.popupRadius
+      color = Theme.bgAlt
+      border.color = Theme.border
+      clip = true
+      # qml:WallpaperPane.qml:51 (Image)
+      ui.Image
+        anchors.fill = parent
+        anchors.margins = 1
+        source = pane.view and pane.view.file ? "file://" + pane.view.file : ""
+        fillMode = pane.view and pane.view.fit == = "fit" ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+        asynchronous = true
+        sourceSize.width = 720
+      # qml:WallpaperPane.qml:59 (Label)
+      ui.Label
+        anchors.centerIn = parent
+        visible = !pane.view or !pane.view.file
+        text = Wallpaper.loading ? "Downloading…" : "No picture yet"
+        color = Theme.fgDim
+      # qml:WallpaperPane.qml:66 (Rectangle)
+      ui.Rect
+        visible = pane.view and pane.view.kind != = "still"
+        anchors:
+          right = parent.right
+          bottom = parent.bottom
+          margins = 8
+        radius = height / 2
+        height = 22
+        width = badge.implicitWidth + 16
+        color = Qt.rgba(0, 0, 0, 0.55)
+        # qml:WallpaperPane.qml:73 (Label)
+        ui.Label
+          id = badge
+          anchors.centerIn = parent
+          color = "white"
+          font.pointSize = Theme.smallFontSize
+          text = !pane.view ? "" : pane.view.kind == = "video" ? "Video" : pane.view.kind == = "shader" ?
+          Shader = pane.view.kind == = "we" ? "Wallpaper Engine" : ""
+    # qml:WallpaperPane.qml:83 (ColumnLayout)
+    ui.Column
+      Layout.fillWidth = true
+      Layout.alignment = Qt.AlignTop
+      spacing = 6
+      # qml:WallpaperPane.qml:87 (Label)
+      ui.Label
+        Layout.fillWidth = true
+        text = pane.view and pane.view.meta ? pane.view.meta.source : ""
+        color = Theme.fgDim
+        font.pointSize = Theme.smallFontSize
+      # qml:WallpaperPane.qml:93 (Label)
+      ui.Label
+        Layout.fillWidth = true
+        text = pane.view and pane.view.meta ? pane.view.meta.title or "" : ""
+        font.weight = Font.DemiBold
+        wrapMode = Text.Wrap
+        elide = Text.ElideRight
+        maximumLineCount = 3
+      # qml:WallpaperPane.qml:101 (Label)
+      ui.Label
+        Layout.fillWidth = true
+        visible = text != = ""
+        text = pane.view and pane.view.meta ? pane.view.meta.copyright or "" : ""
+        color = Theme.fgDim
+        wrapMode = Text.Wrap
+        elide = Text.ElideRight
+        maximumLineCount = 3
+      # qml:WallpaperPane.qml:110 (Label)
+      ui.Label
+        Layout.fillWidth = true
+        visible = text != = ""
+        text = pane.view and pane.view.error ? pane.view.error : ""
+        color = Theme.bad
+        wrapMode = Text.Wrap
+        elide = Text.ElideNone
+      # qml:WallpaperPane.qml:118 (Label)
+      ui.Label
+        Layout.fillWidth = true
+        visible = text != = ""
+        text = { if(!pane.view or pane.view.kind == = "still") return ""; const r = Wallpaper.pauseReason or(Wallpaper.paused(pane.viewOutput) ? "windows cover the screen" : ""); return r ? "Paused: " + r + "." : "Playing."; }
+        color = Theme.fgDim
+        font.pointSize = Theme.smallFontSize
+      # qml:WallpaperPane.qml:129 (Flow)
+      ui.Flow
+        Layout.fillWidth = true
+        spacing = 6
+        # qml:WallpaperPane.qml:132 (PushButton)
+        ui.PushButton
+          visible = pane.spec.type == = "potd" or pane.spec.type == = "folder"
+          text = "‹ Previous"
+          tooltip = "The picture before this one"
+          enabled = pane.spec.type == = "folder" or Wallpaper.canStepOlder(pane.spec.source)
+          onClicked = Wallpaper.previous(pane.viewOutput)
+        # qml:WallpaperPane.qml:139 (PushButton)
+        ui.PushButton
+          visible = pane.spec.type == = "potd" or pane.spec.type == = "folder"
+          text = pane.srcInfo and pane.srcInfo.kind == = "daily" and Wallpaper.historyIndex(pane.spec.source) <= 0 ?
+          Check for new = "Next ›"
+          tooltip = pane.srcInfo and pane.srcInfo.kind != = "daily" ? "Get another picture now" : "The next picture"
+          enabled = !(pane.spec.type == = "potd" and Wallpaper.busy[pane.spec.source])
+          onClicked = Wallpaper.next(pane.viewOutput)
+        # qml:WallpaperPane.qml:147 (PushButton)
+        ui.PushButton
+          visible = !!(pane.view and pane.view.meta and pane.view.meta.link)
+          text = "About this picture"
+          tooltip = "Open the picture's page in the browser"
+          onClicked = Qt.openUrlExternally(pane.view.meta.link)
+        # qml:WallpaperPane.qml:153 (PushButton)
+        ui.PushButton
+          visible = pane.spec.type == = "potd"
+          text = "Save a copy"
+          tooltip = "Copy the picture into your Pictures folder"
+          onClicked = Wallpaper.saveCopy()
+  # qml:WallpaperPane.qml:164 (ListView)
+  ui.List
+    id = hist
+    Layout.fillWidth = true
+    Layout.preferredHeight = 62
+    visible = pane.spec.type == = "potd" and count > 1
+    orientation = ListView.Horizontal
+    spacing = 6
+    clip = true
+    boundsBehavior = Flickable.StopAtBounds
+    model = pane.spec.type == = "potd" ?(Wallpaper.histories[pane.spec.source] or[]) :[]
+    delegate:
+      # qml:WallpaperPane.qml:174 (MouseArea)
+      ui.MouseArea
+        id = hd
+        mut modelData: Any = None
+        width = 96
+        height = 58
+        hoverEnabled = true
+        cursorShape = Qt.PointingHandCursor
+        onClicked = Wallpaper.selectItem(pane.spec.source, modelData.id)
+        # qml:WallpaperPane.qml:182 (Rectangle)
+        ui.Rect
+          anchors.fill = parent
+          radius = 6
+          color = Theme.bgAlt
+          border.width = pane.view and pane.view.meta and pane.view.meta.item and pane.view.meta.item.id == = hd.modelData.id ? 2 : 0
+          border.color = Theme.accent
+          clip = true
+          # qml:WallpaperPane.qml:189 (Image)
+          ui.Image
+            anchors.fill = parent
+            anchors.margins = parent.border.width
+            source = "file://" + hd.modelData.file
+            fillMode = Image.PreserveAspectCrop
+            asynchronous = true
+            sourceSize.width = 192
+        # qml:WallpaperPane.qml:198 (Tooltip)
+        ui.Tooltip
+          anchorItem = hd
+          text = hd.modelData.title or ""
+          subtext = hd.modelData.date ? hd.modelData.date.replace(/(\ d { 4 }
+          ) = ""
+          hovered = hd.containsMouse
+  # qml:WallpaperPane.qml:207 (SettingsGroup)
+  ui.SettingsGroup
+    # qml:WallpaperPane.qml:208 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.screens.length > 1
+      label = "Show on"
+      note = "Pick a wallpaper for every display, or one display at a time."
+      # qml:WallpaperPane.qml:212 (Segmented)
+      ui.Segmented
+        options = [{ value : "*", label : "All displays" }
+        (:
+          value = s.name, label : s.name
+        value = pane.display
+        onPicked = v => pane.display = v
+    # qml:WallpaperPane.qml:218 (SettingsDivider)
+    ui.SettingsDivider
+      visible = pane.screens.length > 1
+    # qml:WallpaperPane.qml:219 (SettingsRow)
+    ui.SettingsRow
+      label = "Fit to screen"
+      note = "Fill crops the picture to cover the screen, Fit shows all of it, Centre keeps its size, Tile repeats it."
+      # qml:WallpaperPane.qml:222 (Segmented)
+      ui.Segmented
+        options = [{ value : "fill", label : "Fill" }
+        ,:
+          value = "fit", label : "Fit"
+        ,:
+          value = "center", label : "Centre"
+        ,:
+          value = "tile", label : "Tile"
+        value = pane.cfg.fit
+        onPicked = v => Settings.set("wallpaper.fit", v)
+    # qml:WallpaperPane.qml:229 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:WallpaperPane.qml:230 (SettingsRow)
+    ui.SettingsRow
+      label = "Smart crop"
+      note = "With Fill, crop around the interesting part of the picture rather than its middle (helps on ultrawide screens)."
+      enabled = pane.cfg.fit == = "fill"
+      # qml:WallpaperPane.qml:234 (Toggle)
+      ui.Toggle
+        checked = !!pane.cfg.smartCrop
+        onToggled = c => Settings.set("wallpaper.smartCrop", c)
+    # qml:WallpaperPane.qml:236 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:WallpaperPane.qml:237 (SettingsRow)
+    ui.SettingsRow
+      label = "Show what the picture is"
+      note = "For pictures of the day: the title in the top-right corner of the desktop and on the lock screen. Click it to read about the picture in your browser (from the lock screen, once you unlock)."
+      # qml:WallpaperPane.qml:240 (Toggle)
+      ui.Toggle
+        checked = pane.cfg.showAbout != = false
+        onToggled = c => Settings.set("wallpaper.showAbout", c)
+    # qml:WallpaperPane.qml:242 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:WallpaperPane.qml:243 (SettingsRow)
+    ui.SettingsRow
+      label = "Show on the lock screen and login screen"
+      note = Wallpaper.exportStatus == = "missing" ? "Saved for the lock screen; the login screen needs /var/lib/hearth/wallpaper (see README)." : Wallpaper.exportStatus == = "not-writable" ?
+      Saved for the lock screen; /var/lib/hearth/wallpaper isn't writable for you (see README). = "Use this wallpaper behind the lock screen and the login screen too."
+      tip = "hearth keeps ~/.cache/hearth/wallpaper.json up to date and copies the picture (and a video) to /var/lib/hearth/wallpaper for the login screen."
+      # qml:WallpaperPane.qml:249 (Toggle)
+      ui.Toggle
+        checked = pane.cfg.lockScreen != = false
+        onToggled = c => Settings.set("wallpaper.lockScreen", c)
+  # qml:WallpaperPane.qml:254 (SettingsGroup)
+  ui.SettingsGroup
+    visible = pane.spec.type == = "potd"
+    # qml:WallpaperPane.qml:256 (SettingsRow)
+    ui.SettingsRow
+      label = "Get a new picture"
+      note = pane.srcInfo ? pane.srcInfo.note : ""
+      # qml:WallpaperPane.qml:259 (Dropdown)
+      ui.Dropdown
+        implicitWidth = 200
+        options = (pane.srcInfo and pane.srcInfo.kind == = "live" ?[10, 30, 60, 180] : pane.srcInfo and pane.srcInfo.kind == = "daily" ?[60, 180, 720, 1440] :[15, 60, 180, 720, 1440, 10080]).map(m =>({ value : m, label : pane.srcInfo and pane.srcInfo.kind == = "daily" and m < 1440 ? "Check every " +(m < 60 ? m + " minutes" :(m / 60) +(m == = 60 ? " hour" : " hours")) : m == = 10080 ? "Every week" : m == = 1440 ? "Every day" : m < 60 ? "Every " + m + " minutes" : "Every " +(m / 60) +(m == = 60 ? " hour" : " hours") }
+        value = pane.spec.type == = "potd" ? Wallpaper.intervalMin(pane.spec.source) : 0
+        onPicked = v => pane.setSrcOpt("interval", v)
+    # qml:WallpaperPane.qml:274 (SettingsDivider)
+    ui.SettingsDivider
+      visible = pane.spec.source == = "wallhaven"
+    # qml:WallpaperPane.qml:275 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.spec.source == = "wallhaven"
+      label = "Search for"
+      note = "Words or tags, e.g. mountains, +nature -people. Empty: anything."
+      # qml:WallpaperPane.qml:279 (TextBox)
+      ui.TextBox
+        implicitWidth = 240
+        placeholder = "Anything"
+        text = pane.srcOpts.query or ""
+        onAccepted = pane.setSrcOpt("query", text.trim())
+    # qml:WallpaperPane.qml:281 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.spec.source == = "wallhaven"
+      label = "Kinds"
+      note = "General wallpapers, anime, or people."
+      # qml:WallpaperPane.qml:285 (Segmented)
+      ui.Segmented
+        options = [{ value : "100", label : "General" }
+        ,:
+          value = "110", label : "+ Anime"
+        ,:
+          value = "111", label : "All"
+        value = pane.srcOpts.categories or "100"
+        onPicked = v => pane.setSrcOpt("categories", v)
+    # qml:WallpaperPane.qml:291 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.spec.source == = "wallhaven"
+      label = "Order"
+      note = "Most liked of the day, week or month, or a random pick."
+      # qml:WallpaperPane.qml:295 (Dropdown)
+      ui.Dropdown
+        implicitWidth = 200
+        options = [{ value : "toplist:1d", label : "Top of the day" }
+        ,:
+          value = "toplist:1w", label : "Top of the week"
+        ,:
+          value = "toplist:1M", label : "Top of the month"
+        ,:
+          value = "random:", label : "Random"
+        ,:
+          value = "date_added:", label : "Newest"
+        value = (pane.srcOpts.sorting or "toplist") + ":" +((pane.srcOpts.sorting or "toplist") == = "toplist" ?(pane.srcOpts.topRange or "1w") : "")
+        onPicked = v => { const p = v.split(":"); pane.setSrcOpt("sorting", p[0]); if(p[1]) pane.setSrcOpt("topRange", p[1]); }
+    # qml:WallpaperPane.qml:304 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.spec.source == = "wallhaven" or pane.spec.source == = "reddit"
+      label = "At least as big as my screen"
+      note = ` Only pictures of $ { Wallpaper.maxPx[0] }
+      $:
+      # qml:WallpaperPane.qml:308 (Toggle)
+      ui.Toggle
+        checked = pane.srcOpts.atLeastScreen != = false
+        onToggled = c => pane.setSrcOpt("atLeastScreen", c)
+    # qml:WallpaperPane.qml:310 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.spec.source == = "wallhaven"
+      label = "Shape"
+      note = "Only wide pictures for wide screens (e.g. 21x9 for an ultrawide)."
+      # qml:WallpaperPane.qml:314 (Dropdown)
+      ui.Dropdown
+        implicitWidth = 200
+        options = [{ value : "", label : "Any shape" }
+        ,:
+          value = "landscape", label : "Any landscape"
+        ,:
+          value = "16x9,16x10", label : "16:9 and 16:10"
+        ,:
+          value = "21x9,32x9,48x9", label : "Ultrawide (21:9 and wider)"
+        value = pane.srcOpts.ratios or ""
+        onPicked = v => pane.setSrcOpt("ratios", v)
+    # qml:WallpaperPane.qml:323 (SettingsDivider)
+    ui.SettingsDivider
+      visible = pane.spec.source == = "reddit"
+    # qml:WallpaperPane.qml:324 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.spec.source == = "reddit"
+      label = "Subreddits"
+      note = "Separate with commas, e.g. EarthPorn, SkyPorn, CityPorn, wallpaper."
+      # qml:WallpaperPane.qml:328 (TextBox)
+      ui.TextBox
+        implicitWidth = 240
+        placeholder = "EarthPorn"
+        text = pane.srcOpts.subreddits or ""
+        onAccepted = pane.setSrcOpt("subreddits", text.trim())
+    # qml:WallpaperPane.qml:330 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.spec.source == = "reddit"
+      label = "Top posts of the"
+      # qml:WallpaperPane.qml:333 (Segmented)
+      ui.Segmented
+        options = [{ value : "day", label : "Day" }
+        ,:
+          value = "week", label : "Week"
+        ,:
+          value = "month", label : "Month"
+        value = pane.srcOpts.top or "day"
+        onPicked = v => pane.setSrcOpt("top", v)
+    # qml:WallpaperPane.qml:339 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.spec.source == = "reddit"
+      label = "Wide pictures only"
+      note = "Skip pictures narrower than your screen's shape."
+      # qml:WallpaperPane.qml:343 (Toggle)
+      ui.Toggle
+        checked = !!pane.srcOpts.minAspect
+        onToggled = c => pane.setSrcOpt("minAspect", c ? Math.round(Wallpaper.maxPx[0] / Wallpaper.maxPx[1] * 90) / 100 : 0)
+    # qml:WallpaperPane.qml:349 (SettingsDivider)
+    ui.SettingsDivider
+      visible = pane.spec.source == = "unsplash" or pane.spec.source == = "pexels"
+    # qml:WallpaperPane.qml:350 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.spec.source == = "unsplash" or pane.spec.source == = "pexels"
+      label = "Search for"
+      note = "Words such as forest, ocean, architecture. Empty: editors' picks."
+      # qml:WallpaperPane.qml:354 (TextBox)
+      ui.TextBox
+        implicitWidth = 240
+        placeholder = "Anything"
+        text = pane.srcOpts.query or ""
+        onAccepted = pane.setSrcOpt("query", text.trim())
+    # qml:WallpaperPane.qml:357 (SettingsDivider)
+    ui.SettingsDivider
+      visible = pane.spec.source == = "noaa"
+    # qml:WallpaperPane.qml:358 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.spec.source == = "noaa"
+      label = "Satellite"
+      note = "GOES-East sees the Americas and the Atlantic, GOES-West the Pacific."
+      # qml:WallpaperPane.qml:362 (Segmented)
+      ui.Segmented
+        options = [{ value : "GOES19", label : "GOES-East" }
+        ,:
+          value = "GOES18", label : "GOES-West"
+        value = pane.srcOpts.satellite or "GOES19"
+        onPicked = v => pane.setSrcOpt("satellite", v)
+    # qml:WallpaperPane.qml:369 (SettingsDivider)
+    ui.SettingsDivider
+      visible = pane.spec.source == = "bing" or pane.spec.source == = "spotlight"
+    # qml:WallpaperPane.qml:370 (SettingsRow)
+    ui.SettingsRow
+      visible = pane.spec.source == = "bing" or pane.spec.source == = "spotlight"
+      label = "Region"
+      note = "Different regions get different pictures and captions."
+      # qml:WallpaperPane.qml:374 (Dropdown)
+      ui.Dropdown
+        implicitWidth = 200
+        options = ["en-US", "en-GB", "en-CA", "en-AU", "en-IN", "de-DE", "fr-FR", "es-ES", "it-IT", "ja-JP", "zh-CN", "pt-BR"].map(m =>({ value : m, label : m }
+        value = pane.srcOpts.market or "en-US"
+        onPicked = v => pane.setSrcOpt("market", v)
+    # qml:WallpaperPane.qml:382 (SettingsDivider)
+    ui.SettingsDivider
+      visible = !!(pane.srcInfo and(pane.srcInfo.key or pane.spec.source == = "wallhaven"))
+    # qml:WallpaperPane.qml:383 (SettingsRow)
+    ui.SettingsRow
+      visible = !!(pane.srcInfo and(pane.srcInfo.key or pane.spec.source == = "wallhaven"))
+      label = Wallpaper.keys[pane.spec.source] ? "API key (saved)" : "API key"
+      note = pane.spec.source == = "wallhaven" ? "Optional: from wallhaven.cc/settings/account. Kept in your keyring." : "Kept in your keyring, or a private file if there's none. Press Return to save; empty removes it."
+      # qml:WallpaperPane.qml:388 (TextBox)
+      ui.TextBox
+        id = keyBox
+        implicitWidth = 240
+        placeholder = Wallpaper.keys[pane.spec.source] ? "••••••••  (saved)" : "Paste the key"
+        input.echoMode = TextInput.Password
+        onAccepted = { const v = text.trim(); const src = pane.spec.source; Wallpaper.setKey(src, v,() => { if(v) Wallpaper.fetch(src, 0, true); }); text = ""; }
+    # qml:WallpaperPane.qml:401 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:WallpaperPane.qml:402 (Item)
+    ui.Box
+      width = parent.width
+      implicitHeight = 40
+      # qml:WallpaperPane.qml:405 (PushButton)
+      ui.PushButton
+        anchors.verticalCenter = parent.verticalCenter
+        text = Wallpaper.busy[pane.spec.source] ? "Downloading…" : "Get a new picture now"
+        enabled = !Wallpaper.busy[pane.spec.source]
+        onClicked = Wallpaper.fetch(pane.spec.source, 0, true)
+  # qml:WallpaperPane.qml:415 (SettingsGroup)
+  ui.SettingsGroup
+    visible = pane.spec.type == = "folder"
+    # qml:WallpaperPane.qml:417 (SettingsRow)
+    ui.SettingsRow
+      label = "Change picture"
+      note = "How often the slideshow moves on."
+      # qml:WallpaperPane.qml:420 (Dropdown)
+      ui.Dropdown
+        implicitWidth = 180
+        options = [1, 5, 15, 30, 60, 180, 1440].map(m =>({ value : m, label : m < 60 ? "Every " + m +(m == = 1 ? " minute" : " minutes") : m == = 1440 ? "Every day" : "Every " +(m / 60) +(m == = 60 ? " hour" : " hours") }
+        value = Number(pane.spec.interval) or 30
+        onPicked = v => pane.choose(Object.assign({ }
+        ,:
+          interval = v
+    # qml:WallpaperPane.qml:427 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:WallpaperPane.qml:428 (SettingsRow)
+    ui.SettingsRow
+      label = "Random order"
+      # qml:WallpaperPane.qml:430 (Toggle)
+      ui.Toggle
+        checked = !!pane.spec.shuffle
+        onToggled = c => pane.choose(Object.assign({ }
+        ,:
+          shuffle = c
+    # qml:WallpaperPane.qml:432 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:WallpaperPane.qml:433 (SettingsRow)
+    ui.SettingsRow
+      label = "Include subfolders"
+      # qml:WallpaperPane.qml:435 (Toggle)
+      ui.Toggle
+        checked = !!pane.spec.recursive
+        onToggled = c => pane.choose(Object.assign({ }
+        ,:
+          recursive = c
+  Tile:
+    # qml:WallpaperPane.qml:441 (MouseArea)
+    ui.MouseArea
+      id = tile
+      mut tspec: Any = null
+      mut name: String = ""
+      mut thumb: String = ""
+      mut icon: String = ""
+      mut tip: String = ""
+      mut removable: bool = false
+      mut action: bool = false
+      mut shaderUrl: String = ""
+      # signal removeRequested()
+      width = 150
+      height = 116
+      hoverEnabled = true
+      cursorShape = Qt.PointingHandCursor
+      acceptedButtons = Qt.LeftButton
+      onClicked = if(tspec) pane.choose(tspec)
+      # qml:WallpaperPane.qml:458 (Rectangle)
+      ui.Rect
+        id = box
+        width = parent.width
+        height = 84
+        radius = 9
+        color = tile.action ? "transparent" : Theme.bgAlt
+        border.width = tile.tspec and pane.isCurrent(tile.tspec) ? 3 : 1
+        border.color = tile.tspec and pane.isCurrent(tile.tspec) ? Theme.accent : tile.action ? Theme.fgDim : Theme.border
+        clip = true
+        # qml:WallpaperPane.qml:467 (Image)
+        ui.Image
+          anchors.fill = parent
+          anchors.margins = box.border.width
+          visible = tile.thumb != = ""
+          source = tile.thumb ? "file://" + tile.thumb : ""
+          fillMode = Image.PreserveAspectCrop
+          asynchronous = true
+          sourceSize.width = 300
+        # qml:WallpaperPane.qml:476 (Loader)
+        ui.Loader
+          anchors.fill = parent
+          anchors.margins = box.border.width
+          active = tile.shaderUrl != = ""
+          sourceComponent:
+            # qml:WallpaperPane.qml:480 (ShaderEffect)
+            ui.ShaderEffect
+              mut iTime: i64 = 18.0
+              mut res: size = Qt.size(width, height)
+              mut dark: i64 = Theme.dark ? 1 : 0
+              fragmentShader = tile.shaderUrl NumberAnimation on
+              iTime:
+                running = tile.containsMouse
+                from = 18
+                to = 1018
+                duration = 1000000
+                loops = Animation.Infinite
+        # qml:WallpaperPane.qml:489 (Icon)
+        ui.Icon
+          anchors.centerIn = parent
+          visible = tile.thumb == = "" and tile.shaderUrl == = ""
+          implicitSize = 32
+          name = tile.icon or "preferences-desktop-wallpaper"
+        # qml:WallpaperPane.qml:495 (MouseArea)
+        ui.MouseArea
+          visible = tile.removable and tile.containsMouse
+          anchors:
+            top = parent.top
+            right = parent.right
+            margins = 4
+          width = 20
+          height = 20
+          onClicked = tile.removeRequested()
+          # qml:WallpaperPane.qml:500 (Rectangle)
+          ui.Rect
+            anchors.fill = parent
+            radius = 10
+            color = Qt.rgba(0, 0, 0, 0.6)
+          # qml:WallpaperPane.qml:501 (Label)
+          ui.Label
+            anchors.centerIn = parent
+            text = "×"
+            color = "white"
+      # qml:WallpaperPane.qml:504 (Label)
+      ui.Label
+        anchors.top = box.bottom
+        anchors.topMargin = 4
+        width = parent.width
+        horizontalAlignment = Text.AlignHCenter
+        text = tile.name
+        font.pointSize = Theme.smallFontSize
+        color = tile.tspec and pane.isCurrent(tile.tspec) ? Theme.fg : Theme.fgDim
+      # qml:WallpaperPane.qml:513 (Tooltip)
+      ui.Tooltip
+        anchorItem = box
+        text = tile.tip
+        hovered = tile.containsMouse and tile.tip != = ""
+  Section:
+    # qml:WallpaperPane.qml:515 (ColumnLayout)
+    ui.Column
+      mut title: String = None
+      mut note: String = ""
+      mut tiles: Any = flow.data
+      Layout.fillWidth = true
+      spacing = 6
+      # qml:WallpaperPane.qml:521 (Label)
+      ui.Label
+        text = parent.title
+        font.weight = Font.DemiBold
+        Layout.fillWidth = true
+      # qml:WallpaperPane.qml:522 (Label)
+      ui.Label
+        visible = parent.note != = ""
+        text = parent.note
+        Layout.fillWidth = true
+        color = Theme.fgDim
+        font.pointSize = Theme.smallFontSize
+        wrapMode = Text.Wrap
+        elide = Text.ElideNone
+      # qml:WallpaperPane.qml:531 (Flow)
+      ui.Flow
+        id = flow
+        Layout.fillWidth = true
+        spacing = 12
+  # qml:WallpaperPane.qml:533
+  def sourceThumb id:Any -> Any
+    { const it = Wallpaper.currentItem(id); return it ? it.file : ""; }
+  # qml:WallpaperPane.qml:538 (Section)
+  ui.Section
+    title = "Pictures of the day"
+    note = "A new picture from the web every day (or more often), with its story. Go back through earlier ones with Previous."
+    # qml:WallpaperPane.qml:541 (Repeater)
+    ui.List
+      model = Wallpaper.sources.filter(s => s.group == = "daily")
+      # qml:WallpaperPane.qml:543 (Tile)
+      ui.Tile
+        mut modelData: Any = None
+        tspec = ({ type : "potd", source : modelData.id }
+        name = modelData.name
+        thumb = pane.sourceThumb(modelData.id)
+        icon = "internet-services"
+        tip = modelData.note
+  # qml:WallpaperPane.qml:554 (Section)
+  ui.Section
+    title = "Dynamic"
+    note = "Wallpapers that change with the time of day or follow light and dark mode. Add GNOME XML sets, macOS .heic dynamic desktops or a folder with a dynamic.json."
+    # qml:WallpaperPane.qml:557 (Repeater)
+    ui.List
+      model = Wallpaper.dynamicSets.concat((pane.cfg.added or[]).filter(a => a.type == = "dynamic"))
+      # qml:WallpaperPane.qml:559 (Tile)
+      ui.Tile
+        mut modelData: Any = None
+        tspec = ({ type : "dynamic", path : modelData.path, index : modelData.index or 0 }
+        name = modelData.name or pane.baseName(modelData.path)
+        thumb = modelData.preview or ""
+        icon = "preferences-desktop-wallpaper"
+        tip = modelData.kind == = "time" or modelData.kind == = "heic" ? "Changes through the day" : modelData.kind == = "appearance" ? "Light and dark versions" : ""
+        removable = modelData.type == = "dynamic"
+        onRemoveRequested = Wallpaper.removeItem(modelData.path)
+    # qml:WallpaperPane.qml:570 (Tile)
+    ui.Tile
+      action = true
+      name = "Add…"
+      icon = "list-add"
+      tip = "Choose a .heic, a GNOME .xml or a dynamic.json"
+      onClicked = { dynDialog.open(); }
+  # qml:WallpaperPane.qml:579 (Section)
+  ui.Section
+    title = "Animated"
+    note = "Videos (MP4, WebM, MKV) play silently, decoded by the graphics card. Videos in ~/Videos/Wallpapers show up here by themselves."
+    # qml:WallpaperPane.qml:582 (Repeater)
+    ui.List
+      model = Wallpaper.mediaItems.filter(m => m.kind == = "video").concat((pane.cfg.added or[]).filter(a => a.type == = "video"))
+      # qml:WallpaperPane.qml:584 (Tile)
+      ui.Tile
+        mut modelData: Any = None
+        tspec = ({ type : "video", path : modelData.path }
+        name = modelData.name or pane.baseName(modelData.path)
+        thumb = { void Wallpaper.posters; return Wallpaper.poster(modelData.path, "video"); }
+        icon = "video-x-generic"
+        removable = modelData.type == = "video"
+        onRemoveRequested = Wallpaper.removeItem(modelData.path)
+    # qml:WallpaperPane.qml:594 (Tile)
+    ui.Tile
+      action = true
+      name = "Add video…"
+      icon = "list-add"
+      onClicked = videoDialog.open()
+  # qml:WallpaperPane.qml:602 (Section)
+  ui.Section
+    title = "Shaders"
+    note = "Moving pictures drawn by the graphics card, light or dark with your appearance. Add a Shadertoy shader (a .glsl file with mainImage) to make your own."
+    # qml:WallpaperPane.qml:605 (Repeater)
+    ui.List
+      model = Wallpaper.shaders.concat(Wallpaper.mediaItems.filter(m => m.kind == = "shader"),(pane.cfg.added or[]).filter(a => a.type == = "shader"))
+      # qml:WallpaperPane.qml:608 (Tile)
+      ui.Tile
+        mut modelData: Any = None
+        tspec = ({ type : "shader", path : modelData.path }
+        name = modelData.name or pane.baseName(modelData.path)
+        shaderUrl = modelData.path.startsWith("builtin:") ? Wallpaper.shaderUrl(modelData.path) : ""
+        thumb = modelData.path.startsWith("builtin:") ? "" :(Wallpaper.posters[modelData.path] or "")
+        icon = "applications-graphics"
+        tip = modelData.note or ""
+        removable = modelData.type == = "shader"
+        onRemoveRequested = Wallpaper.removeItem(modelData.path)
+    # qml:WallpaperPane.qml:620 (Tile)
+    ui.Tile
+      action = true
+      name = "Add shader…"
+      icon = "list-add"
+      onClicked = shaderDialog.open()
+  # qml:WallpaperPane.qml:628 (Section)
+  ui.Section
+    title = "Wallpaper Engine"
+    note = Wallpaper.weProjects.length ?
+    Scenes, videos and web wallpapers from Wallpaper Engine on Steam, played by linux-wallpaperengine. Subscribe to more in the Steam Workshop; they appear here. = "Install Wallpaper Engine from Steam to use its wallpapers here (played by linux-wallpaperengine)."
+    # qml:WallpaperPane.qml:633 (Repeater)
+    ui.List
+      model = Wallpaper.weProjects
+      # qml:WallpaperPane.qml:635 (Tile)
+      ui.Tile
+        mut modelData: Any = None
+        tspec = ({ type : "we", path : modelData.path, title : modelData.title, preview : modelData.preview }
+        name = modelData.title
+        thumb = modelData.preview
+        icon = "applications-games"
+        tip = (modelData.type == = "scene" ? "Scene" : modelData.type == = "video" ? "Video" : modelData.type == = "web" ? "Web page" : modelData.type) +(modelData.workshop ? " from the Workshop" : "")
+  # qml:WallpaperPane.qml:647 (Section)
+  ui.Section
+    title = "Your pictures"
+    note = "A picture of your own, or a folder shown as a slideshow."
+    # qml:WallpaperPane.qml:650 (Repeater)
+    ui.List
+      model = (pane.cfg.folders or[])
+      # qml:WallpaperPane.qml:652 (Tile)
+      ui.Tile
+        mut modelData: Any = None
+        tspec = ({ type : "folder", path : modelData.path, interval : modelData.interval or 30, shuffle : modelData.shuffle != = false, recursive : modelData.recursive != = false }
+        name = pane.baseName(modelData.path) or modelData.path
+        thumb = { void Wallpaper.folders; const f = Wallpaper.folderFiles(tspec); return f.length ? f[0] : ""; }
+        icon = "folder-pictures"
+        tip = "Slideshow of " + modelData.path
+        removable = true
+        onRemoveRequested = Wallpaper.removeItem(modelData.path)
+    # qml:WallpaperPane.qml:664 (Repeater)
+    ui.List
+      model = (pane.cfg.added or[]).filter(a => a.type == = "image")
+      # qml:WallpaperPane.qml:666 (Tile)
+      ui.Tile
+        mut modelData: Any = None
+        tspec = ({ type : "image", path : modelData.path }
+        name = pane.baseName(modelData.path)
+        thumb = modelData.path
+        removable = true
+        onRemoveRequested = Wallpaper.removeItem(modelData.path)
+    # qml:WallpaperPane.qml:675 (Tile)
+    ui.Tile
+      action = true
+      name = "Add picture…"
+      icon = "list-add"
+      onClicked = imageDialog.open()
+    # qml:WallpaperPane.qml:681 (Tile)
+    ui.Tile
+      action = true
+      name = "Add folder…"
+      icon = "folder-new"
+      onClicked = folderDialog.open()
+  # qml:WallpaperPane.qml:689 (Section)
+  ui.Section
+    title = "Photos from the web"
+    note = "Photo sites with millions of pictures: pick words to search for below once chosen. Unsplash, Pexels and Flickr need a free key."
+    # qml:WallpaperPane.qml:692 (Repeater)
+    ui.List
+      model = Wallpaper.sources.filter(s => s.group == = "web")
+      # qml:WallpaperPane.qml:694 (Tile)
+      ui.Tile
+        mut modelData: Any = None
+        tspec = ({ type : "potd", source : modelData.id }
+        name = modelData.name
+        thumb = pane.sourceThumb(modelData.id)
+        icon = "internet-web-browser"
+        tip = modelData.note
+  # qml:WallpaperPane.qml:707 (Label)
+  ui.Label
+    text = "Animation"
+    font.weight = Font.DemiBold
+  # qml:WallpaperPane.qml:708 (SettingsGroup)
+  ui.SettingsGroup
+    # qml:WallpaperPane.qml:709 (SettingsRow)
+    ui.SettingsRow
+      label = "Still image only"
+      note = "Never animate: videos, shaders and Wallpaper Engine show a still picture instead."
+      # qml:WallpaperPane.qml:712 (Toggle)
+      ui.Toggle
+        checked = !!pane.cfg.stillOnly
+        onToggled = c => Settings.set("wallpaper.stillOnly", c)
+    # qml:WallpaperPane.qml:714 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:WallpaperPane.qml:715 (SettingsRow)
+    ui.SettingsRow
+      label = "Frame rate"
+      note = "For shaders and Wallpaper Engine. Lower uses less power."
+      enabled = !pane.cfg.stillOnly
+      # qml:WallpaperPane.qml:719 (Segmented)
+      ui.Segmented
+        options = [15, 24, 30, 60].map(f =>({ value : f, label : f + " fps" }
+        value = Number(pane.cfg.fps) or 30
+        onPicked = v => Settings.set("wallpaper.fps", v)
+    # qml:WallpaperPane.qml:725 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:WallpaperPane.qml:726 (SettingsRow)
+    ui.SettingsRow
+      label = "Shader quality"
+      note = "Shaders are soft, so half resolution looks the same at a quarter of the work."
+      enabled = !pane.cfg.stillOnly
+      # qml:WallpaperPane.qml:730 (Segmented)
+      ui.Segmented
+        options = [{ value : 0.5, label : "Half" }
+        ,:
+          value = 0.75, label : "High"
+        ,:
+          value = 1, label : "Full"
+        value = Number(pane.cfg.shaderScale) or 0.5
+        onPicked = v => Settings.set("wallpaper.shaderScale", v)
+    # qml:WallpaperPane.qml:736 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:WallpaperPane.qml:737 (SettingsRow)
+    ui.SettingsRow
+      label = "Pause when windows cover the screen"
+      note = "Stop animating a screen whose desktop you can't see anyway."
+      enabled = !pane.cfg.stillOnly
+      # qml:WallpaperPane.qml:741 (Toggle)
+      ui.Toggle
+        checked = pane.cfg.pauseCovered != = false
+        onToggled = c => Settings.set("wallpaper.pauseCovered", c)
+    # qml:WallpaperPane.qml:743 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:WallpaperPane.qml:744 (SettingsRow)
+    ui.SettingsRow
+      label = "Pause while an app is full screen"
+      note = "Leaves the graphics card to games and videos."
+      enabled = !pane.cfg.stillOnly
+      # qml:WallpaperPane.qml:748 (Toggle)
+      ui.Toggle
+        checked = pane.cfg.pauseFullscreen != = false
+        onToggled = c => Settings.set("wallpaper.pauseFullscreen", c)
+    # qml:WallpaperPane.qml:750 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:WallpaperPane.qml:751 (SettingsRow)
+    ui.SettingsRow
+      label = "Pause on battery"
+      enabled = !pane.cfg.stillOnly
+      # qml:WallpaperPane.qml:754 (Toggle)
+      ui.Toggle
+        checked = pane.cfg.pauseBattery != = false
+        onToggled = c => Settings.set("wallpaper.pauseBattery", c)
+    # qml:WallpaperPane.qml:756 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:WallpaperPane.qml:757 (SettingsRow)
+    ui.SettingsRow
+      label = "Pause when idle or locked"
+      note = "Once the screen locks or turns off (Sleep & Power)."
+      enabled = !pane.cfg.stillOnly
+      # qml:WallpaperPane.qml:761 (Toggle)
+      ui.Toggle
+        checked = pane.cfg.pauseIdle != = false
+        onToggled = c => Settings.set("wallpaper.pauseIdle", c)
+    # qml:WallpaperPane.qml:763 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:WallpaperPane.qml:764 (SettingsRow)
+    ui.SettingsRow
+      label = "Wallpaper Engine sound"
+      note = "Some Wallpaper Engine wallpapers play music or sounds."
+      # qml:WallpaperPane.qml:767 (Toggle)
+      ui.Toggle
+        checked = !!pane.cfg.weAudio
+        onToggled = c => Settings.set("wallpaper.weAudio", c)
+  # qml:WallpaperPane.qml:773
+  def localPath url:Any -> Any
+    { return decodeURIComponent(String(url).replace(/ ^ file : \ / \ FileDialog { id : imageDialog title : "Choose a picture" currentFolder : "file://" + Wallpaper.home + "/Pictures" nameFilters :["Pictures (*.jpg *.jpeg *.png *.webp *.jxl *.avif *.heic *.svg)", "All files (*)"] onAccepted : { const p = pane.localPath(selectedFile); Wallpaper.addItem("image", p); pane.choose({ type : "image", path : p }); } } FileDialog { id : videoDialog title : "Choose a video" currentFolder : "file://" + Wallpaper.home + "/Videos" nameFilters :["Videos (*.mp4 *.webm *.mkv *.mov *.m4v)", "All files (*)"] onAccepted : { const p = pane.localPath(selectedFile); Wallpaper.addItem("video", p); pane.choose({ type : "video", path : p }); } } FileDialog { id : shaderDialog title : "Choose a Shadertoy shader" currentFolder : "file://" + Wallpaper.home nameFilters :["Shaders (*.glsl *.frag *.fs)", "All files (*)"] onAccepted : { const p = pane.localPath(selectedFile); Wallpaper.addItem("shader", p); pane.choose({ type : "shader", path : p }); } } FileDialog { id : dynDialog title : "Choose a dynamic wallpaper" currentFolder : "file://" + Wallpaper.home + "/Pictures" nameFilters :["Dynamic wallpapers (*.heic *.heif *.xml *.json)", "All files (*)"] onAccepted : { let p = pane.localPath(selectedFile); if(p.endsWith("/dynamic.json")) p = p.replace(/ \ / dynamic \.json $ /, ""); Wallpaper.addItem("dynamic", p); pane.choose({ type : "dynamic", path : p, index : 0 }); } } FolderDialog { id : folderDialog title : "Choose a folder of pictures" currentFolder : "file://" + Wallpaper.home + "/Pictures" onAccepted : { const p = pane.localPath(selectedFolder); Wallpaper.addFolder(p); pane.choose({ type : "folder", path : p, interval : 30, shuffle : true, recursive : true }); } } }

@@ -1,0 +1,73 @@
+## Auto-ported from video.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## A still from a video in process (CLAUDE.md: no ffmpeg CLI): libav through
+## ffmpeg-next, scaled with swscale, saved as PNG (or through libvips as
+## JPEG etc. when the name says so).
+# use anyhow::{Context,Result,bail}
+# use ffmpeg_nextasff
+## Writes the frame at about `at_secs` (the first one if the video is
+## shorter), `width` pixels wide (None = as is), to `dest`.
+# rs:video.rs:10
+def frame path:String at_secs:f64 width:Option[i64] dest:String -> Result[i64]
+  ff_init?
+  mut ictx = (ff_format_input path).with_context (fn () = path)?
+  mut stream = (ictx.streams.best ff_media_Type_Video).context "no video stream"?
+  mut idx = stream.index
+  mut dec = (ff_codec_context_Context_from_parameters stream.parameters?).decoder.video?
+  if at_secs > 0.0
+    mut ts = at_secs * f64_from ff_ffi_AV_TIME_BASE
+    if (ictx.seek ts (0..ts)).is_none
+      ictx.seek 0 (0..0)
+  _tup0 = [dec.width, dec.height]
+  mut sw = _tup0[0]
+  mut sh = _tup0[1]
+  if (sw == 0) or (sh == 0)
+    bail_macro "the video has no size"
+  mut tw = (width ?? sw).rs_compat.max_i64 2 & not 1
+  mut th = ((((sh as f64) * (tw as f64)) / (sw as f64)).round).rs_compat.max_i64 2 & not 1
+  mut scaler = ff_software_scaling_Context_get dec.format sw sh ff_format_Pixel_RGB24 tw th ff_software_scaling_Flags_BILINEAR?
+  mut got: Option[Video] = None
+  mut decoded = ff_frame_Video_empty
+  for _for1 in ictx.packets
+    mut s = _for1[0]
+    mut packet = _for1[1]
+    if s.index != idx
+      continue
+    if (dec.send_packet packet).is_none
+      continue
+    if (dec.receive_frame decoded).is_some
+      mut rgb = ff_frame_Video_empty
+      scaler.run decoded rgb?
+      got = Some rgb
+      break
+  if got.is_none
+    dec.send_eof
+    if (dec.receive_frame decoded).is_some
+      mut rgb = ff_frame_Video_empty
+      scaler.run decoded rgb?
+      got = Some rgb
+  mut rgb = got.context "no frame could be decoded"?
+  _tup2 = [rgb.stride 0, rgb.data 0]
+  mut stride = _tup2[0]
+  mut data = _tup2[1]
+  mut px = []
+  for y in 0..th
+    px.extend_from_slice data[(y * stride):(y * stride) + (tw * 3)]
+  mut png_path = rs_compat.if_else (dest.to_lower.ends_with ".png") dest "$dest.frame.png"
+  if true
+    mut f = (create png_path).with_context (fn () = png_path)?
+    mut enc = png_Encoder_new (rs_compat.default_new f) tw th
+    enc.set_color png_ColorType_Rgb
+    enc.set_depth png_BitDepth_Eight
+    enc.write_header?.write_image_data px?
+  if png_path != dest
+    mut r = crate_vips_convert png_path dest
+    remove_file png_path
+    r.map_err anyhow_Error_msg?
+  Ok 
+

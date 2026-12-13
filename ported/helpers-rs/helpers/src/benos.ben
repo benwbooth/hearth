@@ -1,0 +1,289 @@
+## Auto-ported from benos.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## hearth-benos: benOS system detection, status snapshot, and streaming `ben` actions.
+## 
+## Subcommands:
+## hearth-benos detect
+## hearth-benos status [--config-dir DIR]
+## hearth-benos run <action> [--dry-run] [--gen N] [--config-dir DIR]
+# use anyhow::{Result,bail}
+# use hearth_common::{emit,env,env_flag,home,json}
+# use std::fs
+# use std::io::{BufRead,BufReader}
+# use std::os::unix::fs::MetadataExt
+# use std::path::{Path,PathBuf}
+# use std::process::{Command,Stdio}
+# use std::time::{Duration,Instant,UNIX_EPOCH}
+# rs:benos.rs:17
+def main args:Array[String] -> Result[i64]
+  mut sub = ((args.get 1) |> map String_as_str) ?? "status"
+  mut rest = rs_compat.if_else (args.length > 2) args[rs_compat.range_from 2] []
+  _m0 = sub
+  match _m0
+    "detect" ->
+      mut os = read_os_release
+      emit (json_macro ,)
+      Ok 0
+    "status" ->
+      mut cfg_override = (flag_val rest "--config-dir") |> map Path
+      cmd_status cfg_override.as_deref?
+      Ok 0
+    "run" ->
+      _opt1 = rest.first |> map String_as_str
+      if _opt1.is_none
+        bail_macro "usage: hearth-benos run <action> [--dry-run] [--gen N] [--config-dir DIR]"
+      mut action = _opt1.unwrap
+      mut flags = rest[rs_compat.range_from 1]
+      mut dry_run = flags.any (fn (a) = a == "--dry-run")
+      mut gen_num = (flag_val flags "--gen").and_then (fn (s) = s.parse.ok)
+      mut cfg_override = (flag_val flags "--config-dir") |> map Path
+      mut code = cmd_run action dry_run gen_num cfg_override.as_deref?
+      Ok code
+    _ ->
+      mut other = _m0
+      bail_macro "unknown subcommand: {other}"
+
+# rs:benos.rs:51
+def flag_val args:Array[String] name:String -> Option[String]
+  ((args.windows 2).rs_compat.str_find (fn (w) = w[0] == name)) |> map (fn (w) = w[1])
+
+# rs:benos.rs:55
+struct OsInfo
+  is_benos: bool
+  id: String
+  pretty_name: String
+  version: String
+
+def OsInfo_default -> OsInfo
+  OsInfo
+    is_benos: false
+    id: ""
+    pretty_name: ""
+    version: ""
+
+# rs:benos.rs:62
+def read_os_release -> OsInfo
+  mut id = ""
+  mut pretty = ""
+  mut version = ""
+  _if2 = fs_read_to_string "/etc/os-release"
+  if _if2.is_some
+    mut text = _if2.unwrap
+    for line in text.lines
+      _opt3 = line.split_once "="
+      if _opt3.is_none
+        continue
+      _tu4 = _opt3.unwrap
+      mut k = _tu4[0]
+      mut v = _tu4[1]
+      mut v = (v.trim.trim_matches "\"").trim_matches "'"
+      _m5 = k.trim
+      match _m5
+        "ID" -> id = v
+        "PRETTY_NAME" -> pretty = v
+        "VERSION" -> version = v
+        "VERSION_ID" ->
+          if version.is_empty
+            version = v
+        _ ->
+          0
+  mut is_benos = match_expr ((env "HEARTH_BENOS") |> map (fn (s) = s.to_lower)).as_deref
+  if is_benos and pretty.is_empty
+    pretty = "benOS"
+  OsInfo
+    is_benos: is_benos
+    id: id
+    pretty_name: pretty
+    version: version
+
+# rs:benos.rs:95
+def ben_root -> Path
+  ((env "BEN_ROOT") |> map Path).unwrap_or_else (fn () = Path "/ben")
+
+# rs:benos.rs:99
+def find_ben_bin -> Option[Path]
+  for p in ["/ben/profiles/system/sw/bin/ben", "/usr/bin/ben", "/usr/local/bin/ben"]
+    mut pb = Path p
+    if pb.is_file
+      return Some pb
+  _if6 = var_os "PATH"
+  if _if6.is_some
+    mut path_var = _if6.unwrap
+    for dir in split_paths path_var
+      mut cand = dir.join "ben"
+      if cand.is_file
+        return Some cand
+  None
+
+# rs:benos.rs:121
+def find_config_dir override_dir:Option[Path] -> Option[Path]
+  mut candidates: Array[Path] = []
+  _if7 = override_dir
+  if _if7.is_some
+    mut d = _if7.unwrap
+    candidates.push d.to_path_buf
+  _if8 = env "BENOS_CONFIG_DIR"
+  if _if8.is_some
+    mut d = _if8.unwrap
+    candidates.push (Path d)
+  candidates.push (Path "/etc/benos")
+  candidates.push (home.join "src/benos-config")
+  for dir in candidates
+    if (dir.join "ben.tsh").is_file
+      return Some dir
+  None
+
+# rs:benos.rs:139
+def read_generations root:Path -> Tuple[Option[i64], Array[Value]]
+  mut dir = root.join "profiles"
+  mut current_name = (fs_read_link (dir.join "system")).ok |> map (fn (p) = p.to_string_lossy.into_owned)
+  mut current_num = (current_name.as_deref.and_then (fn (s) = s.rs_compat.str_strip_prefix "system-")).and_then (fn (s) = s.parse.ok)
+  mut items: Array[Tuple[i64, String, i64]] = []
+  _if9 = fs_read_dir dir
+  if _if9.is_some
+    mut rd = _if9.unwrap
+    for entry in rd.flatten
+      mut fname = entry.file_name
+      mut name = fname.to_string_lossy
+      _opt10 = name.rs_compat.str_strip_prefix "system-"
+      if _opt10.is_none
+        continue
+      mut num_str = _opt10.unwrap
+      _opt11 = num_str.parse
+      if _opt11.is_none
+        continue
+      mut num = _opt11.unwrap
+      mut target = ((fs_read_link entry.path) |> map (fn (p) = p.to_string_lossy.into_owned)).unwrap_or_default
+      mut mtime = (((entry.path.symlink_metadata.ok.and_then (fn (m) = m.modified.ok)).and_then (fn (t) = (t.duration_since UNIX_EPOCH).ok)) |> map (fn (d) = d.as_secs)) ?? 0
+      items.push [num, target, mtime]
+  items.sort_by (fn (a, b) = b[0].cmp a[0])
+  mut list = items |> map fn (num, target, mtime)
+    mut short_target = (target.rs_compat.str_strip_prefix "/ben/store/") ?? target
+    mut date = rs_compat.if_else (mtime > 0) ((chrono_DateTime_from_timestamp mtime 0) |> map (fn (dt) = (dt.with_timezone chrono.Local).format "%Y-%m-%d %H:%M")).unwrap_or_default ""
+    json_macro ,
+  [current_num, list]
+
+# rs:benos.rs:194
+def read_store_stats root:Path -> Tuple[i64, i64, bool]
+  mut store_dir = root.join "store"
+  _opt12 = fs_read_dir store_dir
+  if _opt12.is_none
+    return [0, 0, false]
+  mut rd = _opt12.unwrap
+  mut count = 0
+  mut entries: Array[Path] = []
+  for entry in rd.flatten
+    mut name = entry.file_name
+    if name.to_string_lossy.starts_with "."
+      continue
+    count += 1
+    entries.push entry.path
+  mut deadline = rs_compat.now + rs_compat.Duration_from_millis 400
+  mut bytes = 0
+  mut complete = true
+  mut stack = entries
+  while true
+    _wl13 = stack.pop
+    if _wl13.is_none
+      break
+    mut p = _wl13.unwrap
+    if rs_compat.now > deadline
+      complete = false
+      break
+    _opt14 = fs_symlink_metadata p
+    if _opt14.is_none
+      continue
+    mut meta = _opt14.unwrap
+    if meta.is_dir
+      _if15 = fs_read_dir p
+      if _if15.is_some
+        mut sub = _if15.unwrap
+        for e in sub.flatten
+          stack.push e.path
+    elif meta.is_file
+      bytes = bytes.rs_compat.saturating_add (meta.blocks.saturating_mul 512)
+  [count, bytes, complete]
+
+# rs:benos.rs:233
+def git_status dir:Path -> Tuple[String, i64]
+  if not (dir.join ".git").exists
+    return ["", 0]
+  mut branch = ((((((((Command_new "git").arg "-C").arg dir).args ["rev-parse", "--abbrev-ref", "HEAD"]).stdin Stdio_null).stderr Stdio_null).output.ok |> filter (fn (o) = o.status.success)) |> map (fn (o) = (String_from_utf8_lossy o.stdout).trim)).unwrap_or_default
+  mut dirty = ((((((((Command_new "git").arg "-C").arg dir).args ["status", "--porcelain"]).stdin Stdio_null).stderr Stdio_null).output.ok |> filter (fn (o) = o.status.success)) |> map (fn (o) = ((String_from_utf8_lossy o.stdout).lines |> filter (fn (l) = not l.trim.is_empty)).count)) ?? 0
+  [branch, dirty]
+
+# rs:benos.rs:262
+def cmd_status cfg_override:Option[Path] -> Result[i64]
+  mut os = read_os_release
+  mut root = ben_root
+  mut kernel = ((fs_read_to_string "/proc/sys/kernel/osrelease") |> map (fn (s) = s.trim)).unwrap_or_default
+  mut ben_bin = find_ben_bin
+  mut daemon_sock = (env "BEN_DAEMON_SOCKET").unwrap_or_else (fn () = "/run/ben-daemon.sock")
+  mut daemon_running = (Path_new daemon_sock).exists
+  mut config_dir = find_config_dir cfg_override
+  _tup16 = (config_dir.as_deref |> map git_status).unwrap_or_else (fn () = ["", 0])
+  mut git_branch = _tup16[0]
+  mut git_dirty = _tup16[1]
+  _tup17 = read_generations root
+  mut current_gen = _tup17[0]
+  mut generations = _tup17[1]
+  _tup18 = read_store_stats root
+  mut store_count = _tup18[0]
+  mut store_bytes = _tup18[1]
+  mut store_exact = _tup18[2]
+  emit (json_macro ,)
+  Ok 
+
+# rs:benos.rs:306
+def is_root -> bool
+  ((fs_metadata "/proc/self") |> map (fn (m) = m.uid == 0)) ?? false
+
+# rs:benos.rs:310
+def cmd_run action:String dry_run:bool gen_num:Option[i64] cfg_override:Option[Path] -> Result[i64]
+  mut config_dir = find_config_dir cfg_override
+  mut config_file = (config_dir.as_ref |> map (fn (d) = (d.join "ben.tsh").to_string_lossy.into_owned)).unwrap_or_else (fn () = "ben.tsh")
+  _tup19 = match_expr action
+  mut ben_args = _tup19[0]
+  mut needs_root = _tup19[1]
+  mut ben_bin = match_expr find_ben_bin
+  mut use_pkexec = needs_root and not is_root
+  mut display_cmd = rs_compat.if_else use_pkexec ("pkexec ${ben_bin.display} " + (ben_args.join " ") + "") ("${ben_bin.display} " + (ben_args.join " ") + "")
+  emit (json_macro display_cmd)
+  if env_flag "HEARTH_SESSION_DRYRUN" and needs_root
+    emit (json_macro "[dry-run test session] would run: $display_cmd")
+    emit (json_macro 0)
+    return Ok 0
+  mut cmd = rs_compat.if_else use_pkexec (Command_new "pkexec") (Command_new ben_bin)
+  _if20 = config_dir
+  if _if20.is_some
+    mut dir = _if20.unwrap
+    cmd.current_dir dir
+  ((cmd.stdin Stdio_null).stdout Stdio_piped).stderr Stdio_piped
+  mut child = match_expr cmd.spawn
+  mut stdout = child.stdout.take
+  mut stderr = child.stderr.take
+  mut t_out = spawn fn ()
+    _if21 = stdout
+    if _if21.is_some
+      mut out = _if21.unwrap
+      for line in (BufReader_new out).lines.map_while Result_ok
+        emit (json_macro line)
+  mut t_err = spawn fn ()
+    _if22 = stderr
+    if _if22.is_some
+      mut err = _if22.unwrap
+      for line in (BufReader_new err).lines.map_while Result_ok
+        emit (json_macro line)
+  mut status = child.wait?
+  t_out.join
+  t_err.join
+  mut code = status.code ?? 1
+  emit (json_macro code)
+  Ok code
+

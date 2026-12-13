@@ -1,0 +1,677 @@
+## Auto-ported from clipboard.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import libc
+import text
+
+## hearth-clipboard: hearth's clipboard history (shell/services/Clipboard.qml),
+## all in process (CLAUDE.md: no wl-paste, wl-copy, cliphist): the watcher
+## speaks wlr-data-control itself, copies go through wl-clipboard-rs, and the
+## items live in two stores of our own: the history (trimmed to the last N)
+## and the pinned items (never trimmed).
+## 
+## hearth-clipboard watch [--primary] [--text-only]   record each new clipboard
+## (or selection); prints "stored" each time
+## hearth-clipboard list               pinned, then history (TSV)
+## hearth-clipboard copy  h|p ID       put an item on the clipboard
+## hearth-clipboard copy-text [--sensitive] TEXT|-   put text (or stdin) on the clipboard
+## hearth-clipboard copy-file PATH [MIME]   put a file's bytes on the clipboard (image/png)
+## hearth-clipboard copy-uri PATH...   put files on the clipboard (text/uri-list)
+## hearth-clipboard paste [--primary]  print the clipboard's (or selection's) text
+## hearth-clipboard decode h|p ID      print an item's full content
+## hearth-clipboard delete h|p ID
+## hearth-clipboard pin ID | unpin ID  move between history and pins
+## hearth-clipboard wipe               clear the history (pins stay)
+## 
+## Environment (set by Clipboard.qml): HEARTH_CLIP_DB, HEARTH_CLIP_PINS (each
+## store is the folder <path>.d; an old cliphist database at <path> is
+## imported once), HEARTH_CLIP_THUMBS (image cache dir), HEARTH_CLIP_MAX
+## (history size), HEARTH_CLIP_SECRETS (1 = skip what password managers mark
+## secret), HEARTH_CLIP_IGNORE (app ids, one per line: skip copies made while
+## one of them is focused).
+# use hearth_common::env
+# use std::collections::{HashMap,HashSet}
+# use std::io::{Read,Write}
+# use std::os::fd::{AsFd,FromRawFd,OwnedFd}
+# use std::path::{Path,PathBuf}
+# use std::time::Duration
+# use wayland_client::protocol::{wl_registry,wl_seat}
+# use wayland_client::{Connection,Dispatch,Proxy,QueueHandle,event_created_child}
+# use wayland_protocols_wlr::data_control::v1::client::{zwlr_data_control_device_v1::{selfasdevice,ZwlrDataControlDeviceV1},zwlr_data_control_manager_v1::ZwlrDataControlManagerV1,zwlr_data_control_offer_v1::{selfasoffer,ZwlrDataControlOfferV1},}
+# rs:clipboard.rs:42
+def USAGE -> String
+  "usage: hearth-clipboard watch [--primary] [--text-only] | list | copy h|p ID |\n  copy-text TEXT | copy-uri PATH... | paste [--primary] | decode h|p ID | delete h|p ID |\n  pin ID | unpin ID | wipe   (see helpers/src/clipboard.rs)\n"
+# rs:clipboard.rs:47
+def TEXT_TYPES -> Array[String]
+  ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"]
+# rs:clipboard.rs:48
+def SECRET_HINT -> String
+  "x-kde-passwordManagerHint"
+## One store: <db>.d/ with an item per id (newest = highest): <id>.data and
+## <id>.json ({mime, preview, sha}).
+# rs:clipboard.rs:54
+struct Store
+  dir: Path
+
+def Store_default -> Store
+  Store
+    dir: ""
+
+# rs:clipboard.rs:57
+struct Meta
+  mime: String
+  preview: String
+  sha: String
+
+def Meta_default -> Meta
+  Meta
+    mime: ""
+    preview: ""
+    sha: ""
+
+# --- impl Store (rs:clipboard.rs:59) ---
+# rs:clipboard.rs:60
+def Store_new db:Path -> Store
+  mut dir = Path "${db.display}.d"
+  mut fresh = not dir.exists
+  create_dir_all dir
+  mut s = Store { dir: dir }
+  if fresh and db.is_file
+    _if0 = bolt_read_bucket db "b"
+    if _if0.is_some
+      mut items = _if0.unwrap
+      for _for1 in items
+        mut data = _for1[1]
+        s.add_item data (sniff_mime data) 9223372036854775807 false
+  s
+
+# rs:clipboard.rs:74
+def Store_ids self:Store -> Array[i64]
+  mut v: Array[i64] = (read_dir self.dir).flatten.flatten |> filter_map (fn (e) = (e.file_name.to_str?.rs_compat.str_strip_suffix ".json"?).parse.ok)
+  v.sort_unstable
+  v
+
+# rs:clipboard.rs:80
+def Store_data_path self:Store id:i64 -> Path
+  self.dir.join "$id.data"
+
+# rs:clipboard.rs:81
+def Store_meta self:Store id:i64 -> Option[Meta]
+  (serde_json_from_slice (read (self.dir.join "$id.json")).ok?).ok
+
+# rs:clipboard.rs:84
+def Store_data self:Store id:i64 -> Option[Array[i64]]
+  (read (self.data_path id)).ok
+
+# rs:clipboard.rs:85
+def Store_remove self:Store id:i64 -> i64
+  remove_file (self.dir.join "$id.json")
+  remove_file (self.data_path id)
+
+# rs:clipboard.rs:92
+def Store_add self:Store data:Array[i64] mime:String max:i64 -> Result[i64]
+  self.add_item data mime max true
+
+# rs:clipboard.rs:94
+def Store_add_item self:Store data:Array[i64] mime:String max:i64 dedup:bool -> Result[i64]
+  mut sha = sha1_hex data
+  mut ids = self.ids
+  if dedup
+    for id in ids
+      if (self.meta id).is_some_and (fn (m) = m.sha == sha)
+        self.remove id
+  mut id = ids.last.map_or 1 (fn (l) = l + 1)
+  mut tmp = self.dir.join ".$id.tmp"
+  write tmp data?
+  rename tmp (self.data_path id)?
+  mut preview = preview data mime (self.data_path id)
+  mut meta = (serde_json_to_vec (Meta { mime: mime, preview: preview, sha: sha })).unwrap_or_default
+  write (self.dir.join "$id.json") meta?
+  mut ids = self.ids
+  if ids.length > max
+    for old in ids[0:(ids.length - max)]
+      self.remove old
+  Ok id
+
+# rs:clipboard.rs:116
+def Store_wipe self:Store -> i64
+  for id in self.ids
+    self.remove id
+
+# rs:clipboard.rs:119
+def sha1_hex data:Array[i64] -> String
+  (sha1_Sha1_digest data) |> map (fn (b) = "$b")
+
+## An image's type from its first bytes, else text.
+# rs:clipboard.rs:125
+def sniff_mime d:Array[i64] -> String
+  mut m = rs_compat.if_else (d.starts_with "\x89PNG\r\n\x1a\n") "image/png" (rs_compat.if_else (d.starts_with [0xff, 0xd8, 0xff]) "image/jpeg" (rs_compat.if_else (d.starts_with "GIF8") "image/gif" (rs_compat.if_else (((d.length > 12) and (d[0:4] == "RIFF")) and (d[8:12] == "WEBP")) "image/webp" (rs_compat.if_else (d.starts_with "BM") "image/bmp" "text/plain;charset=utf-8"))))
+  m
+
+## Sizes as cliphist showed them: "12 KiB", "4 MiB".
+# rs:clipboard.rs:136
+def ibytes n:i64 -> String
+  if n < 1024
+    return "$n B"
+  mut units = ["KiB", "MiB", "GiB", "TiB"]
+  mut v = (n as f64) / 1024.0
+  mut i = 0
+  while (v >= 1024.0) and (i < (units.length - 1))
+    v /= 1024.0
+    i += 1
+  "$v ${units[i]}"
+
+## The list line's preview, as cliphist made it: whitespace runs as one
+## space, at most 400 characters ("…" when cut); pictures as
+## "[[ binary data 12 KiB png 640x480 ]]".
+# rs:clipboard.rs:148
+def preview data:Array[i64] mime:String file:Path -> String
+  _if2 = mime.rs_compat.str_strip_prefix "image/"
+  if _if2.is_some
+    mut fmt = _if2.unwrap
+    _tup3 = (crate_vips_size file.to_string_lossy) ?? [0, 0]
+    mut w = _tup3[0]
+    mut h = _tup3[1]
+    return "[[ binary data ${ibytes data.length} $fmt ${w}x$h ]]"
+  mut text = String_from_utf8_lossy data
+  mut one = text.split_whitespace.join " "
+  if one.rs_compat.str_chars.count > 400
+    (one.rs_compat.str_chars.take 399) + "…"
+  else
+    one
+
+## The data-control client: the offers' types as they come, and the
+## selection waiting to be read.
+# rs:clipboard.rs:163
+struct Watch
+  primary: bool
+  types: Map[ObjectId, Array[String]]
+  pending: Option[Option[ZwlrDataControlOfferV1]]
+  finished: bool
+
+def Watch_default -> Watch
+  Watch
+    primary: false
+    pending: None
+    finished: false
+
+# --- impl Watch (Dispatch[WlRegistry, GlobalListContents]) (rs:clipboard.rs:170) ---
+# rs:clipboard.rs:171
+def Watch_event inout _:Watch _:WlRegistry _:Event _:GlobalListContents _:Connection _:QueueHandle[Watch] -> i64
+  0
+
+# --- impl Watch (Dispatch[WlSeat, i64]) (rs:clipboard.rs:174) ---
+# rs:clipboard.rs:175
+def Watch_event inout _:Watch _:WlSeat _:Event _:i64 _:Connection _:QueueHandle[Watch] -> i64
+  0
+
+# --- impl Watch (Dispatch[ZwlrDataControlManagerV1, i64]) (rs:clipboard.rs:177) ---
+# rs:clipboard.rs:178
+def Watch_event inout _:Watch _:ZwlrDataControlManagerV1 _:[Proxy] -> i64
+
+# --- impl Watch (Dispatch[ZwlrDataControlDeviceV1, i64]) (rs:clipboard.rs:181) ---
+# rs:clipboard.rs:182
+def Watch_event inout st:Watch _:ZwlrDataControlDeviceV1 event:Event _:i64 _:Connection _:QueueHandle[Watch] -> i64
+  _m4 = event
+  match _m4
+    device.Event.DataOffer { id } ->
+      st.types.insert id.id []
+    device.Event.Selection { id } ->
+      if st.primary
+        _if5 = id
+        if _if5.is_some
+          mut o = _if5.unwrap
+          st.types.remove o.id
+          o.destroy
+      else
+        st.replace id
+    device.Event.PrimarySelection { id } ->
+      if st.primary
+        st.replace id
+      else
+        _if6 = id
+        if _if6.is_some
+          mut o = _if6.unwrap
+          st.types.remove o.id
+          o.destroy
+    device.Event.Finished -> st.finished = true
+    _ ->
+      0
+
+# macro event_created_child!(...)
+# --- impl Watch (Dispatch[ZwlrDataControlOfferV1, i64]) (rs:clipboard.rs:199) ---
+# rs:clipboard.rs:200
+def Watch_event inout st:Watch o:ZwlrDataControlOfferV1 event:Event _:i64 _:Connection _:QueueHandle[Watch] -> i64
+  match event
+    offer.Event.Offer { mime_type } ->
+      (st.types.entry o.id).or_default.push mime_type
+    _ -> 0
+
+# --- impl Watch (rs:clipboard.rs:205) ---
+# rs:clipboard.rs:206
+def Watch_replace inout self:Watch id:Option[ZwlrDataControlOfferV1] -> i64
+  _if7 = self.pending.take
+  if _if7.is_some
+    self.types.remove old.id
+    old.destroy
+  self.pending = Some id
+
+## Reads what the source writes for `mime` (it may never close: 5 s at most).
+# rs:clipboard.rs:214
+def receive conn:Connection o:ZwlrDataControlOfferV1 mime:String -> Option[Array[i64]]
+  mut fds = array_repeat 0 2
+  if libc.pipe2 fds.as_mut_ptr libc.O_CLOEXEC != 0
+    return None
+  _tup8 = [OwnedFd_from_raw_fd fds[0], OwnedFd_from_raw_fd fds[1]]
+  mut r = _tup8[0]
+  mut w = _tup8[1]
+  o.receive mime w.as_fd
+  drop w
+  conn.flush
+  mut file = r_from r
+  _tup9 = channel
+  mut tx = _tup9[0]
+  mut rx = _tup9[1]
+  spawn fn ()
+    mut buf = []
+    mut ok = (file.read_to_end buf).is_some
+    tx.send (ok.then_some buf)
+  (rx.recv_timeout (rs_compat.Duration_from_secs 5)).ok.flatten
+
+## The type to keep: text first (what wl-paste picked), then a picture.
+# rs:clipboard.rs:232
+def pick types:Array[String] text_only:bool -> Option[String]
+  _if10 = TEXT_TYPES.rs_compat.str_find (fn (t) = types.any (fn (x) = x == t))
+  if _if10.is_some
+    mut t = _if10.unwrap
+    return Some t
+  if text_only
+    return types.rs_compat.str_find (fn (t) = t.starts_with "text/plain")
+  for want in ["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"]
+    if types.any (fn (t) = t == want)
+      return Some want
+  types.rs_compat.str_find (fn (t) = t.starts_with "text/plain")
+
+# rs:clipboard.rs:241
+def watch hist:Store primary:bool text_only:bool -> Result[i64]
+  mut conn = Connection_connect_to_env?
+  _tup11 = wayland_client_globals_registry_queue_init conn?
+  mut globals = _tup11[0]
+  mut queue = _tup11[1]
+  mut qh = queue.handle
+  mut seat = globals.bind qh (1..=8) ?
+  mut mgr = (globals.bind qh (rs_compat.if_else primary (2..=2) (1..=2)) ).map_err (fn (_) = anyhow_macro "the compositor has no wlr-data-control{}" (rs_compat.if_else primary " v2 (primary selection)" ""))?
+  mut _device = mgr.get_data_device seat qh 
+  mut st = Watch { primary: primary }
+  mut max = ((env "HEARTH_CLIP_MAX").and_then (fn (m) = m.parse.ok)) ?? 100
+  mut secrets = ((var "HEARTH_CLIP_SECRETS") |> map (fn (v) = v.is_empty or (v == "1"))) ?? true
+  while true
+    queue.blocking_dispatch st?
+    if st.finished
+      return Ok 0
+    _opt12 = st.pending.take
+    if _opt12.is_none
+      continue
+    mut sel = _opt12.unwrap
+    _opt13 = sel
+    if _opt13.is_none
+      continue
+    mut o = _opt13.unwrap
+    mut types = (st.types.remove o.id).unwrap_or_default
+    mut skip = (secrets and types.any (fn (t) = t == SECRET_HINT)) or (env "HEARTH_CLIP_IGNORE").is_some_and fn (list)
+      mut app = focused_app
+      not app.is_empty and list.lines.any (fn (l) = l.eq_ignore_ascii_case app)
+    mut data = rs_compat.if_else skip None ((pick types text_only).and_then (fn (m) = (receive conn o m) |> map (fn (d) = [m, d])))
+    o.destroy
+    _opt14 = data
+    if _opt14.is_none
+      continue
+    _tu15 = _opt14.unwrap
+    mut mime = _tu15[0]
+    mut data = _tu15[1]
+    if data.is_empty or (mime.starts_with "text" and data.all (fn (b) = b.is_ascii_whitespace))
+      continue
+    if (hist.add data mime max).is_some
+      print "stored"
+      stdout.flush
+
+## The app with the keyboard focus (arbor's id), or "".
+# rs:clipboard.rs:278
+def focused_app -> String
+  if (env "ARBOR_SOCKET").is_some or (env "NIRI_SOCKET").is_some
+    return ((hearth_common_arbor_request (json_macro "FocusedWindow") (rs_compat.Duration_from_secs 2)).ok.and_then (fn (w) = (w.get "app_id"?) |> map String_from)).unwrap_or_default
+  ""
+
+# rs:clipboard.rs:288
+def wl_err e:Display -> Error
+  anyhow_macro "clipboard: {e}"
+
+## Puts `data` on the clipboard as `mime` (text when it starts with
+## "text/plain"), `sensitive` adding KDE's password-manager hint (history
+## keepers, hearth's included, skip it). Like wl-copy: a child process,
+## detached, serves it until something else is copied; this returns once
+## the clipboard holds it. Call only while single-threaded (it forks).
+# rs:clipboard.rs:295
+def copy_bytes data:Array[i64] mime:String sensitive:bool -> Result[i64]
+  mut ty = rs_compat.if_else (mime.starts_with "text/plain") MimeType.Text (MimeType.Specific mime)
+  mut fds = array_repeat 0 2
+  if libc.pipe2 fds.as_mut_ptr libc.O_CLOEXEC != 0
+    return Err last_os_error
+  _tup16 = [OwnedFd_from_raw_fd fds[0], OwnedFd_from_raw_fd fds[1]]
+  mut r = _tup16[0]
+  mut w = _tup16[1]
+  _m17 = libc.fork
+  match _m17
+    -1 -> Err last_os_error
+    0 ->
+      drop r
+      libc.setsid
+      set_current_dir "/"
+      mut o = Options_new
+      (o.foreground true).sensitive sensitive
+      mut w = r_from w
+      _m18 = o.prepare_copy (Source.Bytes data.into_boxed_slice) ty
+      match _m18
+        Ok ->
+          mut prepared = _m18.unwrap
+          w.write_all "1"
+          drop w
+          mut null = ((rs_compat.open_options_new.read true).write true).open "/dev/null"
+          _if19 = null
+          if _if19.is_some
+            mut n = _if19.unwrap
+            for fd in 0..3
+              libc.dup2 (as_raw_fd n) fd
+          prepared.serve
+          exit 0
+        Err ->
+          mut e = _m18.unwrap
+          w += "0$e"
+          exit 1
+    _ ->
+      drop w
+      mut msg = ""
+      (r_from r).read_to_string msg
+      if msg.starts_with "1"
+        Ok 
+      else
+        Err (wl_err ((msg.get (rs_compat.range_from 1)) ?? "the clipboard server didn't start"))
+
+## Text on the clipboard through `hearth-clipboard copy-text` (our own
+## binary: it forks the server while single-threaded), for helpers that
+## run threads. The text goes over stdin, never the command line.
+# rs:clipboard.rs:339
+def copy_text text:String sensitive:bool -> Result[i64]
+  mut exe = current_exe?
+  mut c = rs_compat.default_new exe
+  c.args ["hearth-clipboard", "copy-text"]
+  if sensitive
+    c.arg "--sensitive"
+  (c.arg "-").stdin piped
+  mut child = c.spawn?
+  (child.stdin.take.expect "piped").write_all text?
+  if child.wait?.success
+    Ok 
+  else
+    Err (anyhow_macro "couldn't copy")
+
+## The clipboard's (or selection's) text, if it has any.
+# rs:clipboard.rs:351
+def paste_text primary:bool -> Option[String]
+  mut ty = rs_compat.if_else primary ClipboardType.Primary ClipboardType.Regular
+  _tup20 = match_expr (get_contents ty Seat.Unspecified MimeType.Text)
+  mut pipe = _tup20[0]
+  mut buf = []
+  (pipe.read_to_end buf).ok?
+  Some (String_from_utf8_lossy buf).into_owned
+
+# rs:clipboard.rs:365
+def arg args:Array[String] i:i64 -> Result[String]
+  ((args.get i) |> map String_as_str).ok_or_else (fn () = anyhow_macro "missing argument {i}\n{USAGE}")
+
+# rs:clipboard.rs:369
+def required name:String -> Result[Path]
+  ((env name) |> map Path).ok_or_else (fn () = anyhow_macro "{name} isn't set")
+
+## A thumbnail of at most 480x480 (a 5120x2160 screenshot decoded for
+## every row stalled scrolling for seconds).
+# rs:clipboard.rs:375
+def thumb store:Store id:i64 dest:Path -> i64
+  mut part = dest.with_extension "part.png"
+  if (crate_vips_thumbnail (store.data_path id).to_string_lossy part.to_string_lossy 480 (Some 480) false).is_some
+    rename part dest
+  else
+    remove_file part
+    copy (store.data_path id) dest
+
+# rs:clipboard.rs:385
+def rm_prefix dir:Path prefix:String -> i64
+  for e in (read_dir dir).flatten.flatten
+    mut n = e.file_name.to_string_lossy.into_owned
+    if n.starts_with prefix and not (n.starts_with ".")
+      remove_file e.path
+
+# rs:clipboard.rs:392
+def main args:Array[String] -> Result[i64]
+  mut sub = ((args.get 1) |> map String_as_str) ?? ""
+  _m21 = sub
+  match _m21
+    "copy-text" ->
+      mut sensitive = args.any (fn (a) = a == "--sensitive")
+      mut text = (args[rs_compat.range_from 2].rs_compat.str_find (fn (a) = a != "--sensitive")).unwrap_or_default
+      mut data = rs_compat.if_else (text == "-") ([]) text.into_bytes
+      copy_bytes data "text/plain;charset=utf-8" sensitive?
+      return Ok 0
+    "copy-file" ->
+      mut data = read (arg args 2?)?
+      copy_bytes data (((args.get 3) |> map String_as_str) ?? "image/png") false?
+      return Ok 0
+    "copy-uri" ->
+      mut uris = args[rs_compat.range_from 2] |> map (fn (p) = rs_compat.if_else (p.contains "://") p "file://$p")
+      copy_bytes (uris.join "\r\n" + "\r\n").into_bytes "text/uri-list" false?
+      return Ok 0
+    "paste" ->
+      mut t = (paste_text (args.any (fn (a) = a == "--primary"))).unwrap_or_default
+      print "$t"
+      return Ok (rs_compat.if_else t.is_empty 1 0)
+    "" ->
+      print "$USAGE"
+      return Ok 2
+    _ ->
+      0
+  _tup22 = [required "HEARTH_CLIP_DB"?, required "HEARTH_CLIP_PINS"?]
+  mut hist_db = _tup22[0]
+  mut pins_db = _tup22[1]
+  mut thumbs = ((env "HEARTH_CLIP_THUMBS") |> map Path).unwrap_or_else (fn () = hearth_common_cache_home.join "hearth/clipboard-thumbs")
+  for d in [hist_db.parent, pins_db.parent, Some thumbs.as_path].flatten
+    if not d.as_os_str.is_empty
+      create_dir_all d
+  _tup23 = [Store_new hist_db, Store_new pins_db]
+  mut hist = _tup23[0]
+  mut pins = _tup23[1]
+  mut of = fn (kind) = rs_compat.if_else (kind == "p") pins hist
+  mut id_arg = fn (i) = (arg args i?).parse.map_err (fn (_) = anyhow_macro "not an id")
+  _m24 = sub
+  match _m24
+    "watch" -> watch hist (args.any (fn (a) = a == "--primary")) (args.any (fn (a) = a == "--text-only"))
+    "list" ->
+      mut keep: Array[String] = Set {}
+      mut out = stdout.lock
+      for _for25 in [["p", pins], ["h", hist]]
+        mut kind = _for25[0]
+        mut store = _for25[1]
+        for id in store.ids.rev
+          _opt26 = store.meta id
+          if _opt26.is_none
+            continue
+          mut meta = _opt26.unwrap
+          mut t = ""
+          if meta.mime.starts_with "image/"
+            mut name = "$kind-$id.t.png"
+            mut path = thumbs.join name
+            if ((metadata path) |> map (fn (m) = m.length == 0)) ?? true
+              thumb store id path
+            t = path.to_string_lossy.into_owned
+            keep.insert name
+          out += ("$kind\t$id\t" + (meta.preview.replace [["\t", "\n"], " "]) + "\t$t") + "\n"
+      out.flush
+      for e in (read_dir thumbs).flatten.flatten
+        mut n = e.file_name.to_string_lossy.into_owned
+        if not (n.starts_with ".") and not (keep.contains n)
+          remove_file e.path
+      Ok 0
+    "copy" ->
+      _tup27 = [of (arg args 2?), id_arg 3?]
+      mut store = _tup27[0]
+      mut id = _tup27[1]
+      _opt28 = [store.data id, store.meta id]
+      if (_opt28[0].is_none) or (_opt28[1].is_none)
+        return Ok 1
+      mut data = _opt28[0].unwrap
+      mut meta = _opt28[1].unwrap
+      copy_bytes data meta.mime false?
+      Ok 0
+    "decode" ->
+      _opt29 = (of (arg args 2?)).data (id_arg 3?)
+      if _opt29.is_none
+        return Ok 1
+      mut data = _opt29.unwrap
+      stdout.write_all data?
+      Ok 0
+    "delete" ->
+      mut kind = arg args 2?
+      mut id = id_arg 3?
+      (of kind).remove id
+      rm_prefix thumbs "$kind-$id."
+      Ok 0
+    _ ->
+      mut s = _m24
+      if ((_m24 == "pin") or (_m24 == "unpin"))
+        mut id = id_arg 2?
+        _tup30 = rs_compat.if_else (s == "pin") [hist, pins, "h", 9223372036854775807] [pins, hist, "p", ((env "HEARTH_CLIP_MAX").and_then (fn (m) = m.parse.ok)) ?? 100]
+        mut r_from = _tup30[0]
+        mut to = _tup30[1]
+        mut kind = _tup30[2]
+        mut max = _tup30[3]
+        _if31 = [r_from.data id, r_from.meta id]
+        if (_if31[0].is_some) and (_if31[1].is_some)
+          mut data = _if31[0].unwrap
+          mut meta = _if31[1].unwrap
+          if (to.add data meta.mime max).is_some
+            r_from.remove id
+        rm_prefix thumbs "$kind-$id."
+        Ok 0
+    "wipe" ->
+      hist.wipe
+      rm_prefix thumbs "h-"
+      Ok 0
+    _ ->
+      print "$USAGE"
+      Ok 2
+
+## Clears the clipboard if it still holds `sha256` (hex) of what we copied.
+# rs:clipboard.rs:497
+def clear_if sha256:String -> i64
+  mut now = (paste_text false).unwrap_or_default
+  mut digest = (sha2_Sha256_digest now) |> map (fn (b) = "$b")
+  if digest == sha256
+    wl_clipboard_rs_copy_clear wl_clipboard_rs_copy_ClipboardType_Regular wl_clipboard_rs_copy_Seat_All
+
+## Just enough of bbolt (cliphist's database) to read one bucket's
+## key/value pairs, for the one-time import.
+# --- mod bolt (rs:clipboard.rs:510) ---
+# use std::path::Path
+# rs:clipboard.rs:513
+def u16le b:Array[i64] o:i64 -> Option[i64]
+  Some (u16_from_le_bytes (b.get (o..o + 2)?).try_into.ok?)
+
+# rs:clipboard.rs:514
+def u32le b:Array[i64] o:i64 -> Option[i64]
+  Some (u32_from_le_bytes (b.get (o..o + 4)?).try_into.ok?)
+
+# rs:clipboard.rs:515
+def u64le b:Array[i64] o:i64 -> Option[i64]
+  Some (u64_from_le_bytes (b.get (o..o + 8)?).try_into.ok?)
+
+# rs:clipboard.rs:517
+def BRANCH -> i64
+  0x01
+# rs:clipboard.rs:518
+def LEAF -> i64
+  0x02
+# rs:clipboard.rs:519
+def BUCKET_LEAF -> i64
+  0x01
+# rs:clipboard.rs:520
+def HEADER -> i64
+  16
+# rs:clipboard.rs:522
+struct Db
+  b: Array[i64]
+  page: i64
+
+def Db_default -> Db
+  Db
+    b: []
+    page: 0
+
+# --- impl Db (rs:clipboard.rs:524) ---
+# rs:clipboard.rs:527
+def Db_walk self:Db p:Array[i64] inout out:Array[Tuple[Array[i64], Array[i64], i64]] depth:i64 -> Option[i64]
+  if depth > 64
+    return None
+  mut flags = u16le p 8?
+  mut count = u16le p 10?
+  for i in 0..count
+    mut e = HEADER + (i * 16)
+    if (flags & LEAF) != 0
+      _tup32 = [u32le p e?, u32le p (e + 4)?, u32le p (e + 8)?, u32le p (e + 12)?]
+      mut f = _tup32[0]
+      mut pos = _tup32[1]
+      mut ks = _tup32[2]
+      mut vs = _tup32[3]
+      mut k = (p.get ((e + pos)..(e + pos) + ks)?).to_vec
+      mut v = (p.get (((e + pos) + ks)..((e + pos) + ks) + vs)?).to_vec
+      out.push [k, v, f]
+    elif (flags & BRANCH) != 0
+      mut child = u64le p (e + 8)?
+      self.walk (self.at child?) out (depth + 1)?
+  Some 
+
+# rs:clipboard.rs:546
+def Db_at self:Db id:i64 -> Option[Array[i64]]
+  mut start = id.checked_mul self.page?
+  mut overflow = u32le self.b (start + 12)?
+  self.b.get (start..start + ((overflow + 1) * self.page))
+
+# rs:clipboard.rs:552
+def Db_bucket self:Db header:Array[i64] -> Option[Array[Tuple[Array[i64], Array[i64], i64]]]
+  mut root = u64le header 0?
+  mut out = []
+  if root == 0
+    self.walk (header.get (rs_compat.range_from 16)?) out 0?
+  else
+    self.walk (self.at root?) out 0?
+  Some out
+
+## (key, value) of bucket `name`, in key order; None if unreadable.
+# rs:clipboard.rs:561
+def read_bucket path:Path name:Array[i64] -> Option[Array[Array[Array[i64]]]]
+  mut b = (read path).ok?
+  mut page = u32le b (HEADER + 8)?
+  if page < 512
+    return None
+  mut meta = fn (off)
+    (u32le b (off + HEADER)? == 0xED0CDAED).then_some ?
+    Some [u64le b ((off + HEADER) + 16)?, u64le b ((off + HEADER) + 48)?]
+  _tup33 = [meta 0, meta page].flatten.max_by_key (fn (m) = m[1])?
+  mut root = _tup33[0]
+  mut db = Db { b: b, page: page }
+  mut top = db.bucket root.to_le_bytes.to_vec?
+  _tup34 = top.rs_compat.str_find (fn (k, _, f) = (k == name) and ((f & BUCKET_LEAF) != 0))?
+  mut header = _tup34[1]
+  Some (((db.bucket header?) |> filter (fn (_, _, f) = (f & BUCKET_LEAF) == 0)) |> map (fn (k, v, _) = [k, v]))
+

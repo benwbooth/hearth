@@ -1,0 +1,99 @@
+## Auto-ported from Tooltip.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import ../services
+# qml_import ..
+# qml:Tooltip.qml:9 (PopupWindow)
+ui.PopupWindow
+  id = tip
+  mut anchorItem: Item = None
+  mut text: String = ""
+  mut subtext: String = ""
+  mut hovered: bool = false
+  edge: String = anchorItem.QsWindow.window and anchorItem.QsWindow.window.edge ? anchorItem.QsWindow.
+  window.edge = "bottom"
+  anchor.item = anchorItem
+  anchor.edges = edge == = "top" ? Edges.Bottom : edge == = "left" ? Edges.Right : edge == = "right" ? Edges.Left : Edges.Top
+  anchor.gravity = anchor.edges
+  anchor.adjustment = PopupAdjustment.Slide
+  pad: i64 = frame.shadowPad anchor.
+  margins.top = (edge == = "top" ? 4 : edge == = "bottom" ? - 4 : 0) +(edge == = "top" ? - pad : edge == = "bottom" ? pad : 0) anchor.
+  margins.left = (edge == = "left" ? 4 : edge == = "right" ? - 4 : 0) +(edge == = "left" ? - pad : edge == = "right" ? pad : 0)
+  color = "transparent"
+  visible = false
+  implicitWidth = frame.implicitWidth + 2 * pad
+  implicitHeight = frame.implicitHeight + 2 * pad
+  mask:
+    # qml:Tooltip.qml:31 (Region)
+    ui.Region
+  mut shown: bool = false
+  mut instant: bool = false
+  onShownChanged = { if(shown) { const prev = ShellState.tooltip; if(prev and prev != = tip) { if(prev.shown) { prev.instant = true; prev.shown = false; } else prev.visible = false; } ShellState.tooltip = tip; visible = true; } else { if(ShellState.tooltip == = tip) ShellState.tooltipWarmUntil = Date.now() + 500; if(instant) { instant = false; visible = false; } } }
+  # qml:Tooltip.qml:53 (Connections)
+  ui.Connections
+    target = ShellState
+    # qml:Tooltip.qml:55
+    def onOsdShowingChanged -> Any
+      { if(ShellState.osdShowing) { showTimer.stop(); tip.shown = false; } }
+  onHoveredChanged = { if(hovered and text and !ShellState.osdShowing) { const warm = Date.now() < ShellState.tooltipWarmUntil or(ShellState.tooltip and ShellState.tooltip.shown); showTimer.interval = warm ? 60 : Theme.tooltipDelayMs; showTimer.restart(); } else { showTimer.stop(); shown = false; } }
+  onTextChanged = if(!text) shown = false
+  mut framesShown: i64 = 0
+  onVisibleChanged = framesShown = 0
+  # qml:Tooltip.qml:74 (Connections)
+  ui.Connections
+    target = tip.visible and tip.framesShown < 3 ? frame.Window.window : null
+    ignoreUnknownSignals = true
+    # qml:Tooltip.qml:79
+    def onFrameSwapped -> Any
+      { tip.framesShown + +; const w = frame.Window.window; if(tip.framesShown < 3 and w) Qt.callLater(() => w.update()); }
+  # qml:Tooltip.qml:86 (Timer)
+  ui.Timer
+    id = showTimer
+    onTriggered = tip.shown = tip.hovered and tip.text != = "" and !ShellState.osdShowing
+  # qml:Tooltip.qml:91 (GlassFrame)
+  ui.GlassFrame
+    id = frame
+    x = tip.pad
+    y = tip.pad
+    width = implicitWidth
+    height = implicitHeight
+    opacity = tip.shown and tip.framesShown >= 3 ? 1 : 0 Behavior on
+    opacity:
+      duration = tip.shown ? 110 :(tip.instant ? 0 : 160)
+      type = Easing.OutCubic
+  onOpacityChanged = if(opacity == = 0 and !tip.shown) tip.visible = false
+  tint = Theme.glassTip
+  radius = Math.round(7 * Theme.pt)
+  shadowBlur = 12
+  shadowY = 3
+  implicitWidth = col.implicitWidth + 18
+  implicitHeight = col.implicitHeight + 10
+  # qml:Tooltip.qml:107 (Column)
+  ui.Column
+    id = col
+    x = 9
+    y = 5
+    spacing = 2
+    # qml:Tooltip.qml:116 (Label)
+    ui.Label
+      width = Math.min(implicitWidth, 464)
+      text = tip.text.replace(/ \ n / g, "<br>")
+      textFormat = Text.StyledText
+      font.pointSize = Theme.menuSmallFontSize
+      font.weight = tip.subtext != = "" ? Font.DemiBold : Font.Normal
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+    # qml:Tooltip.qml:125 (Label)
+    ui.Label
+      width = Math.min(implicitWidth, 464)
+      visible = tip.subtext != = ""
+      text = tip.subtext.replace(/ \ n / g, "<br>")
+      color = Theme.fgSecondary
+      font.pointSize = Theme.menuSmallFontSize
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+      textFormat = Text.StyledText
+# qml:Tooltip.qml:137 (})
+ui.}

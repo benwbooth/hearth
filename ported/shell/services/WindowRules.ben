@@ -1,0 +1,72 @@
+## Auto-ported from WindowRules.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml:WindowRules.qml:11 (Singleton)
+ui.Singleton
+  id = root
+  rules: Any = { void Settings.data; const r = JSON.parse(JSON.stringify(Settings.data.windowRules or[])); return Array.isArray(r) ? r :[]; }
+  blank: Any = ({ appId : "", name : "", icon : "", open : "default", workspace : "", width : 0, height : 0, titleBar : "default", opacity : 100, vrr : "default" }
+  # qml:WindowRules.qml:22
+  def add appId:Any name:Any icon:Any -> Any
+    { if(root.rules.some(r => r.appId == = appId)) return root.rules.findIndex(r => r.appId == = appId); const l = root.rules.slice(); l.push(Object.assign({ }, blank, { appId : appId, name : name or appId, icon : icon or "" })); Settings.set("windowRules", l); return l.length - 1; }
+  # qml:WindowRules.qml:29
+  def update i:Any key:Any value:Any -> Any
+    { const l = root.rules.slice(); if(!l[i]) return; l[i] = Object.assign({ }, blank, l[i]); l[i][key] = value; Settings.set("windowRules", l); }
+  # qml:WindowRules.qml:36
+  def remove i:Any -> Any
+    { const l = root.rules.slice(); l.splice(i, 1); Settings.set("windowRules", l); }
+  mut choicesWanted: bool = false
+  appChoices: Any = { if(!choicesWanted) return[]; const seen = new Set(); const out =[]; const entries = AppIndex.apps; const byId = id => entries.find(e => e.id == = id or(e.startupClass and e.startupClass == = id) or e.id.toLowerCase() == = id.toLowerCase()); for(const w of Compositor.windows) { if(!w.appId or seen.has(w.appId)) continue; seen.add(w.appId); const e = byId(w.appId); out.push({ value : w.appId, label : e ? e.name : w.appId, note : "Open now · " + w.appId, icon : e ? e.icon : w.appId }); } const rest =[]; for(const e of entries) { if(e.noDisplay) continue; const id = e.startupClass or e.id; if(seen.has(id)) continue; seen.add(id); rest.push({ value : id, label : e.name, note : id, icon : e.icon }); } rest.sort((a, b) => a.label.localeCompare(b.label)); return out.concat(rest); }
+  kdl: String = { const lines =["// Written by hearth (Settings > Window Rules). Changes here are replaced."]; const named =[]; for(const r of root.rules) if(r.workspace and named.indexOf(r.workspace) < 0) named.push(r.workspace); for(const n of named) lines.push(` workspace $ { ArborConfig.str(n) } `); for(const r0 of root.rules) { const r = Object.assign({ }, blank, r0); if(!r.appId) continue; const body =[]; if(r.open == = "floating") body.push("open-floating true"); else if(r.open == = "docked") body.push("open-docked true"); if(r.workspace) body.push(` open - on - workspace $ { ArborConfig.str(r.workspace) } `); if(r.width > 0) body.push(` default - column - width { fixed $ { Math.round(r.width) }; } `); if(r.height > 0) body.push(` default - window - height { fixed $ { Math.round(r.height) }; } `); if(r.titleBar != = "default") body.push(` title - bar $ { r.titleBar == = "on" } `); if(r.opacity < 100) body.push(` opacity $ {(r.opacity / 100).toFixed(2) } `); if(r.vrr != = "default") body.push(` variable - refresh - rate $ { r.vrr == = "on" } `); if(!body.length) continue; lines.push(` lines.push("window-rule {"); lines.push(` match app - id = $ { ArborConfig.raw("^" + ArborConfig.escapeRegex(r.appId) + "$") } `); for(const b of body) lines.push("    " + b); lines.push("}"); }
+# qml:WindowRules.qml:99 (property)
+ui.property
+# qml:WindowRules.qml:99 (string)
+ui.string
+# qml:WindowRules.qml:99 (error)
+ui.error
+# qml:WindowRules.qml:99 (:)
+ui.:
+# qml:WindowRules.qml:99 ()
+ui.
+# qml:WindowRules.qml:100 (onKdlChanged)
+ui.onKdlChanged
+# qml:WindowRules.qml:100 (:)
+ui.:
+# qml:WindowRules.qml:100 (if)
+ui.if
+# qml:WindowRules.qml:100 (()
+ui.(
+# qml:WindowRules.qml:100 (Compositor.isArbor)
+ui.Compositor.isArbor
+# qml:WindowRules.qml:100 (&&)
+ui.&&
+# qml:WindowRules.qml:100 (Settings.loaded)
+ui.Settings.loaded
+# qml:WindowRules.qml:100 (&&)
+ui.&&
+# qml:WindowRules.qml:100 (Settings.data.windowRules)
+ui.Settings.data.windowRules
+# qml:WindowRules.qml:100 (!=)
+ui.!=
+# qml:WindowRules.qml:100 (=)
+ui.=
+# qml:WindowRules.qml:100 (undefined)
+ui.undefined
+# qml:WindowRules.qml:100 ())
+ui.)
+# qml:WindowRules.qml:100 (writeSoon.restart)
+ui.writeSoon.restart
+# qml:WindowRules.qml:100 (()
+ui.(
+# qml:WindowRules.qml:100 ())
+ui.)
+# qml:WindowRules.qml:101 (Timer)
+ui.Timer
+  id = writeSoon
+  interval = 400
+  onTriggered = ArborConfig.write("arbor-rules.kdl", root.kdl,(ok, err) => root.error = err)
+# qml:WindowRules.qml:106 (})
+ui.}

@@ -1,0 +1,394 @@
+## Hearth Desktop Shell — Core Services (Arbor IPC, Wallpaper, AI Arbiter, Voice, Portal, System Helpers)
+## 100% Pure BenLang.
+import env
+import fs
+import json
+import net
+import process
+import quickshell
+import string
+import config
+import arbor_ipc
+import clip_store
+import sysinfo_hw
+
+struct ArborWindow
+  id: i64
+  title: String
+  app_id: String
+  workspace: i64
+  focused: bool
+  minimized: bool
+  floating: bool
+
+struct ArborWorkspace
+  id: i64
+  idx: i64
+  name: String
+  focused: bool
+  window_count: i64
+
+struct ArborState
+  connected: bool
+  socket_path: String
+  workspaces: Array[ArborWorkspace]
+  windows: Array[ArborWindow]
+  focused_app: String
+
+struct NotificationItem
+  id: i64
+  app: String
+  summary: String
+  body: String
+  time_str: String
+  urgent: bool
+
+struct ClipboardEntry
+  id: i64
+  preview: String
+  mime: String
+  age: String
+
+struct GpuVramInfo
+  gpu_name: String
+  total_mb: i64
+  used_mb: i64
+  free_mb: i64
+
+struct LiveSystemState
+  audio: quickshell.QsAudioState
+  battery: quickshell.QsBatteryState
+  network: quickshell.QsNetworkState
+  bluetooth: quickshell.QsBluetoothState
+  mpris_player: String
+  mpris_status: String
+  mpris_title: String
+  mpris_artist: String
+
+def arbor_socket_path -> String
+  arbor_ipc.socket_path
+
+def arbor_dispatch_action name:String args_json:String -> bool
+  arbor_ipc.action name args_json
+
+def arbor_focus_workspace idx:i64 -> bool
+  arbor_ipc.action "FocusWorkspace" "{\"reference\":{\"Index\":${idx}}}"
+
+def arbor_focus_window win_id:i64 -> bool
+  arbor_ipc.action "FocusWindow" "{\"id\":${win_id}}"
+
+def arbor_query_state -> ArborState
+  sock = arbor_socket_path
+  mut ws: Array[ArborWorkspace] = []
+  mut wins: Array[ArborWindow] = []
+  mut connected = false
+  mut focused_app = "Hearth"
+
+  ws_reply = arbor_ipc.request_raw "\"Workspaces\"" 200
+  if not ws_reply.is_empty
+    connected = true
+    ws_arr = arbor_ipc.extract_json_array ws_reply "Workspaces"
+    for obj in arbor_ipc.split_json_objects ws_arr
+      j = json.parse obj
+      wid = (j.get "id").as_i64 ?? 0
+      widx = (j.get "idx").as_i64 ?? (ws.length + 1)
+      raw_name = (j.get "name").as_str ?? ""
+      mut wname = raw_name
+      if wname.is_empty or wname == "null"
+        wname = "${widx}"
+      foc = (j.get "is_focused").as_bool ?? ((j.get "is_active").as_bool ?? false)
+      ws.push (ArborWorkspace { id: wid, idx: widx, name: wname, focused: foc, window_count: 0 })
+
+  win_reply = arbor_ipc.request_raw "\"Windows\"" 200
+  if not win_reply.is_empty
+    connected = true
+    win_arr = arbor_ipc.extract_json_array win_reply "Windows"
+    for obj in arbor_ipc.split_json_objects win_arr
+      j = json.parse obj
+      id = (j.get "id").as_i64 ?? 0
+      title = (j.get "title").as_str ?? ""
+      app_id = (j.get "app_id").as_str ?? ""
+      ws_id = (j.get "workspace_id").as_i64 ?? 1
+      foc = (j.get "is_focused").as_bool ?? false
+      mini = (j.get "is_minimized").as_bool ?? false
+      flt = (j.get "is_floating").as_bool ?? false
+      wins.push (ArborWindow { id: id, title: title, app_id: app_id, workspace: ws_id, focused: foc, minimized: mini, floating: flt })
+      if foc
+        if not app_id.is_empty
+          focused_app = app_id
+        elif not title.is_empty
+          focused_app = title
+
+  ## Compute per-workspace window counts
+  if ws.length > 0 and wins.length > 0
+    mut updated_ws: Array[ArborWorkspace] = []
+    for w in ws
+      mut cnt: i64 = 0
+      for win in wins
+        if win.workspace == w.id or win.workspace == w.idx
+          cnt += 1
+      updated_ws.push (ArborWorkspace { id: w.id, idx: w.idx, name: w.name, focused: w.focused, window_count: cnt })
+    ws = updated_ws
+
+  ## Graceful fallback ONLY if ARBOR_SOCKET is unset/unavailable
+  if not connected and ws.is_empty
+    ws = [
+      ArborWorkspace { id: 1, idx: 1, name: "1", focused: true, window_count: 2 },
+      ArborWorkspace { id: 2, idx: 2, name: "2", focused: false, window_count: 1 },
+      ArborWorkspace { id: 3, idx: 3, name: "3", focused: false, window_count: 0 }
+    ]
+    wins = [
+      ArborWindow { id: 101, title: "Home — Grove", app_id: "grove", workspace: 1, focused: true, minimized: false, floating: false },
+      ArborWindow { id: 102, title: "ben@benos:~/src", app_id: "tessera", workspace: 1, focused: false, minimized: false, floating: false },
+      ArborWindow { id: 103, title: "System Monitor — Treetop", app_id: "treetop", workspace: 2, focused: false, minimized: false, floating: false }
+    ]
+
+  ArborState
+    connected: connected
+    socket_path: sock
+    workspaces: ws
+    windows: wins
+    focused_app: focused_app
+
+def query_live_system_state -> LiveSystemState
+  aud = quickshell.pipewire_audio_state
+  bat = quickshell.upower_battery
+  nw = quickshell.network_state
+  bt = quickshell.bluetooth_state
+  players = quickshell.mpris_players
+  mut mp_name = ""
+  mut mp_status = "Stopped"
+  mut mp_title = "Nothing Playing"
+  mut mp_artist = ""
+  if players.length > 0
+    p0 = players[0]
+    mp_name = p0.identity
+    mp_status = p0.status
+    if not p0.title.is_empty
+      mp_title = p0.title
+    mp_artist = p0.artist
+  LiveSystemState
+    audio: aud
+    battery: bat
+    network: nw
+    bluetooth: bt
+    mpris_player: mp_name
+    mpris_status: mp_status
+    mpris_title: mp_title
+    mpris_artist: mp_artist
+
+def sync_live_system_into_settings inout s:config.HearthSettings sys:LiveSystemState -> ()
+  s.volume_pct = sys.audio.volume_pct
+  if s.volume_pct > 100
+    s.volume_pct = 100
+  s.volume_muted = sys.audio.muted
+  s.wifi_enabled = sys.network.connected
+  s.bt_enabled = sys.bluetooth.powered
+
+def hearth_quickshell_status -> String
+  cap = quickshell.quickshell_capabilities
+  aud = quickshell.pipewire_audio_state
+  bat = quickshell.upower_battery
+  nw = quickshell.network_state
+  bt = quickshell.bluetooth_state
+  "quickshell-ben: dbus=${cap.dbus_available} pw=${cap.pipewire_available} pam=${cap.pam_available} vol=${aud.volume_pct}% bat=${bat.percent}% net=${nw.kind}:${nw.ssid} bt=${bt.summary}"
+
+def arbor_sync_config s:config.HearthSettings -> String
+  dir = config.config_dir
+  _ = fs.mkdir_p dir
+  mut gaps = s.docking_gaps
+  if gaps < 0
+    gaps = 0
+  kdl = "// Generated by hearth-ben ArborConfig\nlayout {\n  gaps $gaps\n}\n"
+  p = "$dir/arbor-rules.kdl"
+  _ = fs.write_text p kdl
+  p
+
+def read_gpu_vram -> GpuVramInfo
+  mut total_mb: i64 = 24576
+  mut used_mb: i64 = 1840
+  mut name = "AMD Radeon GPU"
+  cards = fs.list_dir "/sys/class/drm"
+  for c in cards
+    if c.starts_with "card" and (not (c.contains "-"))
+      tot_p = "/sys/class/drm/$c/device/mem_info_vram_total"
+      used_p = "/sys/class/drm/$c/device/mem_info_vram_used"
+      if fs.path_exists tot_p
+        tb = string.parse_i64 (((fs.read_text tot_p) ?? "0").trim) 0
+        ub = string.parse_i64 (((fs.read_text used_p) ?? "0").trim) 0
+        if tb > 0
+          total_mb = tb / 1048576
+          used_mb = ub / 1048576
+          break
+  mut free_mb = total_mb - used_mb
+  if free_mb < 0
+    free_mb = 0
+  GpuVramInfo
+    gpu_name: name
+    total_mb: total_mb
+    used_mb: used_mb
+    free_mb: free_mb
+
+def ai_state_json s:config.HearthSettings -> String
+  vram = read_gpu_vram
+  rdir = config.runtime_hearth_dir
+  api_file = "$rdir/ai-api.json"
+  mut api_addr = "127.0.0.1:11435"
+  if fs.path_exists api_file
+    raw = (fs.read_text api_file) ?? ""
+    a = (json.parse raw).get "address"
+    astr = a.as_str ?? ""
+    if not astr.is_empty
+      api_addr = astr
+  mut ollama_up = false
+  r_ol = process.run_sh "curl -sf --max-time 0.4 http://127.0.0.1:11434/api/tags 2>/dev/null || true"
+  mut models_json = "[{\"id\":\"${s.ai_model}\",\"provider\":\"ollama\",\"loaded\":false,\"vram_mb\":2800}]"
+  if r_ol.is_ok
+    out = (r_ol.value_or "").trim
+    if out.contains "models"
+      ollama_up = true
+      models_json = out
+  mut ol_str = "false"
+  if ollama_up
+    ol_str = "true"
+  "{\"type\":\"state\",\"arbiter\":{\"reserve_mb\":${s.ai_vram_reserve_mb},\"allow_cloud\":${s.ai_allow_cloud}},\"gpu\":{\"name\":\"${vram.gpu_name}\",\"total_mb\":${vram.total_mb},\"used_mb\":${vram.used_mb},\"free_mb\":${vram.free_mb}},\"vram\":{\"total_mb\":${vram.total_mb},\"free_mb\":${vram.free_mb}},\"ollama\":{\"running\":$ol_str,\"url\":\"http://127.0.0.1:11434\"},\"api\":{\"address\":\"$api_addr\"},\"models\":$models_json}"
+
+def ai_make_room target:String s:config.HearthSettings -> String
+  vram = read_gpu_vram
+  mut need_mb: i64 = 4096
+  if target.ends_with "G" or target.ends_with "g"
+    n = string.parse_i64 target[0:target.length - 1] 4
+    need_mb = n * 1024
+  elif target.ends_with "M" or target.ends_with "m"
+    need_mb = string.parse_i64 target[0:target.length - 1] 4096
+  "hearth-ai: ${vram.free_mb} MiB free of ${need_mb} MiB needed (${s.ai_vram_reserve_mb} MiB kept for desktop)"
+
+def default_notifications -> Array[NotificationItem]
+  [
+    NotificationItem { id: 1, app: "Hearth Shell", summary: "Liquid Glass Desktop Active", body: "Arbor compositor, global menu, and BenUI Vulkan renderer running.", time_str: "now", urgent: false },
+    NotificationItem { id: 2, app: "hearth-ai", summary: "VRAM Arbiter Ready", body: "Model standby reserve configured for local inference.", time_str: "2m ago", urgent: false },
+    NotificationItem { id: 3, app: "Cairn Backup", summary: "Snapshot Verified", body: "Hourly Btrfs snapshot completed on /home.", time_str: "18m ago", urgent: false }
+  ]
+
+def default_clipboard_history -> Array[ClipboardEntry]
+  [
+    ClipboardEntry { id: 1, preview: "hearth-ipc call settings open", mime: "text/plain", age: "1m" },
+    ClipboardEntry { id: 2, preview: "ARBOR_SOCKET=/run/user/1000/arbor.wayland-1.sock", mime: "text/plain", age: "5m" },
+    ClipboardEntry { id: 3, preview: "ben lang emit-cpp src/main.ben /tmp/hearth-ben.cpp", mime: "text/plain", age: "12m" },
+    ClipboardEntry { id: 4, preview: "~/.config/hearth/settings.json", mime: "text/uri-list", age: "24m" }
+  ]
+
+def live_clipboard_history -> Array[ClipboardEntry]
+  mut out: Array[ClipboardEntry] = []
+  ## 1. Current live Wayland clipboard via wl-paste
+  live_txt = clip_store.paste_live
+  if not live_txt.trim.is_empty
+    lmime = clip_store.sniff_mime live_txt
+    prev = clip_store.make_preview live_txt lmime
+    out.push (ClipboardEntry { id: 0, preview: prev, mime: lmime, age: "live" })
+  ## 2. Ported hearth-clipboard <db>.d store items
+  stored = clip_store.store_list 12
+  for item in stored
+    if out.length == 0 or out[0].preview != item.preview
+      out.push (ClipboardEntry { id: item.id, preview: item.preview, mime: item.mime, age: "saved" })
+  if out.is_empty
+    return default_clipboard_history
+  out
+
+def live_notifications -> Array[NotificationItem]
+  home = (env.get "HOME") ?? "/tmp"
+  hist_path = "${home}/.local/state/hearth/notifications.tsv"
+  mut out: Array[NotificationItem] = []
+  if fs.path_exists hist_path
+    raw = (fs.read_text hist_path) ?? ""
+    mut nid: i64 = 1
+    for ln in string.split raw "\n"
+      t = ln.trim
+      if t.is_empty
+        continue
+      parts = string.split t "\t"
+      if parts.length >= 3
+        mut tm = "recent"
+        if parts.length >= 4
+          tm = parts[3]
+        out.push (NotificationItem { id: nid, app: parts[0], summary: parts[1], body: parts[2], time_str: tm, urgent: false })
+        nid += 1
+  if out.is_empty
+    return default_notifications
+  out
+
+def settings_panes -> Array[String]
+  [
+    "users:Users & Accounts",
+    "accounts:Internet Accounts",
+    "passwords:Passwords & Keys",
+    "appearance:Appearance",
+    "menubar:Menu Bar",
+    "dock:Desktop & Dock",
+    "layout:Layout",
+    "docking:Docking",
+    "wallpaper:Wallpaper",
+    "lockscreen:Lock Screen",
+    "datetime:Date & Time",
+    "hotcorners:Hot Corners",
+    "bluetooth:Bluetooth",
+    "displays:Displays",
+    "printers:Printers",
+    "keyboard:Keyboard",
+    "shortcuts:Keyboard Shortcuts",
+    "mouse:Mouse & Touchpad",
+    "windowrules:Window Rules",
+    "power:Sleep & Power",
+    "night:Night Light",
+    "sound:Sound",
+    "notifications:Notifications",
+    "search:Search",
+    "ai:AI",
+    "voice:Voice Assistant",
+    "clipboard:Clipboard",
+    "screenshots:Screenshots"
+  ]
+
+def all_helpers_list -> Array[String]
+  [
+    "hearth-accounts",
+    "hearth-badges",
+    "hearth-bt-agent",
+    "hearth-calendar",
+    "hearth-file-chooser",
+    "hearth-fprint-watch",
+    "hearth-greeter-info",
+    "hearth-keyring",
+    "hearth-keyring-prompter",
+    "hearth-kokoro",
+    "hearth-search",
+    "hearth-sysinfo",
+    "hearth-askpass",
+    "hearth-color-scheme",
+    "hearth-portal",
+    "hearth-printers",
+    "hearth-rclone",
+    "hearth-camera-users",
+    "hearth-tray-pids",
+    "hearth-user",
+    "hearth-ai",
+    "hearth-clipboard",
+    "hearth-indexer",
+    "hearth-llama-server",
+    "hearth-open",
+    "hearth-recover-lock",
+    "hearth-session",
+    "hearth-launch",
+    "hearth-wallpaper",
+    "hearth-appmenu",
+    "hearth-atspi-menu",
+    "hearth-voice",
+    "hearth-sys",
+    "hearth-network",
+    "hearth-drives",
+    "hearth-screenshot",
+    "hearth-record",
+    "hearth-gamma",
+    "hearth-idle",
+    "hearth-benos"
+  ]

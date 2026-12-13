@@ -1,0 +1,35 @@
+## Auto-ported from indexer.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## hearth-indexer: Search's indexer (README "Search"), run by the
+## systemd user unit hearth-indexer.service: writes recoll's config from
+## Settings > Search, then recollindex catches up with what changed and
+## keeps watching the folders with inotify (near zero cost while nothing
+## changes). The unit runs it at idle CPU and I/O priority.
+# use std::os::unix::process::CommandExt
+# use std::process::{Command,Stdio}
+# rs:indexer.rs:10
+def main _args:Array[String] -> Result[i64]
+  _m0 = (((Command_new "hearth-search").arg "--write-config").stdout Stdio_null).status
+  match _m0
+    Ok ->
+      mut s = _m0.unwrap
+      if s.success
+        0
+    Ok ->
+      mut s = _m0.unwrap
+      return Ok (s.code ?? 1)
+    Err ->
+      mut e = _m0.unwrap
+      print "hearth-indexer: hearth-search: $e"
+      return Ok 127
+  mut conf = (hearth_common_env "RECOLL_CONFDIR").unwrap_or_else (fn () = (hearth_common_config_home.join "hearth/recoll").to_string_lossy.into_owned)
+  mut delay = (hearth_common_env "HEARTH_INDEX_DELAY").unwrap_or_else (fn () = "60")
+  mut e = ((Command_new "recollindex").args ["-c", conf, "-m", "-D", "-x", "-w", delay]).exec
+  print "hearth-indexer: recollindex: $e"
+  Ok (rs_compat.if_else (e.kind == NotFound) 127 126)
+

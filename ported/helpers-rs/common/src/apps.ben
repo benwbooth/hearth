@@ -1,0 +1,325 @@
+## Auto-ported from apps.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import libc
+import text
+
+## Opening files and links with the desktop's apps, in process (CLAUDE.md:
+## no gio open/mime/launch, no xdg-open): the type from shared-mime-info
+## (the xdg-mime crate), the default and registered apps from mimeapps.list
+## and the desktop entries' MimeType (XDG MIME Applications spec), and the
+## entry's Exec line run in a systemd scope of its own. Entries already go
+## through hearth-launch (its sync), so launch rules apply as from the dock.
+# use std::collections::HashMap
+# use std::path::{Path,PathBuf}
+## $XDG_DATA_HOME and $XDG_DATA_DIRS, most important first.
+# rs:apps.rs:12
+def data_dirs -> Array[Path]
+  mut v = [crate_data_home]
+  mut sys = (crate_env "XDG_DATA_DIRS").unwrap_or_else (fn () = "/usr/local/share:/usr/share")
+  v.extend (((sys.split ":") |> filter (fn (s) = not s.is_empty)) |> map Path)
+  v
+
+## The file of desktop id `id` ("org.gnome.Foo.desktop"; "a-b.desktop" may
+## be applications/a/b.desktop).
+# rs:apps.rs:21
+def desktop_file id:String -> Option[Path]
+  if id.contains "/" or id.is_empty
+    return None
+  for d in data_dirs
+    mut apps = d.join "applications"
+    mut direct = apps.join id
+    if direct.is_file
+      return Some direct
+    mut nested = apps.join (id.replacen "-" "/" 1)
+    if id.contains "-" and nested.is_file
+      return Some nested
+  None
+
+## The [Desktop Entry] group's keys (unlocalised).
+# rs:apps.rs:34
+def entry path:Path -> Map[String, String]
+  mut out = Dict {}
+  _opt0 = read_to_string path
+  if _opt0.is_none
+    return out
+  mut text = _opt0.unwrap
+  mut on = false
+  for l in text.lines
+    mut l = l.trim
+    if l.starts_with "["
+      on = l == "[Desktop Entry]"
+      continue
+    if not on or l.starts_with "#"
+      continue
+    _if1 = l.split_once "="
+    if _if1.is_some
+      _tu2 = _if1.unwrap
+      mut k = _tu2[0]
+      mut v = _tu2[1]
+      out.insert k.trim v.trim
+  out
+
+## A file's MIME type ("inode/directory" for a folder), by name and contents.
+# rs:apps.rs:48
+def mime_of_file path:Path -> String
+  if path.is_dir
+    return "inode/directory"
+  mut db = xdg_mime_SharedMimeInfo_new
+  mut data = array_repeat 0 0
+  _if3 = open path
+  if _if3.is_some
+    mut f = _if3.unwrap
+    ((f).take 4096).read_to_end data
+  ((db.guess_mime_type.file_name path.to_string_lossy).data data).guess.mime_type
+
+## What `target` is: (MIME type, the argument to hand the app: a path for
+## a local file, else the URI). URIs other than file:// are
+## x-scheme-handler/<scheme>.
+# rs:apps.rs:62
+def classify target:String -> Array[String]
+  _if4 = target.rs_compat.str_strip_prefix "file://"
+  if _if4.is_some
+    mut rest = _if4.unwrap
+    mut path = percent_decode ((rest.split ["?", "#"]).next ?? rest)
+    return [mime_of_file (Path_new path), path]
+  _if5 = target.split_once ":"
+  if _if5.is_some
+    _tu6 = _if5.unwrap
+    mut scheme = _tu6[0]
+    mut s = scheme.to_lower
+    if (s.length > 1) and s.rs_compat.str_chars.all (fn (c) = c.is_ascii_alphanumeric or "+-.".contains c)
+      return ["x-scheme-handler/$s", target]
+  mut p = (absolute target).unwrap_or_else (fn (_) = Path target)
+  [mime_of_file p, p.to_string_lossy.into_owned]
+
+# rs:apps.rs:77
+def percent_decode s:String -> String
+  mut b = s
+  mut out = []
+  mut i = 0
+  while i < b.length
+    if (b[i] == "%") and ((i + 2) < b.length)
+      _if7 = u8_from_str_radix s[(i + 1):i + 3] 16
+      if _if7.is_some
+        mut v = _if7.unwrap
+        out.push v
+        i += 3
+        continue
+    out.push b[i]
+    i += 1
+  (String_from_utf8_lossy out).into_owned
+
+## mimeapps.list files, most important first ($XDG_CONFIG_HOME, its
+## desktop-specific one, $XDG_CONFIG_DIRS, then the data dirs').
+# rs:apps.rs:93
+def mimeapps_lists -> Array[Path]
+  mut v = []
+  mut desktops = (((crate_env "XDG_CURRENT_DESKTOP").unwrap_or_default.split ":") |> filter (fn (s) = not s.is_empty)) |> map str_to_lowercase
+  mut cfgs = [crate_config_home]
+  mut sys = (crate_env "XDG_CONFIG_DIRS").unwrap_or_else (fn () = "/etc/xdg")
+  cfgs.extend (((sys.split ":") |> filter (fn (s) = not s.is_empty)) |> map Path)
+  for c in cfgs
+    for d in desktops
+      v.push (c.join "$d-mimeapps.list")
+    v.push (c.join "mimeapps.list")
+  for d in data_dirs
+    for de in desktops
+      v.push ((d.join "applications").join "$de-mimeapps.list")
+    v.push (d.join "applications/mimeapps.list")
+  v
+
+# rs:apps.rs:111
+def list_groups path:Path -> Map[String, Map[String, Array[String]]]
+  mut out: Map[String, Map[String, Array[String]]] = Dict {}
+  _opt8 = read_to_string path
+  if _opt8.is_none
+    return out
+  mut text = _opt8.unwrap
+  mut group = ""
+  for l in text.lines
+    mut l = l.trim
+    if l.starts_with "["
+      group = l.trim_matches ["[", "]"]
+      continue
+    _if9 = l.split_once "="
+    if _if9.is_some
+      _tu10 = _if9.unwrap
+      mut k = _tu10[0]
+      mut v = _tu10[1]
+      (out.entry group).or_default.insert k.trim ((((v.split ";") |> map str_trim) |> filter (fn (s) = not s.is_empty)) |> map String_from)
+  out
+
+## Apps for `mime`: (the default, if any, then every registered one) by
+## desktop id, as `gio mime` lists them; removed associations left out.
+# rs:apps.rs:128
+def apps_for mime:String -> Tuple[Option[String], Array[String]]
+  _tup11 = apps_for_one mime
+  mut default = _tup11[0]
+  mut all = _tup11[1]
+  if not (has_explicit_default mime)
+    mut db = xdg_mime_SharedMimeInfo_new
+    mut parents: Array[String] = []
+    mut queue = [mime]
+    while true
+      _wl12 = queue.pop
+      if _wl12.is_none
+        break
+      mut m = _wl12.unwrap
+      _opt13 = m.parse
+      if _opt13.is_none
+        continue
+      mut parsed = _opt13.unwrap
+      for p in (db.get_parents parsed).unwrap_or_default
+        mut p = p
+        if (p != m) and not (parents.contains p)
+          parents.push p
+          queue.insert 0 p
+    if (mime.starts_with "text/" and not (parents.any (fn (p) = p == "text/plain"))) and (mime != "text/plain")
+      parents.push "text/plain"
+    _if14 = (parents.rs_compat.str_find (fn (p) = has_explicit_default p)).and_then (fn (p) = (apps_for_one p)[0])
+    if _if14.is_some
+      mut d = _if14.unwrap
+      default = Some d
+  [default, all]
+
+## Whether a mimeapps.list names a default for exactly this type.
+# rs:apps.rs:155
+def has_explicit_default mime:String -> bool
+  mimeapps_lists.any (fn (f) = (((list_groups f).get "Default Applications").and_then (fn (m) = m.get mime)).is_some_and (fn (ids) = ids.any (fn (id) = (desktop_file id).is_some)))
+
+# rs:apps.rs:160
+def apps_for_one mime:String -> Tuple[Option[String], Array[String]]
+  mut default = None
+  mut added: Array[String] = []
+  mut removed: Array[String] = []
+  for f in mimeapps_lists
+    mut g = list_groups f
+    if default.is_none
+      _if15 = (g.get "Default Applications").and_then (fn (m) = m.get mime)
+      if _if15.is_some
+        mut ids = _if15.unwrap
+        default = ids.rs_compat.str_find (fn (id) = (desktop_file id).is_some and not (removed.contains id))
+    _if16 = (g.get "Added Associations").and_then (fn (m) = m.get mime)
+    if _if16.is_some
+      mut ids = _if16.unwrap
+      for id in ids
+        if not (added.contains id) and not (removed.contains id)
+          added.push id
+    _if17 = (g.get "Removed Associations").and_then (fn (m) = m.get mime)
+    if _if17.is_some
+      mut ids = _if17.unwrap
+      removed.extend ids
+  mut registered: Array[String] = []
+  for d in data_dirs
+    mut apps = d.join "applications"
+    mut cache = list_groups (apps.join "mimeinfo.cache")
+    _if18 = (cache.get "MIME Cache").and_then (fn (m) = m.get mime)
+    if _if18.is_some
+      mut ids = _if18.unwrap
+      for id in ids
+        if not (registered.contains id)
+          registered.push id
+  mut all: Array[String] = added
+  for id in registered
+    if not (all.contains id)
+      all.push id
+  all.retain fn (id)
+    not (removed.contains id) and (desktop_file id).is_some_and fn (p)
+      mut e = entry p
+      ((e.get "Hidden") |> map String_as_str != Some "true") and e.contains_key "Exec"
+  if default.is_none
+    default = all.first
+  [default, all]
+
+## The Exec line with its field codes filled in for `args` (paths or URIs),
+## split into argv (Desktop Entry spec: %f %F %u %U %i %c %k, %% a percent).
+# rs:apps.rs:199
+def exec_argv entry:Map[String, String] file:Path args:Array[String] -> Option[Array[String]]
+  mut exec = entry.get "Exec"?
+  mut words = shlex_split (exec.replace ["\\\\", "\\"])?
+  mut out = []
+  mut used = false
+  for w in words
+    _m19 = w
+    match _m19
+      "%f" ->
+        _if20 = args.first
+        if _if20.is_some
+          mut a = _if20.unwrap
+          out.push a
+        used = true
+      "%F" ->
+        out.extend args
+        used = true
+      "%i" -> rs_compat.if_else (entry.get "Icon".is_some) (out.push (entry.get "Icon".unwrap)) 0
+      "%c" -> out.push (entry.get "Name").unwrap_or_default
+      "%k" -> out.push file.to_string_lossy.into_owned
+      "%d" ->
+        0
+      _ -> out.push (w.replace ["%%", "%"])
+  if not used
+    out.extend args
+  (not out.is_empty).then_some out
+
+## Starts desktop entry `id` with `args`, detached, in its own systemd
+## scope (app-<id>-<pid>.scope, as launchers name them). Err says why not.
+# rs:apps.rs:222
+def launch id:String args:Array[String] -> Result[i64, String]
+  mut file = (desktop_file id).ok_or_else (fn () = "$id isn't installed")?
+  mut e = entry file
+  mut argv = (exec_argv e file args).ok_or_else (fn () = "$id has no Exec line")?
+  mut cmd = rs_compat.default_new argv[0]
+  (((cmd.args argv[rs_compat.range_from 1]).stdin null).stdout null).stderr null
+  _if21 = (e.get "Path") |> filter (fn (p) = not p.is_empty)
+  if _if21.is_some
+    mut dir = _if21.unwrap
+    cmd.current_dir dir
+  cmd.pre_exec fn ()
+    libc.setsid
+    Ok 
+  mut child = cmd.spawn.map_err (fn (err) = "${argv[0]}: $err")?
+  mut pid = child.id
+  spawn fn ()
+    mut c = child
+    c.wait
+  mut base = (id.trim_end_matches ".desktop").replace [fn (c) = (not c.is_ascii_alphanumeric and (c != ".")) and (c != "-"), "_"]
+  mut unit = "app-$base-$pid.scope"
+  _if22 = crate_bus_session
+  if _if22.is_some
+    mut conn = _if22.unwrap
+    mut props = [["PIDs", Value_from [pid]], ["Slice", Value_from "app.slice"], ["CollectMode", Value_from "inactive-or-failed"]]
+    mut aux: Array[Tuple[String, Array[Tuple[String, Value]]]] = []
+    conn.call_method (Some "org.freedesktop.systemd1") "/org/freedesktop/systemd1" (Some "org.freedesktop.systemd1.Manager") "StartTransientUnit" [unit, "fail", props, aux]
+  Ok 
+
+## Opens `target` (a path, file:// URI or other URI) with its default app
+## (`xdg-open`, `gio open`). Err says why not.
+# rs:apps.rs:250
+def open target:String -> Result[i64, String]
+  _tup23 = classify target
+  mut mime = _tup23[0]
+  mut arg = _tup23[1]
+  _tup24 = apps_for mime
+  mut default = _tup24[0]
+  mut all = _tup24[1]
+  mut id = ((default.or_else (fn () = all.first)).or_else (fn () = ((mime.starts_with "text/").then (fn () = (apps_for "text/plain")[0])).flatten)).ok_or_else (fn () = "no app opens $mime")?
+  launch id [arg]
+
+# --- mod tests (rs:apps.rs:261) ---
+# use super::*
+# rs:apps.rs:264
+def exec_field_codes -> i64
+  mut e = [["Exec", "brave --new %U"], ["Name", "Brave"]]
+  mut f = Path_new "/x/b.desktop"
+  assert_eq_macro (exec_argv e f ["https://a", "https://b"]).unwrap ["brave", "--new", "https://a", "https://b"]
+  mut e = [["Exec", "ed %f --title=%c 100%%"], ["Name", "Ed"]]
+  assert_eq_macro (exec_argv e f ["/t"]).unwrap ["ed", "/t", "--title=%c", "100%"]
+  mut e = [["Exec", "\"/opt/my app/run\" --x"]]
+  assert_eq_macro (exec_argv e f ["/t"]).unwrap ["/opt/my app/run", "--x", "/t"]
+  assert_eq_macro (classify "mailto:a@b")[0] "x-scheme-handler/mailto"
+  assert_eq_macro (classify "file:///etc/hosts")[1] "/etc/hosts"
+

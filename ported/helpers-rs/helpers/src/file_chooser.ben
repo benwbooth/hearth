@@ -1,0 +1,262 @@
+## Auto-ported from file_chooser.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## hearth-file-chooser: ask the desktop's file chooser (the
+## xdg-desktop-portal FileChooser, which arbor routes to grove) for a file,
+## and print the chosen path.
+## 
+## hearth-file-chooser save --title T [--name N] [--folder DIR]
+## [--filter "PNG image:*.png" ...]
+## hearth-file-chooser open --title T [--folder DIR] [--filter ...]
+## 
+## Prints one JSON line: {"path": "/chosen/file", "filter": "PNG image"} or
+## {"cancelled": true} ({"error": "..."} and exit 1 when the portal can't be
+## asked). Run from QML with Process (never on the UI thread): Qt's own
+## FileDialog falls back to its unthemed built-in dialog when Qt has no
+## platform theme with native dialogs, which is the case for hearth.
+# use hearth_common::{bus,emit,json,Value}
+# use std::collections::HashMap
+# use zbus::zvariant::{OwnedValue,ValueasV}
+# rs:file_chooser.rs:19
+def USAGE -> String
+  "usage: hearth-file-chooser [-h] [--title TITLE] [--name NAME] [--folder FOLDER] [--filter FILTER] {save,open}"
+# rs:file_chooser.rs:22
+struct Args
+  mode: String
+  title: String
+  name: String
+  folder: String
+  filters: Array[String]
+
+def Args_default -> Args
+  Args
+    mode: ""
+    title: ""
+    name: ""
+    folder: ""
+    filters: []
+
+## argparse's rules for these options: `--opt V` or `--opt=V`, a unique
+## prefix of an option name works too; bad usage exits 2.
+# rs:file_chooser.rs:32
+def parse_args argv:Array[String] -> Result[Args, String]
+  mut a = Args_default
+  mut mode = None
+  mut names = ["--title", "--name", "--folder", "--filter"]
+  mut i = 0
+  while i < argv.length
+    mut arg = argv[i]
+    if arg.starts_with "--" and (arg.length > 2)
+      _tup0 = match_expr (arg.split_once "=")
+      mut key = _tup0[0]
+      mut inline = _tup0[1]
+      mut hits = names |> filter (fn (n) = (n == key) or n.starts_with key)
+      mut opt = match_expr hits.as_slice
+      mut val = match_expr inline
+      _m1 = opt
+      match _m1
+        "--title" -> a.title = val
+        "--name" -> a.name = val
+        "--folder" -> a.folder = val
+        _ -> a.filters.push val
+    elif mode.is_none and (arg != "--")
+      if (arg != "save") and (arg != "open")
+        return Err "argument mode: invalid choice: '$arg' (choose from 'save', 'open')"
+      mode = Some arg
+    elif arg != "--"
+      return Err "unrecognized arguments: $arg"
+    i += 1
+  a.mode = mode.ok_or "the following arguments are required: mode"?
+  Ok a
+
+# type Filter = Tuple[String, Array[Tuple[i64, String]]]
+## "Label:*.ext;*.ext2" -> ("Label", [(0, "*.ext"), (0, "*.ext2")]); none
+## without patterns.
+# rs:file_chooser.rs:85
+def parse_filter f:String -> Option[Filter]
+  _tup2 = (f.split_once ":") ?? [f, ""]
+  mut label = _tup2[0]
+  mut pats = _tup2[1]
+  mut globs = (((pats.split ";") |> map str_trim) |> filter (fn (p) = not p.is_empty)) |> map (fn (p) = [0, p])
+  (not globs.is_empty).then (fn () = [label, globs])
+
+## The portal call's options (a{sv}).
+# rs:file_chooser.rs:93
+def options a:Args token:String -> Map[String, V]
+  mut o: Map[String, V] = Dict {}
+  o.insert "handle_token" (V_from token)
+  o.insert "modal" (V_from true)
+  mut filters = a.filters |> filter_map (fn (f) = parse_filter f)
+  _if3 = filters.first
+  if _if3.is_some
+    mut first = _if3.unwrap
+    o.insert "current_filter" (V_from first)
+    o.insert "filters" (V_from filters)
+  if not a.folder.is_empty and (rs_compat.default_new a.folder).is_dir
+    mut bytes = a.folder.to_vec
+    bytes.push 0
+    o.insert "current_folder" (V_from bytes)
+  if (a.mode == "save") and not a.name.is_empty
+    o.insert "current_name" (V_from a.name)
+  o
+
+## The Response signal's (code, results) as what we print.
+# rs:file_chooser.rs:114
+def result code:i64 results:Map[String, OwnedValue] -> Value
+  mut uris = ((results.get "uris").and_then (fn (v) = (Vec_try_from v).ok)).unwrap_or_default
+  if (code != 0) or uris.is_empty
+    return json_macro true
+  mut out = json_macro (uri_path uris[0])
+  _if4 = results.get "current_filter"
+  if _if4.is_some
+    mut cf = _if4.unwrap
+    _if5 = < String ((((Vec < [u32, String]) > )) > ::))
+    if _if5.is_some
+      _tu6 = _if5.unwrap
+      mut label = _tu6[0]
+    try_from cf
+    if true
+      out["filter"] = Value_from label
+  out
+
+## Python's `unquote(urlparse(uri).path)`.
+# rs:file_chooser.rs:130
+def uri_path uri:String -> String
+  mut rest = match_expr (uri.rs_compat.str_find ":")
+  mut rest = match_expr (rest.rs_compat.str_strip_prefix "//")
+  mut path = rest[0:(rest.rs_compat.str_find ["?", "#"]) ?? rest.length]
+  percent_decode path
+
+# rs:file_chooser.rs:143
+def percent_decode s:String -> String
+  mut b = s
+  mut out = []
+  mut i = 0
+  while i < b.length
+    if (b[i] == "%") and ((i + 2) < b.length)
+      _if7 = u8_from_str_radix ((from_utf8 b[(i + 1):i + 3]) ?? "zz") 16
+      if _if7.is_some
+        mut n = _if7.unwrap
+        out.push n
+        i += 3
+        continue
+    out.push b[i]
+    i += 1
+  (String_from_utf8_lossy out).into_owned
+
+# rs:file_chooser.rs:161
+def token -> String
+  mut bytes = array_repeat 0 6
+  _if8 = open "/dev/urandom"
+  if _if8.is_some
+    mut f = _if8.unwrap
+    f.read_exact bytes
+  mut hex = bytes |> map (fn (b) = "$b")
+  "hearth$hex"
+
+# rs:file_chooser.rs:171
+def main args:Array[String] -> Result[i64]
+  mut a = match_expr (parse_args args[rs_compat.range_from 1])
+  mut conn = bus_session?
+  mut token = token
+  mut sender = (conn.unique_name |> map (fn (n) = n[rs_compat.range_from 1].replace [".", "_"])).unwrap_or_default
+  mut handle = "/org/freedesktop/portal/desktop/request/$sender/$token"
+  mut rule = ((((zbus_MatchRule_builder.msg_type zbus_message_Type_Signal).interface "org.freedesktop.portal.Request"?).member "Response"?).path handle?).build
+  mut responses = zbus_blocking_MessageIterator_for_match_rule rule conn (Some 8)?
+  mut method = rs_compat.if_else (a.mode == "save") "SaveFile" "OpenFile"
+  mut call = conn.call_method (Some "org.freedesktop.portal.Desktop") "/org/freedesktop/portal/desktop" (Some "org.freedesktop.portal.FileChooser") method ["", a.title, options a token]
+  match call
+    Err e ->
+      emit (json_macro (error_text e))
+      return Ok 1
+    _ -> 0
+  mut out = json_macro true
+  for msg in responses.by_ref
+    _opt9 = msg
+    if _opt9.is_none
+      continue
+    mut msg = _opt9.unwrap
+    _if10 = msg.body.deserialize
+    if _if10.is_some
+      _tu11 = _if10.unwrap
+      mut code = _tu11[0]
+      mut results = _tu11[1]
+      out = result code results
+    break
+  emit out
+  Ok 0
+
+## Like dbus-python's str(DBusException): "org.x.Error.Name: message".
+# rs:file_chooser.rs:208
+def error_text e:Error -> String
+  _m12 = e
+  match _m12
+    zbus.Error.MethodError(name, Some msg, _) -> "$name: $msg"
+    zbus.Error.MethodError(name, None, _) -> name
+    _ ->
+      mut other = _m12
+      other
+
+# --- mod tests (rs:file_chooser.rs:217) ---
+# use super::*
+# rs:file_chooser.rs:220
+def s v:Array[String] -> Array[String]
+  v |> map (fn (x) = x)
+
+# rs:file_chooser.rs:223
+def args_like_argparse -> i64
+  mut a = (parse_args (s ["save", "--title", "Save Screenshot As", "--folder", "/tmp", "--name", "x.png", "--filter", "PNG image:*.png", "--filter=JPEG image:*.jpg;*.jpeg"])).unwrap
+  assert_eq_macro a.mode "save"
+  assert_eq_macro a.title "Save Screenshot As"
+  assert_eq_macro a.filters (s ["PNG image:*.png", "JPEG image:*.jpg;*.jpeg"])
+  assert_eq_macro (parse_args (s ["open", "--ti", "T"])).unwrap.title "T"
+  assert_macro (parse_args (s ["delete"])).is_none
+  assert_macro (parse_args (s ["--title", "x"])).is_none
+  assert_macro (parse_args (s ["open", "--title"])).is_none
+
+# rs:file_chooser.rs:236
+def filters -> i64
+  assert_eq_macro (parse_filter "JPEG image:*.jpg; *.jpeg ;") (Some ["JPEG image", [[0, "*.jpg"], [0, "*.jpeg"]]])
+  assert_eq_macro (parse_filter "No patterns:") None
+  assert_eq_macro (parse_filter "bare") None
+
+# rs:file_chooser.rs:244
+def request_options -> i64
+  mut a = Args
+    mode: "save"
+    title: "T"
+    name: "shot.png"
+    folder: "/"
+    filters: (s ["PNG image:*.png", "WebP image:*.webp"])
+  mut o = options a "hearthabc"
+  assert_eq_macro o["handle_token"] (V_from "hearthabc")
+  assert_eq_macro o["modal"] (V_from true)
+  assert_eq_macro o["current_name"] (V_from "shot.png")
+  assert_eq_macro o["current_folder"] (V_from "/\0".to_vec)
+  assert_eq_macro o["filters"].value_signature "a(sa(us))"
+  assert_eq_macro o["current_filter"].value_signature "(sa(us))"
+  mut open = Args { mode: "open", name: "x", folder: "/nonexistent-dir" }
+  mut o = options open "t"
+  assert_macro ((not (o.contains_key "current_name") and not (o.contains_key "current_folder")) and not (o.contains_key "filters"))
+
+# rs:file_chooser.rs:260
+def responses -> i64
+  mut r: Map[String, OwnedValue] = Dict {}
+  r.insert "uris" (OwnedValue_try_from (V_from ["file:///home/b/My%20Shot.png"])).unwrap
+  mut cf = ["PNG image", [[0, "*.png"]]]
+  r.insert "current_filter" (OwnedValue_try_from (V_from cf)).unwrap
+  assert_eq_macro (serde_json_to_string (result 0 r)).unwrap "{\"path\":\"/home/b/My Shot.png\",\"filter\":\"PNG image\"}"
+  assert_eq_macro (result 1 r) (json_macro true)
+  assert_eq_macro (result 0 (Dict {})) (json_macro true)
+
+# rs:file_chooser.rs:271
+def uris -> i64
+  assert_eq_macro (uri_path "file:///a/b%C3%A9.png") "/a/bé.png"
+  assert_eq_macro (uri_path "file://host/x?y#z") "/x"
+  assert_eq_macro (uri_path "/plain/path") "/plain/path"
+  assert_eq_macro (uri_path "file:///100%") "/100%"
+

@@ -1,0 +1,1662 @@
+## Auto-ported from LaunchpadWindow.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml_import Quickshell . Wayland
+# qml_import ../widgets
+# qml_import ../services
+# qml_import ..
+# qml:LaunchpadWindow.qml:24 (Scope)
+ui.Scope
+  id = root
+  # qml:LaunchpadWindow.qml:27 (PanelWindow)
+  ui.PanelWindow
+    id = win
+    targetScreen: Any = Quickshell.screens.find(s => !!s.name and s.name == = Launchpad.screenName) or Compositor.focusedScreen
+    screen = targetScreen
+    mut closeRetries: i64 = 0
+    # qml:LaunchpadWindow.qml:38
+    def remap -> Any
+      { closeRetries = 0; visible = false; remapTimer.interval = 0; remapTimer.restart(); }
+    onTargetScreenChanged = remap()
+    onBackingWindowVisibleChanged = if(backingWindowVisible) closeRetries = 0
+    onClosed = { if(!targetScreen or closeRetries >= 2) return; closeRetries + +; remapTimer.interval = 250 * closeRetries; remapTimer.restart(); }
+    # qml:LaunchpadWindow.qml:55 (Timer)
+    ui.Timer
+      id = remapTimer
+      interval = 0
+      onTriggered = win.visible = !!win.targetScreen
+    # qml:LaunchpadWindow.qml:60 (Connections)
+    ui.Connections
+      target = Compositor
+      # qml:LaunchpadWindow.qml:62
+      def onCompositorStarted -> Any
+        { win.remap(); }
+    # qml:LaunchpadWindow.qml:64 (Connections)
+    ui.Connections
+      target = Launchpad
+      # qml:LaunchpadWindow.qml:66
+      def onOpenChanged -> Any
+        { if(Launchpad.open and !win.backingWindowVisible) win.remap(); }
+    shown: bool = Launchpad.open or stage.opacity > 0.01
+    visible = !!targetScreen
+    anchors:
+      top = true
+      left = true
+      bottom = shown
+      right = shown
+    implicitWidth = shown ? 0 : 1
+    implicitHeight = shown ? 0 : 1
+    mask = shown ? allInput : noInput
+    # qml:LaunchpadWindow.qml:80 (Region)
+    ui.Region
+      id = noInput
+    # qml:LaunchpadWindow.qml:81 (Region)
+    ui.Region
+      id = allInput
+      item = stage
+    exclusionMode = ExclusionMode.Ignore
+    WlrLayershell.layer = WlrLayer.Top
+    WlrLayershell.namespace = "hearth-launchpad"
+    WlrLayershell.keyboardFocus = Launchpad.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    color = "transparent"
+    pt: i64 = Theme.pt
+    dpr: i64 = devicePixelRatio or 1
+    sw: i64 = targetScreen ? targetScreen.width : width
+    sh: i64 = targetScreen ? targetScreen.height : height
+    # qml:LaunchpadWindow.qml:95
+    def snap v:Any -> Any
+      { return Math.round(v * dpr) / dpr; }
+    isz: i64 = Math.max(48, Math.min(160, Number(Settings.launchpad.iconSize) or 88))
+    labelH: i64 = Math.round(20 * pt)
+    cellW: i64 = snap(isz * 1.8)
+    cellH: i64 = snap(isz + labelH + Math.round(22 * pt))
+    headH: i64 = snap(Math.round(40 * pt))
+    dockRoom: i64 = Settings.mac ? Math.round(Settings.dock.size * 1.45 + 24) : 0
+    sideL: i64 = Settings.dock.position == = "left" ? dockRoom : 0
+    sideR: i64 = Settings.dock.position == = "right" ? dockRoom : 0
+    bottomRoom: i64 = Settings.dock.position == = "left" or Settings.dock.position == = "right" ? 24 : dockRoom
+    cols: i64 = Math.max(3, Math.min(9, Math.floor((sw - sideL - sideR) * 0.86 / cellW)))
+    gridW: i64 = cols * cellW
+    gap: Any = dragApp and dropAt and !dropAt.header and !dragOverDock ? dropAt : null
+    gapKey: String = gap ? dragApp.key : ""
+    layout: Any = { const items =[], heads =[], geo =[]; const spots = { }; let y = 0, row = 0; for(const g of Launchpad.groups) { const y0 = y; const list = gapKey ? g.items.filter(a => a.key != = gapKey) : g.items; const keys =(dragApp ? g.items.filter(a => a.key != = dragApp.key) : g.items).map(a => a.key); if(g.title) { heads.push({ key : "h:" + g.id, id : g.id, title : g.title, depth : g.depth or 0, collapsed : g.collapsed, count : g.items.length, y : y, custom : !!g.custom, unsorted : !!g.unsorted }); y += headH; } const top = y; if(g.collapsed) { y += Math.round(6 * pt); geo.push({ id : g.id, y0 : y0, top : top, rows : 0, keys : keys, slots :[], collapsed : true, custom : !!g.custom, unsorted : !!g.unsorted }); continue; } const slots = list.map(a => a); if(gap and gap.group == = g.id) slots.splice(Math.min(gap.index, slots.length), 0, null); const slotGeo =[]; for(let i = 0; i < slots.length; i + +) { const c = i % cols, r = Math.floor(i / cols); const sx = c * cellW, sy = y + r * cellH; slotGeo.push({ key : slots[i] ? slots[i].key : null, x : sx, y : sy }); if(!slots[i]) { spots[gapKey] = { x : sx, y : sy, index : - 1, gap : true }; continue; } items.push({ key : slots[i].key, a : slots[i], x : sx, y : sy, row : row + r, col : c, group : g.id }); } const rows = slots.length ? Math.ceil(slots.length / cols) :(g.custom ? 1 : 0); geo.push({ id : g.id, y0 : y0, top : top, rows : rows, keys : keys, slots : slotGeo, collapsed : false, custom : !!g.custom, unsorted : !!g.unsorted, empty : slots.length == = 0 }); y += rows * cellH +(g.title ? Math.round(10 * pt) : 0); row += slots.length ? rows : 0; } for(let i = 0; i < items.length; i + +) spots[items[i].key] = { x : items[i].x, y : items[i].y, index : i }; return { items : items, heads : heads, geo : geo, height : y, spots : spots }; }
+    mut prefetch: bool = false
+    # qml:LaunchpadWindow.qml:159 (Timer)
+    ui.Timer
+      running = true
+      interval = 4000
+      onTriggered = win.prefetch = true
+    mut renaming: String = ""
+    # qml:LaunchpadWindow.qml:163
+    def closeMenus -> Any
+      { menu.close(); sortMenu.close(); groupMenu.close(); }
+    anyMenu: bool = menu.visible or sortMenu.visible or groupMenu.visible
+    mut sel: i64 = 0
+    selected: Any = layout.items.length ? layout.items[Math.min(sel, layout.items.length - 1)] : null
+    onLayoutChanged = if(sel >= layout.items.length) sel = Math.max(0, layout.items.length - 1)
+    # qml:LaunchpadWindow.qml:170
+    def moveRow dir:Any -> Any
+      { const cur = selected; if(!cur) return; const want = cur.row + dir; let best = - 1, bestD = 1e9; for(let i = 0; i < layout.items.length; i + +) { const it = layout.items[i]; if(it.row != = want) continue; const d = Math.abs(it.col - cur.col); if(d < bestD) { bestD = d; best = i; } } if(best >= 0) sel = best; }
+    onSelChanged = ensureVisible()
+    # qml:LaunchpadWindow.qml:184
+    def ensureVisible -> Any
+      { const it = selected; if(!it) return; if(it.y < flick.contentY) scrollTo(Math.max(0, it.y - headH)); else if(it.y + cellH > flick.contentY + flick.height) scrollTo(it.y + cellH - flick.height); }
+    maxY: i64 = Math.max(0, layout.height - flick.height)
+    # qml:LaunchpadWindow.qml:198
+    def clampY v:Any -> Any
+      { return Math.max(0, Math.min(maxY, v)); }
+    # qml:LaunchpadWindow.qml:199
+    def scrollTo v:Any -> Any
+      { glide.stop(); wheelAnim.stop(); wheelAnim.to = snap(clampY(v)); wheelAnim.start(); }
+    mut wheelTarget: i64 = 0
+    mut velocity: i64 = 0
+    mut lastPadT: i64 = 0
+    # qml:LaunchpadWindow.qml:208 (NumberAnimation)
+    ui.NumberAnimation
+      id = wheelAnim
+      target = flick
+      mut contentY: : = None
+      duration = 220
+      easing.type = Easing.OutCubic
+    # qml:LaunchpadWindow.qml:209 (NumberAnimation)
+    ui.NumberAnimation
+      id = glide
+      target = flick
+      mut contentY: : = None
+      easing.type = Easing.OutQuad
+    # qml:LaunchpadWindow.qml:210 (Timer)
+    ui.Timer
+      id = padEnd
+      interval = 70
+      onTriggered = win.startGlide()
+    # qml:LaunchpadWindow.qml:211
+    def startGlide -> Any
+      { const v = velocity; velocity = 0; if(Math.abs(v) < 0.15) { flick.contentY = snap(flick.contentY); return; } glide.stop(); glide.to = snap(clampY(flick.contentY + v * 350)); glide.duration = Math.min(900, Math.max(300, Math.abs(v) * 420)); glide.start(); }
+    # qml:LaunchpadWindow.qml:221
+    def onWheel e:Any -> Any
+      { hoverCard.hide(); if(e.pixelDelta.y != = 0) { wheelAnim.stop(); glide.stop(); const now = Date.now(), dt = Math.max(1, Math.min(60, now - lastPadT)); lastPadT = now; const d = - e.pixelDelta.y; flick.contentY = clampY(flick.contentY + d); velocity = velocity * 0.6 +(d / dt) * 0.4; if(e.phase == = Qt.ScrollEnd) { padEnd.stop(); startGlide(); } else padEnd.restart(); } else if(e.angleDelta.y != = 0) { const from = wheelAnim.running ? wheelAnim.to : flick.contentY; scrollTo(from - e.angleDelta.y / 120 * cellH * 0.75); } }
+    mut dragApp: Any = null
+    mut dragPos: point = None
+    mut dragOverDock: bool = false
+    dockHost: Any = screen ? Launchpad.dockHosts[screen.name] or null : null
+    # qml:LaunchpadWindow.qml:244
+    def dragMove a:Any p:Any -> Any
+      { hoverCard.hide(); dragApp = a; dragPos = p; const h = dockHost; dragOverDock = !!h and h.over(p); dropAt = dragOverDock ? null : dropTarget(a, p); autoScroll.dir = dragOverDock ? 0 :(p.y < flick.y + 40 ? - 1 : p.y > flick.y + flick.height - 40 ? 1 : 0); if(!h) return; if(dragOverDock) h.move(a.key, a.icon, p); else h.leave(); }
+    # qml:LaunchpadWindow.qml:256
+    def dragEnd p:Any -> Any
+      { const h = dockHost, a = dragApp, at = dropAt; let added = false; if(h and a) { if(h.over(p)) { h.move(a.key, a.icon, p); added = h.drop(p); } else h.leave(); } settleTimer.restart(); const wasCustom = Launchpad.sort == = "custom"; const moved = !added and a and at and !(h and h.over(p)); if(moved) Launchpad.moveApp(a.key, at.group, at.index, at.keys.filter(k => k != = a.key)); dragApp = null; dragOverDock = false; dropAt = null; autoScroll.dir = 0; if(added) toast.show("Added " + a.name + " to the Dock"); else if(moved and !wasCustom) toast.show("Switched to your own arrangement (Custom)"); }
+    mut dropAt: Any = null
+    mut slideCells: bool = !!dragApp or settleTimer.running
+    # qml:LaunchpadWindow.qml:283 (Timer)
+    ui.Timer
+      id = settleTimer
+      interval = 260
+    # qml:LaunchpadWindow.qml:284
+    def dropTarget a:Any p:Any -> Any
+      { if(Launchpad.query.trim()) return null; const q = flick.contentItem.mapFromItem(null, p.x, p.y); if(p.y < flick.y or p.y > flick.y + flick.height) return null; const geo = layout.geo; if(!geo.length) return null; let g = geo[0]; for(const x of geo) if(x.y0 <= q.y) g = x; const keys = g.keys; if(g.collapsed or g.empty or q.y < g.top) return { group : g.id, index : g.collapsed or q.y < g.top ? 0 : keys.length, keys : keys, collapsed : g.collapsed, header : q.y < g.top or g.collapsed }; const r = Math.max(0, Math.min(g.rows - 1, Math.floor((q.y - g.top) / cellH))); const c = Math.max(0, Math.min(cols - 1, Math.floor(q.x / cellW))); const i = r * cols + c; if(i >= g.slots.length) return { group : g.id, index : keys.length, keys : keys, header : false }; const sl = g.slots[i]; const before = g.slots.slice(0, i).filter(x => x.key and x.key != = a.key).length; if(!sl.key or sl.key == = a.key) return { group : g.id, index : before, keys : keys, header : false }; const right = q.x - sl.x > cellW / 2; return { group : g.id, index : before +(right ? 1 : 0), keys : keys, header : false }; }
+    # qml:LaunchpadWindow.qml:311 (Timer)
+    ui.Timer
+      id = autoScroll
+      mut dir: i64 = 0
+      interval = 16
+      repeat = true
+      running = dir != = 0 and !!win.dragApp
+      onTriggered = { flick.contentY = win.clampY(flick.contentY + dir * 14); if(win.dragApp) win.dropAt = win.dropTarget(win.dragApp, win.dragPos); }
+    # qml:LaunchpadWindow.qml:324 (Connections)
+    ui.Connections
+      target = Launchpad
+      # qml:LaunchpadWindow.qml:326
+      def onOpenChanged -> Any
+        { if(Launchpad.open) { field.text = Launchpad.query; field.forceActiveFocus(); win.sel = 0; flick.contentY = 0; menu.close(); hoverCard.hide(); closeAnim.stop(); openAnim.restart(); } else { openAnim.stop(); closeAnim.restart(); menu.close(); if(win.dragApp and win.dockHost) win.dockHost.leave(); win.dragApp = null; } }
+      # qml:LaunchpadWindow.qml:344
+      def onQueryChanged -> Any
+        { if(field.text != = Launchpad.query) field.text = Launchpad.query; win.sel = 0; wheelAnim.stop(); glide.stop(); flick.contentY = 0; hoverCard.hide(); }
+    # qml:LaunchpadWindow.qml:347 (Item)
+    ui.Box
+      id = stage
+      width = win.sw
+      height = win.sh
+      visible = win.shown
+      opacity = 0
+      transform:
+        # qml:LaunchpadWindow.qml:353 (Translate)
+        ui.Translate
+          x = 0.001
+          y = 0.001
+      # qml:LaunchpadWindow.qml:355 (ParallelAnimation)
+      ui.ParallelAnimation
+        id = openAnim
+        # qml:LaunchpadWindow.qml:357 (NumberAnimation)
+        ui.NumberAnimation
+          target = stage
+          mut opacity: : = None
+          to = 1
+          duration = 200
+          easing.type = Easing.OutCubic
+        # qml:LaunchpadWindow.qml:358 (NumberAnimation)
+        ui.NumberAnimation
+          target = content
+          mut scale: : = None
+          from = 1.12
+          to = 1
+          duration = 320
+          easing.type = Easing.OutCubic
+      # qml:LaunchpadWindow.qml:360 (ParallelAnimation)
+      ui.ParallelAnimation
+        id = closeAnim
+        # qml:LaunchpadWindow.qml:362 (NumberAnimation)
+        ui.NumberAnimation
+          target = stage
+          mut opacity: : = None
+          to = 0
+          duration = 180
+          easing.type = Easing.InCubic
+        # qml:LaunchpadWindow.qml:363 (NumberAnimation)
+        ui.NumberAnimation
+          target = content
+          mut scale: : = None
+          to = 1.1
+          duration = 180
+          easing.type = Easing.InCubic
+      # qml:LaunchpadWindow.qml:367 (GlassFrame)
+      ui.GlassFrame
+        anchors.fill = parent
+        radius = 0
+        shadow = false
+        rimVisible = false
+        rim = 0
+        glow = 0
+        sheen = 0
+        tint = Theme.dark ? Qt.rgba(0.07, 0.075, 0.09, 0.62) : Qt.rgba(0.86, 0.87, 0.89, 0.6)
+        glassParams = ({ blur_radius : 40 }
+      # qml:LaunchpadWindow.qml:380 (MouseArea)
+      ui.MouseArea
+        anchors.fill = parent
+        acceptedButtons = Qt.LeftButton | Qt.RightButton
+        onClicked = { if(win.anyMenu) win.closeMenus(); else Launchpad.hide(); }
+      # qml:LaunchpadWindow.qml:385 (WheelHandler)
+      ui.WheelHandler
+        target = null
+        acceptedDevices = PointerDevice.Mouse | PointerDevice.TouchPad
+        onWheel = e => win.onWheel(e)
+      # qml:LaunchpadWindow.qml:391 (Item)
+      ui.Box
+        id = content
+        anchors.fill = parent
+        opacity = win.dragApp and win.dragOverDock ? 0.45 : 1 Behavior on
+        opacity:
+          duration = 160
+      # qml:LaunchpadWindow.qml:399 (GlassFrame)
+      ui.GlassFrame
+        id = fieldGlass
+        width = Math.round(280 * win.pt)
+        height = Math.round(32 * win.pt)
+        x = win.snap((win.sw - width) / 2)
+        y = win.snap(Math.round(46 * win.pt))
+        radius = height / 2
+        tint = Theme.glassColor(Theme.dark ? Qt.rgba(0.2, 0.205, 0.22, 1) : Qt.rgba(0.97, 0.97, 0.975, 1), 0.7)
+        shadowBlur = 14
+        shadowY = 3
+        # qml:LaunchpadWindow.qml:409 (Icon)
+        ui.Icon
+          id = mag
+          x = Math.round(11 * win.pt)
+          anchors.verticalCenter = parent.verticalCenter
+          implicitSize = Math.round(16 * win.pt)
+          name = "search"
+          fallback = "edit-find"
+        # qml:LaunchpadWindow.qml:417 (TextInput)
+        ui.TextField
+          id = field
+          anchors.left = mag.right
+          anchors.leftMargin = Math.round(8 * win.pt)
+          anchors.right = parent.right
+          anchors.rightMargin = Math.round(12 * win.pt)
+          anchors.verticalCenter = parent.verticalCenter
+          renderType = Text.NativeRendering
+          color = Theme.fg
+          selectionColor = Theme.accentDim
+          selectedTextColor = Theme.fg
+          font.family = Theme.fontFamily
+          font.pointSize = Theme.fontSize + 2
+          clip = true
+          onTextEdited = Launchpad.query = text
+          # qml:LaunchpadWindow.qml:432 (Label)
+          ui.Label
+            anchors.fill = parent
+            visible = !field.text
+            text = "Search"
+            color = Theme.fgSecondary
+            font = field.font
+          Keys.onPressed = e => { const n = win.layout.items.length; if(win.anyMenu and e.key == = Qt.Key_Escape) { win.closeMenus(); e.accepted = true; return; } switch(e.key) { case Qt.Key_Right : win.sel = Math.min(n - 1, win.sel + 1); break; case Qt.Key_Left : win.sel = Math.max(0, win.sel - 1); break; case Qt.Key_Down : win.moveRow(1); break; case Qt.Key_Up : win.moveRow(- 1); break; case Qt.Key_PageDown : flick.contentY = Math.min(Math.max(0, flick.contentHeight - flick.height), flick.contentY + flick.height * 0.9); break; case Qt.Key_PageUp : flick.contentY = Math.max(0, flick.contentY - flick.height * 0.9); break; case Qt.Key_Home : if(!field.text) { win.sel = 0; break; } return; case Qt.Key_End : if(!field.text) { win.sel = n - 1; break; } return; case Qt.Key_Return : case Qt.Key_Enter : if(win.selected) Launchpad.launch(win.selected.a); break; case Qt.Key_Escape : if(field.text) { field.text = ""; Launchpad.query = ""; } else Launchpad.hide(); break; default : return; } e.accepted = true; }
+      # qml:LaunchpadWindow.qml:464 (MouseArea)
+      ui.MouseArea
+        id = sortButton
+        x = fieldGlass.x + fieldGlass.width + Math.round(10 * win.pt)
+        y = fieldGlass.y
+        width = sortGlass.width
+        height = fieldGlass.height
+        hoverEnabled = true
+        onClicked = { hoverCard.hide(); if(sortMenu.visible) sortMenu.close(); else { win.closeMenus(); sortMenu.openAt(Qt.point(x, y + height + 6)); } }
+        # qml:LaunchpadWindow.qml:476 (GlassFrame)
+        ui.GlassFrame
+          id = sortGlass
+          width = sortRow.implicitWidth + Math.round(24 * win.pt)
+          height = parent.height
+          radius = height / 2
+          tint = Theme.glassColor(Theme.dark ? Qt.rgba(0.2, 0.205, 0.22, 1) : Qt.rgba(0.97, 0.97, 0.975, 1), 0.7)
+          shadowBlur = 14
+          shadowY = 3
+          # qml:LaunchpadWindow.qml:484 (Row)
+          ui.Row
+            id = sortRow
+            anchors.centerIn = parent
+            spacing = Math.round(6 * win.pt)
+            # qml:LaunchpadWindow.qml:488 (Icon)
+            ui.Icon
+              anchors.verticalCenter = parent.verticalCenter
+              implicitSize = Math.round(16 * win.pt)
+              name = "view-sort"
+              fallback = "view-sort-ascending"
+            # qml:LaunchpadWindow.qml:489 (Label)
+            ui.Label
+              anchors.verticalCenter = parent.verticalCenter
+              text = (Launchpad.sortModes.find(m => m.value == = Launchpad.sort) or { label : "" }
+              color = sortButton.containsMouse ? Theme.fg : Theme.fgSecondary
+        # qml:LaunchpadWindow.qml:496 (Tooltip)
+        ui.Tooltip
+          anchorItem = sortButton
+          text = "Arrange apps: by kind, by name, most used, or your own groups"
+          hovered = sortButton.containsMouse and !sortMenu.visible
+      # qml:LaunchpadWindow.qml:500 (Flickable)
+      ui.Scroll
+        id = flick
+        x = win.snap(win.sideL +(win.sw - win.sideL - win.sideR - win.gridW) / 2)
+        y = fieldGlass.y + fieldGlass.height + Math.round(26 * win.pt)
+        width = win.gridW
+        height = win.sh - y - win.bottomRoom
+        contentWidth = width
+        contentHeight = win.layout.height
+        clip = true
+        boundsBehavior = Flickable.StopAtBounds
+        flickableDirection = Flickable.VerticalFlick
+        interactive = false
+        # qml:LaunchpadWindow.qml:516 (MouseArea)
+        ui.MouseArea
+          width = flick.contentWidth
+          height = Math.max(flick.height, flick.contentHeight)
+          onClicked = { if(win.anyMenu) win.closeMenus(); else Launchpad.hide(); }
+        # qml:LaunchpadWindow.qml:522 (Repeater)
+        ui.List
+          model:
+            # qml:LaunchpadWindow.qml:523 (ScriptModel)
+            ui.ScriptModel
+              values = win.layout.heads
+              objectProp = "key"
+          # qml:LaunchpadWindow.qml:527 (MouseArea)
+          ui.MouseArea
+            id = head
+            mut modelData: Any = None
+            renaming: bool = win.renaming == = modelData.id
+            dropHere: bool = !!win.dropAt and win.dropAt.header and win.dropAt.group == = modelData.id
+            onRenamingChanged = if(renaming) win.scrollTo(Math.max(0, modelData.y - win.headH))
+            Component.onCompleted = if(renaming) win.scrollTo(Math.max(0, modelData.y - win.headH))
+            x = (modelData.depth or 0) * Math.round(22 * win.pt)
+            y = modelData.y
+            width = (renaming ? Math.round(260 * win.pt) : headRow.implicitWidth) + Math.round(20 * win.pt)
+            height = win.headH
+            hoverEnabled = true
+            acceptedButtons = Qt.LeftButton | Qt.RightButton
+            onClicked = mouse => { hoverCard.hide(); if(mouse.button == = Qt.RightButton) groupMenu.openFor(modelData, head.mapToItem(stage, mouse.x, mouse.y)); else if(!renaming) Launchpad.toggleSection(modelData.id); }
+            # qml:LaunchpadWindow.qml:546 (Rectangle)
+            ui.Rect
+              anchors.fill = parent
+              anchors.topMargin = Math.round(4 * win.pt)
+              anchors.bottomMargin = Math.round(4 * win.pt)
+              radius = height / 2
+              color = head.dropHere ? Theme.accentDim : head.containsMouse ?(Theme.dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent"
+              border.color = head.dropHere ? Theme.accent : "transparent"
+            # qml:LaunchpadWindow.qml:555 (Row)
+            ui.Row
+              id = headRow
+              x = Math.round(10 * win.pt)
+              anchors.verticalCenter = parent.verticalCenter
+              spacing = Math.round(6 * win.pt)
+              # qml:LaunchpadWindow.qml:560 (Label)
+              ui.Label
+                anchors.verticalCenter = parent.verticalCenter
+                text = head.modelData.collapsed ? "▸" : "▾"
+                color = Theme.fgSecondary
+                font.pointSize = Theme.fontSize
+              # qml:LaunchpadWindow.qml:566 (Label)
+              ui.Label
+                visible = !head.renaming
+                anchors.verticalCenter = parent.verticalCenter
+                text = head.modelData.title
+                color = head.containsMouse ? Theme.fg : Theme.fgSecondary
+                font.pointSize = (head.modelData.depth ? Theme.fontSize : Theme.fontSize + 1)
+                font.weight = Font.DemiBold
+              # qml:LaunchpadWindow.qml:576 (Rectangle)
+              ui.Rect
+                visible = head.renaming
+                anchors.verticalCenter = parent.verticalCenter
+                width = Math.round(230 * win.pt)
+                height = renameInput.implicitHeight + Math.round(8 * win.pt)
+                radius = Math.round(6 * win.pt)
+                color = Theme.dark ? Qt.rgba(1, 1, 1, 0.1) : Qt.rgba(0, 0, 0, 0.06)
+                border.color = Theme.accent
+                # qml:LaunchpadWindow.qml:584 (TextInput)
+                ui.TextField
+                  id = renameInput
+                  anchors.fill = parent
+                  anchors.leftMargin = Math.round(6 * win.pt)
+                  anchors.rightMargin = Math.round(6 * win.pt)
+                  verticalAlignment = TextInput.AlignVCenter
+                  renderType = Text.NativeRendering
+                  color = Theme.fg
+                  selectionColor = Theme.accentDim
+                  selectedTextColor = Theme.fg
+                  font.family = Theme.fontFamily
+                  font.pointSize = Theme.fontSize + 1
+                  font.weight = Font.DemiBold
+                  clip = true
+                  mut done: bool = false
+                  # qml:LaunchpadWindow.qml:599
+                  def finish keep:Any -> Any
+                    { if(done) return; done = true; if(keep and text.trim()) Launchpad.renameGroup(head.modelData.id, text); win.renaming = ""; field.forceActiveFocus(); }
+                  # qml:LaunchpadWindow.qml:606 (Connections)
+                  ui.Connections
+                    target = head
+                    # qml:LaunchpadWindow.qml:608
+                    def onRenamingChanged -> Any
+                      { if(!head.renaming) return; renameInput.done = false; renameInput.text = head.modelData.title; renameInput.selectAll(); renameInput.forceActiveFocus(); }
+                  Component.onCompleted = if(head.renaming) { text = head.modelData.title; selectAll(); forceActiveFocus(); }
+                  Keys.onReturnPressed = finish(true)
+                  Keys.onEnterPressed = finish(true)
+                  Keys.onEscapePressed = finish(false)
+                  onActiveFocusChanged = if(!activeFocus and head.renaming) finish(true)
+              # qml:LaunchpadWindow.qml:623 (Label)
+              ui.Label
+                anchors.verticalCenter = parent.verticalCenter
+                text = head.modelData.collapsed ? head.modelData.count +(head.modelData.count == = 1 ? " app" : " apps") : ""
+                color = Theme.fgDim
+                font.pointSize = Theme.fontSize
+        # qml:LaunchpadWindow.qml:634 (Rectangle)
+        ui.Rect
+          visible = !!win.selected and Launchpad.open
+          x = win.selected ? win.selected.x + Math.round(6 * win.pt) : 0
+          y = win.selected ? win.selected.y + Math.round(2 * win.pt) : 0
+          width = win.cellW - Math.round(12 * win.pt)
+          height = win.cellH - Math.round(4 * win.pt)
+          radius = Math.round(14 * win.pt)
+          color = Theme.dark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)
+          border.color = Theme.dark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.1)
+        # qml:LaunchpadWindow.qml:646 (Repeater)
+        ui.List
+          model = win.layout.geo.filter(g => g.empty and !g.collapsed)
+          # qml:LaunchpadWindow.qml:648 (Rectangle)
+          ui.Rect
+            mut modelData: Any = None
+            x = Math.round(8 * win.pt)
+            y = modelData.top + Math.round(8 * win.pt)
+            width = win.gridW - Math.round(16 * win.pt)
+            height = win.cellH - Math.round(16 * win.pt)
+            radius = Math.round(14 * win.pt)
+            color = "transparent"
+            border.color = Theme.dark ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(0, 0, 0, 0.15)
+            # qml:LaunchpadWindow.qml:657 (Label)
+            ui.Label
+              anchors.centerIn = parent
+              text = "Drag apps here"
+              color = Theme.fgDim
+        # qml:LaunchpadWindow.qml:665 (Repeater)
+        ui.List
+          model:
+            # qml:LaunchpadWindow.qml:669 (ScriptModel)
+            ui.ScriptModel
+              values = Launchpad.apps
+              objectProp = "key"
+          # qml:LaunchpadWindow.qml:670 (MouseArea)
+          ui.MouseArea
+            id = cell
+            mut modelData: Any = None
+            mut index: i64 = None
+            spot: Any = win.layout.spots[modelData.key] or null
+            visible = !!spot
+            enabled = !!spot
+            x = spot ? spot.x : 0
+            y = spot ? spot.y : 0 Behavior on
+            x:
+              enabled = win.slideCells
+              duration = 180
+              type = Easing.OutCubic
+          y:
+            enabled = win.slideCells
+            duration = 180
+            type = Easing.OutCubic
+        width = win.cellW
+        height = win.cellH
+        hoverEnabled = true
+        acceptedButtons = Qt.LeftButton | Qt.RightButton
+        mut pressPos: point = None
+        mut dragging: bool = false
+        onPressed = mouse => { pressPos = Qt.point(mouse.x, mouse.y); dragging = false; }
+        onPositionChanged = mouse => { if(!pressed or !(pressedButtons & Qt.LeftButton)) return; if(!dragging and Math.hypot(mouse.x - pressPos.x, mouse.y - pressPos.y) < 10) return; dragging = true; win.dragMove(modelData, cell.mapToItem(null, mouse.x, mouse.y)); }
+        onReleased = mouse => { if(!dragging) return; win.dragEnd(cell.mapToItem(null, mouse.x, mouse.y)); Qt.callLater(() => cell.dragging = false); }
+        onCanceled = if(dragging) { win.dragEnd(Qt.point(- 1, - 1)); dragging = false; }
+        onClicked = mouse => { if(dragging) return; if(mouse.button == = Qt.RightButton) { win.sel = cell.spot.index; menu.openFor(modelData, cell.mapToItem(stage, mouse.x, mouse.y)); } else Launchpad.launch(modelData); }
+        near: bool = !!spot and spot.y + win.cellH > flick.contentY - flick.height * 0.5 and spot.y < flick.contentY + flick.height * 1.5
+        mut want: bool = false
+        onNearChanged = if(near) want = true
+        Component.onCompleted = if(near) want = true
+        # qml:LaunchpadWindow.qml:717 (Connections)
+        ui.Connections
+          target = win
+          # qml:LaunchpadWindow.qml:717
+          def onPrefetchChanged -> Any
+            { if(win.prefetch) cell.want = true; }
+        # qml:LaunchpadWindow.qml:718 (Icon)
+        ui.Icon
+          visible = cell.want
+          x = win.snap((win.cellW - win.isz) / 2)
+          y = Math.round(8 * win.pt)
+          implicitSize = win.isz
+          rasterSize = win.isz * win.dpr
+          name = cell.want or win.prefetch ? cell.modelData.icon : ""
+          opacity = cell.dragging ? 0 : 1
+          scale = cell.pressed and !cell.dragging ? 0.92 : 1 Behavior on
+          scale:
+            duration = 90
+      # qml:LaunchpadWindow.qml:730 (Label)
+      ui.Label
+        x = Math.round(4 * win.pt)
+        y = Math.round(8 * win.pt) + win.isz + Math.round(6 * win.pt)
+        width = win.cellW - Math.round(8 * win.pt)
+        horizontalAlignment = Text.AlignHCenter
+        elide = Text.ElideRight
+        text = cell.modelData.name
+        font.pointSize = Theme.fontSize
+      onContainsMouseChanged = { if(containsMouse) hoverCard.restFor(cell.modelData, cell); else hoverCard.leave(cell.modelData); }
+      onPressedChanged = if(pressed) hoverCard.hide()
+# qml:LaunchpadWindow.qml:749 (Label)
+ui.Label
+  visible = Launchpad.query.trim() != = "" and win.layout.items.length == = 0
+  anchors.horizontalCenter = parent.horizontalCenter
+  y = flick.y + Math.round(80 * win.pt)
+  text = "No apps match “" + Launchpad.query.trim() + "”"
+  color = Theme.fgSecondary
+  font.pointSize = Theme.fontSize + 4
+# qml:LaunchpadWindow.qml:757 (})
+ui.}
+# qml:LaunchpadWindow.qml:761 (Icon)
+ui.Icon
+  visible = !!win.dragApp and !win.dragOverDock
+  implicitSize = win.isz
+  rasterSize = win.isz * win.dpr
+  name = win.dragApp ? win.dragApp.icon : ""
+  x = win.dragPos.x - width / 2
+  y = win.dragPos.y - height / 2
+  scale = win.dragOverDock ? 0.7 : 1 Behavior on
+  scale:
+    duration = 140
+    type = Easing.OutCubic
+# qml:LaunchpadWindow.qml:770 (})
+ui.}
+# qml:LaunchpadWindow.qml:771 (GlassFrame)
+ui.GlassFrame
+  visible = !!win.dragApp and !win.dragOverDock
+  x = win.snap(win.dragPos.x - width / 2)
+  y = win.snap(win.dragPos.y - win.isz / 2 - height - Math.round(8 * win.pt))
+  width = dragHint.implicitWidth + 2 * Math.round(10 * win.pt)
+  height = dragHint.implicitHeight + Math.round(8 * win.pt)
+  radius = Math.round(6 * win.pt)
+  tint = Theme.glassTip
+  shadowBlur = 12
+  shadowY = 3
+  # qml:LaunchpadWindow.qml:781 (Label)
+  ui.Label
+    id = dragHint
+    anchors.centerIn = parent
+    text = Launchpad.query.trim() ? "Drop on the Dock to keep it there" : "Drop between apps to move it · on the Dock to keep it there"
+    font.pointSize = Theme.menuFontSize
+# qml:LaunchpadWindow.qml:785 (GlassFrame)
+ui.GlassFrame
+  id = menu
+  mut app: Any = null
+  visible = false
+  width = Math.round(220 * win.pt)
+  height = menuCol.implicitHeight + 2 * Theme.menuPadding
+  radius = Theme.menuRadius
+  # qml:LaunchpadWindow.qml:792
+  def openFor a:Any p:Any -> Any
+    { hoverCard.hide(); sortMenu.close(); groupMenu.close(); app = a; x = Math.max(8, Math.min(win.sw - width - 8, p.x)); y = Math.max(8, Math.min(win.sh - height - 8, p.y)); visible = true; }
+  # qml:LaunchpadWindow.qml:801
+  def close -> Any
+    { visible = false; }
+  # qml:LaunchpadWindow.qml:802 (MouseArea)
+  ui.MouseArea
+    anchors.fill = parent
+    acceptedButtons = Qt.LeftButton | Qt.RightButton
+  # qml:LaunchpadWindow.qml:804 (Rectangle)
+  ui.Rect
+    anchors.fill = parent
+    radius = menu.radius
+    color = Theme.dark ? Qt.rgba(0.13, 0.135, 0.15, 0.94) : Qt.rgba(0.97, 0.97, 0.975, 0.94)
+  # qml:LaunchpadWindow.qml:809 (Column)
+  ui.Column
+    id = menuCol
+    x = Theme.menuPadding
+    y = Theme.menuPadding
+    width = parent.width - 2 * Theme.menuPadding
+    menuGutter: bool = true
+    key: String = menu.app ? menu.app.key : ""
+    # qml:LaunchpadWindow.qml:816 (MenuHeader)
+    ui.MenuHeader
+      text = menu.app ? menu.app.name : ""
+    # qml:LaunchpadWindow.qml:817 (MenuItem)
+    ui.MenuItem
+      text = "Open"
+      icon = "system-run"
+      onTriggered = { const a = menu.app; menu.close(); Launchpad.launch(a); }
+    # qml:LaunchpadWindow.qml:822 (Repeater)
+    ui.List
+      model = menu.app ? menu.app.entry.actions :[]
+      # qml:LaunchpadWindow.qml:824 (MenuItem)
+      ui.MenuItem
+        mut modelData: Any = None
+        text = modelData.name
+        icon = modelData.icon
+        onTriggered = { const id = menu.app.key; menu.close(); Launch.app(modelData, id); Launchpad.hide(); }
+    # qml:LaunchpadWindow.qml:831 (MenuSeparator)
+    ui.MenuSeparator
+    # qml:LaunchpadWindow.qml:832 (MenuItem)
+    ui.MenuItem
+      pinned: bool = Pins.isPinned(menuCol.key)
+      text = pinned ? "Remove from Dock" : "Add to Dock"
+      icon = pinned ? "list-remove" : "list-add"
+      onTriggered = { const k = menuCol.key, name = menu.app.name; menu.close(); if(pinned) { Pins.unpin(k); toast.show("Removed " + name + " from the Dock"); } else { Pins.pin(k); toast.show("Added " + name + " to the Dock"); } }
+    # qml:LaunchpadWindow.qml:843 (MenuItem)
+    ui.MenuItem
+      text = "Open at Login"
+      checkable = true
+      checked = Autostart.isOn(menuCol.key)
+      onTriggered = { Autostart.set(menuCol.key, !checked); menu.close(); }
+    # qml:LaunchpadWindow.qml:849 (MenuItem)
+    ui.MenuItem
+      text = "Show in Files"
+      icon = "grove"
+      onTriggered = { const k = menuCol.key; menu.close(); Launchpad.hide(); Launchpad.showInFiles(k); }
+# qml:LaunchpadWindow.qml:861 (GlassFrame)
+ui.GlassFrame
+  id = hoverCard
+  mut app: Any = null
+  mut pending: Any = null
+  mut anchorCell: Item = null
+  mut fileInfo: String = ""
+  e: Any = app ? app.entry : null
+  visible = opacity > 0.01
+  opacity = shown ? 1 : 0
+  mut shown: bool = false Behavior on
+  opacity:
+    duration = hoverCard.shown ? 140 : 90
+# qml:LaunchpadWindow.qml:872 (width)
+ui.width
+# qml:LaunchpadWindow.qml:872 (:)
+ui.:
+# qml:LaunchpadWindow.qml:872 (Math.round)
+ui.Math.round
+# qml:LaunchpadWindow.qml:872 (()
+ui.(
+# qml:LaunchpadWindow.qml:872 (360)
+ui.360
+# qml:LaunchpadWindow.qml:872 (*)
+ui.*
+# qml:LaunchpadWindow.qml:872 (win.pt)
+ui.win.pt
+# qml:LaunchpadWindow.qml:872 ())
+ui.)
+# qml:LaunchpadWindow.qml:873 (height)
+ui.height
+# qml:LaunchpadWindow.qml:873 (:)
+ui.:
+# qml:LaunchpadWindow.qml:873 (cardCol.implicitHeight)
+ui.cardCol.implicitHeight
+# qml:LaunchpadWindow.qml:873 (+)
+ui.+
+# qml:LaunchpadWindow.qml:873 (2)
+ui.2
+# qml:LaunchpadWindow.qml:873 (*)
+ui.*
+# qml:LaunchpadWindow.qml:873 (Math.round)
+ui.Math.round
+# qml:LaunchpadWindow.qml:873 (()
+ui.(
+# qml:LaunchpadWindow.qml:873 (14)
+ui.14
+# qml:LaunchpadWindow.qml:873 (*)
+ui.*
+# qml:LaunchpadWindow.qml:873 (win.pt)
+ui.win.pt
+# qml:LaunchpadWindow.qml:873 ())
+ui.)
+# qml:LaunchpadWindow.qml:874 (radius)
+ui.radius
+# qml:LaunchpadWindow.qml:874 (:)
+ui.:
+# qml:LaunchpadWindow.qml:874 (Math.round)
+ui.Math.round
+# qml:LaunchpadWindow.qml:874 (()
+ui.(
+# qml:LaunchpadWindow.qml:874 (14)
+ui.14
+# qml:LaunchpadWindow.qml:874 (*)
+ui.*
+# qml:LaunchpadWindow.qml:874 (win.pt)
+ui.win.pt
+# qml:LaunchpadWindow.qml:874 ())
+ui.)
+# qml:LaunchpadWindow.qml:876 (tint)
+ui.tint
+# qml:LaunchpadWindow.qml:876 (:)
+ui.:
+# qml:LaunchpadWindow.qml:876 (Theme.dark)
+ui.Theme.dark
+# qml:LaunchpadWindow.qml:876 (?)
+ui.?
+# qml:LaunchpadWindow.qml:876 (Qt.rgba)
+ui.Qt.rgba
+# qml:LaunchpadWindow.qml:876 (()
+ui.(
+# qml:LaunchpadWindow.qml:876 (0.15)
+ui.0.15
+# qml:LaunchpadWindow.qml:876 (,)
+ui.,
+# qml:LaunchpadWindow.qml:876 (0.155)
+ui.0.155
+# qml:LaunchpadWindow.qml:876 (,)
+ui.,
+# qml:LaunchpadWindow.qml:876 (0.17)
+ui.0.17
+# qml:LaunchpadWindow.qml:876 (,)
+ui.,
+# qml:LaunchpadWindow.qml:876 (0.97)
+ui.0.97
+# qml:LaunchpadWindow.qml:876 ())
+ui.)
+# qml:LaunchpadWindow.qml:876 (:)
+ui.:
+# qml:LaunchpadWindow.qml:876 (Qt.rgba)
+ui.Qt.rgba
+# qml:LaunchpadWindow.qml:876 (()
+ui.(
+# qml:LaunchpadWindow.qml:876 (0.97)
+ui.0.97
+# qml:LaunchpadWindow.qml:876 (,)
+ui.,
+# qml:LaunchpadWindow.qml:876 (0.97)
+ui.0.97
+# qml:LaunchpadWindow.qml:876 (,)
+ui.,
+# qml:LaunchpadWindow.qml:876 (0.975)
+ui.0.975
+# qml:LaunchpadWindow.qml:876 (,)
+ui.,
+# qml:LaunchpadWindow.qml:876 (0.97)
+ui.0.97
+# qml:LaunchpadWindow.qml:876 ())
+ui.)
+# qml:LaunchpadWindow.qml:877 (compositorGlass)
+ui.compositorGlass
+# qml:LaunchpadWindow.qml:877 (:)
+ui.:
+# qml:LaunchpadWindow.qml:877 (false)
+ui.false
+# qml:LaunchpadWindow.qml:878 (shadowBlur)
+ui.shadowBlur
+# qml:LaunchpadWindow.qml:878 (:)
+ui.:
+# qml:LaunchpadWindow.qml:878 (18)
+ui.18
+# qml:LaunchpadWindow.qml:879 (shadowY)
+ui.shadowY
+# qml:LaunchpadWindow.qml:879 (:)
+ui.:
+# qml:LaunchpadWindow.qml:879 (5)
+ui.5
+# qml:LaunchpadWindow.qml:880 (function)
+ui.function
+# qml:LaunchpadWindow.qml:880 (restFor)
+ui.restFor
+# qml:LaunchpadWindow.qml:880 (()
+ui.(
+# qml:LaunchpadWindow.qml:880 (a)
+ui.a
+# qml:LaunchpadWindow.qml:880 (,)
+ui.,
+# qml:LaunchpadWindow.qml:880 (cell)
+ui.cell
+# qml:LaunchpadWindow.qml:880 ())
+ui.)
+# qml:LaunchpadWindow.qml:881 (function)
+ui.function
+# qml:LaunchpadWindow.qml:881 (leave)
+ui.leave
+# qml:LaunchpadWindow.qml:881 (()
+ui.(
+# qml:LaunchpadWindow.qml:881 (a)
+ui.a
+# qml:LaunchpadWindow.qml:881 ())
+ui.)
+  ):
+# qml:LaunchpadWindow.qml:882 (function)
+ui.function
+# qml:LaunchpadWindow.qml:882 (hide)
+ui.hide
+# qml:LaunchpadWindow.qml:882 (()
+ui.(
+# qml:LaunchpadWindow.qml:882 ())
+ui.)
+# qml:LaunchpadWindow.qml:883 (Timer)
+ui.Timer
+  id = restTimer
+  interval = 550
+  onTriggered = { const c = hoverCard.anchorCell; if(!hoverCard.pending or !c or win.anyMenu or win.dragApp or !Launchpad.open or win.renaming) return; hoverCard.app = hoverCard.pending; hoverCard.fileInfo = ""; const p = c.mapToItem(stage, 0, 0); const right = p.x + c.width + 8; hoverCard.x = win.snap(right + hoverCard.width < stage.width - 16 ? right : p.x - hoverCard.width - 8); hoverCard.y = win.snap(Math.max(16, Math.min(stage.height - hoverCard.height - 16, p.y))); hoverCard.shown = true; fileProc.running = false; fileProc.command =["hearth-sys", "desktop-file", hoverCard.app.key]; fileProc.running = true; }
+# qml:LaunchpadWindow.qml:902 (Process)
+ui.Process
+  id = fileProc
+  stdout:
+    # qml:LaunchpadWindow.qml:905 (StdioCollector)
+    ui.StdioCollector
+      onStreamFinished = { let f = null; try { f = JSON.parse(text); } catch(e) { } hoverCard.fileInfo = !f ? "" :[f.path].concat(f.real != = f.path ?[f.real] :[]).concat(f.modified ?[f.modified] :[]).join("\n"); }
+# qml:LaunchpadWindow.qml:915 (readonly)
+ui.readonly
+# qml:LaunchpadWindow.qml:915 (property)
+ui.property
+# qml:LaunchpadWindow.qml:915 (string)
+ui.string
+# qml:LaunchpadWindow.qml:915 (pkg)
+ui.pkg
+# qml:LaunchpadWindow.qml:915 (:)
+ui.:
+  ? = - - \ S + \ s +) *([\ w.-] +) /); if(fp) return "Flatpak · " + fp[1]; const ns = x.match(/ \ / nix \ / store \ /[a - z0 - 9] { 32 }
+  ]:
+# qml:LaunchpadWindow.qml:927 (readonly)
+ui.readonly
+# qml:LaunchpadWindow.qml:927 (property)
+ui.property
+# qml:LaunchpadWindow.qml:927 (var)
+ui.var
+# qml:LaunchpadWindow.qml:927 (group)
+ui.group
+# qml:LaunchpadWindow.qml:927 (:)
+ui.:
+# qml:LaunchpadWindow.qml:927 (app)
+ui.app
+# qml:LaunchpadWindow.qml:927 (?)
+ui.?
+# qml:LaunchpadWindow.qml:927 (TaskGroups.groups.find)
+ui.TaskGroups.groups.find
+# qml:LaunchpadWindow.qml:927 (()
+ui.(
+# qml:LaunchpadWindow.qml:927 (g)
+ui.g
+# qml:LaunchpadWindow.qml:927 (=>)
+ui.=>
+# qml:LaunchpadWindow.qml:927 (g.key)
+ui.g.key
+# qml:LaunchpadWindow.qml:927 (==)
+ui.==
+# qml:LaunchpadWindow.qml:927 (=)
+ui.=
+# qml:LaunchpadWindow.qml:927 (app.key)
+ui.app.key
+# qml:LaunchpadWindow.qml:927 ())
+ui.)
+# qml:LaunchpadWindow.qml:927 (:)
+ui.:
+# qml:LaunchpadWindow.qml:927 (null)
+ui.null
+# qml:LaunchpadWindow.qml:928 (readonly)
+ui.readonly
+# qml:LaunchpadWindow.qml:928 (property)
+ui.property
+# qml:LaunchpadWindow.qml:928 (int)
+ui.int
+# qml:LaunchpadWindow.qml:928 (windows)
+ui.windows
+# qml:LaunchpadWindow.qml:928 (:)
+ui.:
+# qml:LaunchpadWindow.qml:928 (group)
+ui.group
+# qml:LaunchpadWindow.qml:928 (?)
+ui.?
+# qml:LaunchpadWindow.qml:928 (group.windows.length)
+ui.group.windows.length
+# qml:LaunchpadWindow.qml:928 (:)
+ui.:
+# qml:LaunchpadWindow.qml:928 (0)
+ui.0
+# qml:LaunchpadWindow.qml:929 (readonly)
+ui.readonly
+# qml:LaunchpadWindow.qml:929 (property)
+ui.property
+# qml:LaunchpadWindow.qml:929 (int)
+ui.int
+# qml:LaunchpadWindow.qml:929 (opens)
+ui.opens
+# qml:LaunchpadWindow.qml:929 (:)
+ui.:
+# qml:LaunchpadWindow.qml:929 (app)
+ui.app
+# qml:LaunchpadWindow.qml:929 (?)
+ui.?
+# qml:LaunchpadWindow.qml:929 (()
+ui.(
+# qml:LaunchpadWindow.qml:929 (Search.usage)
+ui.Search.usage
+# qml:LaunchpadWindow.qml:929 ([)
+ui.[
+# qml:LaunchpadWindow.qml:929 (app:)
+ui.app:
+# qml:LaunchpadWindow.qml:929 (+)
+ui.+
+# qml:LaunchpadWindow.qml:929 (app.key)
+ui.app.key
+# qml:LaunchpadWindow.qml:929 (])
+ui.]
+# qml:LaunchpadWindow.qml:929 (||)
+ui.||
+# qml:LaunchpadWindow.qml:929 (0)
+ui.0
+# qml:LaunchpadWindow.qml:929 ())
+ui.)
+# qml:LaunchpadWindow.qml:929 (:)
+ui.:
+# qml:LaunchpadWindow.qml:929 (0)
+ui.0
+# qml:LaunchpadWindow.qml:930 (function)
+ui.function
+# qml:LaunchpadWindow.qml:930 (row)
+ui.row
+# qml:LaunchpadWindow.qml:930 (()
+ui.(
+# qml:LaunchpadWindow.qml:930 (label)
+ui.label
+# qml:LaunchpadWindow.qml:930 (,)
+ui.,
+# qml:LaunchpadWindow.qml:930 (value)
+ui.value
+# qml:LaunchpadWindow.qml:930 ())
+ui.)
+  [:
+    l = label, v : value
+  ] = []
+# qml:LaunchpadWindow.qml:931 (readonly)
+ui.readonly
+# qml:LaunchpadWindow.qml:931 (property)
+ui.property
+# qml:LaunchpadWindow.qml:931 (var)
+ui.var
+# qml:LaunchpadWindow.qml:931 (rows)
+ui.rows
+# qml:LaunchpadWindow.qml:931 (:)
+ui.:
+# qml:LaunchpadWindow.qml:931 (!)
+ui.!
+# qml:LaunchpadWindow.qml:931 (e)
+ui.e
+# qml:LaunchpadWindow.qml:931 (?)
+ui.?
+# qml:LaunchpadWindow.qml:931 ([)
+ui.[
+# qml:LaunchpadWindow.qml:931 (])
+ui.]
+# qml:LaunchpadWindow.qml:931 (:)
+ui.:
+# qml:LaunchpadWindow.qml:931 ([)
+ui.[
+# qml:LaunchpadWindow.qml:931 (].concat)
+ui.].concat
+# qml:LaunchpadWindow.qml:931 (()
+ui.(
+# qml:LaunchpadWindow.qml:932 (row)
+ui.row
+# qml:LaunchpadWindow.qml:932 (()
+ui.(
+# qml:LaunchpadWindow.qml:932 (Kind)
+ui.Kind
+# qml:LaunchpadWindow.qml:932 (,)
+ui.,
+# qml:LaunchpadWindow.qml:932 (Launchpad.sectionTitle)
+ui.Launchpad.sectionTitle
+# qml:LaunchpadWindow.qml:932 (()
+ui.(
+# qml:LaunchpadWindow.qml:932 (app.section)
+ui.app.section
+# qml:LaunchpadWindow.qml:932 ())
+ui.)
+# qml:LaunchpadWindow.qml:932 ())
+ui.)
+# qml:LaunchpadWindow.qml:932 (,)
+ui.,
+# qml:LaunchpadWindow.qml:933 (row)
+ui.row
+# qml:LaunchpadWindow.qml:933 (()
+ui.(
+# qml:LaunchpadWindow.qml:933 (Categories)
+ui.Categories
+# qml:LaunchpadWindow.qml:933 (,)
+ui.,
+# qml:LaunchpadWindow.qml:933 (()
+ui.(
+# qml:LaunchpadWindow.qml:933 (e.categories)
+ui.e.categories
+# qml:LaunchpadWindow.qml:933 (||)
+ui.||
+# qml:LaunchpadWindow.qml:933 ([)
+ui.[
+# qml:LaunchpadWindow.qml:933 (])
+ui.]
+# qml:LaunchpadWindow.qml:933 ().join)
+ui.).join
+# qml:LaunchpadWindow.qml:933 (()
+ui.(
+# qml:LaunchpadWindow.qml:933 (, )
+ui., 
+# qml:LaunchpadWindow.qml:933 ())
+ui.)
+# qml:LaunchpadWindow.qml:933 ())
+ui.)
+# qml:LaunchpadWindow.qml:933 (,)
+ui.,
+# qml:LaunchpadWindow.qml:934 (row)
+ui.row
+# qml:LaunchpadWindow.qml:934 (()
+ui.(
+# qml:LaunchpadWindow.qml:934 (Keywords)
+ui.Keywords
+# qml:LaunchpadWindow.qml:934 (,)
+ui.,
+# qml:LaunchpadWindow.qml:934 (()
+ui.(
+# qml:LaunchpadWindow.qml:934 (e.keywords)
+ui.e.keywords
+# qml:LaunchpadWindow.qml:934 (||)
+ui.||
+# qml:LaunchpadWindow.qml:934 ([)
+ui.[
+# qml:LaunchpadWindow.qml:934 (])
+ui.]
+# qml:LaunchpadWindow.qml:934 ().join)
+ui.).join
+# qml:LaunchpadWindow.qml:934 (()
+ui.(
+# qml:LaunchpadWindow.qml:934 (, )
+ui., 
+# qml:LaunchpadWindow.qml:934 ())
+ui.)
+# qml:LaunchpadWindow.qml:934 ())
+ui.)
+# qml:LaunchpadWindow.qml:934 (,)
+ui.,
+# qml:LaunchpadWindow.qml:935 (row)
+ui.row
+# qml:LaunchpadWindow.qml:935 (()
+ui.(
+# qml:LaunchpadWindow.qml:935 (Runs)
+ui.Runs
+# qml:LaunchpadWindow.qml:935 (,)
+ui.,
+# qml:LaunchpadWindow.qml:935 (()
+ui.(
+# qml:LaunchpadWindow.qml:935 (e.execString)
+ui.e.execString
+# qml:LaunchpadWindow.qml:935 (||)
+ui.||
+# qml:LaunchpadWindow.qml:935 ()
+ui.
+# qml:LaunchpadWindow.qml:935 ())
+ui.)
+# qml:LaunchpadWindow.qml:935 (+)
+ui.+
+# qml:LaunchpadWindow.qml:935 (()
+ui.(
+# qml:LaunchpadWindow.qml:935 (e.runInTerminal)
+ui.e.runInTerminal
+# qml:LaunchpadWindow.qml:935 (?)
+ui.?
+# qml:LaunchpadWindow.qml:935 (  (in a terminal))
+ui.  (in a terminal)
+# qml:LaunchpadWindow.qml:935 (:)
+ui.:
+# qml:LaunchpadWindow.qml:935 ()
+ui.
+# qml:LaunchpadWindow.qml:935 ())
+ui.)
+# qml:LaunchpadWindow.qml:935 ())
+ui.)
+# qml:LaunchpadWindow.qml:935 (,)
+ui.,
+# qml:LaunchpadWindow.qml:936 (row)
+ui.row
+# qml:LaunchpadWindow.qml:936 (()
+ui.(
+# qml:LaunchpadWindow.qml:936 (Package)
+ui.Package
+# qml:LaunchpadWindow.qml:936 (,)
+ui.,
+# qml:LaunchpadWindow.qml:936 (pkg)
+ui.pkg
+# qml:LaunchpadWindow.qml:936 ())
+ui.)
+# qml:LaunchpadWindow.qml:936 (,)
+ui.,
+# qml:LaunchpadWindow.qml:937 (row)
+ui.row
+# qml:LaunchpadWindow.qml:937 (()
+ui.(
+# qml:LaunchpadWindow.qml:937 (App ID)
+ui.App ID
+# qml:LaunchpadWindow.qml:937 (,)
+ui.,
+# qml:LaunchpadWindow.qml:937 (app.key)
+ui.app.key
+# qml:LaunchpadWindow.qml:937 ())
+ui.)
+# qml:LaunchpadWindow.qml:937 (,)
+ui.,
+# qml:LaunchpadWindow.qml:938 (row)
+ui.row
+# qml:LaunchpadWindow.qml:938 (()
+ui.(
+# qml:LaunchpadWindow.qml:938 (Desktop file)
+ui.Desktop file
+# qml:LaunchpadWindow.qml:938 (,)
+ui.,
+# qml:LaunchpadWindow.qml:938 (fileInfo.split)
+ui.fileInfo.split
+# qml:LaunchpadWindow.qml:938 (()
+ui.(
+# qml:LaunchpadWindow.qml:938 (\n)
+ui.\n
+# qml:LaunchpadWindow.qml:938 ().filter)
+ui.).filter
+# qml:LaunchpadWindow.qml:938 (()
+ui.(
+# qml:LaunchpadWindow.qml:938 (l)
+ui.l
+# qml:LaunchpadWindow.qml:938 (=>)
+ui.=>
+# qml:LaunchpadWindow.qml:938 (l.startsWith)
+ui.l.startsWith
+# qml:LaunchpadWindow.qml:938 (()
+ui.(
+# qml:LaunchpadWindow.qml:938 (/)
+ui./
+# qml:LaunchpadWindow.qml:938 ())
+ui.)
+# qml:LaunchpadWindow.qml:938 ().join)
+ui.).join
+# qml:LaunchpadWindow.qml:938 (()
+ui.(
+# qml:LaunchpadWindow.qml:938 (\n→ )
+ui.\n→ 
+# qml:LaunchpadWindow.qml:938 ())
+ui.)
+# qml:LaunchpadWindow.qml:938 ())
+ui.)
+# qml:LaunchpadWindow.qml:938 (,)
+ui.,
+# qml:LaunchpadWindow.qml:939 (row)
+ui.row
+# qml:LaunchpadWindow.qml:939 (()
+ui.(
+# qml:LaunchpadWindow.qml:939 (Modified)
+ui.Modified
+# qml:LaunchpadWindow.qml:939 (,)
+ui.,
+# qml:LaunchpadWindow.qml:939 (fileInfo.split)
+ui.fileInfo.split
+# qml:LaunchpadWindow.qml:939 (()
+ui.(
+# qml:LaunchpadWindow.qml:939 (\n)
+ui.\n
+# qml:LaunchpadWindow.qml:939 ().filter)
+ui.).filter
+# qml:LaunchpadWindow.qml:939 (()
+ui.(
+# qml:LaunchpadWindow.qml:939 (l)
+ui.l
+# qml:LaunchpadWindow.qml:939 (=>)
+ui.=>
+# qml:LaunchpadWindow.qml:939 (/)
+ui./
+# qml:LaunchpadWindow.qml:939 (^)
+ui.^
+# qml:LaunchpadWindow.qml:939 (\)
+ui.\
+# qml:LaunchpadWindow.qml:939 (d)
+ui.d
+# qml:LaunchpadWindow.qml:939 (-)
+ui.-
+# qml:LaunchpadWindow.qml:939 (/.test)
+ui./.test
+# qml:LaunchpadWindow.qml:939 (()
+ui.(
+# qml:LaunchpadWindow.qml:939 (l)
+ui.l
+# qml:LaunchpadWindow.qml:939 ())
+ui.)
+# qml:LaunchpadWindow.qml:939 ())
+ui.)
+# qml:LaunchpadWindow.qml:939 ([)
+ui.[
+# qml:LaunchpadWindow.qml:939 (0)
+ui.0
+# qml:LaunchpadWindow.qml:939 (])
+ui.]
+# qml:LaunchpadWindow.qml:939 (||)
+ui.||
+# qml:LaunchpadWindow.qml:939 ()
+ui.
+# qml:LaunchpadWindow.qml:939 ())
+ui.)
+# qml:LaunchpadWindow.qml:939 (,)
+ui.,
+# qml:LaunchpadWindow.qml:940 (row)
+ui.row
+# qml:LaunchpadWindow.qml:940 (()
+ui.(
+# qml:LaunchpadWindow.qml:940 (Shortcuts)
+ui.Shortcuts
+# qml:LaunchpadWindow.qml:940 (,)
+ui.,
+# qml:LaunchpadWindow.qml:940 (()
+ui.(
+# qml:LaunchpadWindow.qml:940 (e.actions)
+ui.e.actions
+# qml:LaunchpadWindow.qml:940 (||)
+ui.||
+# qml:LaunchpadWindow.qml:940 ([)
+ui.[
+# qml:LaunchpadWindow.qml:940 (])
+ui.]
+# qml:LaunchpadWindow.qml:940 ().map)
+ui.).map
+# qml:LaunchpadWindow.qml:940 (()
+ui.(
+# qml:LaunchpadWindow.qml:940 (a)
+ui.a
+# qml:LaunchpadWindow.qml:940 (=>)
+ui.=>
+# qml:LaunchpadWindow.qml:940 (a.name)
+ui.a.name
+# qml:LaunchpadWindow.qml:940 ().join)
+ui.).join
+# qml:LaunchpadWindow.qml:940 (()
+ui.(
+# qml:LaunchpadWindow.qml:940 (, )
+ui., 
+# qml:LaunchpadWindow.qml:940 ())
+ui.)
+# qml:LaunchpadWindow.qml:940 ())
+ui.)
+# qml:LaunchpadWindow.qml:940 (,)
+ui.,
+# qml:LaunchpadWindow.qml:941 (row)
+ui.row
+# qml:LaunchpadWindow.qml:941 (()
+ui.(
+# qml:LaunchpadWindow.qml:941 (Dock)
+ui.Dock
+# qml:LaunchpadWindow.qml:941 (,)
+ui.,
+# qml:LaunchpadWindow.qml:941 (Pins.isPinned)
+ui.Pins.isPinned
+# qml:LaunchpadWindow.qml:941 (()
+ui.(
+# qml:LaunchpadWindow.qml:941 (app.key)
+ui.app.key
+# qml:LaunchpadWindow.qml:941 ())
+ui.)
+# qml:LaunchpadWindow.qml:941 (?)
+ui.?
+# qml:LaunchpadWindow.qml:941 (Kept in the Dock)
+ui.Kept in the Dock
+# qml:LaunchpadWindow.qml:941 (:)
+ui.:
+# qml:LaunchpadWindow.qml:941 (Not in the Dock)
+ui.Not in the Dock
+# qml:LaunchpadWindow.qml:941 ())
+ui.)
+# qml:LaunchpadWindow.qml:941 (,)
+ui.,
+# qml:LaunchpadWindow.qml:942 (row)
+ui.row
+# qml:LaunchpadWindow.qml:942 (()
+ui.(
+# qml:LaunchpadWindow.qml:942 (Running)
+ui.Running
+# qml:LaunchpadWindow.qml:942 (,)
+ui.,
+# qml:LaunchpadWindow.qml:942 (windows)
+ui.windows
+# qml:LaunchpadWindow.qml:942 (?)
+ui.?
+# qml:LaunchpadWindow.qml:942 (windows)
+ui.windows
+# qml:LaunchpadWindow.qml:942 (+)
+ui.+
+# qml:LaunchpadWindow.qml:942 (()
+ui.(
+# qml:LaunchpadWindow.qml:942 (windows)
+ui.windows
+# qml:LaunchpadWindow.qml:942 (==)
+ui.==
+# qml:LaunchpadWindow.qml:942 (=)
+ui.=
+# qml:LaunchpadWindow.qml:942 (1)
+ui.1
+# qml:LaunchpadWindow.qml:942 (?)
+ui.?
+# qml:LaunchpadWindow.qml:942 ( window)
+ui. window
+# qml:LaunchpadWindow.qml:942 (:)
+ui.:
+# qml:LaunchpadWindow.qml:942 ( windows)
+ui. windows
+# qml:LaunchpadWindow.qml:942 ())
+ui.)
+# qml:LaunchpadWindow.qml:942 (:)
+ui.:
+# qml:LaunchpadWindow.qml:942 (No)
+ui.No
+# qml:LaunchpadWindow.qml:942 ())
+ui.)
+# qml:LaunchpadWindow.qml:942 (,)
+ui.,
+# qml:LaunchpadWindow.qml:943 (row)
+ui.row
+# qml:LaunchpadWindow.qml:943 (()
+ui.(
+# qml:LaunchpadWindow.qml:943 (At login)
+ui.At login
+# qml:LaunchpadWindow.qml:943 (,)
+ui.,
+# qml:LaunchpadWindow.qml:943 (Autostart.isOn)
+ui.Autostart.isOn
+# qml:LaunchpadWindow.qml:943 (()
+ui.(
+# qml:LaunchpadWindow.qml:943 (app.key)
+ui.app.key
+# qml:LaunchpadWindow.qml:943 ())
+ui.)
+# qml:LaunchpadWindow.qml:943 (?)
+ui.?
+# qml:LaunchpadWindow.qml:943 (Opens at login)
+ui.Opens at login
+# qml:LaunchpadWindow.qml:943 (:)
+ui.:
+# qml:LaunchpadWindow.qml:943 ()
+ui.
+# qml:LaunchpadWindow.qml:943 ())
+ui.)
+# qml:LaunchpadWindow.qml:943 (,)
+ui.,
+# qml:LaunchpadWindow.qml:944 (row)
+ui.row
+# qml:LaunchpadWindow.qml:944 (()
+ui.(
+# qml:LaunchpadWindow.qml:944 (Opened)
+ui.Opened
+# qml:LaunchpadWindow.qml:944 (,)
+ui.,
+# qml:LaunchpadWindow.qml:944 (opens)
+ui.opens
+# qml:LaunchpadWindow.qml:944 (?)
+ui.?
+# qml:LaunchpadWindow.qml:944 (opens)
+ui.opens
+# qml:LaunchpadWindow.qml:944 (+)
+ui.+
+# qml:LaunchpadWindow.qml:944 (()
+ui.(
+# qml:LaunchpadWindow.qml:944 (opens)
+ui.opens
+# qml:LaunchpadWindow.qml:944 (==)
+ui.==
+# qml:LaunchpadWindow.qml:944 (=)
+ui.=
+# qml:LaunchpadWindow.qml:944 (1)
+ui.1
+# qml:LaunchpadWindow.qml:944 (?)
+ui.?
+# qml:LaunchpadWindow.qml:944 ( time from Search or Launchpad)
+ui. time from Search or Launchpad
+# qml:LaunchpadWindow.qml:944 (:)
+ui.:
+# qml:LaunchpadWindow.qml:944 ( times from Search or Launchpad)
+ui. times from Search or Launchpad
+# qml:LaunchpadWindow.qml:944 ())
+ui.)
+# qml:LaunchpadWindow.qml:944 (:)
+ui.:
+# qml:LaunchpadWindow.qml:944 ()
+ui.
+# qml:LaunchpadWindow.qml:944 ())
+ui.)
+# qml:LaunchpadWindow.qml:944 ())
+ui.)
+# qml:LaunchpadWindow.qml:945 (Rectangle)
+ui.Rect
+  anchors.fill = parent
+  radius = hoverCard.radius
+  color = Theme.dark ? Qt.rgba(0.13, 0.135, 0.15, 0.94) : Qt.rgba(0.97, 0.97, 0.975, 0.94)
+# qml:LaunchpadWindow.qml:950 (Column)
+ui.Column
+  id = cardCol
+  x = Math.round(14 * win.pt)
+  y = Math.round(14 * win.pt)
+  width = hoverCard.width - 2 * x
+  spacing = Math.round(8 * win.pt)
+  # qml:LaunchpadWindow.qml:956 (Row)
+  ui.Row
+    spacing = Math.round(12 * win.pt)
+    # qml:LaunchpadWindow.qml:958 (Icon)
+    ui.Icon
+      implicitSize = Math.round(52 * win.pt)
+      rasterSize = Math.round(52 * win.pt) * win.dpr
+      name = hoverCard.app ? hoverCard.app.icon : ""
+    # qml:LaunchpadWindow.qml:963 (Column)
+    ui.Column
+      anchors.verticalCenter = parent.verticalCenter
+      width = cardCol.width - Math.round(64 * win.pt)
+      # qml:LaunchpadWindow.qml:966 (Label)
+      ui.Label
+        width = parent.width
+        text = hoverCard.e ? hoverCard.e.name : ""
+        font.pointSize = Theme.fontSize + 3
+        font.weight = Font.DemiBold
+      # qml:LaunchpadWindow.qml:972 (Label)
+      ui.Label
+        width = parent.width
+        visible = text != = ""
+        text = hoverCard.e ? hoverCard.e.genericName : ""
+        color = Theme.fgSecondary
+  # qml:LaunchpadWindow.qml:980 (Label)
+  ui.Label
+    width = parent.width
+    visible = text != = ""
+    text = hoverCard.e ? hoverCard.e.comment : ""
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:LaunchpadWindow.qml:987 (Rectangle)
+  ui.Rect
+    width = parent.width
+    height = 1
+    color = Theme.dark ? Qt.rgba(1, 1, 1, 0.1) : Qt.rgba(0, 0, 0, 0.08)
+  # qml:LaunchpadWindow.qml:988 (Repeater)
+  ui.List
+    model = hoverCard.rows
+    # qml:LaunchpadWindow.qml:990 (Row)
+    ui.Row
+      mut modelData: Any = None
+      spacing = Math.round(8 * win.pt)
+      # qml:LaunchpadWindow.qml:993 (Label)
+      ui.Label
+        width = Math.round(86 * win.pt)
+        text = modelData.l
+        color = Theme.fgSecondary
+        font.pointSize = Theme.smallFontSize
+        horizontalAlignment = Text.AlignRight
+      # qml:LaunchpadWindow.qml:1000 (Label)
+      ui.Label
+        width = cardCol.width - Math.round(94 * win.pt)
+        text = modelData.v
+        font.pointSize = Theme.smallFontSize
+        wrapMode = Text.WrapAnywhere
+        elide = Text.ElideNone
+        maximumLineCount = 4
+  # qml:LaunchpadWindow.qml:1010 (Label)
+  ui.Label
+    width = parent.width
+    text = "Click to open · drag to the Dock to keep it · right-click for options"
+    color = Theme.fgDim
+    font.pointSize = Theme.smallFontSize
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+# qml:LaunchpadWindow.qml:1019 (})
+ui.}
+# qml:LaunchpadWindow.qml:1022 (PadMenu)
+ui.PadMenu
+  id = sortMenu
+  pt = win.pt
+  areaW = win.sw
+  areaH = win.sh
+  # qml:LaunchpadWindow.qml:1027 (MenuHeader)
+  ui.MenuHeader
+    text = "Arrange Apps"
+  # qml:LaunchpadWindow.qml:1028 (Repeater)
+  ui.List
+    model = Launchpad.sortModes
+    # qml:LaunchpadWindow.qml:1030 (MenuItem)
+    ui.MenuItem
+      mut modelData: Any = None
+      text = modelData.label
+      checkable = true
+      checked = Launchpad.sort == = modelData.value
+      onTriggered = { sortMenu.close(); if(modelData.value == = "custom") Launchpad.ensureCustom(); else Launchpad.setSort(modelData.value); }
+  # qml:LaunchpadWindow.qml:1042 (MenuSeparator)
+  ui.MenuSeparator
+  # qml:LaunchpadWindow.qml:1043 (MenuItem)
+  ui.MenuItem
+    text = "New Group"
+    icon = "folder-new"
+    onTriggered = { sortMenu.close(); win.renaming = Launchpad.addGroup("New Group", "", ""); }
+  # qml:LaunchpadWindow.qml:1048 (MenuItem)
+  ui.MenuItem
+    visible = Launchpad.custom.groups.length > 0
+    text = "Start Over (Forget My Groups)"
+    icon = "edit-reset"
+    onTriggered = { sortMenu.close(); Launchpad.resetCustom(); Launchpad.setSort("kind"); toast.show("Back to By Kind; your groups are gone"); }
+# qml:LaunchpadWindow.qml:1057 (PadMenu)
+ui.PadMenu
+  id = groupMenu
+  pt = win.pt
+  areaW = win.sw
+  areaH = win.sh
+  mut g: Any = null
+  own: bool = !!g and Launchpad.sort == = "custom" and !g.unsorted
+  # qml:LaunchpadWindow.qml:1064
+  def openFor h:Any p:Any -> Any
+    { win.closeMenus(); g = h; openAt(p); }
+  # qml:LaunchpadWindow.qml:1065 (MenuHeader)
+  ui.MenuHeader
+    text = groupMenu.g ? groupMenu.g.title : ""
+  # qml:LaunchpadWindow.qml:1066 (MenuItem)
+  ui.MenuItem
+    text = groupMenu.g and groupMenu.g.collapsed ? "Expand" : "Collapse"
+    onTriggered = { const id = groupMenu.g.id; groupMenu.close(); Launchpad.toggleSection(id); }
+  # qml:LaunchpadWindow.qml:1070 (MenuSeparator)
+  ui.MenuSeparator
+  # qml:LaunchpadWindow.qml:1071 (MenuItem)
+  ui.MenuItem
+    visible = !!groupMenu.g and !groupMenu.g.unsorted
+    text = "Rename…"
+    icon = "edit-rename"
+    onTriggered = { const g = groupMenu.g; groupMenu.close(); Launchpad.ensureCustom(); win.renaming = g.id; }
+  # qml:LaunchpadWindow.qml:1082 (MenuItem)
+  ui.MenuItem
+    text = "New Group"
+    icon = "folder-new"
+    onTriggered = { const g = groupMenu.g; groupMenu.close(); win.renaming = Launchpad.addGroup("New Group", "", g and !g.unsorted ? g.id : ""); }
+  # qml:LaunchpadWindow.qml:1087 (MenuItem)
+  ui.MenuItem
+    visible = !!groupMenu.g and !groupMenu.g.unsorted
+    text = "New Subgroup"
+    icon = "folder-new"
+    onTriggered = { const g = groupMenu.g; groupMenu.close(); win.renaming = Launchpad.addGroup("New Group", g.id, ""); }
+  # qml:LaunchpadWindow.qml:1093 (MenuSeparator)
+  ui.MenuSeparator
+    visible = groupMenu.own
+  # qml:LaunchpadWindow.qml:1094 (MenuItem)
+  ui.MenuItem
+    visible = groupMenu.own
+    text = "Move Up"
+    icon = "go-up"
+    onTriggered = { const id = groupMenu.g.id; groupMenu.close(); Launchpad.moveGroup(id, - 1); }
+  # qml:LaunchpadWindow.qml:1100 (MenuItem)
+  ui.MenuItem
+    visible = groupMenu.own
+    text = "Move Down"
+    icon = "go-down"
+    onTriggered = { const id = groupMenu.g.id; groupMenu.close(); Launchpad.moveGroup(id, 1); }
+  # qml:LaunchpadWindow.qml:1106 (MenuSeparator)
+  ui.MenuSeparator
+    visible = !!groupMenu.g and !groupMenu.g.unsorted
+  # qml:LaunchpadWindow.qml:1107 (MenuItem)
+  ui.MenuItem
+    visible = !!groupMenu.g and !groupMenu.g.unsorted
+    text = "Delete Group"
+    icon = "edit-delete"
+    onTriggered = { const g = groupMenu.g; groupMenu.close(); Launchpad.ensureCustom(); Launchpad.deleteGroup(g.id); toast.show("Deleted “" + g.title + "”: its apps moved " +(g.depth ? "to the group above" : "to New Apps")); }
+# qml:LaunchpadWindow.qml:1122 (GlassFrame)
+ui.GlassFrame
+  id = toast
+  mut text: String = ""
+  # qml:LaunchpadWindow.qml:1125
+  def show t:Any -> Any
+    { text = t; opacity = 1; toastTimer.restart(); }
+  anchors.horizontalCenter = parent.horizontalCenter
+  y = fieldGlass.y - height - Math.round(10 * win.pt) + Math.round(4 * win.pt)
+  width = toastText.implicitWidth + 2 * Math.round(12 * win.pt)
+  height = toastText.implicitHeight + Math.round(8 * win.pt)
+  radius = height / 2
+  tint = Theme.glassTip
+  shadowBlur = 10
+  shadowY = 2
+  opacity = 0
+  visible = opacity > 0 Behavior on
+  opacity:
+    duration = 180
+# qml:LaunchpadWindow.qml:1137 (Label)
+ui.Label
+  id = toastText
+  anchors.centerIn = parent
+  text = toast.text
+  font.pointSize = Theme.menuFontSize
+# qml:LaunchpadWindow.qml:1138 (Timer)
+ui.Timer
+  id = toastTimer
+  interval = 1800
+  onTriggered = toast.opacity = 0
+# qml:LaunchpadWindow.qml:1139 (})
+ui.}
+# qml:LaunchpadWindow.qml:1140 (})
+ui.}
+# qml:LaunchpadWindow.qml:1141 (})
+ui.}
+# qml:LaunchpadWindow.qml:1146 (component)
+ui.component
+# qml:LaunchpadWindow.qml:1146 (PadMenu)
+ui.PadMenu
+# qml:LaunchpadWindow.qml:1146 (:)
+ui.:
+# qml:LaunchpadWindow.qml:1146 (GlassFrame)
+ui.GlassFrame
+  id = pm
+  mut pt: i64 = 1
+  mut areaW: i64 = 1000
+  mut areaH: i64 = 800
+  mut content: Any = pmCol.data
+  visible = false
+  width = Math.round(230 * pt)
+  height = pmCol.implicitHeight + 2 * Theme.menuPadding
+  radius = Theme.menuRadius
+  # qml:LaunchpadWindow.qml:1156
+  def openAt p:Any -> Any
+    { x = Math.max(8, Math.min(areaW - width - 8, p.x)); y = Math.max(8, Math.min(areaH - height - 8, p.y)); visible = true; }
+  # qml:LaunchpadWindow.qml:1161
+  def close -> Any
+    { visible = false; }
+  # qml:LaunchpadWindow.qml:1162 (MouseArea)
+  ui.MouseArea
+    anchors.fill = parent
+    acceptedButtons = Qt.LeftButton | Qt.RightButton
+  # qml:LaunchpadWindow.qml:1163 (Rectangle)
+  ui.Rect
+    anchors.fill = parent
+    radius = pm.radius
+    color = Theme.dark ? Qt.rgba(0.13, 0.135, 0.15, 0.94) : Qt.rgba(0.97, 0.97, 0.975, 0.94)
+  # qml:LaunchpadWindow.qml:1168 (Column)
+  ui.Column
+    id = pmCol
+    x = Theme.menuPadding
+    y = Theme.menuPadding
+    width = pm.width - 2 * Theme.menuPadding
+    menuGutter: bool = true
+# qml:LaunchpadWindow.qml:1176 (})
+ui.}

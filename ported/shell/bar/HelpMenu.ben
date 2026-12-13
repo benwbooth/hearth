@@ -1,0 +1,125 @@
+## Auto-ported from HelpMenu.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Wayland
+# qml_import ../widgets
+# qml_import ../services
+# qml_import ..
+# qml:HelpMenu.qml:11 (BarButton)
+ui.BarButton
+  id = root
+  icon = menuBarItem ? Symbols.info : "help-contextual"
+  iconFallback = "help-about"
+  implicitWidth = Theme.menuBarItemWidth
+  tooltip = "Help: find a shortcut, setting or action, or read a guide"
+  active = menu.open
+  menuPopup = menu
+  onClicked = if(!menuPress) menu.toggle()
+  overflowKey = "help"
+  visible = !overflowed
+  # qml:HelpMenu.qml:22
+  def overflowActivate -> Any
+    { menu.open = true; }
+  # qml:HelpMenu.qml:24 (BarPopup)
+  ui.BarPopup
+    id = menu
+    menuBarMenu = true
+    anchorItem = root.popupAnchor
+    padding = Theme.menuPadding
+    keyboardFocus = WlrKeyboardFocus.OnDemand
+    onOpenChanged = if(open) { field.text = ""; focusSoon.restart(); }
+    # qml:HelpMenu.qml:31 (Timer)
+    ui.Timer
+      id = focusSoon
+      interval = 160
+      onTriggered = field.forceActiveFocus()
+    # qml:HelpMenu.qml:33 (Column)
+    ui.Column
+      width = 340
+      spacing = 2
+      # qml:HelpMenu.qml:37 (Rectangle)
+      ui.Rect
+        width = parent.width
+        height = 32
+        radius = Theme.radius
+        color = Theme.dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)
+        border.color = field.activeFocus ? Theme.accent : "transparent"
+        # qml:HelpMenu.qml:43 (Icon)
+        ui.Icon
+          x = 9
+          anchors.verticalCenter = parent.verticalCenter
+          implicitSize = 16
+          name = "search"
+        # qml:HelpMenu.qml:44 (TextInput)
+        ui.TextField
+          id = field
+          x = 32
+          width = parent.width - 40
+          anchors.verticalCenter = parent.verticalCenter
+          color = Theme.fg
+          font.family = Theme.fontFamily
+          font.pointSize = Theme.fontSize
+          renderType = Text.NativeRendering
+          clip = true
+          Keys.onReturnPressed = if(results.length) root.run(results[0])
+          Keys.onEscapePressed = menu.close()
+          results: Any = Help.search(text)
+          # qml:HelpMenu.qml:57 (Label)
+          ui.Label
+            visible = field.text == = ""
+            anchors.verticalCenter = parent.verticalCenter
+            text = "Search: e.g. lock, screenshot, dark mode"
+            color = Theme.fgDim
+      # qml:HelpMenu.qml:66 (Repeater)
+      ui.List
+        model = field.results
+        # qml:HelpMenu.qml:68 (MenuItem)
+        ui.MenuItem
+          mut modelData: Any = None
+          mut index: i64 = None
+          text = modelData.title
+          shortcut = modelData.keys
+          highlighted = index == = 0
+          onTriggered = root.run(modelData)
+      # qml:HelpMenu.qml:77 (Label)
+      ui.Label
+        visible = field.text.trim() != = "" and field.results.length == = 0
+        x = 8
+        width = parent.width - 16
+        height = 30
+        text = "Nothing found. Try another word, or open Keyboard Shortcuts below."
+        color = Theme.fgDim
+        wrapMode = Text.Wrap
+        elide = Text.ElideNone
+      # qml:HelpMenu.qml:88 (MenuSeparator)
+      ui.MenuSeparator
+      # qml:HelpMenu.qml:89 (MenuItem)
+      ui.MenuItem
+        text = "Keyboard Shortcuts…"
+        shortcut = "Super+/"
+        onTriggered = root.guide("shortcuts")
+      # qml:HelpMenu.qml:90 (MenuItem)
+      ui.MenuItem
+        text = "Trackpad Gestures…"
+        onTriggered = root.guide("gestures")
+      # qml:HelpMenu.qml:91 (MenuItem)
+      ui.MenuItem
+        text = "How windows work…"
+        onTriggered = root.guide("windows")
+      # qml:HelpMenu.qml:92 (MenuItem)
+      ui.MenuItem
+        visible = Compositor.isArbor
+        text = "Docking Tutorial…"
+        onTriggered = Docking.tutorialRequested()
+      # qml:HelpMenu.qml:93 (MenuItem)
+      ui.MenuItem
+        text = "Getting Started"
+        onTriggered = root.guide("welcome")
+  # qml:HelpMenu.qml:97
+  def run r:Any -> Any
+    { menu.close(); Help.activate(r); }
+  # qml:HelpMenu.qml:98
+  def guide p:Any -> Any
+    { menu.close(); Help.guideRequested(p, ""); }

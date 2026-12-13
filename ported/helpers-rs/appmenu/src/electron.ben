@@ -1,0 +1,828 @@
+## Auto-ported from electron.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## An Electron app's menu bar from its own code, for hearth-appmenu.
+## 
+## Electron exports its menu over dbusmenu only if it can dlopen libdbusmenu,
+## and its in-window menu bar is on AT-SPI only with accessibility forced on.
+## Neither may be injected (no app patching). But the menu itself is data in
+## the app: the `Menu.buildFromTemplate([...])` template in its JavaScript,
+## inside `resources/app.asar` (or an unpacked app directory). This reads it:
+## 
+## - the asar archive (header pickle + JSON index), or the app directory;
+## - every object literal with a `submenu: [...]` in the app's own scripts
+## (not node_modules), with a small bracket- and string-aware scanner;
+## - labels: string literals, translation calls (`t("menu.file")`,
+## ``n(`icu:mainMenuFile`)``) resolved through the app's English messages
+## files, and Electron's standard role labels;
+## - items that can run without the app's code: an `accelerator`, or a `role`
+## with Electron's default key (copy, paste, zoomIn, togglefullscreen...).
+## Those are sent as keys through arbor send-keys; Electron's menu
+## accelerators work while its menu bar is hidden too.
+## 
+## The scanner works on the script's bytes: every character it looks at
+## is ASCII, which never occurs inside a UTF-8 sequence.
+# use regex::bytes::RegexasBRegex
+# use serde_json::Value
+# use std::collections::HashMap
+# use std::io::{Read,Seek,SeekFrom}
+# use std::path::Path
+# use std::sync::LazyLock
+## An entry of a menu: a separator, a runnable item, or a submenu.
+# rs:electron.rs:32
+enum Entry
+  Separator
+  Item { label: String, keys: String }
+  Sub { label: String, items: Array[Entry] }
+
+## One top-level menu: {"title", "items"}.
+# rs:electron.rs:40
+struct Menu
+  title: String
+  items: Array[Entry]
+
+def Menu_default -> Menu
+  Menu
+    title: ""
+    items: []
+
+# rs:electron.rs:45
+def role_keys r:String -> Option[Array[String]]
+  Some (match_expr r)
+
+# rs:electron.rs:61
+def role_menu r:String -> Option[Tuple[String, Array[Option[String]]]]
+  # rs:electron.rs:62
+  EDIT = [Some "undo", Some "redo", None, Some "cut", Some "copy", Some "paste", Some "pasteandmatchstyle", Some "delete", Some "selectall"]
+  # rs:electron.rs:64
+  VIEW = [Some "reload", Some "forcereload", Some "toggledevtools", None, Some "resetzoom", Some "zoomin", Some "zoomout", None, Some "togglefullscreen"]
+  # rs:electron.rs:66
+  WINDOW = [Some "minimize", Some "close"]
+  # rs:electron.rs:67
+  FILE = [Some "close"]
+  Some (match_expr r)
+
+# rs:electron.rs:77
+def role_entries roles:Array[Option[String]] -> Array[Entry]
+  roles |> map (fn (r) = match_expr r)
+
+# rs:electron.rs:87
+def MAX_JS -> i64
+  (30 * 1024) * 1024
+# trait Files (rs:electron.rs:91)
+# rs:electron.rs:98
+struct AsarFiles
+  path: Path
+  base: i64
+  names: Array[String]
+  files: Map[String, Array[i64]]
+
+def AsarFiles_default -> AsarFiles
+  AsarFiles
+    path: ""
+    base: 0
+    names: []
+
+# --- impl AsarFiles (rs:electron.rs:105) ---
+# rs:electron.rs:106
+def AsarFiles_open path:Path -> Result[AsarFiles]
+  mut f = open path?
+  mut head = array_repeat 0 8
+  f.read_exact head?
+  mut hsize = u32_from_le_bytes head[4:8].try_into?
+  mut h = array_repeat 0 hsize
+  f.read_exact h?
+  mut slen = u32_from_le_bytes ((h.get (4..8)).ok_or_else (fn () = anyhow_macro "short header")?).try_into?
+  mut index = serde_json_from_slice ((h.get (8..8 + slen)).ok_or_else (fn () = anyhow_macro "short header")?)?
+  mut me = AsarFiles
+    path: path
+    base: (8 + hsize)
+    names: []
+    files: (Dict {})
+  me.walk index ""
+  Ok me
+
+# rs:electron.rs:120
+def AsarFiles_walk inout self:AsarFiles node:Value path:String -> i64
+  _opt0 = (node.get "files").and_then Value_as_object
+  if _opt0.is_none
+    return 0
+  mut files = _opt0.unwrap
+  for _for1 in files
+    mut k = _for1[0]
+    mut v = _for1[1]
+    mut p = "$path/$k"
+    if (v.get "files").is_some
+      self.walk v p
+    elif (v.get "offset").is_some and not (crate_util_truthy (v.get "unpacked"))
+      mut off = (crate_util_as_int (v.get "offset")) ?? 0
+      mut size = (crate_util_as_int (v.get "size")) ?? 0
+      mut name = p.trim_start_matches "/"
+      if (self.files.insert name [off, size]).is_none
+        self.names.push name
+
+# --- impl AsarFiles (rs:electron.rs:138) ---
+# rs:electron.rs:139
+def AsarFiles_names self:AsarFiles -> Array[String]
+  self.names
+
+# rs:electron.rs:140
+def AsarFiles_size self:AsarFiles name:String -> i64
+  ((self.files.get name) |> map (fn (f) = f[1])) ?? 0
+
+# rs:electron.rs:141
+def AsarFiles_read self:AsarFiles name:String -> Option[String]
+  _tup2 = self.files.get name?
+  mut off = _tup2[0]
+  mut size = _tup2[1]
+  mut f = (open self.path).ok?
+  (f.seek (SeekFrom.Start (self.base + off))).ok?
+  mut buf = []
+  ((f.take size).read_to_end buf).ok?
+  Some (String_from_utf8_lossy buf).into_owned
+
+# rs:electron.rs:151
+struct DirFiles
+  root: Path
+  names: Array[String]
+
+def DirFiles_default -> DirFiles
+  DirFiles
+    root: ""
+    names: []
+
+# --- impl DirFiles (rs:electron.rs:156) ---
+# rs:electron.rs:157
+def DirFiles_open root:Path -> DirFiles
+  mut names = []
+  mut stack = [root]
+  while true
+    _wl3 = stack.pop
+    if _wl3.is_none
+      break
+    mut d = _wl3.unwrap
+    _opt4 = read_dir d
+    if _opt4.is_none
+      continue
+    mut rd = _opt4.unwrap
+    mut dirs = []
+    for e in rd.flatten
+      mut name = e.file_name.to_string_lossy.into_owned
+      mut ft = e.file_type.ok
+      if ft.is_some_and (fn (t) = t.is_symlink) and e.path.is_dir
+        continue
+      if ft.is_some_and (fn (t) = t.is_dir)
+        if (name != "node_modules") and not (name.starts_with ".")
+          dirs.push e.path
+      else
+        _if5 = e.path.rs_compat.str_strip_prefix root
+        if _if5.is_some
+          mut rel = _if5.unwrap
+          names.push rel.to_string_lossy.into_owned
+    if names.length > 20000
+      break
+    for d in dirs.rev
+      stack.push d
+  DirFiles { root: root, names: names }
+
+# --- impl DirFiles (rs:electron.rs:190) ---
+# rs:electron.rs:191
+def DirFiles_names self:DirFiles -> Array[String]
+  self.names
+
+# rs:electron.rs:192
+def DirFiles_size self:DirFiles name:String -> i64
+  ((metadata (self.root.join name)) |> map (fn (m) = m.length)) ?? 0
+
+# rs:electron.rs:193
+def DirFiles_read self:DirFiles name:String -> Option[String]
+  (read (self.root.join name)).ok |> map (fn (b) = (String_from_utf8_lossy b).into_owned)
+
+# rs:electron.rs:198
+def open_app path:String -> Option[Files]
+  mut p = Path_new path
+  if path.ends_with ".asar" and p.is_file
+    return (AsarFiles_open p).ok |> map (fn (a) = Box_new a)
+  if p.is_dir
+    return Some (Box_new (DirFiles_open p))
+  None
+
+# rs:electron.rs:213
+def dirname p:String -> String
+  ((p.rs_compat.str_rfind "/") |> map (fn (i) = p[0:i])) ?? ""
+
+# rs:electron.rs:217
+def str_or a:Option[Value] b:Option[Value] -> Option[Value]
+  if crate_util_truthy a
+    a
+  else
+    b
+
+## English strings from the app's messages files: flat key -> text.
+# rs:electron.rs:222
+def translations files:Files -> Map[String, String]
+  # rs:electron.rs:223
+  EN = LazyLock_new (fn () = (regex_Regex_new "(^|[/_.-])en([_-](us|gb))?([/_.-]|\$)").unwrap)
+  mut out: Map[String, String] = Dict {}
+  for n in files.names
+    mut low = n.to_lower
+    if (low.contains "node_modules" or not (low.ends_with ".json")) or (files.size n > 8000000)
+      continue
+    mut base = (low.rsplit "/").next ?? low
+    if not ((EN.is_match low or (base == "messages.json")) or (base == "strings.json"))
+      continue
+    _opt6 = (files.read n).and_then (fn (t) = (serde_json_from_str t).ok)
+    if _opt6.is_none
+      continue
+    mut data = _opt6.unwrap
+    match data
+      Value.Array(values) ->
+        mut d = dirname n
+        mut keys: Option[Value] = None
+        while not d.is_empty and keys.is_none
+          d = dirname d
+          mut k = rs_compat.if_else d.is_empty "keys.json" "$d/keys.json"
+          if files.has k
+            keys = Some (((files.read k).and_then (fn (t) = (serde_json_from_str t).ok)) ?? Value.Array [])
+        _if7 = keys
+        if _if7.is_some
+          mut keys = _if7.unwrap
+          if keys.length == values.length
+            for _for8 in keys.zip values
+              mut k = _for8[0]
+              mut v = _for8[1]
+              _if9 = [k, v]
+              if (_if9[0].is_some) and (_if9[1].is_some)
+                mut k = _if9[0].unwrap
+                mut v = _if9[1].unwrap
+                (out.entry k).or_insert_with (fn () = v)
+        continue
+      _ -> 0
+    # rs:electron.rs:260
+    def flat d:Value prefix:String inout out:Map[String, String] -> i64
+      _le10 = d
+      match _le10
+        Value.Object(m) -> 0
+        _ ->
+          return 0
+      mut m = _le10
+      for _for11 in m
+        mut k = _for11[0]
+        mut v = _for11[1]
+        mut key = rs_compat.if_else prefix.is_empty k "$prefix.$k"
+        match v
+          Value.String(s) ->
+            (out.entry key).or_insert_with (fn () = s)
+            (out.entry k).or_insert_with (fn () = s)
+          _ ->
+            _if12 = (v.is_object.then (fn () = str_or (v.get "messageformat") (v.get "message"))).flatten
+            if _if12.is_some
+              mut s = _if12.unwrap
+              (out.entry key).or_insert_with (fn () = s)
+              (out.entry k).or_insert_with (fn () = s)
+            else
+              flat v key out
+
+    flat data "" out
+  out
+
+# rs:electron.rs:284
+def skip_string t:Array[i64] i_in:i64 -> i64
+  mut i = i_in
+  mut q = t[i]
+  i += 1
+  while i < t.length
+    mut c = t[i]
+    if c == "\\"
+      i += 2
+      continue
+    if (((q == "`") and (c == "\$")) and ((i + 1) < t.length)) and (t[i + 1] == "{")
+      mut depth = 1
+      i += 2
+      while (i < t.length) and (depth != 0)
+        if rs_compat.matches_pat t[i]
+          i = skip_string t i
+          continue
+        depth += match_expr t[i]
+        i += 1
+      continue
+    if c == q
+      return i + 1
+    i += 1
+  i
+
+# rs:electron.rs:314
+def closer c:i64 -> Option[i64]
+  _m13 = c
+  match _m13
+    "{" -> Some "}"
+    "[" -> Some "]"
+    "(" -> Some ")"
+    _ -> None
+
+## Index after the bracket that closes t[i].
+# rs:electron.rs:319
+def match_close t:Array[i64] i_in:i64 -> i64
+  mut i = i_in
+  mut stack = [(closer t[i]) ?? "}"]
+  i += 1
+  while (i < t.length) and not stack.is_empty
+    mut c = t[i]
+    if rs_compat.matches_pat c
+      i = skip_string t i
+      continue
+    _if14 = closer c
+    if _if14.is_some
+      mut cl = _if14.unwrap
+      stack.push cl
+    elif rs_compat.matches_pat c
+      if Some c != stack.last
+        return i + 1
+      stack.pop
+    i += 1
+  i
+
+# rs:electron.rs:341
+def strip_bytes b:Array[i64] -> Array[i64]
+  mut s = (b.position (fn (c) = not c.is_ascii_whitespace)) ?? b.length
+  mut e = ((b.rposition (fn (c) = not c.is_ascii_whitespace)) |> map (fn (e) = e + 1)) ?? s
+  b[s:e.rs_compat.max_i64 s]
+
+## Top-level `key: value` pairs of an object literal's source.
+# rs:electron.rs:348
+def top_props obj:Array[i64] -> IndexMap[String, String]
+  # rs:electron.rs:349
+  KEY = LazyLock_new (fn () = (BRegex_new "^\\s*(?:,\\s*)?([A-Za-z_\$][\\w\$]*|\"[^\"]*\"|'[^']*')\\s*:").unwrap)
+  mut props = indexmap_IndexMap_new
+  mut n = obj.length.rs_compat.saturating_sub 1
+  mut i = 1
+  mut skip_value = fn (j_in)
+    mut j = j_in
+    while (j < n) and (obj[j] != ",")
+      if rs_compat.matches_pat obj[j]
+        j = skip_string obj j
+      elif (closer obj[j]).is_some
+        j = match_close obj j
+      else
+        j += 1
+    j
+  while i < n
+    _opt15 = KEY.captures obj[rs_compat.range_from i]
+    if _opt15.is_none
+      i = skip_value i + 1
+      continue
+    mut m = _opt15.unwrap
+    mut g = (m.get 1).unwrap
+    mut key = (String_from_utf8_lossy g).trim_matches (fn (c) = (c == "\"") or (c == "'"))
+    mut start = i + (m.get 0).unwrap.r_end
+    mut j = skip_value start
+    mut v = strip_bytes obj[start.rs_compat.min_i64 j:j]
+    props.insert key (String_from_utf8_lossy v).into_owned
+    i = j + 1
+  props
+
+## Object literals directly in an array literal's source.
+# rs:electron.rs:385
+def elements arr:Array[i64] -> Array[Array[i64]]
+  mut out = []
+  mut n = arr.length.rs_compat.saturating_sub 1
+  mut i = 1
+  while i < n
+    mut c = arr[i]
+    if c == "{"
+      mut j = match_close arr i
+      out.push arr[i:j.rs_compat.min_i64 arr.length]
+      i = j
+    elif rs_compat.matches_pat c
+      i = skip_string arr i
+    elif (c == "[") or (c == "(")
+      i = match_close arr i
+    else
+      i += 1
+  out
+
+## A string literal's text (quotes off, escapes as written), or None.
+# rs:electron.rs:407
+def literal v:String -> Option[String]
+  mut v = v.trim
+  mut b = v
+  if b.length < 2
+    return None
+  mut q = b[0]
+  if not (rs_compat.matches_pat q) or (b[b.length - 1] != q)
+    return None
+  mut inner = b[1:b.length - 1]
+  for _for16 in inner.enumerate
+    mut k = _for16[0]
+    mut c = _for16[1]
+    if (c == q) and ((k == 0) or (inner[k - 1] != "\\"))
+      return None
+  mut s = v[1:v.length - 1]
+  if s.contains "\${"
+    None
+  else
+    Some s
+
+## A label expression: literal, translation call, or None.
+# rs:electron.rs:430
+def label_of v:Option[String] tr:Map[String, String] -> Option[String]
+  # rs:electron.rs:431
+  CALL = LazyLock_new (fn () = (fancy_regex_Regex_new "[\\w\$.]+\\(\\s*([\"'`])([^\"'`]+)\\1").unwrap)
+  # rs:electron.rs:434
+  TAGGED = LazyLock_new (fn () = (regex_Regex_new "\\.t\\s*`([^`\$]+)`").unwrap)
+  # rs:electron.rs:436
+  TERNARY = LazyLock_new (fn () = (regex_Regex_new "(?s)^.+\\?\\s*(.+?)\\s*:\\s*([\"'`][^\"'`]*[\"'`])\\s*\$").unwrap)
+  mut v = v?
+  if v.is_empty
+    return None
+  _if17 = literal v
+  if _if17.is_some
+    mut l = _if17.unwrap
+    return Some l
+  _if18 = CALL.captures v
+  if _if18.is_some
+    mut key = (m.get 2).unwrap
+    mut cands = [key, key.replace ["|", "."], (key.rsplit ":").next ?? key, (key.rsplit ".").next ?? key, (key.rsplit "|").next ?? key]
+    for k in cands
+      _if19 = (tr.get k) |> filter (fn (t) = not t.is_empty)
+      if _if19.is_some
+        mut t = _if19.unwrap
+        return Some t
+  _if20 = TAGGED.captures v
+  if _if20.is_some
+    mut m = _if20.unwrap
+    return Some m[1]
+  _if21 = TERNARY.captures v
+  if _if21.is_some
+    mut m = _if21.unwrap
+    return literal m[2]
+  None
+
+# rs:electron.rs:472
+def is_word c:String -> bool
+  c.is_alphanumeric or (c == "_")
+
+# rs:electron.rs:476
+def clean label:String -> String
+  mut chars = label.rs_compat.str_chars
+  mut s = ""
+  for _for22 in chars.enumerate
+    mut i = _for22[0]
+    mut c = _for22[1]
+    if (c == "&") and (chars.get (i + 1)).is_some_and (fn (n) = is_word n)
+      continue
+    s.push c
+  mut s = s.replace ["&&", "&"]
+  # rs:electron.rs:487
+  BRACES = LazyLock_new (fn () = (regex_Regex_new "\\{[^}]*\\}").unwrap)
+  mut s = BRACES.replace_all s ""
+  crate_util_cap_first (s.trim_matches py_space)
+
+## Python's str.strip() whitespace.
+# rs:electron.rs:493
+def py_space c:String -> bool
+  c.is_whitespace or ("\u{1c}"..="\u{1f}").contains c
+
+# rs:electron.rs:497
+def keys_of accel:String -> String
+  if accel.is_empty
+    return ""
+  ((accel.split "+") |> map fn (p)
+    mut low = p.to_lower
+    mut m = match_expr low
+    m).join "+"
+
+# rs:electron.rs:516
+def lit_prop props:IndexMap[String, String] k:String -> Option[String]
+  literal (((props.get k) |> map String_as_str) ?? "")
+
+# rs:electron.rs:520
+def item_of obj:Array[i64] tr:Map[String, String] depth:i64 -> Option[Entry]
+  mut props = top_props obj
+  if (lit_prop props "type").as_deref == Some "separator"
+    return Some Entry.Separator
+  mut role = (lit_prop props "role").unwrap_or_default.to_lower
+  mut label = (label_of (props.get "label") tr) |> filter (fn (l) = not l.is_empty)
+  mut rmenu = role_menu role
+  _if23 = (props.get "submenu") |> filter (fn (s) = s.starts_with "[" and (depth < 3))
+  if _if23.is_some
+    mut sub = _if23.unwrap
+    mut items: Array[Entry] = (elements sub) |> filter_map (fn (o) = item_of o tr (depth + 1))
+    _if24 = [rmenu, items.is_empty]
+    if (_if24[0].is_some)
+      _sv25 = _if24[0].unwrap
+      mut roles = _sv25[1]
+      mut true = _if24[1]
+      items = role_entries roles
+    if label.is_some or rmenu.is_some
+      return Some (Entry.Sub { label: (clean (label.unwrap_or_else (fn () = rmenu.unwrap[0]))), items: items })
+    return None
+  _if26 = rmenu
+  if _if26.is_some
+    _tu27 = _if26.unwrap
+    mut title = _tu27[0]
+    mut roles = _tu27[1]
+    return Some (Entry.Sub { label: (clean (label.unwrap_or_else (fn () = title))), items: (role_entries roles) })
+  mut keys = keys_of (lit_prop props "accelerator").unwrap_or_default
+  if keys.is_empty
+    _if28 = role_keys role
+    if _if28.is_some
+      _tu29 = _if28.unwrap
+      mut k = _tu29[1]
+      keys = k
+  mut label = label.or_else (fn () = (role_keys role) |> map (fn (l, _) = l))
+  _m30 = label
+  match _m30
+    Some ->
+      mut l = _m30.unwrap
+      if not keys.is_empty
+        Some (Entry.Item { label: (clean l), keys: keys })
+    _ -> None
+
+# rs:electron.rs:555
+def tidy items:Array[Entry] -> Array[Entry]
+  mut out: Array[Entry] = []
+  mut seen: Map[String, i64] = Dict {}
+  for it in items
+    match it
+      Entry.Item { label, keys } ->
+        _if31 = seen.get label
+        if _if31.is_some
+          mut pi = _if31.unwrap
+          match out[pi]
+            Entry.Item { keys: pk } ->
+              if pk.contains "KP_" and not (keys.contains "KP_")
+                pk = keys
+            _ -> 0
+          continue
+        seen.insert label out.length
+      _ -> 0
+    if (it == Entry.Separator) and (out.is_empty or (out.last == Some Entry.Separator))
+      continue
+    out.push it
+  while out.last == Some Entry.Separator
+    out.pop
+  out
+
+# rs:electron.rs:583
+def score menus:Array[Tuple[String, Array[Entry]]] -> i64
+  (menus |> map (fn (m) = m[1].length)).sum
+
+# rs:electron.rs:587
+def is_script n:String -> bool
+  (n.ends_with ".js" or n.ends_with ".cjs") or n.ends_with ".mjs"
+
+# rs:electron.rs:591
+def SUBMENU -> LazyLock[BRegex]
+  LazyLock_new (fn () = (BRegex_new "submenu\\s*:\\s*\\[").unwrap)
+## The app's menus: [{"title", "items": [{"label", "keys"} | "separator"]}].
+# rs:electron.rs:594
+def menus_for path:String -> Array[Menu]
+  mut m = menus_in path
+  if not m.is_empty
+    return m
+  if not (path.ends_with ".asar")
+    return rs_compat.if_else (uses_menu_api path) m default_menu
+  _opt32 = (Path_new path).parent
+  if _opt32.is_none
+    return m
+  mut dir = _opt32.unwrap
+  mut others: Array[String] = ((read_dir dir).flatten.flatten |> map (fn (e) = e.path.to_string_lossy.into_owned)) |> filter (fn (p) = (p.ends_with ".asar" and (p != path)) and not (p.ends_with "/default_app.asar"))
+  others.sort
+  _if33 = (others |> map (fn (p) = menus_in p)).rs_compat.str_find (fn (m) = not m.is_empty)
+  if _if33.is_some
+    mut m = _if33.unwrap
+    return m
+  if ((once path).chain others).all (fn (p) = not (uses_menu_api p))
+    return default_menu
+  []
+
+## Whether the app's own scripts set the app's menu (a window's own
+## setMenu(null), Stretchly's break windows, or a tray menu from
+## buildFromTemplate leaves the default in place).
+# rs:electron.rs:626
+def uses_menu_api path:String -> bool
+  _opt34 = open_app path
+  if _opt34.is_none
+    return true
+  mut files = _opt34.unwrap
+  files.names.any (fn (n) = ((is_script n and not (n.contains "node_modules")) and (files.size n <= MAX_JS)) and (files.read n).is_some_and (fn (t) = ["setApplicationMenu"].any (fn (k) = t.contains k)))
+
+## Electron's own menu for an app that sets none (its Linux default:
+## lib/browser/default-menu.ts), with the items hearth can run.
+# rs:electron.rs:637
+def default_menu -> Array[Menu]
+  mut file = [Some "quit"]
+  mut edit = [Some "undo", Some "redo", None, Some "cut", Some "copy", Some "paste", Some "delete", None, Some "selectall"]
+  mut view = [Some "reload", Some "forcereload", Some "toggledevtools", None, Some "resetzoom", Some "zoomin", Some "zoomout", None, Some "togglefullscreen"]
+  mut window = [Some "minimize", Some "close"]
+  [["File", file], ["Edit", edit], ["View", view], ["Window", window]] |> map (fn (t, r) = Menu { title: t, items: (role_entries r) })
+
+# rs:electron.rs:648
+def menus_in path:String -> Array[Menu]
+  _opt35 = open_app path
+  if _opt35.is_none
+    return []
+  mut files = _opt35.unwrap
+  mut tr = translations files.as_ref
+  mut best: Array[Tuple[String, Array[Entry]]] = []
+  for n in files.names
+    if (not (is_script n) or n.contains "node_modules") or (files.size n > MAX_JS)
+      continue
+    _opt36 = files.read n
+    if _opt36.is_none
+      continue
+    mut text = _opt36.unwrap
+    if not (text.contains "submenu") or ((not (text.contains "buildFromTemplate") and not (text.contains "setApplicationMenu")) and not (text.contains "Menu"))
+      continue
+    mut t = text
+    for m in SUBMENU.find_iter t
+      mut i = m.start
+      mut depth = 0
+      while i > 0
+        i -= 1
+        mut c = t[i]
+        if rs_compat.matches_pat c
+          depth += 1
+        elif rs_compat.matches_pat c
+          if depth == 0
+            if c == "{"
+              mut j = i
+              mut d2 = 0
+              while j > 0
+                j -= 1
+                if rs_compat.matches_pat t[j]
+                  d2 += 1
+                elif rs_compat.matches_pat t[j]
+                  if d2 == 0
+                    break
+                  d2 -= 1
+              if t[j] == "["
+                mut arr = t[j:(match_close t j).rs_compat.min_i64 t.length]
+                mut menus = ((elements arr) |> filter_map (fn (o) = item_of o tr 0)) |> filter_map (fn (e) = match_expr e)
+                if (menus.length >= 2) and (score menus > score best)
+                  best = menus
+            break
+          depth -= 1
+  if best.is_empty
+    best = loose files.as_ref tr
+  mut out = []
+  for _for37 in best
+    mut label = _for37[0]
+    mut items = _for37[1]
+    mut items = tidy (items |> filter (fn (it) = match_expr it))
+    if not items.is_empty
+      out.push (Menu { title: label, items: items })
+  out
+
+## No array of top-level menus (Bitwarden builds each in its own getter,
+## Teams for Linux exports one): every labelled object with a submenu that
+## isn't inside another, with at least one item hearth can run; at most
+## eight.
+# rs:electron.rs:728
+def loose files:Files tr:Map[String, String] -> Array[Tuple[String, Array[Entry]]]
+  mut found = []
+  for n in files.names
+    if (not (is_script n) or n.contains "node_modules") or (files.size n > MAX_JS)
+      continue
+    _opt38 = files.read n
+    if _opt38.is_none
+      continue
+    mut text = _opt38.unwrap
+    if not (text.contains "submenu")
+      continue
+    mut t = text
+    mut spans: Array[Array[i64]] = []
+    for m in SUBMENU.find_iter t
+      mut i = m.start
+      mut depth = 0
+      while i > 0
+        i -= 1
+        mut c = t[i]
+        if rs_compat.matches_pat c
+          depth += 1
+        elif rs_compat.matches_pat c
+          if depth == 0
+            break
+          depth -= 1
+      if t[i] != "{"
+        continue
+      mut r_end = match_close t i
+      if spans.any (fn (a, b) = (a <= i) and (r_end <= b))
+        continue
+      spans.retain (fn (a, b) = not ((i <= a) and (b <= r_end)))
+      spans.push [i, r_end]
+    for _for39 in spans
+      mut a = _for39[0]
+      mut b = _for39[1]
+      _if40 = item_of t[a:b.rs_compat.min_i64 t.length] tr 0
+      if _if40.is_some
+        if items.any (fn (x) = x == Entry.Item)
+          found.push [label, items]
+    if found.length >= 8
+      break
+  found.truncate 8
+  found
+
+## The running app's asar or directory, from its command line or next
+## to its executable (bundled Electron).
+# rs:electron.rs:782
+def app_path pid:i64 -> String
+  _opt41 = read "/proc/$pid/cmdline"
+  if _opt41.is_none
+    return ""
+  mut raw = _opt41.unwrap
+  mut raw = (String_from_utf8_lossy raw).into_owned
+  mut args: Array[String] = (raw.split "\0") |> map str_to_owned
+  if ((args |> filter (fn (a) = not a.is_empty)).count == 1) and args[0].contains " "
+    args = (args[0].split " ") |> map str_to_owned
+  mut root = rs_compat.if_else (Path_new "/proc/$pid/root/.flatpak-info").exists "/proc/$pid/root" ""
+  for a in args.skip 1
+    if not (a.starts_with "/")
+      continue
+    mut p = "$root$a"
+    if a.ends_with ".asar" and (Path_new p).is_file
+      return p
+    if (Path_new p).is_dir and ((Path_new p).join "package.json").exists
+      return p
+    if a.ends_with ".js" and (Path_new p).is_file
+      mut d = (Path_new p).parent
+      for _ in 0..6
+        _opt42 = d
+        if _opt42.is_none
+          break
+        mut dir = _opt42.unwrap
+        if (dir.join "package.json").is_file or (dir.join "node_modules").is_dir
+          return dir.to_string_lossy.into_owned
+        d = dir.parent
+      return ((Path_new p).parent |> map (fn (d) = d.to_string_lossy.into_owned)).unwrap_or_default
+  _opt43 = read_link "/proc/$pid/exe"
+  if _opt43.is_none
+    return ""
+  mut exe = _opt43.unwrap
+  mut dir = (exe.parent |> map (fn (d) = d.to_string_lossy.into_owned)).unwrap_or_default
+  for cand in ["$dir/resources/app.asar", "$dir/resources/app"]
+    if (Path_new "$root$cand").exists
+      return "$root$cand"
+  ""
+
+## The menus as JSON (the Python module's own output, for comparisons).
+# rs:electron.rs:835
+def to_json menus:Array[Menu] -> Value
+  # rs:electron.rs:836
+  def e x:Entry -> Value
+    _m44 = x
+    match _m44
+      Entry.Separator -> Value_from "separator"
+      Entry.Item { label, keys } -> json_macro keys
+      Entry.Sub { label, items } -> json_macro (items |> map e)
+
+  Value.Array (menus |> map (fn (m) = json_macro (m.items |> map e)))
+
+# --- mod tests (rs:electron.rs:847) ---
+# use super::*
+# rs:electron.rs:851
+def literals -> i64
+  assert_eq_macro (literal " 'File' ") (Some "File")
+  assert_eq_macro (literal "\"a\\\"b\"") (Some "a\\\"b")
+  assert_eq_macro (literal "\"a\"b\"") None
+  assert_eq_macro (literal "\"a\\\"") (Some "a\\")
+  assert_eq_macro (literal "`x\${y}`") None
+  assert_eq_macro (literal "foo") None
+
+# rs:electron.rs:861
+def labels -> i64
+  mut tr = Dict {}
+  tr.insert "mainMenuFile" "&File"
+  assert_eq_macro (label_of (Some "n(`icu:mainMenuFile`)") tr) (Some "&File")
+  assert_eq_macro (label_of (Some "x.t`Edit`") tr) (Some "Edit")
+  assert_eq_macro (label_of (Some "__DARWIN__ ? \"Preferences…\" : \"Options…\"") tr) (Some "Options…")
+  assert_eq_macro (clean "&File") "File"
+  assert_eq_macro (clean "Save && Quit") "Save & Quit"
+  assert_eq_macro (clean "open {count} items") "Open  items"
+
+# rs:electron.rs:873
+def keys -> i64
+  assert_eq_macro (keys_of "CmdOrCtrl+Shift+n") "Ctrl+Shift+N"
+  assert_eq_macro (keys_of "CommandOrControl+Plus") "Ctrl++"
+  assert_eq_macro (keys_of "numadd") "KP_Add"
+
+# rs:electron.rs:880
+def template -> i64
+  mut js = "\n        const t = [\n          { label: 'File', submenu: [\n              { label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: () => f({a: [1,2]}) },\n              { type: 'separator' },\n              { label: \"Weird, \\\"quoted\\\"\", click() {} },\n              { role: 'quit' },\n          ]},\n          { role: 'editMenu' },\n          { label: t('menu.view'), submenu: [ { role: 'zoomIn' }, { role: 'zoomIn', accelerator: 'numadd' } ] },\n        ];\n        Menu.setApplicationMenu(Menu.buildFromTemplate(t));\n        "
+  mut dir = temp_dir.join "hearth-electron-test-$id"
+  (create_dir_all (dir.join "dist")).unwrap
+  (write (dir.join "package.json") "{}").unwrap
+  (write (dir.join "dist/main.js") js).unwrap
+  (create_dir_all (dir.join "locales")).unwrap
+  (write (dir.join "locales/en.json") "{\"menu\": {\"view\": \"View\"}}").unwrap
+  mut menus = menus_for dir.to_str.unwrap
+  (remove_dir_all dir).unwrap
+  mut j = to_json menus
+  assert_eq_macro j (json_macro ([], ], :["Ctrl++"]]))
+

@@ -1,0 +1,71 @@
+## Auto-ported from TrayWindows.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml_import Quickshell . Services . SystemTray
+# qml:TrayWindows.qml:19 (Singleton)
+ui.Singleton
+  id = root
+  mut pids: Any = ({ }
+  mut learned: Any = ({ }
+  itemCount: i64 = SystemTray.items.values.length
+  onItemCountChanged = refreshSoon.restart()
+  Component.onCompleted = refresh()
+  # qml:TrayWindows.qml:29 (Timer)
+  ui.Timer
+    id = refreshSoon
+    interval = 300
+    onTriggered = root.refresh()
+  mut pending: Any = []
+  # qml:TrayWindows.qml:32
+  def refresh then:Any -> Any
+    { if(then) pending.push(then); if(!proc.running) proc.running = true; }
+  # qml:TrayWindows.qml:36 (Process)
+  ui.Process
+    id = proc
+    command = ["hearth-tray-pids"]
+    stdout:
+      # qml:TrayWindows.qml:39 (StdioCollector)
+      ui.StdioCollector
+        onStreamFinished = { try { root.pids = JSON.parse(text.trim() or "{}"); } catch(e) { } const p = root.pending; root.pending =[]; for(const f of p) f(); }
+  # qml:TrayWindows.qml:49
+  def norm s:Any -> Any
+    { return String(s or "").toLowerCase().replace(/[^ a - z0 - 9] / g, ""); }
+  # qml:TrayWindows.qml:52
+  def windowsFor item:Any -> Any
+    { if(!item) return[]; const all = Compositor.windowsByRecency(); const pid = root.pids[item.id]; let w = pid ? all.filter(x => x.pid == = pid) :[]; if(!w.length) { const names =[root.norm(item.id), root.norm(item.title)].filter(n => n.length > 2); w = all.filter(x => { const a = root.norm(x.appId); const last = root.norm(String(x.appId or "").split(".").pop()); return a and names.some(n => n == = a or n == = last); }); } if(!w.length and root.learned[item.id]) w = all.filter(x => x.appId == = root.learned[item.id]); return w; }
+  # qml:TrayWindows.qml:71
+  def toggle item:Any -> Any
+    { const go =() => { const wins = root.windowsFor(item); if(!wins.length) { item.activate(); root.watch(item); return; } if(wins.some(w => w.focused)) { for(const w of wins) if(!w.minimized) Compositor.minimize(w.id); } else { Compositor.focusWindow(wins[0].id); } }; if(root.pids[item.id] == = undefined) root.refresh(go); else go(); }
+  # signal menuRequested(var item)
+  # qml:TrayWindows.qml:95 (IpcHandler)
+  ui.IpcHandler
+    target = "tray"
+    # qml:TrayWindows.qml:97
+    def click id:Any ::Any string:Any -> Any
+      : string { const item = SystemTray.items.values.find(i => i.id == = id); if(!item) return "no tray icon " + id; root.toggle(item); return "ok"; }
+    # qml:TrayWindows.qml:104
+    def menu id:Any ::Any string:Any -> Any
+      : string { const item = SystemTray.items.values.find(i => i.id == = id); if(!item) return "no tray icon " + id; if(!item.hasMenu) return "no menu"; root.menuRequested(item); return "ok"; }
+    # qml:TrayWindows.qml:111
+    def items -> Any
+      : string { return SystemTray.items.values.map(i => i.id).join("\n"); }
+  mut watching: Any = null
+  mut focusBefore: String = ""
+  # qml:TrayWindows.qml:119
+  def watch item:Any -> Any
+    { root.watching = item; root.focusBefore = Compositor.focusedWindowId; watchEnd.restart(); }
+  # qml:TrayWindows.qml:124 (Timer)
+  ui.Timer
+    id = watchEnd
+    interval = 3000
+    onTriggered = root.watching = null
+  # qml:TrayWindows.qml:125 (Connections)
+  ui.Connections
+    target = Compositor
+    # qml:TrayWindows.qml:127
+    def onFocusedWindowIdChanged -> Any
+      { const item = root.watching; const w = Compositor.focusedWindow; if(!item or !w or Compositor.focusedWindowId == = root.focusBefore) return; root.watching = null; if(w.pid and w.pid == = root.pids[item.id]) return; const l = Object.assign({ }, root.learned); l[item.id] = w.appId; root.learned = l; }

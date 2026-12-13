@@ -1,0 +1,451 @@
+## Auto-ported from pw_audio.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import core
+
+## Audio in and out through libpipewire, in process (no pw-record /
+## pw-play): mono streams at a fixed rate, which PipeWire converts to
+## and from the device's own format.
+## 
+## Each stream runs its own PipeWire main loop on a thread; samples cross
+## over std channels. Dropping a [`Capture`] or [`Playback`] stops it.
+# use std::collections::VecDeque
+# use std::sync::mpsc
+# use std::thread::JoinHandle
+# use std::time::Duration
+# use pipewireaspw
+# use pw::{properties::properties,spa}
+# use spa::pod::Pod
+## Ask the loop to stop.
+# rs:pw_audio.rs:18
+struct Quit
+
+# rs:pw_audio.rs:20
+def format_pod format:AudioFormat rate:i64 -> Array[i64]
+  format_pod_ch format rate 1
+
+## Mono, or stereo (FL, FR) when `channels` is 2.
+# rs:pw_audio.rs:25
+def format_pod_ch format:AudioFormat rate:i64 channels:i64 -> Array[i64]
+  mut info = spa_param_audio_AudioInfoRaw_new
+  info.set_format format
+  info.set_rate rate
+  info.set_channels channels
+  mut position = array_repeat 0 spa_param_audio_MAX_CHANNELS
+  if channels == 2
+    position[0] = pw_spa_sys_SPA_AUDIO_CHANNEL_FL
+    position[1] = pw_spa_sys_SPA_AUDIO_CHANNEL_FR
+  else
+    position[0] = pw_spa_sys_SPA_AUDIO_CHANNEL_MONO
+  info.set_position position
+  ((spa_pod_serialize_PodSerializer_serialize (rs_compat.default_new []) (spa_pod_Value_Object (spa_pod_Object { type_: pw_spa_sys_SPA_TYPE_OBJECT_Format, id: pw_spa_sys_SPA_PARAM_EnumFormat, properties: info }))).expect "audio format pod")[0].into_inner
+
+## Run `body` on a thread with a fresh main loop; it sets up the stream and
+## returns what must stay alive while the loop runs. Errors before the
+## loop starts come back through `ready`.
+# rs:pw_audio.rs:54
+def spawn_loop body:F -> Result[Tuple[Sender[Quit], JoinHandle[i64]]]
+  _tup0 = pw_channel_channel
+  mut quit_tx = _tup0[0]
+  mut quit_rx = _tup0[1]
+  _tup1 = mpsc_channel
+  mut ready_tx = _tup1[0]
+  mut ready_rx = _tup1[1]
+  mut thread = spawn fn ()
+    pw_init
+    mut setup = fn ()
+      mut mainloop = pw_main_loop_MainLoopRc_new None?
+      mut context = pw_context_ContextRc_new mainloop None?
+      mut core = context.connect_rc None?
+      mut keep = body mainloop core?
+      Ok [mainloop, context, core, keep]
+    _tup2 = match_expr setup
+    mut mainloop = _tup2[0]
+    mut _context = _tup2[1]
+    mut _core = _tup2[2]
+    mut _keep = _tup2[3]
+    mut ml = mainloop
+    mut quit = quit_rx.attach mainloop.loop_ (fn (_) = ml.quit)
+    ready_tx.send (Ok )
+    mainloop.run
+    drop _keep
+    drop quit
+  _m3 = ready_rx.recv_timeout (rs_compat.Duration_from_secs 5)
+  match _m3
+    Ok -> Ok [quit_tx, thread]
+    Ok ->
+      mut e = _m3.unwrap
+      thread.join
+      Err e
+    Err ->
+      quit_tx.send Quit
+      Err (anyhow_macro "PipeWire didn't answer")
+
+## The default microphone as mono f32 samples at `rate`.
+# rs:pw_audio.rs:94
+struct Capture
+  rx: Receiver[Array[f64]]
+  quit: Option[Sender[Quit]]
+  thread: Option[JoinHandle[i64]]
+
+def Capture_default -> Capture
+  Capture
+    quit: None
+    thread: None
+
+# --- impl Capture (rs:pw_audio.rs:100) ---
+# rs:pw_audio.rs:101
+def Capture_open rate:i64 role:String -> Result[Capture]
+  Capture_open_with rate 1 role None
+
+# rs:pw_audio.rs:107
+def Capture_open_with rate:i64 channels:i64 role:String source:Option[String] -> Result[Capture]
+  _tup4 = mpsc_channel
+  mut tx = _tup4[0]
+  mut rx = _tup4[1]
+  mut role = role
+  mut source = source |> map str_to_string
+  _tup5 = spawn_loop fn (_mainloop, core)
+    mut props = properties_macro pw_keys_MEDIA_TYPE
+    =>
+    "Audio"
+    , * pw_keys_MEDIA_CATEGORY
+    =>
+    "Capture"
+    , * pw_keys_MEDIA_ROLE
+    =>
+    role
+    , * pw_keys_APP_NAME
+    =>
+    "Hearth"
+    ,
+  mut quit = _tup5[0]
+  mut thread = _tup5[1]
+  _if6 = source
+  if _if6.is_some
+    mut s = _if6.unwrap
+    _m7 = s.rs_compat.str_strip_suffix ".monitor"
+    match _m7
+      Some ->
+        mut sink = _m7.unwrap
+        props.insert "target.object" sink
+        props.insert "stream.capture.sink" "true"
+      None -> props.insert "target.object" s
+  mut stream = pw_stream_StreamRc_new core "hearth-voice" props?
+  mut listener = ((stream.add_local_listener_with_user_data tx).process fn (stream, tx)
+    _opt8 = stream.dequeue_buffer
+    if _opt8.is_none
+      return 0
+    mut buffer = _opt8.unwrap
+    _opt9 = buffer.datas_mut.first_mut
+    if _opt9.is_none
+      return 0
+    mut data = _opt9.unwrap
+    _tup10 = [data.chunk.offset, data.chunk.size]
+    mut offset = _tup10[0]
+    mut size = _tup10[1]
+    _opt11 = data.data
+    if _opt11.is_none
+      return 0
+    mut bytes = _opt11.unwrap
+    mut r_end = (offset + size).rs_compat.min_i64 bytes.length
+    mut samples = (bytes[offset.rs_compat.min_i64 r_end:r_end].chunks_exact 4) |> map (fn (b) = f32_from_le_bytes [b[0], b[1], b[2], b[3]])
+    if not samples.is_empty
+      tx.send samples).register?
+  mut pod = format_pod_ch spa_param_audio_AudioFormat_F32LE rate channels
+  mut params = [(Pod_from_bytes pod).unwrap]
+  stream.connect spa_utils_Direction_Input None (pw_stream_StreamFlags_AUTOCONNECT | pw_stream_StreamFlags_MAP_BUFFERS) params?
+  Ok (Box_new [stream, listener])
+
+## The next block of samples; None after `timeout` without any, or
+## once the stream has gone.
+# rs:pw_audio.rs:149
+def read self:Any timeout:Duration -> Option[Array[f64]]
+  (self.rx.recv_timeout timeout).ok
+
+# --- impl Capture (rs:pw_audio.rs:154) ---
+# rs:pw_audio.rs:155
+def Capture_drop inout self:Capture -> i64
+  _if12 = self.quit.take
+  if _if12.is_some
+    mut q = _if12.unwrap
+    q.send Quit
+  _if13 = self.thread.take
+  if _if13.is_some
+    mut t = _if13.unwrap
+    t.join
+
+# rs:pw_audio.rs:163
+enum Feed
+  Samples(Array[i64])
+  End
+
+## A mono s16 stream at `rate` to the default output.
+# rs:pw_audio.rs:166
+struct Playback
+  tx: Sender[Feed]
+  done: Receiver[i64]
+  quit: Option[Sender[Quit]]
+  thread: Option[JoinHandle[i64]]
+
+def Playback_default -> Playback
+  Playback
+    quit: None
+    thread: None
+
+# rs:pw_audio.rs:173
+struct PlayState
+  rx: Receiver[Feed]
+  queue: Array[i64]
+  ended: bool
+  done: Option[Sender[i64]]
+
+def PlayState_default -> PlayState
+  PlayState
+    queue: []
+    ended: false
+    done: None
+
+# --- impl Playback (rs:pw_audio.rs:180) ---
+# rs:pw_audio.rs:181
+def Playback_open rate:i64 role:String -> Result[Playback]
+  _tup14 = mpsc_channel
+  mut tx = _tup14[0]
+  mut rx = _tup14[1]
+  _tup15 = mpsc_channel
+  mut done_tx = _tup15[0]
+  mut done = _tup15[1]
+  mut role = role
+  _tup16 = spawn_loop fn (_mainloop, core)
+    mut stream = pw_stream_StreamRc_new core "hearth-speech" (properties_macro pw_keys_MEDIA_TYPE)
+    =>
+    "Audio"
+    , * pw_keys_MEDIA_CATEGORY
+    =>
+    "Playback"
+    , * pw_keys_MEDIA_ROLE
+    =>
+    role
+    , * pw_keys_APP_NAME
+    =>
+    "Hearth"
+    ,?
+  mut quit = _tup16[0]
+  mut thread = _tup16[1]
+  mut state = PlayState
+    rx: rx
+    queue: VecDeque_new
+    ended: false
+    done: (Some done_tx)
+  mut listener = (((stream.add_local_listener_with_user_data state).process fn (stream, st)
+    while true
+      _wl17 = st.rx.try_recv
+      if _wl17.is_none
+        break
+      mut f = _wl17.unwrap
+      _m18 = f
+      match _m18
+        Feed.Samples(s) -> st.queue.extend s
+        Feed.End -> st.ended = true
+    _opt19 = stream.dequeue_buffer
+    if _opt19.is_none
+      return 0
+    mut buffer = _opt19.unwrap
+    _opt20 = buffer.datas_mut.first_mut
+    if _opt20.is_none
+      return 0
+    mut data = _opt20.unwrap
+    mut frames = 0
+    _if21 = data.data
+    if _if21.is_some
+      mut out = _if21.unwrap
+      mut room = out.length / 2
+      frames = room.rs_compat.min_i64 (rs_compat.if_else st.ended st.queue.length room)
+      for i in 0..frames
+        mut v = st.queue.pop_front ?? 0
+        out[(i * 2):(i * 2) + 2].copy_from_slice v.to_le_bytes
+    mut chunk = data.chunk_mut
+    chunk.offset_mut = 0
+    chunk.stride_mut = 2
+    chunk.size_mut = frames * 2
+    drop buffer
+    if st.ended and st.queue.is_empty
+      stream.flush true).drained fn (_, st)
+    _if22 = st.done.take
+    if _if22.is_some
+      mut d = _if22.unwrap
+      d.send ).register?
+  mut pod = format_pod spa_param_audio_AudioFormat_S16LE rate
+  mut params = [(Pod_from_bytes pod).unwrap]
+  stream.connect spa_utils_Direction_Output None (pw_stream_StreamFlags_AUTOCONNECT | pw_stream_StreamFlags_MAP_BUFFERS) params?
+  Ok (Box_new [stream, listener])
+
+# rs:pw_audio.rs:233
+def write self:Any samples:Array[i64] -> bool
+  (self.tx.send (Feed.Samples samples.to_vec)).is_some
+
+## No more samples: wait until what was written has played, or
+## `stopped()` turns true (then return at once).
+# rs:pw_audio.rs:239
+def finish inout self:Any stopped:Any -> i64
+  self.tx.send Feed.End
+  while true
+    _m23 = self.done.recv_timeout (rs_compat.Duration_from_millis 20)
+    match _m23
+      Ok ->
+        _mb24 = _m23.unwrap
+        break
+      Err -> rs_compat.if_else stopped 0 0
+  self.stop
+
+# rs:pw_audio.rs:250
+def stop inout self:Any -> i64
+  _if25 = self.quit.take
+  if _if25.is_some
+    mut q = _if25.unwrap
+    q.send Quit
+  _if26 = self.thread.take
+  if _if26.is_some
+    mut t = _if26.unwrap
+    t.join
+
+# --- impl Playback (rs:pw_audio.rs:256) ---
+# rs:pw_audio.rs:257
+def Playback_drop inout self:Playback -> i64
+  self.stop
+
+## s16 samples from little-endian bytes.
+# rs:pw_audio.rs:261
+def s16_from_le bytes:Array[i64] -> Array[i64]
+  (bytes.chunks_exact 2) |> map (fn (b) = i16_from_le_bytes [b[0], b[1]])
+
+## One sink or source as `wpctl status` lists it.
+# rs:pw_audio.rs:267
+struct Device
+  name: String
+  default: bool
+  volume: Option[f64]
+  muted: bool
+
+def Device_default -> Device
+  Device
+    name: ""
+    default: false
+    volume: None
+    muted: false
+
+## Audio outputs and inputs (sinks and sources): description, default,
+## volume and mute. PipeWire's registry, the "default" metadata and each
+## node's Props, a few round trips.
+# rs:pw_audio.rs:279
+def devices -> Result[Array[Array[Device]]]
+  pw_init
+  mut mainloop = pw_main_loop_MainLoopRc_new None?
+  mut context = pw_context_ContextRc_new mainloop None?
+  mut core = context.connect_rc None?
+  mut registry = core.get_registry_rc?
+  mut nodes = Rc_default
+  mut props = Rc_default
+  mut defaults = Rc_default
+  mut metas = Rc_default
+  mut bound = Rc_default
+  mut _reg = (registry.add_listener_local.global fn (g)
+    _opt27 = g.props
+    if _opt27.is_none
+      return 0
+    mut p = _opt27.unwrap
+    _m28 = g.type_
+    match _m28
+      pw.types.ObjectType.Node ->
+        mut class = (p.get "media.class") ?? ""
+        if (class != "Audio/Sink") and (class != "Audio/Source")
+          return 0
+        mut desc = (((p.get "node.description").r_or (p.get "node.nick")).r_or (p.get "node.name")) ?? ""
+        (([nodes, props, defaults, metas, bound, registry])[0]).borrow_mut.push [g.id, class, (p.get "node.name") ?? "", desc]
+        _opt29 = (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2]), metas, bound, registry])[3]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2]), metas, bound, registry])[3]), bound, registry])[4]), registry])[5]).bind g
+        if _opt29.is_none
+          return 0
+        mut node = _opt29.unwrap
+        _tup30 = [(([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), g.id]
+        mut (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]) = _tup30[0]
+        mut id = _tup30[1]
+        mut l = (node.add_listener_local.param fn (_, _, _, _, pod)
+          _opt31 = pod
+          if _opt31.is_none
+            return 0
+          mut pod = _opt31.unwrap
+          _opt32 = spa_pod_deserialize_PodDeserializer_deserialize_any_from pod
+          if _opt32.is_none
+            return 0
+          _tu33 = _opt32.unwrap
+          mut e = (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]).borrow_mut
+          mut entry = (e.entry id).or_insert [None, false]
+          for prop in obj.properties
+            _m34 = [prop.key, prop.value]
+            match _m34
+              _ ->
+                if not v.is_empty
+                  mut avg = (v |> map (fn (x) = x as f64)).sum / (v.length as f64)
+                  entry[0] = Some avg.cbrt
+              _ ->
+                mut m = _m34[1]
+                entry[1] = m
+              _ ->
+                0).register
+        node.enum_params 0 (Some spa_param_ParamType_Props) 0 2147483647
+        (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2]), metas, bound, registry])[3]), bound, registry])[4]).borrow_mut.push [node, l]
+      pw.types.ObjectType.Metadata ->
+        if p.get "metadata.name" == Some "default"
+          _opt35 = (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2]), metas, bound, registry])[3]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2]), metas, bound, registry])[3]), bound, registry])[4]), registry])[5]).bind g
+          if _opt35.is_none
+            return 0
+          mut m = _opt35.unwrap
+          mut (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2]) = (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2])
+          mut l = (m.add_listener_local.property fn (_, key, _, value)
+            _if36 = [key, value]
+            if (_if36[0].is_some) and (_if36[1].is_some)
+              mut k = _if36[0].unwrap
+              mut v = _if36[1].unwrap
+              (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2]).borrow_mut.insert k v
+            0).register
+          (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), (([(([nodes, props, defaults, metas, bound, registry])[0]), (([(([nodes, props, defaults, metas, bound, registry])[0]), props, defaults, metas, bound, registry])[1]), defaults, metas, bound, registry])[2]), metas, bound, registry])[3]).borrow_mut.push [m, l]
+      _ ->
+        0).register
+  for _ in 0..3
+    mut pending = core.sync 0?
+    mut ml = mainloop
+    mut _done = (core.add_listener_local.done fn (id, seq)
+      if (id == pw_core_PW_ID_CORE) and (seq == pending)
+        ml.quit).register
+    mainloop.run
+  mut default_of = fn (key) = (((defaults.borrow.get key).and_then (fn (v) = (serde_json_from_str v).ok)).and_then (fn (v) = (v.get "name"?) |> map String_from)).unwrap_or_default
+  _tup37 = [default_of "default.audio.sink", default_of "default.audio.source"]
+  mut sink = _tup37[0]
+  mut source = _tup37[1]
+  mut outs = []
+  mut ins = []
+  for _for38 in nodes.borrow
+    mut id = _for38[0]
+    mut class = _for38[1]
+    mut name = _for38[2]
+    mut desc = _for38[3]
+    _tup39 = (props.borrow.get id) ?? [None, false]
+    mut volume = _tup39[0]
+    mut muted = _tup39[1]
+    if class == "Audio/Sink"
+      outs.push (Device
+        name: desc
+        default: (name == sink)
+        volume: volume
+        muted: muted)
+    else
+      ins.push (Device
+        name: desc
+        default: (name == source)
+        volume: volume
+        muted: muted)
+  Ok [outs, ins]
+

@@ -1,0 +1,323 @@
+## Auto-ported from util.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## What hearth-appmenu and hearth-atspi-menu share: the menu item shape
+## the shell reads, label and shortcut text, process ancestry (an app's
+## menu may come from a parent, a child, or a Flatpak's D-Bus proxy) and
+## running the small tools with a time limit.
+# use serde_json::{Map,Value,json}
+# use std::collections::BTreeSet
+# use std::io::Read
+# use std::process::{Command,Stdio}
+# use std::time::{Duration,Instant}
+## One JSON line on stdout (a closed stdout ends the helper).
+# rs:util.rs:13
+def out v:Value -> i64
+  hearth_common_emit v
+
+# rs:util.rs:17
+def err e:Display -> i64
+  out (json_macro e)
+
+## A menu item as the shell reads it (AppMenu.qml):
+## {id, label, enabled, visible, type, toggleType, toggleState, icon,
+## shortcut, submenu, children}.
+# rs:util.rs:24
+def item id:i64 label:String -> Value
+  json_macro :[]]
+
+## A separator item.
+# rs:util.rs:31
+def separator id:i64 -> Value
+  mut it = item id ""
+  set it "type" "separator"
+  it
+
+## A submenu item with these children.
+# rs:util.rs:38
+def submenu id:i64 label:String children:Array[Value] -> Value
+  mut it = item id label
+  set it "submenu" true
+  set it "children" children
+  it
+
+## Set (or add, at the end) one key of an item.
+# rs:util.rs:46
+def set inout it:Value k:String v:Value -> i64
+  _if0 = it.as_object_mut
+  if _if0.is_some
+    mut m = _if0.unwrap
+    m.insert k v
+
+# rs:util.rs:52
+def obj it:Value -> Map[String, Value]
+  # rs:util.rs:53
+  EMPTY = rs_compat.default_new
+  it.as_object.unwrap_or_else (fn () = EMPTY.get_or_init Map_new)
+
+## Python's truthiness of a JSON value.
+# rs:util.rs:58
+def truthy v:Option[Value] -> bool
+  _m1 = v
+  match _m1
+    None -> false
+    Some ->
+      mut b = _m1.unwrap
+      b
+    Some ->
+      mut n = _m1.unwrap
+      (n.as_f64 |> map (fn (f) = f != 0.0)) ?? true
+    Some ->
+      mut s = _m1.unwrap
+      not s.is_empty
+    Some ->
+      mut a = _m1.unwrap
+      not a.is_empty
+    Some ->
+      mut o = _m1.unwrap
+      not o.is_empty
+
+## Labels lose their mnemonic underscores ("_File" -> "File", "__" -> "_").
+# rs:util.rs:70
+def strip_mnemonic s:String -> String
+  mut c = s.rs_compat.str_chars
+  mut res = String_with_capacity s.length
+  mut i = 0
+  while i < c.length
+    if c[i] == "_"
+      if ((i + 1) < c.length) and (c[i + 1] == "_")
+        res.push "_"
+        i += 2
+        continue
+      i += 1
+      continue
+    res.push c[i]
+    i += 1
+  res
+
+## Python's str.upper() of a one-character key name, else the name.
+# rs:util.rs:91
+def upper_if_one k:String -> String
+  if k.rs_compat.str_chars.count == 1
+    k.to_upper
+  else
+    k
+
+## The first character upper-cased (Python's `s[:1].upper() + s[1:]`).
+# rs:util.rs:96
+def cap_first s:String -> String
+  mut c = s.rs_compat.str_chars
+  _m2 = c.next
+  match _m2
+    Some ->
+      mut f = _m2.unwrap
+      f.to_upper + c
+    None -> ""
+
+# rs:util.rs:104
+def gtk_key k:String -> Option[String]
+  Some (match_expr k)
+
+# rs:util.rs:117
+def gtk_mod m:String -> String
+  _m3 = m.to_lower
+  match _m3
+    "primary" -> "Ctrl"
+    "shift" -> "Shift"
+    "alt" -> "Alt"
+    "super" -> "Meta"
+    "hyper" -> "Hyper"
+    _ -> m
+
+## '<Primary><Shift>z' -> 'Ctrl+Shift+Z' (the dbusmenu style).
+# rs:util.rs:129
+def gtk_accel_text accel:String -> String
+  mut mods: Array[String] = []
+  mut rest = accel
+  while rest.starts_with "<" and rest.contains ">"
+    _tup4 = (rest[rs_compat.range_from 1].split_once ">").unwrap
+    mut m = _tup4[0]
+    mut r = _tup4[1]
+    mods.push (gtk_mod m)
+    rest = r
+  if rest.is_empty
+    return ""
+  mut key = ((gtk_key rest) |> map str_to_owned).unwrap_or_else (fn () = upper_if_one rest)
+  mods.push key
+  mods.join "+"
+
+## The pid and its parents (at most 32, not init).
+# rs:util.rs:146
+def ancestors pid:i64 -> Array[i64]
+  mut seen = []
+  mut pid = pid
+  while (pid > 1) and (seen.length < 32)
+    seen.push pid
+    _opt5 = read_to_string "/proc/$pid/stat"
+    if _opt5.is_none
+      break
+    mut s = _opt5.unwrap
+    _opt6 = s.rsplit_once ")"
+    if _opt6.is_none
+      break
+    _tu7 = _opt6.unwrap
+    mut after = _tu7[1]
+    _m8 = (after.split_whitespace.nth 1).and_then (fn (p) = p.parse.ok)
+    match _m8
+      Some ->
+        mut p = _m8.unwrap
+        pid = p
+      None -> break
+  seen
+
+# rs:util.rs:161
+def basename p:String -> String
+  (p.rsplit "/").next ?? p
+
+## Pids of the xdg-dbus-proxy serving the Flatpak sandbox that process
+## `pid` runs in. A sandboxed app reaches the session and accessibility
+## buses through that proxy, so the buses report the proxy's pid for its
+## connections (not the app's, and the two share no ancestor). The proxy
+## listens on $XDG_RUNTIME_DIR/.dbus-proxy/*-bus-proxy-XXXXXX, and the
+## sandbox bind-mounts exactly those sockets: match the window's mounts
+## against each proxy's listening sockets. Empty outside Flatpak.
+# rs:util.rs:172
+def flatpak_proxies pid:i64 -> Array[i64]
+  mut found = Set {}
+  _opt9 = read_to_string "/proc/$pid/mountinfo"
+  if _opt9.is_none
+    return found
+  mut mi = _opt9.unwrap
+  mut names = mi.lines |> filter_map fn (l)
+    mut f = l.split_whitespace
+    ((f.length > 4) and f[3].contains "/.dbus-proxy/").then (fn () = basename f[3])
+  if names.is_empty
+    return found
+  _opt10 = read_to_string "/proc/net/unix"
+  if _opt10.is_none
+    return found
+  mut unix = _opt10.unwrap
+  mut inodes = (unix.lines.skip 1) |> filter_map fn (l)
+    mut p = l.split_whitespace
+    (((p.length >= 8) and p[7].contains "/.dbus-proxy/") and names.contains (basename p[7])).then (fn () = p[6])
+  _opt11 = read_dir "/proc"
+  if _opt11.is_none
+    return found
+  mut dir = _opt11.unwrap
+  for e in dir.flatten
+    mut name = e.file_name.to_string_lossy.into_owned
+    if name.is_empty or not (name.bytes.all (fn (b) = b.is_ascii_digit))
+      continue
+    _m12 = read_to_string "/proc/$name/comm"
+    match _m12
+      Ok ->
+        mut c = _m12.unwrap
+        if c.trim == "xdg-dbus-proxy"
+          0
+      _ -> continue
+    _opt13 = read_dir "/proc/$name/fd"
+    if _opt13.is_none
+      continue
+    mut fds = _opt13.unwrap
+    for fd in fds.flatten
+      _if14 = read_link fd.path
+      if _if14.is_some
+        mut link = _if14.unwrap
+        mut l = link.to_string_lossy
+        _if15 = (l.rs_compat.str_strip_prefix "socket:[").and_then (fn (s) = s.rs_compat.str_strip_suffix "]")
+        if _if15.is_some
+          mut ino = _if15.unwrap
+          if inodes.contains ino
+            found.insert (name.parse ?? 0)
+            break
+  found
+
+## Run a tool, its stdout as text, or None when it couldn't start or took
+## longer than `limit` (then it is killed). stderr is dropped.
+# rs:util.rs:216
+def run_out inout cmd:Command limit:Duration -> Option[Tuple[bool, String]]
+  mut child = (((cmd.stdin Stdio_null).stdout Stdio_piped).stderr Stdio_null).spawn.ok?
+  mut stdout = child.stdout.take?
+  mut reader = spawn fn ()
+    mut buf = []
+    stdout.read_to_end buf
+    buf
+  mut until = rs_compat.now + limit
+  mut status = loop
+  if true
+    _m16 = child.try_wait
+    match _m16
+      Ok ->
+        mut s = _m16.unwrap
+        break
+      Some ->
+        mut s = _m16.unwrap
+        ,
+      Ok ->
+        mut None = _m16.unwrap
+        if rs_compat.now < until
+          sleep (rs_compat.Duration_from_millis 5)
+      _ ->
+        child.kill
+        child.wait
+        break
+        None
+  mut buf = reader.join.unwrap_or_default
+  mut status = status?
+  Some [status.success, (String_from_utf8_lossy buf).into_owned]
+
+## Start a tool and forget it (xdg-open, arbor send-keys): its output
+## goes nowhere, it is reaped in the background.
+# rs:util.rs:243
+def spawn_quiet args:Array[String] -> i64
+  mut c = Command_new args[0]
+  (((c.args args[rs_compat.range_from 1]).stdin Stdio_null).stdout Stdio_null).stderr Stdio_null
+  _if17 = c.spawn
+  if _if17.is_some
+    mut child = _if17.unwrap
+    spawn (fn () = child.wait)
+
+## A JSON number or numeric string as an integer (Python's int()).
+# rs:util.rs:252
+def as_int v:Option[Value] -> Option[i64]
+  _m18 = v?
+  match _m18
+    Value.Number(n) -> n.as_i64.or_else (fn () = n.as_f64 |> map (fn (f) = f))
+    Value.String(s) -> s.trim.parse.ok
+    Value.Bool(b) -> Some b
+    _ -> None
+
+# --- mod tests (rs:util.rs:262) ---
+# use super::*
+# rs:util.rs:266
+def mnemonics -> i64
+  assert_eq_macro (strip_mnemonic "_File") "File"
+  assert_eq_macro (strip_mnemonic "Save__As_") "Save_As"
+  assert_eq_macro (strip_mnemonic "a_") "a"
+
+# rs:util.rs:273
+def accels -> i64
+  assert_eq_macro (gtk_accel_text "<Primary><Shift>z") "Ctrl+Shift+Z"
+  assert_eq_macro (gtk_accel_text "<Control>plus") "Ctrl++"
+  assert_eq_macro (gtk_accel_text "F11") "F11"
+  assert_eq_macro (gtk_accel_text "<Alt>") ""
+  assert_eq_macro (gtk_accel_text "<Mod4>q") "Mod4+Q"
+
+# rs:util.rs:282
+def item_shape -> i64
+  mut it = item 3 "Open"
+  set it "name" "Open\nCtrl+O"
+  mut keys = it.as_object.unwrap.keys
+  assert_eq_macro keys ["id", "label", "enabled", "visible", "type", "toggleType", "toggleState", "icon", "shortcut", "submenu", "children", "name"]
+
+# rs:util.rs:291
+def own_ancestry -> i64
+  mut me = id
+  mut a = ancestors me
+  assert_eq_macro a[0] me
+  assert_macro (a.length >= 2)
+

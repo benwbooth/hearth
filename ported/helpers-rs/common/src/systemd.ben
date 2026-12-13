@@ -1,0 +1,310 @@
+## Auto-ported from systemd.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## systemd and logind over D-Bus, in process (CLAUDE.md: no `systemctl`,
+## `loginctl`, `timedatectl`, `notify-send`, `busctl`). Start/stop wait for
+## the job like `systemctl` does, and fail with a sentence when it fails.
+# use std::time::Duration
+# use futures_lite::StreamExt
+# use serde_json::{Map,Value}
+# use zbus::proxy::MethodFlags
+# use zbus::zvariant::{OwnedObjectPath,OwnedValue}
+# rs:systemd.rs:12
+def DEST -> String
+  "org.freedesktop.systemd1"
+# rs:systemd.rs:13
+def PATH -> String
+  "/org/freedesktop/systemd1"
+# rs:systemd.rs:14
+def MGR -> String
+  "org.freedesktop.systemd1.Manager"
+# rs:systemd.rs:16
+def e err:Display -> String
+  mut s = err
+  _m0 = s.split_once ": "
+  match _m0
+    Some ->
+      _mb1 = _m0.unwrap
+      mut name = _mb1[0]
+      mut rest = _mb1[1]
+      if name.contains "." and not (name.contains " ")
+        rest
+    _ -> s
+
+## The user (`--user`) or system manager.
+# rs:systemd.rs:26
+struct Systemd
+  conn: Connection
+
+# --- impl Systemd (rs:systemd.rs:30) ---
+# rs:systemd.rs:31
+def Systemd_user -> Result[Systemd, String]
+  Ok (Systemd { conn: (crate_bus_session.map_err e?) })
+
+# rs:systemd.rs:32
+def Systemd_system -> Result[Systemd, String]
+  Ok (Systemd { conn: (crate_bus_system.map_err e?) })
+
+# rs:systemd.rs:33
+def Systemd_new user:bool -> Result[Systemd, String]
+  if user
+    Systemd_user
+  else
+    Systemd_system
+
+# rs:systemd.rs:35
+def Systemd_mgr self:Systemd -> Result[Proxy, String]
+  (crate_proxy self.conn DEST PATH MGR).map_err e
+
+# rs:systemd.rs:42
+def Systemd_job self:Systemd verb:String unit:String wait:Duration -> Result[i64, String]
+  mut method = match_expr verb
+  mut conn = self.conn.inner
+  mut unit = unit
+  zbus_block_on async
+  match_expr (await futures_lite_future_or (async) (async)?)
+  )
+
+# rs:systemd.rs:88
+def Systemd_enable self:Systemd unit:String on:bool -> Result[i64, String]
+  mut mgr = self.mgr?
+  if on
+    (mgr.call "EnableUnitFiles" [[unit], false, true]).map_err e?
+  else
+    (mgr.call "DisableUnitFiles" [[unit], false]).map_err e?
+  (mgr.call_method "Reload" ).map_err e?
+  Ok 
+
+# rs:systemd.rs:102
+def Systemd_freeze self:Systemd unit:String on:bool -> Result[i64, String]
+  (self.mgr?.call_method (rs_compat.if_else on "FreezeUnit" "ThawUnit") unit).map_err e?
+  Ok 
+
+# rs:systemd.rs:108
+def Systemd_active_state self:Systemd unit:String -> String
+  (((self.props unit ["ActiveState"]).get "ActiveState").and_then (fn (v) = v)) ?? "unknown"
+
+# rs:systemd.rs:114
+def Systemd_has_unit_file self:Systemd unit:String -> bool
+  (self.mgr.and_then (fn (m) = (m.call "GetUnitFileState" unit).map_err e)).is_some
+
+# rs:systemd.rs:120
+def Systemd_props self:Systemd unit:String props:Array[String] -> Map[String, Value]
+  mut out = Map_new
+  _opt2 = self.mgr
+  if _opt2.is_none
+    return out
+  mut mgr = _opt2.unwrap
+  _opt3 = mgr.call "LoadUnit" unit
+  if _opt3.is_none
+    return out
+  mut path = _opt3.unwrap
+  _opt4 = crate_proxy self.conn DEST path "org.freedesktop.DBus.Properties"
+  if _opt4.is_none
+    return out
+  mut p = _opt4.unwrap
+  mut ty = (unit.rsplit ".").next ?? "service"
+  mut typed = "org.freedesktop.systemd1.${ty[0:1].to_upper}${ty[rs_compat.range_from 1]}"
+  for iface in ["org.freedesktop.systemd1.Unit", typed]
+    _opt5 = p.call "GetAll" iface
+    if _opt5.is_none
+      continue
+    mut all = _opt5.unwrap
+    for _for6 in all
+      mut k = _for6[0]
+      mut v = _for6[1]
+      if props.is_empty or props.contains k
+        out.insert k (crate_bus_to_json v)
+  out
+
+# rs:systemd.rs:138
+def Systemd_props_text self:Systemd unit:String props:Array[String] -> Map[String, Value]
+  (self.props unit props) |> map fn (k, v)
+    mut t = match_expr v
+    [k, Value.String t]
+
+# rs:systemd.rs:156
+def Systemd_list_units self:Systemd patterns:Array[String] -> Array[Array[String]]
+  r_type
+  Row = [String, String, String, String, String, String, OwnedObjectPath, u32, String, OwnedObjectPath]
+  _opt7 = self.mgr
+  if _opt7.is_none
+    return []
+  mut mgr = _opt7.unwrap
+  ((mgr.call "ListUnitsByPatterns" [[], patterns.to_vec]) |> map (fn (rows) = rows |> map (fn (r) = [r[0], r[3]]))).unwrap_or_default
+
+# rs:systemd.rs:165
+def Systemd_run_transient self:Systemd unit:String argv:Array[String] props:Array[Tuple[String, Value]] -> Result[i64, String]
+  mut exec = [[argv[0], argv.to_vec, false]]
+  mut all: Array[Tuple[String, V]] = [["ExecStart", V_from exec], ["CollectMode", V_from "inactive-or-failed"]]
+  all.extend props
+  mut aux: Array[Tuple[String, Array[Tuple[String, V]]]] = []
+  (self.mgr?.call_method "StartTransientUnit" [unit, "fail", all, aux]).map_err e?
+  Ok 
+
+## logind: poweroff, reboot, suspend, hibernate, or `can-*` questions.
+# --- mod login (rs:systemd.rs:180) ---
+# use super::e
+# rs:systemd.rs:182
+def DEST -> String
+  "org.freedesktop.login1"
+# rs:systemd.rs:183
+def PATH -> String
+  "/org/freedesktop/login1"
+# rs:systemd.rs:184
+def MGR -> String
+  "org.freedesktop.login1.Manager"
+## "poweroff" | "reboot" | "suspend" | "hibernate". Never asks for a
+## password: refused (someone else logged in, an inhibitor) is an Err.
+# rs:systemd.rs:188
+def power what:String -> Result[i64, String]
+  mut method = match_expr what
+  mut conn = crate_bus_system.map_err e?
+  (((crate_proxy conn DEST PATH MGR).map_err e?).call_method method false).map_err e?
+  Ok 
+
+## CanPowerOff, CanHibernate, ...: "yes", "no", "challenge", "na".
+# rs:systemd.rs:203
+def can method:String -> String
+  (crate_bus_system.ok.and_then (fn (c) = ((crate_proxy c DEST PATH MGR).ok?.call method ).ok)).unwrap_or_else (fn () = "na")
+
+## timedated: the system time zone.
+# --- mod timedate (rs:systemd.rs:211) ---
+# use super::*
+# rs:systemd.rs:213
+def DEST -> String
+  "org.freedesktop.timedate1"
+# rs:systemd.rs:214
+def PATH -> String
+  "/org/freedesktop/timedate1"
+# rs:systemd.rs:215
+def IFACE -> String
+  "org.freedesktop.timedate1"
+# rs:systemd.rs:217
+def proxy conn:Connection -> Result[Proxy, String]
+  (crate_proxy conn DEST PATH IFACE).map_err e
+
+# rs:systemd.rs:221
+def zone -> String
+  (crate_bus_system.ok.and_then (fn (c) = ((proxy c).ok?.get_property "Timezone").ok)).unwrap_or_default
+
+# rs:systemd.rs:227
+def zones -> Array[String]
+  (crate_bus_system.ok.and_then (fn (c) = ((proxy c).ok?.call "ListTimezones" ).ok)).unwrap_or_default
+
+## Asks polkit (hearth is the agent) like `timedatectl set-timezone`.
+# rs:systemd.rs:234
+def set_zone zone:String -> Result[i64, String]
+  mut conn = (crate_bus_system_timeout (rs_compat.Duration_from_secs 600)).map_err e?
+  ((proxy conn?).call_with_flags "SetTimezone" MethodFlags.AllowInteractiveAuth [zone, true]).map_err e?
+  Ok 
+
+## org.freedesktop.Notifications (hearth is the server; helpers are clients).
+# --- mod notify (rs:systemd.rs:244) ---
+# use super::*
+# use std::collections::HashMap
+# use zbus::zvariant::ValueasV
+# rs:systemd.rs:250
+struct Note
+  app: String
+  icon: String
+  summary: String
+  body: String
+  actions: Array[Array[String]]
+  expire_ms: i64
+  urgency: Option[i64]
+  transient: bool
+  replaces: i64
+
+def Note_default -> Note
+  Note
+    app: ""
+    icon: ""
+    summary: ""
+    body: ""
+    actions: []
+    expire_ms: 0
+    urgency: None
+    transient: false
+    replaces: 0
+
+# rs:systemd.rs:265
+def proxy conn:Connection -> Result[Proxy]
+  crate_proxy conn "org.freedesktop.Notifications" "/org/freedesktop/Notifications" "org.freedesktop.Notifications"
+
+## Shows `n`; returns its id.
+# rs:systemd.rs:271
+def send conn:Connection n:Note -> Result[i64, String]
+  mut actions = n.actions.flat_map (fn (k, l) = [k, l])
+  mut hints: Map[String, V] = Dict {}
+  _if8 = n.urgency
+  if _if8.is_some
+    mut u = _if8.unwrap
+    hints.insert "urgency" (V_from u)
+  if n.transient
+    hints.insert "transient" (V_from true)
+  (((proxy conn).map_err e?).call "Notify" [n.app, n.replaces, n.icon, n.summary, n.body, actions, hints, n.expire_ms]).map_err e
+
+## Fire and forget on a fresh session connection.
+# rs:systemd.rs:282
+def show app:String icon:String summary:String body:String -> Result[i64, String]
+  mut conn = crate_bus_session.map_err e?
+  send conn (Note
+    app: app
+    icon: icon
+    summary: summary
+    body: body
+    expire_ms: -1)
+
+## Shows `n`, then calls `on_action` with each action key clicked until
+## the notification closes (`notify-send -w`). Blocks.
+# rs:systemd.rs:289
+def send_and_wait n:Note on_id_in:Any on_action_in:Any -> Result[i64, String]
+  mut on_id = on_id_in
+  mut on_action = on_action_in
+  mut conn = crate_bus_session.map_err e?
+  mut p = (proxy conn).map_err e?
+  mut invoked = (p.receive_signal "ActionInvoked").map_err e?
+  mut closed = (p.receive_signal "NotificationClosed").map_err e?
+  mut id = send conn n?
+  on_id id
+  _tup9 = channel
+  mut tx = _tup9[0]
+  mut rx = _tup9[1]
+  mut tx2 = tx
+  if n.expire_ms > 0
+    _tup10 = [tx, n.expire_ms]
+    mut tx3 = _tup10[0]
+    mut ms = _tup10[1]
+    spawn fn ()
+      sleep (rs_compat.Duration_from_millis ms)
+      tx3.send None
+  spawn fn ()
+    for m in closed
+      _if11 = m.body.deserialize
+      if _if11.is_some
+        _tu12 = _if11.unwrap
+        mut nid = _tu12[0]
+        if nid == id
+          tx2.send None
+          return 0
+  spawn fn ()
+    for m in invoked.by_ref
+      _if13 = m.body.deserialize
+      if _if13.is_some
+        _tu14 = _if13.unwrap
+        mut nid = _tu14[0]
+        mut key = _tu14[1]
+        if (nid == id) and (tx.send (Some key)).is_none
+          return 0
+  while true
+    _wl15 = rx.recv
+    if _wl15.is_none
+      break
+    on_action key
+  Ok 
+

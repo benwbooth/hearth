@@ -1,0 +1,88 @@
+## Ported from `ported/helpers-rs/helpers/src/sysinfo.ben` (originally `sysinfo.rs`).
+## Pure-BenLang /proc and /sys hardware info (DMI machine, CPU model/cores, RAM installed,
+## hostname, kernel release, DRM GPU VRAM).
+import fs
+import json
+import string
+
+def _read_trim path:String -> String
+  ((fs.read_text path) ?? "").trim
+
+def hostname -> String
+  h = _read_trim "/proc/sys/kernel/hostname"
+  if h.is_empty
+    return "benos"
+  h
+
+def kernel_release -> String
+  _read_trim "/proc/sys/kernel/osrelease"
+
+## Ported from `sysinfo.ben::machine`
+def machine_name -> String
+  dmi = "/sys/class/dmi/id/"
+  vendor = _read_trim "${dmi}sys_vendor"
+  product = _read_trim "${dmi}product_name"
+  board_v = _read_trim "${dmi}board_vendor"
+  board_n = _read_trim "${dmi}board_name"
+  mut parts: Array[String] = []
+  for x in [vendor, product]
+    lo = x.to_ascii_lower
+    if (not x.is_empty) and (not (lo.contains "to be filled")) and (not (lo.contains "default string")) and (not (lo.contains "system product"))
+      parts.push x
+  if parts.length > 0
+    return string.join parts " "
+  b = "${board_v} ${board_n}".trim
+  if not b.is_empty
+    return b
+  "Linux Workstation"
+
+## Ported from `sysinfo.ben::cpu`
+def cpu_model -> String
+  info = (fs.read_text "/proc/cpuinfo") ?? ""
+  for ln in string.split info "\n"
+    if ln.starts_with "model name"
+      idx = string.index_of ln ":"
+      if idx >= 0
+        return ln[(idx + 1):].trim
+  "Unknown CPU"
+
+def cpu_threads -> i64
+  info = (fs.read_text "/proc/cpuinfo") ?? ""
+  mut count: i64 = 0
+  for ln in string.split info "\n"
+    if ln.starts_with "processor"
+      count += 1
+  if count <= 0
+    return 1
+  count
+
+## Ported from `sysinfo.ben::installed` (rounds visible RAM GiB to standard DIMM total)
+def installed_ram_gib total_kb:i64 -> i64
+  gib = total_kb / 1048576
+  sizes = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 1024]
+  for s in sizes
+    if (s * 1000) >= (gib * 999)
+      return s
+  gib + 1
+
+def mem_total_kb -> i64
+  info = (fs.read_text "/proc/meminfo") ?? ""
+  for ln in string.split info "\n"
+    if ln.starts_with "MemTotal:"
+      rest = ln[9:].trim
+      parts = string.split rest " "
+      if parts.length > 0
+        return string.parse_i64 parts[0] 0
+  0
+
+def hardware_summary_json -> String
+  tkb = mem_total_kb
+  igib = installed_ram_gib tkb
+  json.obj [
+    json.kv "hostname" hostname,
+    json.kv "kernel" kernel_release,
+    json.kv "machine" machine_name,
+    json.kv "cpu_model" cpu_model,
+    json.kv_int "cpu_threads" cpu_threads,
+    json.kv_int "ram_installed_gib" igib
+  ]

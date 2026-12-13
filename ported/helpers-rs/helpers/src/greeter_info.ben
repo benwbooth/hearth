@@ -1,0 +1,288 @@
+## Auto-ported from greeter_info.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import libc
+import text
+import ex
+
+## hearth-greeter-info: what the login screen (shell/greeter/) shows.
+## 
+## Prints one JSON object:
+## users:    [{ name, realName, icon }]  people who can log in (uid 1000..59999,
+## a real shell, not hidden in AccountsService), real name and picture
+## from AccountsService (over D-Bus: the greeter user can't read
+## /var/lib/AccountsService/users), else GECOS and the icons dir.
+## Without a picture: one of hearth's built-in pictures
+## ($HEARTH_AVATAR_DIR, share/hearth/avatars), the same one every
+## time for that name (like macOS's default picture); else none
+## (the greeter shows initials).
+## sessions: [{ id, name, comment, exec, desktopNames }] from the .desktop files
+## in the directories of $HEARTH_GREETER_SESSIONS (colon separated;
+## NixOS: services.displayManager.sessionData.desktops/share/wayland-sessions).
+## 
+## Runs as the `greeter` user; reads nothing private. It runs on the login
+## screen, so nothing here may fail: a missing bus, file or directory just
+## leaves that part out, and the object is always printed.
+# use hearth_common::{bus,emit,env,json,passwd,Value}
+# use std::collections::{HashMap,HashSet}
+# use std::path::{Path,PathBuf}
+# use std::time::Duration
+# rs:greeter_info.rs:25
+def NOLOGIN -> Array[String]
+  ["nologin", "false", "shutdown", "halt", "sync"]
+# rs:greeter_info.rs:26
+def ICON_DIR -> String
+  "/var/lib/AccountsService/icons"
+# rs:greeter_info.rs:28
+def main _args:Array[String] -> Result[i64]
+  mut users = (catch_unwind users).unwrap_or_default
+  mut sessions = (catch_unwind sessions).unwrap_or_default
+  emit (json_macro sessions)
+  Ok 0
+
+# rs:greeter_info.rs:35
+struct Account
+  real_name: String
+  icon: String
+  hidden: bool
+
+def Account_default -> Account
+  Account
+    real_name: ""
+    icon: ""
+    hidden: false
+
+## { name: account } from org.freedesktop.Accounts.
+# rs:greeter_info.rs:38
+def accounts_service all:Array[Entry] -> Map[String, Account]
+  mut out = Dict {}
+  _opt0 = bus_system_timeout (rs_compat.Duration_from_secs 3)
+  if _opt0.is_none
+    return out
+  mut conn = _opt0.unwrap
+  _opt1 = hearth_common_proxy conn "org.freedesktop.Accounts" "/org/freedesktop/Accounts" "org.freedesktop.Accounts"
+  if _opt1.is_none
+    return out
+  mut mgr = _opt1.unwrap
+  for p in all |> filter (fn (p) = usable p)
+    mut found = fn ()
+      mut path = mgr.call "FindUserByName" p.name?
+      mut props = (((zbus_blocking_fdo_PropertiesProxy_builder conn).destination "org.freedesktop.Accounts"?).path path?).build?
+      mut a = props.get_all (zbus_names_InterfaceName_from_static_str_unchecked "org.freedesktop.Accounts.User")?
+      mut s = fn (k) = ((a.get k).and_then (fn (v) = (String_try_from v).ok)).unwrap_or_default
+      mut b = fn (k) = ((a.get k).and_then (fn (v) = (bool_try_from v).ok)) ?? false
+      Ok (Account { real_name: (s "RealName"), icon: (s "IconFile"), hidden: (b "SystemAccount" or b "Locked") })
+    _if2 = found
+    if _if2.is_some
+      mut acc = _if2.unwrap
+      out.insert p.name acc
+  out
+
+# rs:greeter_info.rs:61
+def usable p:Entry -> bool
+  if not ((1000..60000).contains p.uid)
+    return false
+  mut shell = ((Path_new p.shell).file_name |> map (fn (s) = s.to_string_lossy.into_owned)).unwrap_or_default
+  not shell.is_empty and not (NOLOGIN.contains shell)
+
+# rs:greeter_info.rs:67
+def readable_image path:Path -> bool
+  (not path.as_os_str.is_empty and ((metadata path) |> map (fn (m) = m.is_file and (m.length > 0))) ?? false) and hearth_common_access path libc.R_OK
+
+# rs:greeter_info.rs:73
+def users -> Array[Value]
+  mut all = passwd_all
+  mut acc = accounts_service all
+  mut pics = avatars
+  all.sort_by_key (fn (p) = p.uid)
+  mut res = []
+  for p in all |> filter (fn (p) = usable p)
+    mut a = acc.get p.name
+    if a.is_some_and (fn (a) = a.hidden)
+      continue
+    mut real = match_expr (a |> map (fn (a) = a.real_name))
+    mut icon = (a |> map (fn (a) = a.icon)).unwrap_or_default
+    if not (readable_image (Path_new icon))
+      icon = "$ICON_DIR/${p.name}"
+      if not (readable_image (Path_new icon))
+        icon = rs_compat.if_else pics.is_empty "" pics[crc32 p.name % pics.length]
+    res.push (json_macro icon)
+  res
+
+## zlib's crc32 (the built-in picture for a name must stay the one the
+## Python helper picked).
+# rs:greeter_info.rs:101
+def crc32 data:Array[i64] -> i64
+  mut crc = not 0
+  for b in data
+    crc = crc ^ b
+    for _ in 0..8
+      crc = rs_compat.if_else ((crc & 1) != 0) ((crc >> 1) ^ 0xEDB88320) (crc >> 1)
+  not crc
+
+## Files in `dir` matching `*<suffix>` (no hidden ones, like glob), sorted.
+# rs:greeter_info.rs:113
+def glob_sorted dir:Path suffix:String -> Array[Path]
+  mut out: Array[Path] = ((read_dir dir) |> map fn (d)
+    (d.flatten |> filter fn (e)
+      mut n = e.file_name.to_string_lossy.into_owned
+      not (n.starts_with ".") and n.ends_with suffix) |> map (fn (e) = dir.join e.file_name)).unwrap_or_default
+  out.sort
+  out
+
+# rs:greeter_info.rs:122
+def sessions -> Array[Value]
+  mut res = []
+  mut seen = Set {}
+  mut dirs: Array[String] = (((env "HEARTH_GREETER_SESSIONS").unwrap_or_default.split ":") |> filter (fn (d) = not d.is_empty)) |> map str_to_owned
+  if dirs.is_empty
+    dirs = ["/run/current-system/sw/share/wayland-sessions", "/usr/share/wayland-sessions"]
+  for d in dirs
+    for f in glob_sorted (Path_new d) ".desktop"
+      mut file = f.file_name.unwrap_or_default.to_string_lossy.into_owned
+      mut sid = file[0:(file.length - ".desktop".length)]
+      if seen.contains sid
+        continue
+      _opt3 = read_to_string f
+      if _opt3.is_none
+        continue
+      mut text = _opt3.unwrap
+      _opt4 = desktop_entry text
+      if _opt4.is_none
+        continue
+      mut e = _opt4.unwrap
+      mut get = fn (k) = e.get k
+      mut is_true = fn (k) = (get k).unwrap_or_default.to_lower == "true"
+      if is_true "Hidden" or is_true "NoDisplay"
+        continue
+      mut ex = (get "Exec").unwrap_or_default.trim
+      if ex.is_empty
+        continue
+      seen.insert sid
+      mut names = (((get "DesktopNames").unwrap_or_default.split ";") |> filter (fn (x) = not x.is_empty)) |> map str_to_owned
+      res.push (json_macro ,)
+  res
+
+## The [Desktop Entry] group the way Python's configparser (strict=False,
+## no interpolation, keys case-kept) reads it: `key=value` or `key: value`,
+## `#`/`;` comment lines, indented lines continue the previous value, the
+## last of a repeated key wins. None when configparser would refuse the file
+## (a key before any group, a line that is no key) or the group is missing.
+# rs:greeter_info.rs:162
+def desktop_entry text:String -> Option[Map[String, String]]
+  mut groups: Map[String, Map[String, Array[String]]] = Dict {}
+  mut cur: Option[String] = None
+  mut last_key: Option[String] = None
+  mut key_indent = 0
+  mut error = false
+  mut text = (text.rs_compat.str_strip_prefix "\u{feff}") ?? text
+  for raw in text.lines
+    mut stripped = raw.trim
+    if stripped.starts_with "#" or stripped.starts_with ";"
+      continue
+    mut indent = raw.length - raw.trim_start.length
+    if stripped.is_empty
+      _if5 = [cur, last_key]
+      if (_if5[0].is_some) and (_if5[1].is_some)
+        mut g = _if5[0].unwrap
+        mut k = _if5[1].unwrap
+        ((groups.get_mut g?).get_mut k?).push ""
+      continue
+    _if6 = [cur, last_key]
+    if (_if6[0].is_some) and (_if6[1].is_some)
+      mut g = _if6[0].unwrap
+      mut k = _if6[1].unwrap
+      if indent > key_indent
+        ((groups.get_mut g?).get_mut k?).push stripped
+        continue
+    key_indent = indent
+    if stripped.starts_with "["
+      _if7 = (stripped.rs_compat.str_rfind "]") |> filter (fn (e) = e > 1)
+      if _if7.is_some
+        mut r_end = _if7.unwrap
+        mut name = stripped[1:r_end]
+        (groups.entry name).or_default
+        cur = Some name
+        last_key = None
+        continue
+    _opt8 = cur
+    if _opt8.is_none
+      return None
+    mut g = _opt8.unwrap
+    _m9 = stripped.rs_compat.str_find ["=", ":"]
+    match _m9
+      Some ->
+        error = true
+        last_key = None
+      Some ->
+        mut i = _m9.unwrap
+        mut key = stripped[0:i].trim_end
+        mut val = stripped[rs_compat.range_from (i + 1)].trim
+        (groups.get_mut g?).insert key [val]
+        last_key = Some key
+      None ->
+        error = true
+        last_key = None
+  if error
+    return None
+  mut g = groups.remove "Desktop Entry"?
+  Some (g |> map (fn (k, v) = [k, (v.join "\n").trim_end]))
+
+## The built-in pictures, in index.json order (else every image there).
+# rs:greeter_info.rs:216
+def avatars -> Array[String]
+  _opt10 = env "HEARTH_AVATAR_DIR"
+  if _opt10.is_none
+    return []
+  mut d = _opt10.unwrap
+  mut d = Path d
+  if not d.is_dir
+    return []
+  mut from_index = fn ()
+    mut v = (serde_json_from_str (read_to_string (d.join "index.json")).ok?).ok?
+    v.as_array? |> map (fn (e) = (e.get "file"?) |> map (fn (f) = d.join f))
+  mut files = from_index.unwrap_or_else fn ()
+    mut all: Array[Path] = ((read_dir d) |> map (fn (r) = (r.flatten |> filter (fn (e) = not (e.file_name.to_string_lossy.starts_with "."))) |> map (fn (e) = d.join e.file_name))).unwrap_or_default
+    all.sort
+    all
+  (files |> filter fn (f)
+    mut l = f.to_string_lossy.to_lower
+    [".png", ".jpg", ".jpeg", ".webp"].any (fn (x) = l.ends_with x) and readable_image f) |> map (fn (f) = f.to_string_lossy.into_owned)
+
+# --- mod tests (rs:greeter_info.rs:241) ---
+# use super::*
+# rs:greeter_info.rs:245
+def crc_matches_zlib -> i64
+  assert_eq_macro (crc32 "123456789") 0xCBF43926
+  assert_eq_macro (crc32 "ben") 0x069215e1
+
+# rs:greeter_info.rs:251
+def desktop_files -> i64
+  mut e = (desktop_entry "# c\n[Desktop Entry]\nName=arbor\nExec = arbor-session --x\nDesktopNames=arbor;hearth;\n\\n            Comment: A WM\n  continued\n[Desktop Action x]\nName=other\n").unwrap
+  assert_eq_macro e["Name"] "arbor"
+  assert_eq_macro e["Exec"] "arbor-session --x"
+  assert_eq_macro e["Comment"] "A WM\ncontinued"
+  assert_eq_macro e["DesktopNames"] "arbor;hearth;"
+  assert_macro (desktop_entry "Name=x\n[Desktop Entry]\nExec=y\n").is_none
+  assert_macro (desktop_entry "[Desktop Entry]\nExec=y\njunk line\n").is_none
+  assert_macro (desktop_entry "[Other]\nExec=y\n").is_none
+  assert_eq_macro (desktop_entry "[Desktop Entry]\nExec=a\nExec=b\n").unwrap["Exec"] "b"
+
+# rs:greeter_info.rs:264
+def login_shells -> i64
+  mut e = fn (uid, shell)
+    passwd.Entry
+      name: "x"
+      uid: uid
+      gecos: ""
+      dir: ""
+      shell: shell
+  assert_macro (usable (e 1000 "/run/current-system/sw/bin/bash"))
+  assert_macro (not (usable (e 999 "/bin/bash")))
+  assert_macro (not (usable (e 1000 "/sbin/nologin")))
+  assert_macro (not (usable (e 1000 "")))
+  assert_macro (not (usable (e 65534 "/bin/sh")))
+

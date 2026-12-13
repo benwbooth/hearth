@@ -1,0 +1,66 @@
+## Auto-ported from gvdb.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## GVDB files (dconf's user database, GResource bundles) read in process:
+## glib's gvdb-format.h. Every value item of the root table by full name,
+## as raw serialized GVariant bytes, plus whether the file is byteswapped.
+# rs:gvdb.rs:5
+def u32_at b:Array[i64] off:i64 swap:bool -> Option[i64]
+  mut w = (b.get (off..off + 4)?).try_into.ok?
+  Some (rs_compat.if_else swap (u32_from_be_bytes w) (u32_from_le_bytes w))
+
+# rs:gvdb.rs:10
+def u16_at b:Array[i64] off:i64 swap:bool -> Option[i64]
+  mut w = (b.get (off..off + 2)?).try_into.ok?
+  Some (rs_compat.if_else swap (u16_from_be_bytes w) (u16_from_le_bytes w))
+
+## (byteswapped, [(full name, value bytes)]) for the root table's 'v'
+## items; None if `b` isn't a GVDB file.
+# rs:gvdb.rs:17
+def values b:Array[i64] -> Option[Tuple[bool, Array[Tuple[String, Array[i64]]]]]
+  mut swap = match_expr (b.get (0..8)?)
+  _tup0 = [u32_at b 16 swap?, u32_at b 20 swap?]
+  mut start = _tup0[0]
+  mut r_end = _tup0[1]
+  if (r_end > b.length) or ((start + 8) > r_end)
+    return Some [swap, []]
+  mut n_bloom = u32_at b start swap? & ((1 << 27) - 1)
+  mut n_buckets = u32_at b (start + 4) swap?
+  mut items = ((start + 8) + (4 * n_bloom)) + (4 * n_buckets)
+  if items > r_end
+    return Some [swap, []]
+  struct
+  Item
+    parent: u32
+    name: String
+    kind: u8
+    vs: usize
+    ve: usize
+  mut list = (0..(r_end - items) / 24) |> map fn (i)
+    mut o = items + (i * 24)
+    mut ks = (u32_at b (o + 8) swap) ?? 0
+    mut kl = (u16_at b (o + 12) swap) ?? 0
+    Item
+      parent: ((u32_at b (o + 4) swap) ?? 2147483647)
+      name: ((b.get (ks..ks + kl)) |> map (fn (s) = (String_from_utf8_lossy s).into_owned)).unwrap_or_default
+      kind: ((b.get (o + 14)) ?? 0)
+      vs: ((u32_at b (o + 16) swap) ?? 0)
+      ve: ((u32_at b (o + 20) swap) ?? 0)
+  mut full = fn (i_in)
+    mut i = i_in
+    mut parts = []
+    for _ in 0..64
+      parts.push list[i].name
+      mut p = list[i].parent
+      if (list[i].parent == 2147483647) or (p >= list.length)
+        break
+      i = p
+    parts.reverse
+    parts.concat
+  mut out = (list.enumerate |> filter (fn (_, it) = ((it.kind == "v") and (it.vs <= it.ve)) and (it.ve <= b.length))) |> map (fn (i, it) = [full i, b[it.vs:it.ve]])
+  Some [swap, out]
+

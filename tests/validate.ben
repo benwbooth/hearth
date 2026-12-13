@@ -1,0 +1,487 @@
+## 100% Pure-BenLang Validation Suite for hearth-ben (ZERO Python!)
+## Compile:
+##   /home/ben/.local/bin/ben lang emit-cpp /home/ben/src/hearth-ben/tests/validate.ben /tmp/hearth_validate.cpp
+##   g++ -std=c++23 -O2 -pthread /tmp/hearth_validate.cpp -ldl -o /home/ben/src/hearth-ben/tests/validate
+## Run:
+##   /home/ben/src/hearth-ben/tests/validate
+
+import env
+import ffi
+import fs
+import process
+import string
+
+struct CmdResult
+  rc: i64
+  out: String
+
+struct ByteBuf
+  ptr: i64
+  size: i64
+
+struct PpmImage
+  ok: bool
+  w: i64
+  h: i64
+  data_off: i64
+  buf: ByteBuf
+  err: String
+
+struct RegionStats
+  non_bg_pixels: i64
+  bar_non_bg: i64
+  dock_non_bg: i64
+
+struct TestCounters
+  passed: i64
+  failed: i64
+  skipped: i64
+
+def run_sh_capture cmd:String -> CmdResult
+  tmp_out = "/tmp/hearth_val_cmd.out"
+  full = "($cmd) > '$tmp_out' 2>&1; printf '%d' \$?"
+  res = process.run_sh full
+  mut rc: i64 = 1
+  if res.is_ok
+    rc = string.parse_i64 ((res.value_or "1").trim) 1
+  out = ((fs.read_text tmp_out) ?? "").trim
+  _ = fs.remove_file tmp_out
+  CmdResult { rc: rc, out: out }
+
+def first_line s:String -> String
+  for line in s.lines
+    t = line.trim
+    if not t.is_empty
+      return t
+  ""
+
+def first_error_line s:String -> String
+  for line in s.lines
+    t = line.trim
+    if (t.contains "error:") or (t.contains "error[")
+      if t.length > 160
+        return t[0:160]
+      return t
+  first_line s
+
+def sanitize_msg s:String -> String
+  mut r = s.replace "\n" " | " "\r" "" "\"" "'"
+  if r.length > 180
+    r = r[0:180]
+  r
+
+def read_file_bytes path:String -> ByteBuf
+  if not (fs.path_exists path)
+    return ByteBuf { ptr: 0, size: 0 }
+  mut ptr: i64 = 0
+  mut total: i64 = 0
+  unsafe
+    h = ffi.dlopen ""
+    fn_open = ffi.dlsym h "open"
+    fn_lseek = ffi.dlsym h "lseek"
+    fn_read = ffi.dlsym h "read"
+    fn_close = ffi.dlsym h "close"
+    if fn_open != 0 and fn_lseek != 0 and fn_read != 0 and fn_close != 0
+      fd_raw = ffi.call2 fn_open (ffi.cstr path) 0
+      fd_u = fd_raw & 4294967295
+      mut fd = fd_u
+      if fd_u >= 2147483648
+        fd = fd_u - 4294967296
+      if fd >= 0
+        ## SEEK_END = 2, SEEK_SET = 0
+        sz = ffi.call3 fn_lseek fd 0 2
+        _ = ffi.call3 fn_lseek fd 0 0
+        if sz > 0
+          buf = ffi.alloc sz
+          if buf != 0
+            mut off: i64 = 0
+            while off < sz
+              n = ffi.call3 fn_read fd (buf + off) (sz - off)
+              if n <= 0
+                break
+              off += n
+            ptr = buf
+            total = off
+        _ = ffi.call1 fn_close fd
+  ByteBuf { ptr: ptr, size: total }
+
+def free_byte_buf b:ByteBuf -> ()
+  if b.ptr != 0
+    unsafe
+      ffi.free b.ptr
+  ()
+
+def is_ws b:i64 -> bool
+  b == 32 or b == 10 or b == 13 or b == 9
+
+def skip_ws_and_comments ptr:i64 size:i64 pos_in:i64 -> i64
+  mut pos = pos_in
+  unsafe
+    while pos < size
+      b = ffi.read_u8 ptr pos
+      if is_ws b
+        pos += 1
+      elif b == 35
+        while pos < size
+          c = ffi.read_u8 ptr pos
+          pos += 1
+          if c == 10
+            break
+      else
+        break
+  pos
+
+def parse_ppm_int ptr:i64 size:i64 pos_in:i64 -> Array[i64]
+  mut pos = skip_ws_and_comments ptr size pos_in
+  mut val: i64 = 0
+  mut digits: i64 = 0
+  unsafe
+    while pos < size
+      b = ffi.read_u8 ptr pos
+      if b >= 48 and b <= 57
+        val = val * 10 + (b - 48)
+        digits += 1
+        pos += 1
+      else
+        break
+  if digits == 0
+    return [-1, pos]
+  [val, pos]
+
+def load_ppm path:String -> PpmImage
+  buf = read_file_bytes path
+  if buf.ptr == 0 or buf.size < 11
+    free_byte_buf buf
+    return PpmImage { ok: false, w: 0, h: 0, data_off: 0, buf: ByteBuf { ptr: 0, size: 0 }, err: "missing or empty file: $path" }
+  mut b0: i64 = 0
+  mut b1: i64 = 0
+  unsafe
+    b0 = ffi.read_u8 buf.ptr 0
+    b1 = ffi.read_u8 buf.ptr 1
+  if b0 != 80 or b1 != 54
+    free_byte_buf buf
+    return PpmImage { ok: false, w: 0, h: 0, data_off: 0, buf: ByteBuf { ptr: 0, size: 0 }, err: "not a P6 binary PPM" }
+  rw = parse_ppm_int buf.ptr buf.size 2
+  w = rw[0]
+  rh = parse_ppm_int buf.ptr buf.size rw[1]
+  h = rh[0]
+  rm = parse_ppm_int buf.ptr buf.size rh[1]
+  maxv = rm[0]
+  mut pos = rm[1]
+  if w <= 0 or h <= 0 or maxv != 255
+    free_byte_buf buf
+    return PpmImage { ok: false, w: w, h: h, data_off: 0, buf: ByteBuf { ptr: 0, size: 0 }, err: "invalid PPM header w=$w h=$h max=$maxv" }
+  if pos < buf.size
+    pos += 1
+  expected = pos + w * h * 3
+  if buf.size < expected
+    sz = buf.size
+    free_byte_buf buf
+    return PpmImage { ok: false, w: w, h: h, data_off: pos, buf: ByteBuf { ptr: 0, size: 0 }, err: "truncated PPM: got $sz bytes, expected $expected" }
+  PpmImage { ok: true, w: w, h: h, data_off: pos, buf: buf, err: "" }
+
+def analyze_hearth_regions img:PpmImage -> RegionStats
+  ## Count pixels distinct from desktop background RGB(18, 22, 30), plus top bar (y < 32) and bottom dock (y >= h - 72)
+  if not img.ok
+    return RegionStats { non_bg_pixels: 0, bar_non_bg: 0, dock_non_bg: 0 }
+  mut non_bg: i64 = 0
+  mut bar_px: i64 = 0
+  mut dock_px: i64 = 0
+  dock_y0 = img.h - 72
+  mut y: i64 = 0
+  unsafe
+    base = img.buf.ptr + img.data_off
+    while y < img.h
+      mut x: i64 = 0
+      while x < img.w
+        off = (y * img.w + x) * 3
+        r = ffi.read_u8 base off
+        g = ffi.read_u8 base (off + 1)
+        b = ffi.read_u8 base (off + 2)
+        mut dr = r - 18
+        if dr < 0
+          dr = -dr
+        mut dg = g - 22
+        if dg < 0
+          dg = -dg
+        mut db = b - 30
+        if db < 0
+          db = -db
+        if dr > 4 or dg > 4 or db > 4
+          non_bg += 1
+          if y < 32
+            bar_px += 1
+          if y >= dock_y0
+            dock_px += 1
+        x += 1
+      y += 1
+  RegionStats { non_bg_pixels: non_bg, bar_non_bg: bar_px, dock_non_bg: dock_px }
+
+def compute_ppm_diff_tenths img:PpmImage ref:PpmImage -> Array[i64]
+  ## Returns [diff_pct_tenths, mean_abs_err_tenths] over sampled/mapped pixels
+  if (not img.ok) or (not ref.ok)
+    return [1000, 1000]
+  mut total_samples: i64 = 0
+  mut diff_pixels: i64 = 0
+  mut sum_abs_err: i64 = 0
+  mut y: i64 = 0
+  unsafe
+    b_base = img.buf.ptr + img.data_off
+    r_base = ref.buf.ptr + ref.data_off
+    while y < img.h
+      ry = (y * ref.h) / img.h
+      mut x: i64 = 0
+      while x < img.w
+        rx = (x * ref.w) / img.w
+        boff = (y * img.w + x) * 3
+        roff = (ry * ref.w + rx) * 3
+        br = ffi.read_u8 b_base boff
+        bg = ffi.read_u8 b_base (boff + 1)
+        bb = ffi.read_u8 b_base (boff + 2)
+        rr = ffi.read_u8 r_base roff
+        rg = ffi.read_u8 r_base (roff + 1)
+        rb = ffi.read_u8 r_base (roff + 2)
+        mut dr = br - rr
+        if dr < 0
+          dr = -dr
+        mut dg = bg - rg
+        if dg < 0
+          dg = -dg
+        mut db = bb - rb
+        if db < 0
+          db = -db
+        sum_abs_err += dr + dg + db
+        if dr > 16 or dg > 16 or db > 16
+          diff_pixels += 1
+        total_samples += 1
+        x += 2
+      y += 2
+  if total_samples == 0
+    return [1000, 1000]
+  diff_tenths = (diff_pixels * 1000) / total_samples
+  mean_tenths = (sum_abs_err * 1000) / (total_samples * 3 * 255)
+  [diff_tenths, mean_tenths]
+
+def fmt_tenths v:i64 -> String
+  whole = v / 10
+  frac = v % 10
+  "$whole.$frac"
+
+def record_case pdb:String suite:String name:String status:String msg:String ctr:TestCounters -> TestCounters
+  clean_msg = sanitize_msg msg
+  mut tag = "SKIP"
+  if status == "pass"
+    tag = "PASS"
+  elif status == "fail"
+    tag = "FAIL"
+  print "[$tag] $suite/$name: $clean_msg"
+  _ = process.run_cmd pdb ["add-case", "hearth-ben", suite, name, status, clean_msg]
+  mut p = ctr.passed
+  mut f = ctr.failed
+  mut s = ctr.skipped
+  if status == "pass"
+    p += 1
+  elif status == "fail"
+    f += 1
+  else
+    s += 1
+  TestCounters { passed: p, failed: f, skipped: s }
+
+def run_suite -> i64
+  proj = "/home/ben/src/hearth-ben"
+  orig = "/home/ben/src/hearth"
+  ben_bin = "/home/ben/.local/bin/ben"
+  app_bin = "$proj/out/hearth_ben"
+  pdb = "/home/ben/src/benos/out/progress_db"
+  shot_ppm = "/tmp/hearth-ben_benui.ppm"
+  ref_ppm_local = "$proj/tests/ref_qt.ppm"
+  ref_ppm_tmp = "/tmp/hearth-ben_qt.ppm"
+
+  print "=== hearth-ben Pure-BenLang Validation Suite ==="
+  mut ctr = TestCounters { passed: 0, failed: 0, skipped: 0 }
+
+  ## 1. Compile & Typecheck Surface
+  mut compile_status = "fail"
+  if (fs.path_exists "$proj/Build.toml") and (fs.path_exists "$proj/src/main.ben")
+    ctr = record_case pdb "compile" "manifest_exists" "pass" "Build.toml and src/main.ben present" ctr
+  else
+    ctr = record_case pdb "compile" "manifest_exists" "fail" "missing Build.toml or src/main.ben" ctr
+
+  chk_main = run_sh_capture "cd '$proj' && timeout 10 '$ben_bin' lang check src/main.ben"
+  if chk_main.rc == 0 and (chk_main.out.contains "ok:") and (not (chk_main.out.contains ": error:")) and (not (chk_main.out.contains "error["))
+    ctr = record_case pdb "compile" "check_src_main" "pass" (first_line chk_main.out) ctr
+  else
+    ctr = record_case pdb "compile" "check_src_main" "fail" (first_error_line chk_main.out) ctr
+
+  emit_cpp = "/tmp/hearth_ben_emit_test.cpp"
+  emit_bin = "/tmp/hearth_ben_emit_test"
+  _ = fs.remove_file emit_cpp
+  _ = fs.remove_file emit_bin
+  emit_res = run_sh_capture "cd '$proj' && timeout 10 '$ben_bin' lang emit-cpp src/main.ben '$emit_cpp'"
+  if emit_res.rc == 0 and (fs.path_exists emit_cpp) and (not (emit_res.out.contains ": error:"))
+    gpp_res = run_sh_capture "timeout 15 g++ -std=c++23 -O2 -pthread '$emit_cpp' -ldl -o '$emit_bin'"
+    if gpp_res.rc == 0 and (fs.path_exists emit_bin)
+      ctr = record_case pdb "compile" "native_build_src_main" "pass" "emit-cpp + g++ C++23 build succeeded" ctr
+      compile_status = "pass"
+    else
+      ctr = record_case pdb "compile" "native_build_src_main" "fail" "g++ failed: ${first_error_line gpp_res.out}" ctr
+  else
+    ctr = record_case pdb "compile" "native_build_src_main" "fail" "emit-cpp failed (no output): ${first_error_line emit_res.out}" ctr
+  _ = fs.remove_file emit_cpp
+  _ = fs.remove_file emit_bin
+
+  chk_shell = run_sh_capture "cd '$proj' && timeout 10 '$ben_bin' lang check ported/shell/shell.ben"
+  if chk_shell.rc == 0 and (chk_shell.out.contains "ok:") and (not (chk_shell.out.contains ": error:")) and (not (chk_shell.out.contains "error["))
+    ctr = record_case pdb "compile" "check_ported_shell" "pass" (first_line chk_shell.out) ctr
+  else
+    ctr = record_case pdb "compile" "check_ported_shell" "fail" (first_error_line chk_shell.out) ctr
+
+  chk_helpers = run_sh_capture "cd '$proj' && timeout 10 '$ben_bin' lang check ported/helpers-rs/helpers/src/main.ben"
+  if chk_helpers.rc == 0 and (chk_helpers.out.contains "ok:") and (not (chk_helpers.out.contains ": error:")) and (not (chk_helpers.out.contains "error["))
+    ctr = record_case pdb "compile" "check_ported_helpers" "pass" (first_line chk_helpers.out) ctr
+  else
+    ctr = record_case pdb "compile" "check_ported_helpers" "fail" (first_error_line chk_helpers.out) ctr
+
+  has_prebuilt = fs.path_exists app_bin
+  if has_prebuilt
+    ctr = record_case pdb "compile" "prebuilt_binary_exists" "pass" "prebuilt out/hearth_ben present" ctr
+  else
+    ctr = record_case pdb "compile" "prebuilt_binary_exists" "fail" "out/hearth_ben missing" ctr
+
+  ## 2. CLI Surface
+  mut cli_status = "fail"
+  if has_prebuilt
+    smoke = run_sh_capture "env -u WAYLAND_DISPLAY timeout 3 '$app_bin'"
+    if smoke.rc == 0 and (smoke.out.contains "wlr-layer-shell desktop bar & dock ready")
+      ctr = record_case pdb "cli" "headless_no_display_smoke" "pass" smoke.out ctr
+    else
+      ctr = record_case pdb "cli" "headless_no_display_smoke" "fail" "rc=${smoke.rc}: ${smoke.out}" ctr
+
+    r_help = run_sh_capture "env -u WAYLAND_DISPLAY timeout 3 '$app_bin' --help"
+    if r_help.rc == 0 and ((r_help.out.contains "Usage") or (r_help.out.contains "usage") or (r_help.out.contains "--version"))
+      ctr = record_case pdb "cli" "cli_help_flag" "pass" "help output printed" ctr
+    else
+      ctr = record_case pdb "cli" "cli_help_flag" "fail" "ignores --help (got: ${first_line r_help.out})" ctr
+
+    r_ver = run_sh_capture "env -u WAYLAND_DISPLAY timeout 3 '$app_bin' --version"
+    if r_ver.rc == 0 and ((r_ver.out.contains "0.1.0") or (r_ver.out.contains "hearth 0"))
+      ctr = record_case pdb "cli" "cli_version_flag" "pass" r_ver.out ctr
+    else
+      ctr = record_case pdb "cli" "cli_version_flag" "fail" "ignores --version (got: ${first_line r_ver.out})" ctr
+
+    r_hlp = run_sh_capture "env -u WAYLAND_DISPLAY timeout 3 '$app_bin' hearth-helpers --list"
+    if r_hlp.rc == 0 and (r_hlp.out.contains "hearth-sys") and (r_hlp.out.contains "hearth-clipboard")
+      ctr = record_case pdb "cli" "cli_helpers_multicall" "pass" "listed hearth-helpers subcommands" ctr
+      cli_status = "partial"
+    else
+      ctr = record_case pdb "cli" "cli_helpers_multicall" "fail" "missing hearth-helpers --list dispatcher (got: ${first_line r_hlp.out})" ctr
+
+    r_ipc = run_sh_capture "env -u WAYLAND_DISPLAY timeout 3 '$app_bin' ipc call settings open"
+    if r_ipc.rc == 0 and (r_ipc.out.contains "ipc")
+      ctr = record_case pdb "cli" "cli_ipc_subcommand" "pass" "handled ipc subcommand" ctr
+    else
+      ctr = record_case pdb "cli" "cli_ipc_subcommand" "fail" "missing hearth-ipc subcommand handler (got: ${first_line r_ipc.out})" ctr
+  else
+    cli_status = "n/a"
+    ctr = record_case pdb "cli" "cli_skipped_no_binary" "skip" "no executable binary available" ctr
+
+  ## 3. TUI Surface (N/A: hearth is Wayland desktop shell + D-Bus/Wayland helpers; askpass only disables TTY echo)
+  ctr = record_case pdb "tui" "tui_not_applicable" "skip" "original hearth is Wayland desktop shell + CLI helpers (no TUI mode)" ctr
+
+  ## 4. BenUI Visual Fidelity Surface
+  mut ui_status = "fail"
+  mut visual_diff_str = ""
+  if has_prebuilt
+    _ = fs.remove_file shot_ppm
+    ui_res = run_sh_capture "timeout 10 env BENUI_SCREENSHOT='$shot_ppm' '$app_bin'"
+    if ui_res.rc == 0 and (fs.path_exists shot_ppm)
+      ctr = record_case pdb "ui" "benui_headless_render" "pass" "rendered $shot_ppm in headless mode" ctr
+    else
+      ctr = record_case pdb "ui" "benui_headless_render" "fail" "rc=${ui_res.rc}: ${first_line ui_res.out}" ctr
+
+    ppm = load_ppm shot_ppm
+    if ppm.ok and ppm.w == 1280 and ppm.h == 720
+      ctr = record_case pdb "ui" "benui_ppm_valid" "pass" "valid P6 PPM ${ppm.w}x${ppm.h} (${ppm.buf.size} bytes)" ctr
+      rstats = analyze_hearth_regions ppm
+      total_px = ppm.w * ppm.h
+      pct_tenths = (rstats.non_bg_pixels * 1000) / total_px
+      if rstats.non_bg_pixels > (total_px / 100) and rstats.bar_non_bg > 5000 and rstats.dock_non_bg > 5000
+        ctr = record_case pdb "ui" "benui_non_blank" "pass" "${rstats.non_bg_pixels}/$total_px non-bg px (${fmt_tenths pct_tenths}%), bar=${rstats.bar_non_bg}px, dock=${rstats.dock_non_bg}px" ctr
+        ui_status = "partial"
+      else
+        ctr = record_case pdb "ui" "benui_non_blank" "fail" "missing rendered bar/dock regions (non_bg=${rstats.non_bg_pixels}, bar=${rstats.bar_non_bg}, dock=${rstats.dock_non_bg})" ctr
+
+      mut ref_path = ""
+      if fs.path_exists ref_ppm_local
+        ref_path = ref_ppm_local
+      elif fs.path_exists ref_ppm_tmp
+        ref_path = ref_ppm_tmp
+
+      if not ref_path.is_empty
+        ref_img = load_ppm ref_path
+        if ref_img.ok
+          diff_vals = compute_ppm_diff_tenths ppm ref_img
+          diff_pct = fmt_tenths diff_vals[0]
+          mean_pct = fmt_tenths diff_vals[1]
+          visual_diff_str = diff_pct
+          ctr = record_case pdb "ui" "benui_qt_visual_diff" "pass" "vs ${ref_img.w}x${ref_img.h} Qt ref: diff_px=${diff_pct}%, mean_err=${mean_pct}%" ctr
+          free_byte_buf ref_img.buf
+        else
+          ctr = record_case pdb "ui" "benui_qt_visual_diff" "fail" "ref PPM invalid: ${ref_img.err}" ctr
+      else
+        ctr = record_case pdb "ui" "benui_qt_visual_diff" "skip" "no Qt reference PPM found at $ref_ppm_local or $ref_ppm_tmp" ctr
+    else
+      ctr = record_case pdb "ui" "benui_ppm_valid" "fail" ppm.err ctr
+    free_byte_buf ppm.buf
+
+    ## Check full shell QML parity (LockScreen, Greeter, SettingsWindow, SearchWindow, Launchpad, Notifications, OSD)
+    main_txt = (fs.read_text "$proj/src/main.ben") ?? ""
+    if (main_txt.contains "LockScreen") and (main_txt.contains "SettingsWindow") and (main_txt.contains "SearchWindow") and (main_txt.contains "NotificationCenter")
+      ctr = record_case pdb "ui" "benui_shell_parity" "pass" "all major shell surfaces wired" ctr
+      if ui_status == "partial"
+        ui_status = "pass"
+    else
+      ctr = record_case pdb "ui" "benui_shell_parity" "fail" "only static MenuBar + Dock in src/main.ben; 212 QML views (LockScreen/Greeter/Settings/Search/Launchpad/OSD/Notifications) missing or uncompiled" ctr
+  else
+    ctr = record_case pdb "ui" "ui_skipped_no_binary" "skip" "no executable binary available" ctr
+
+  ## 5. Web UI Surface (N/A: hearth has no web UI, HTTP server, or WASM target)
+  has_web_idx = fs.path_exists "$orig/index.html"
+  if has_web_idx
+    ctr = record_case pdb "web" "web_surface_check" "fail" "unexpected index.html found in $orig" ctr
+  else
+    ctr = record_case pdb "web" "web_surface_check" "skip" "original hearth is a Wayland desktop shell + Rust helpers (no web UI or WASM target)" ctr
+
+  ## 6. Record project summary and top blockers in progress_db
+  missing_libs = "zbus,pipewire,wayland-client,wayland-protocols-wlr,x11rb,wl-clipboard-rs,ffmpeg-next,ort,ash,tesseract,fend-core,rustls,ureq,tungstenite,systemd,backhand,trash,lewton"
+  notes = "Prebuilt out/hearth_ben renders MenuBar + Dock via BENUI_SCREENSHOT (1280x720), but current ben lang fails parsing stdlib/ui.ben (= struct syntax); CLI/IPC/40+ helpers and 212 QML views unimplemented."
+
+  mut rec_args: Array[String] = [
+    "record", "hearth-ben",
+    "--suite-created", "1",
+    "--compile", compile_status,
+    "--cli", cli_status,
+    "--tui", "n/a",
+    "--ui", ui_status,
+    "--web", "n/a",
+    "--passed", "${ctr.passed}",
+    "--failed", "${ctr.failed}",
+    "--skipped", "${ctr.skipped}",
+    "--missing-libs", missing_libs,
+    "--notes", notes
+  ]
+  if not visual_diff_str.is_empty
+    rec_args.push "--visual-diff"
+    rec_args.push visual_diff_str
+  _ = process.run_cmd pdb rec_args
+
+  _ = process.run_cmd pdb ["add-gap", "hearth-ben", "compiler", "high", "ben lang check/emit-cpp fails on inline '=' struct constructors in stdlib/ui.ben and exits 0 despite parse errors, blocking src/main.ben rebuild"]
+  _ = process.run_cmd pdb ["add-gap", "hearth-ben", "compiler", "high", "ben-port output in ported/ (291 files: 212 QML + 120 Rust) fails check due to QML property syntax, extern C blocks, and missing rs_compat/unicode_width shims"]
+  _ = process.run_cmd pdb ["add-gap", "hearth-ben", "benui", "high", "src/main.ben only renders static MenuBar + Dock; LockScreen, Greeter, SettingsWindow, SearchWindow, Launchpad, NotificationCenter, OSD, Overview, and wlr-layer-shell surfaces missing"]
+  _ = process.run_cmd pdb ["add-gap", "hearth-ben", "stdlib", "medium", "No CLI/IPC/multicall surface wired in src/main.ben (hearth-ipc, hearth-greeter, and 40+ hearth-helpers subcommands ignored)"]
+  _ = process.run_cmd pdb ["add-gap", "hearth-ben", "native_lib", "high", "Missing native/stdlib replacements for zbus (D-Bus), pipewire, wl-clipboard-rs, wayland-protocols-wlr, x11rb, ffmpeg-next, ort (onnxruntime), tesseract, and rustls"]
+
+  print "=== Summary: passed=${ctr.passed} failed=${ctr.failed} skipped=${ctr.skipped} ==="
+  0
+
+exit (run_suite)

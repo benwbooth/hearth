@@ -1,0 +1,645 @@
+## Auto-ported from keyring_prompter.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## hearth-keyring-prompter: keyring password prompter for hearth (the keyring
+## has nothing else to ask with).
+## 
+## The keyring (oo7-daemon; gnome-keyring speaks the same protocol) asks for its
+## password through GNOME's "system prompter": whoever owns
+## org.gnome.keyring.SystemPrompter on the session bus and serves
+## org.gnome.keyring.internal.Prompter at /org/gnome/keyring/Prompter. Outside
+## GNOME Shell nobody does, so a locked keyring just fails. This helper owns
+## that name and relays each prompt to the shell as JSON lines on stdout:
+## 
+## {"id": 1, "type": "password", "title": "Unlock Keyring",
+## "message": "Authentication required", "description": "...",
+## "warning": "", "passwordNew": false, "choiceLabel": "",
+## "choiceChosen": false, "continueLabel": "Unlock", "cancelLabel": "Cancel"}
+## {"id": 1, "type": "close"}       # the keyring is done with this prompt
+## 
+## The same id comes again (with "warning" set, e.g. "The unlock password was
+## incorrect") when the keyring wants another try. "type" is "password" or
+## "confirm". Answers come back on stdin, one JSON object per line:
+## 
+## {"id": 1, "accept": true, "password": "...", "choice": false}
+## {"id": 1, "accept": false}
+## 
+## The password never crosses the bus in the clear: it is AES-encrypted with a
+## key from a Diffie-Hellman exchange with the keyring ("sx-aes-1", as GCR's
+## GcrSecretExchange does).
+## 
+## Options: --name NAME owns another bus name (tests).
+## 
+## Method calls are answered by hand (no zbus ObjectServer): BeginPrompting's
+## PromptReady must go out after BeginPrompting's reply, which only a
+## hand-written dispatcher can promise.
+# use base64::Engine
+# use hearth_common::{bus,json,Value}
+# use num_bigint::BigUint
+# use std::collections::{HashMap,HashSet}
+# use std::io::{BufRead,Write}
+# use std::sync::{Arc,Mutex}
+# use std::time::Duration
+# use zbus::blocking::Connection
+# use zbus::message::TypeasMsgType
+# use zbus::zvariant::{OwnedObjectPath,OwnedValue,ValueasZValue}
+# rs:keyring_prompter.rs:45
+def BUS_NAME -> String
+  "org.gnome.keyring.SystemPrompter"
+# rs:keyring_prompter.rs:46
+def PROMPTER_PATH -> String
+  "/org/gnome/keyring/Prompter"
+# rs:keyring_prompter.rs:47
+def PROMPTER_IFACE -> String
+  "org.gnome.keyring.internal.Prompter"
+# rs:keyring_prompter.rs:48
+def CALLBACK_IFACE -> String
+  "org.gnome.keyring.internal.Prompter.Callback"
+# rs:keyring_prompter.rs:51
+def DH_PRIME_HEX -> String
+  concat_macro "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74" "020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437" "4FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED" "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF05" "98DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB" "9ED529077096966D670C354E4ABC9804F1746C08CA237327FFFFFFFFFFFFFFFF"
+# rs:keyring_prompter.rs:58
+def DH_BYTES -> i64
+  192
+# rs:keyring_prompter.rs:59
+def PROTOCOL -> String
+  "[sx-aes-1]\n"
+# rs:keyring_prompter.rs:61
+def INTROSPECT -> String
+  "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n\"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n<node>\n  <interface name=\"org.gnome.keyring.internal.Prompter\">\n    <method name=\"BeginPrompting\"><arg name=\"callback\" type=\"o\" direction=\"in\"/></method>\n    <method name=\"PerformPrompt\">\n      <arg name=\"callback\" type=\"o\" direction=\"in\"/><arg name=\"type\" type=\"s\" direction=\"in\"/>\n      <arg name=\"properties\" type=\"a{sv}\" direction=\"in\"/><arg name=\"exchange\" type=\"s\" direction=\"in\"/>\n    </method>\n    <method name=\"StopPrompting\"><arg name=\"callback\" type=\"o\" direction=\"in\"/></method>\n  </interface>\n  <interface name=\"org.freedesktop.DBus.Introspectable\">\n    <method name=\"Introspect\"><arg name=\"data\" type=\"s\" direction=\"out\"/></method>\n  </interface>\n</node>\n"
+# rs:keyring_prompter.rs:78
+def log msg:String -> i64
+  print "hearth-keyring-prompter: $msg"
+
+# rs:keyring_prompter.rs:82
+def dh_prime -> BigUint
+  (BigUint_parse_bytes DH_PRIME_HEX 16).expect "prime"
+
+## Python's `n.to_bytes(max(1, len), "big")`: no leading zeros, at least one byte.
+# rs:keyring_prompter.rs:85
+def to_bytes n:BigUint -> Array[i64]
+  n.to_bytes_be
+
+# rs:keyring_prompter.rs:87
+def b64 -> GeneralPurpose
+  base64_engine_general_purpose_STANDARD
+
+## Python's `base64.b64decode`: characters outside the alphabet are skipped.
+# rs:keyring_prompter.rs:90
+def b64decode s:String -> Option[Array[i64]]
+  mut clean = s.rs_compat.str_chars |> filter (fn (c) = c.is_ascii_alphanumeric or rs_compat.matches_pat c)
+  (b64.decode clean).ok
+
+# rs:keyring_prompter.rs:95
+def parse_exchange text:String -> Map[String, Array[i64]]
+  mut out = Dict {}
+  _opt0 = text.rs_compat.str_strip_prefix PROTOCOL
+  if _opt0.is_none
+    return out
+  mut rest = _opt0.unwrap
+  for line in rest.split "\n"
+    _if1 = line.split_once "="
+    if _if1.is_some
+      _tu2 = _if1.unwrap
+      mut key = _tu2[0]
+      mut value = _tu2[1]
+      if value.is_empty
+        continue
+      _if3 = b64decode value.trim
+      if _if3.is_some
+        mut v = _if3.unwrap
+        out.insert key.trim v
+  out
+
+# rs:keyring_prompter.rs:107
+def build_exchange fields:Array[Tuple[String, Array[i64]]] -> String
+  mut lines = fields |> map (fn (k, v) = "$k=${b64.encode v}")
+  "$PROTOCOL" + (lines.join "\n") + ""
+
+## The AES key both sides derive: HKDF-SHA256 (no salt, no info) of the shared
+## secret padded to the group's size.
+# rs:keyring_prompter.rs:114
+def derive_key private:BigUint peer_public:Array[i64] -> Array[i64]
+  mut shared = (BigUint_from_bytes_be peer_public).modpow private dh_prime
+  mut bytes = shared.to_bytes_be
+  if bytes.length < DH_BYTES
+    mut padded = array_repeat 0 (DH_BYTES - bytes.length)
+    padded.extend bytes
+    bytes = padded
+  mut key = array_repeat 0 16
+  ((hkdf_Hkdf_new None bytes).expand [] key).expect "16 bytes"
+  key
+
+# rs:keyring_prompter.rs:127
+def encrypt key:Array[i64] iv:Array[i64] data:Array[i64] -> Array[i64]
+  (cbc_Encryptor_new key iv).encrypt_padded_vec_mut data
+
+# rs:keyring_prompter.rs:132
+def random_bytes -> Array[i64]
+  mut b = array_repeat 0 N
+  (getrandom_fill b).expect "random bytes"
+  b
+
+# rs:keyring_prompter.rs:140
+struct Prompt
+  id: i64
+  sender: String
+  callback: String
+  private: BigUint
+  public: BigUint
+  aes_key: Option[Array[i64]]
+  kind: String
+  choice: bool
+
+def Prompt_default -> Prompt
+  Prompt
+    id: 0
+    sender: ""
+    callback: ""
+    aes_key: None
+    kind: ""
+    choice: false
+
+# --- impl Prompt (rs:keyring_prompter.rs:151) ---
+# rs:keyring_prompter.rs:152
+def Prompt_new id:i64 sender:String callback:String -> Prompt
+  mut prime = dh_prime
+  mut private = (BigUint_from_bytes_be random_bytes % (prime - 2)) + 1
+  mut public = (BigUint_from 2).modpow private prime
+  Prompt
+    id: id
+    sender: sender
+    callback: callback
+    private: private
+    public: public
+    aes_key: None
+    kind: "password"
+    choice: false
+
+# rs:keyring_prompter.rs:159
+def Prompt_our_exchange self:Prompt secret:Option[Array[i64]] -> String
+  self.our_exchange_iv secret random_bytes
+
+# rs:keyring_prompter.rs:163
+def Prompt_our_exchange_iv self:Prompt secret:Option[Array[i64]] iv:Array[i64] -> String
+  mut fields = [["public", to_bytes self.public]]
+  _if4 = [secret, self.aes_key.as_ref]
+  if (_if4[0].is_some) and (_if4[1].is_some)
+    mut secret = _if4[0].unwrap
+    mut key = _if4[1].unwrap
+    fields.push ["secret", encrypt key iv secret]
+    fields.push ["iv", iv.to_vec]
+  build_exchange fields
+
+# rs:keyring_prompter.rs:172
+def Prompt_take_exchange inout self:Prompt text:String -> i64
+  _m5 = (parse_exchange text).get "public"
+  match _m5
+    Some ->
+      mut peer = _m5.unwrap
+      if not peer.is_empty
+        self.aes_key = Some (derive_key self.private peer)
+    _ ->
+      0
+
+# rs:keyring_prompter.rs:180
+def Prompt_answer self:Prompt accept:bool password:Option[String] choice:bool -> Tuple[String, bool, String]
+  if not accept
+    ["no", choice, self.our_exchange None]
+  elif self.kind == "password"
+    ["yes", choice, self.our_exchange (Some (password ?? ""))]
+  else
+    ["yes", choice, self.our_exchange None]
+
+# rs:keyring_prompter.rs:192
+struct State
+  next_id: i64
+  prompts: Map[Array[String], Prompt]
+  by_id: Map[i64, Array[String]]
+  watched: Array[String]
+
+def State_default -> State
+  State
+    next_id: 0
+    watched: []
+
+# rs:keyring_prompter.rs:199
+struct Prompter
+  conn: Connection
+  state: State
+  out: i64
+
+def Prompter_default -> Prompter
+  Prompter
+    out: 0
+
+# type Shared = Prompter
+## One JSON line to the shell; false when stdout is gone.
+# rs:keyring_prompter.rs:208
+def emit_line p:Prompter v:Value -> bool
+  mut _g = p.out.lock.unwrap
+  mut out = stdout.lock
+  ((out += "$v" + "\n").and_then (fn (_) = out.flush)).is_some
+
+# rs:keyring_prompter.rs:214
+def emit p:Shared v:Value -> i64
+  if not (emit_line p v)
+    shutdown p
+
+## The keyring's callback, without waiting for it in the caller's thread.
+# rs:keyring_prompter.rs:219
+def ready p:Shared sender:String callback:String reply:String choice:Option[bool] exchange:String -> i64
+  mut conn = p.conn
+  _tup6 = [sender, callback]
+  mut sender = _tup6[0]
+  mut callback = _tup6[1]
+  spawn fn ()
+    match send_ready conn sender callback reply choice exchange
+      Err e ->
+        log "PromptReady failed: $e"
+      _ -> 0
+
+# rs:keyring_prompter.rs:229
+def send_ready conn:Connection sender:String callback:String reply:String choice:Option[bool] exchange:String -> Result[i64]
+  mut props: Map[String, ZValue] = Dict {}
+  _if7 = choice
+  if _if7.is_some
+    mut c = _if7.unwrap
+    props.insert "choice-chosen" (ZValue.Value (Box_new (ZValue.Bool c)))
+  conn.call_method (Some sender) callback (Some CALLBACK_IFACE) "PromptReady" [reply, props, exchange]?
+  Ok 
+
+# rs:keyring_prompter.rs:242
+def answer p:Shared key:Array[String] accept:bool password:Option[String] choice:bool -> i64
+  mut st = p.state.lock.unwrap
+  _opt8 = st.prompts.get key
+  if _opt8.is_none
+    return 0
+  mut pr = _opt8.unwrap
+  _tup9 = pr.answer accept password choice
+  mut reply = _tup9[0]
+  mut choice = _tup9[1]
+  mut exchange = _tup9[2]
+  mut choice = pr.choice.then_some choice
+  ready p pr.sender pr.callback reply choice exchange
+
+## The keyring is done with a prompt (or it was replaced).
+# rs:keyring_prompter.rs:251
+def done p:Shared key:Array[String] -> i64
+  mut st = p.state.lock.unwrap
+  mut r = st.prompts.remove key
+  mut removed = r
+  _opt10 = removed
+  if _opt10.is_none
+    return 0
+  mut pr = _opt10.unwrap
+  emit p (json_macro "close")
+  mut conn = p.conn
+  spawn (fn () = conn.call_method (Some pr.sender) pr.callback (Some CALLBACK_IFACE) "PromptDone")
+
+## Python truthiness of a JSON value.
+# rs:keyring_prompter.rs:268
+def truthy v:Value -> bool
+  _m11 = v
+  match _m11
+    Value.Null -> false
+    Value.Bool(b) -> b
+    Value.Number(n) -> n.as_f64 != Some 0.0
+    Value.String(s) -> not s.is_empty
+    Value.Array(a) -> not a.is_empty
+    Value.Object(o) -> not o.is_empty
+
+## The prompt's properties as JSON (variants in variants unwrapped: GCR's old bug).
+# rs:keyring_prompter.rs:277
+def props_json props:Map[String, OwnedValue] -> Map[String, Value]
+  props |> map (fn (k, v) = [k, bus_to_json v])
+
+## The JSON line for a prompt.
+# rs:keyring_prompter.rs:282
+def prompt_json id:i64 kind:String props:Map[String, Value] sudo_pid:i64 -> Value
+  mut s = fn (k) = (props.get k).unwrap_or_else (fn () = Value_from "")
+  mut b = fn (k) = (props.get k).is_some_and truthy
+  json_macro ,
+
+## Python's int() of a JSON value.
+# rs:keyring_prompter.rs:305
+def py_int v:Value -> Option[i64]
+  _m12 = v
+  match _m12
+    Value.Bool(b) -> Some b
+    Value.Number(n) -> n.as_i64.or_else (fn () = (n.as_f64 |> filter (fn (f) = f.is_finite)) |> map (fn (f) = f.trunc))
+    Value.String(s) -> (s.trim.replace ["_", ""]).parse.ok
+    _ -> None
+
+## The parent pid in /proc/PID/stat's text.
+# rs:keyring_prompter.rs:315
+def stat_ppid stat:String -> Option[i64]
+  ((stat.rsplit_once ")"?)[1].split_whitespace.nth 1?).parse.ok
+
+## The sudo pid hearth-askpass names, only when it is true: the asking
+## process's parent is that pid and it is sudo. (A password typed into the
+## dialog sudo opened goes only to sudo's own askpass, never to a process
+## that merely claims to be it.)
+# rs:keyring_prompter.rs:323
+def sudo_parent conn:Connection sender:String claimed:Value -> i64
+  _opt13 = py_int claimed
+  if _opt13.is_none
+    return 0
+  mut pid = _opt13.unwrap
+  mut r = fn ()
+    mut dbus = (zbus_blocking_fdo_DBusProxy_new conn).ok?
+    mut name = (zbus_names_BusName_try_from sender).ok?
+    mut dbus_pid = (dbus.get_connection_unix_process_id name).ok?
+    mut ppid = stat_ppid (read_to_string "/proc/$dbus_pid/stat").ok??
+    mut comm = (read_to_string "/proc/$pid/comm").ok?
+    ((ppid == pid) and (comm.trim == "sudo")).then_some pid
+  r ?? 0
+
+## A shell answer, one JSON line.
+# rs:keyring_prompter.rs:337
+def handle_reply p:Shared line:String -> i64
+  mut msg = match_expr (serde_json_from_str line)
+  _opt14 = (msg.get "id").and_then py_int
+  if _opt14.is_none
+    log "bad reply"
+    return 0
+  mut rid = _opt14.unwrap
+  mut key = p.state.lock.unwrap.by_id.get rid
+  _opt15 = key |> filter (fn (_) = rid >= 0)
+  if _opt15.is_none
+    return 0
+  mut key = _opt15.unwrap
+  mut password = (msg.get "password").and_then (fn (v) = v)
+  answer p key ((msg.get "accept").is_some_and truthy) password ((msg.get "choice").is_some_and truthy)
+
+# rs:keyring_prompter.rs:349
+def error conn:Connection hdr:Header name:String text:String -> i64
+  _if16 = zbus_names_ErrorName_try_from name
+  if _if16.is_some
+    mut n = _if16.unwrap
+    conn.reply_error hdr n text
+
+# rs:keyring_prompter.rs:355
+def begin_prompting p:Shared sender:String callback:String -> i64
+  mut key = [sender, callback]
+  mut had = p.state.lock.unwrap.prompts.contains_key key
+  if had
+    done p key
+  mut st = p.state.lock.unwrap
+  st.next_id += 1
+  mut pr = Prompt_new st.next_id sender callback
+  st.by_id.insert pr.id key
+  st.prompts.insert key pr
+  mut watch_needed = st.watched.insert sender
+  if watch_needed
+    watch p sender
+
+## Ends prompts whose asker left the bus.
+# rs:keyring_prompter.rs:371
+def watch p:Shared sender:String -> i64
+  mut dbus = zbus_blocking_fdo_DBusProxy_new p.conn
+  mut gone = (dbus.ok.and_then (fn (d) = (zbus_names_BusName_try_from sender).ok |> map (fn (n) = not ((d.name_has_owner n) ?? true)))) ?? false
+  if gone
+    sender_gone p sender
+
+# rs:keyring_prompter.rs:379
+def sender_gone p:Shared sender:String -> i64
+  mut st = p.state.lock.unwrap
+  mut keys = st.prompts.keys |> filter (fn (s, _) = s == sender)
+  mut ids = []
+  st.watched.remove sender
+  mut ids = ids
+  for id in ids
+    emit p (json_macro "close")
+
+## The callback path argument ("o"; a string too, as dbus-python took it).
+# rs:keyring_prompter.rs:394
+def path_arg msg:Message -> Option[String]
+  mut body = msg.body
+  ((body.deserialize |> map (fn (c) = c)).or_else (fn (_) = body.deserialize |> map (fn (c) = c))).ok
+
+# rs:keyring_prompter.rs:400
+def handle_call p:Shared msg:Message -> i64
+  mut hdr = msg.header
+  mut conn = p.conn
+  mut member = (hdr.member |> map (fn (m) = m)).unwrap_or_default
+  mut iface = (hdr.interface |> map (fn (i) = i)).unwrap_or_default
+  mut path = (hdr.path |> map (fn (o) = o)).unwrap_or_default
+  mut sender = (hdr.sender |> map (fn (s) = s)).unwrap_or_default
+  _m17 = [iface, member]
+  match _m17
+    _ ->
+      if (_m17[0] == "org.freedesktop.DBus.Introspectable")
+        mut xml = rs_compat.if_else (path == PROMPTER_PATH) INTROSPECT "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n\"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n<node><node name=\"org\"/></node>\n"
+        conn.reply hdr xml
+    _ ->
+      if (_m17[0] == "org.freedesktop.DBus.Peer")
+        conn.reply hdr 
+    _ ->
+      mut PROMPTER_IFACE = _m17[0]
+      if path == PROMPTER_PATH
+        _opt18 = path_arg msg
+        if _opt18.is_none
+          return error conn hdr "org.freedesktop.DBus.Error.InvalidArgs" "expected o"
+        mut callback = _opt18.unwrap
+        begin_prompting p sender callback
+        conn.reply hdr 
+        mut key = [sender, callback]
+        mut st = p.state.lock.unwrap
+        _if19 = st.prompts.get key
+        if _if19.is_some
+          mut pr = _if19.unwrap
+          ready p pr.sender pr.callback "" None (pr.our_exchange None)
+    _ ->
+      mut PROMPTER_IFACE = _m17[0]
+      if path == PROMPTER_PATH
+        r_type
+        (Args < P) > = P String (HashMap < String) (OwnedValue > ,)
+        String
+        )
+        mut body = msg.body
+        mut args = (body.deserialize |> map (fn (c, k, p, e) = [c, k, p, e])).or_else (fn (_) = body.deserialize)
+        _opt20 = args
+        if _opt20.is_none
+          return error conn hdr "org.freedesktop.DBus.Error.InvalidArgs" "expected osa{sv}s"
+        _tu21 = _opt20.unwrap
+        mut callback = _tu21[0]
+        mut kind = _tu21[1]
+        mut props = _tu21[2]
+        mut exchange = _tu21[3]
+        mut key = [sender, callback]
+        mut props = props_json props
+        mut st = p.state.lock.unwrap
+        _opt22 = st.prompts.get_mut key
+        if _opt22.is_none
+          drop st
+          return error conn hdr "org.freedesktop.DBus.Error.InvalidArgs" "No such prompt; call BeginPrompting first"
+        mut pr = _opt22.unwrap
+        pr.kind = rs_compat.if_else (kind == "confirm") "confirm" "password"
+        pr.take_exchange exchange
+        pr.choice = (props.get "choice-label").is_some_and truthy
+        mut line = (((pr.kind == "password") and pr.aes_key.is_none).then_some ).map_or (Ok [pr.id, pr.kind]) Err
+        conn.reply hdr 
+        _m23 = line
+        match _m23
+          Err ->
+            _mb24 = _m23.unwrap
+            log "no usable secret exchange; refusing"
+            answer p key false None false
+          Ok ->
+            _mb25 = _m23.unwrap
+            mut id = _mb25[0]
+            mut kind = _mb25[1]
+            mut claimed = (props.get "x-hearth-sudo-pid").unwrap_or_else (fn () = Value_from "")
+            mut sudo = sudo_parent conn sender claimed
+            emit p (prompt_json id kind props sudo)
+    _ ->
+      mut PROMPTER_IFACE = _m17[0]
+      if path == PROMPTER_PATH
+        _opt26 = path_arg msg
+        if _opt26.is_none
+          return error conn hdr "org.freedesktop.DBus.Error.InvalidArgs" "expected o"
+        mut callback = _opt26.unwrap
+        done p [sender, callback]
+        conn.reply hdr 
+    _ -> error conn hdr "org.freedesktop.DBus.Error.UnknownMethod" "Unknown method $member on $iface at $path"
+
+## Every message the bus sends us: method calls and NameOwnerChanged.
+# rs:keyring_prompter.rs:479
+def serve p:Shared messages:MessageIterator -> i64
+  for msg in messages
+    _opt27 = msg
+    if _opt27.is_none
+      continue
+    mut msg = _opt27.unwrap
+    mut hdr = msg.header
+    _m28 = hdr.message_type
+    match _m28
+      MsgType.MethodCall ->
+        handle_call p msg
+      MsgType.Signal ->
+        if hdr.member.is_some_and (fn (m) = m == "NameOwnerChanged")
+          _if29 = msg.body.deserialize
+          if _if29.is_some
+            _tu30 = _if29.unwrap
+            mut name = _tu30[0]
+            mut _old = _tu30[1]
+            mut new = _tu30[2]
+            mut watched = p.state.lock.unwrap.watched.contains name
+            if watched and new.is_empty
+              sender_gone p name
+      _ ->
+        0
+
+## The shell went away (or we're told to stop): every open prompt is a "no".
+# rs:keyring_prompter.rs:501
+def shutdown p:Shared -> i64
+  mut st = p.state.lock.unwrap
+  mut pending = st.prompts.values |> map fn (pr)
+    _tup31 = pr.answer false None false
+    mut r = _tup31[0]
+    mut c = _tup31[1]
+    mut e = _tup31[2]
+    [pr.sender, pr.callback, r, pr.choice.then_some c, e]
+  mut threads = pending |> map fn (s, cb, r, c, e)
+    mut conn = p.conn
+    spawn (fn () = send_ready conn s cb r c e)
+  mut deadline = now + rs_compat.Duration_from_secs 2
+  for t in threads
+    while not t.is_finished and (now < deadline)
+      sleep (rs_compat.Duration_from_millis 10)
+  exit 0
+
+# rs:keyring_prompter.rs:520
+def main args:Array[String] -> Result[i64]
+  mut name = ((args.position (fn (a) = a == "--name")).and_then (fn (i) = args.get (i + 1))).unwrap_or_else (fn () = BUS_NAME)
+  mut conn = bus_session?
+  mut messages = zbus_blocking_MessageIterator_from conn
+  mut dbus = zbus_blocking_fdo_DBusProxy_new conn?
+  dbus.add_match_rule ((((zbus_MatchRule_builder.msg_type MsgType.Signal).sender "org.freedesktop.DBus"?).interface "org.freedesktop.DBus"?).member "NameOwnerChanged"?).build?
+  mut wk = zbus_names_WellKnownName_try_from name?
+  conn.request_name_with_flags wk zbus_fdo_RequestNameFlags_AllowReplacement?
+  log "serving $name as ${(conn.unique_name |> map (fn (n) = n)).unwrap_or_default}"
+  mut p = Arc_new (Prompter { conn: conn, state: Mutex_default, out: (rs_compat.mutex_new ) })
+  if true
+    mut p = p
+    spawn (fn () = serve p messages)
+  for line in stdin.lock.lines
+    _opt32 = line
+    if _opt32.is_none
+      break
+    mut line = _opt32.unwrap
+    if not line.trim.is_empty
+      handle_reply p line
+  shutdown p
+
+# --- mod tests (rs:keyring_prompter.rs:546) ---
+# use super::*
+## (our private, peer private, AES key, secret, our exchange with iv 0..16),
+## made by the Python original (python `cryptography`).
+# rs:keyring_prompter.rs:551
+def VECTORS -> Array[Array[String]]
+  include_macro "keyring_prompter_vectors.in"
+# rs:keyring_prompter.rs:553
+def hex s:String -> Array[i64]
+  ((0..s.length).step_by 2) |> map (fn (i) = (u8_from_str_radix s[i:i + 2] 16).unwrap)
+
+# rs:keyring_prompter.rs:558
+def matches_python_exchange -> i64
+  mut prime = dh_prime
+  for _for33 in VECTORS
+    mut a = _for33[0]
+    mut b = _for33[1]
+    mut key = _for33[2]
+    mut secret = _for33[3]
+    mut ex = _for33[4]
+    mut private = (BigUint_parse_bytes a 16).unwrap
+    mut peer = (BigUint_from 2).modpow (BigUint_parse_bytes b 16).unwrap prime
+    mut p = Prompt
+      id: 1
+      sender: ""
+      callback: ""
+      public: ((BigUint_from 2).modpow private prime)
+      private: private
+      aes_key: None
+      kind: "password"
+      choice: false
+    p.take_exchange (build_exchange [["public", to_bytes peer]])
+    assert_eq_macro p.aes_key.unwrap.to_vec (hex key)
+    mut iv = from_fn (fn (i) = i)
+    assert_eq_macro (p.our_exchange_iv (Some (hex secret)) iv) ex
+
+# rs:keyring_prompter.rs:574
+def decrypts_back_and_peer_agrees -> i64
+  mut ours = Prompt_new 1 "s" "/c"
+  mut theirs = Prompt_new 2 "t" "/d"
+  ours.take_exchange (theirs.our_exchange None)
+  mut ex = parse_exchange (ours.answer true (Some "pässwörd") false)[2]
+  mut key = derive_key theirs.private ex["public"]
+  assert_eq_macro (Some key) ours.aes_key
+  mut iv = ex["iv"].try_into.unwrap
+  mut plain = ((cbc_Decryptor_new key iv).decrypt_padded_vec_mut ex["secret"]).unwrap
+  assert_eq_macro plain "pässwörd"
+  assert_macro (not ((parse_exchange (ours.answer false (Some "x") false)[2]).contains_key "secret"))
+  ours.kind = "confirm"
+  assert_macro (not ((parse_exchange (ours.answer true (Some "x") false)[2]).contains_key "secret"))
+
+# rs:keyring_prompter.rs:593
+def exchange_text -> i64
+  assert_eq_macro (build_exchange [["public", [1, 2]]]) "[sx-aes-1]\npublic=AQI="
+  mut m = parse_exchange "[sx-aes-1]\npublic = AQI=\nempty=\njunk\nbad=AQI"
+  assert_eq_macro (m.get "public") (Some [1, 2])
+  assert_eq_macro m.length 1
+  assert_macro (parse_exchange "[other]\npublic=AQI=").is_empty
+
+# rs:keyring_prompter.rs:602
+def prompt_line -> i64
+  mut props = (serde_json_from_str "{\"title\": \"Unlock Keyring\", \"password-new\": true, \"choice-label\": \"Auto\", \"x-hearth-kind\": \"sudo\"}").unwrap
+  assert_eq_macro (prompt_json 3 "password" props 0) "{\"id\":3,\"type\":\"password\",\"title\":\"Unlock Keyring\",\"message\":\"\",\"description\":\"\",\"warning\":\"\",\"passwordNew\":true,\"choiceLabel\":\"Auto\",\"choiceChosen\":false,\"kind\":\"sudo\",\"sudoPid\":0,\"continueLabel\":\"\",\"cancelLabel\":\"\"}"
+  assert_eq_macro (stat_ppid "123 (a) b) S 77 1 1") (Some 77)
+

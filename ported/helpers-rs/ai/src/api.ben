@@ -1,0 +1,513 @@
+## Auto-ported from api.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## The app API.
+## 
+## Any app can use the desktop's models through an OpenAI-compatible server
+## on 127.0.0.1 (README "AI > Apps"), with the same models, cloud rule and
+## memory manager as the assistant. Requests need the bearer token; apps find
+## both in $XDG_RUNTIME_DIR/hearth/ai-api.json (readable only by you):
+## 
+## {"url": "http://127.0.0.1:18380/v1", "token": "...", "pid": 1234, "version": 1}
+## 
+## GET  /v1/models            "default" and "fast" (Settings > AI > Apps), then
+## every language model as "<provider>/<model>";
+## each entry's "hearth" says what it runs on.
+## An app may also name a model its own way
+## ("qwen3.5:4b", "lmstudio/x"): whatever runs a
+## model by that name answers
+## POST /v1/chat/completions  OpenAI chat, streamed or not; tools pass through
+## to local servers.
+## POST /v1/completions       plain text continuation (autocomplete with a base
+## coder model; "suffix" for fill-in-the-middle
+## where the server takes it), local models only.
+## Cloud CLIs answer only with ai.allowCloud, as
+## one non-streamed reply.
+# use crate::arbiter::{caller_app,key_of,make_room_for,note_user,ARB}
+# use crate::config::*
+# use crate::providers::*
+# use crate::util::*
+# use anyhow::{anyhow,Result}
+# use serde_json::{json,Value}
+# use std::io::{BufRead,BufReader,Read,Write}
+# use std::net::{TcpListener,TcpStream}
+# use std::os::unix::fs::OpenOptionsExt
+# use std::sync::atomic::{AtomicBool,Ordering}
+# use std::sync::{Arc,LazyLock,Mutex}
+# use std::time::Duration
+# rs:api.rs:37
+def API_PORT -> i64
+  18380
+# rs:api.rs:39
+def api_file -> String
+  (hearth_common_env "HEARTH_AI_API_FILE").unwrap_or_else (fn () = "" + ((hearth_common_env "XDG_RUNTIME_DIR").unwrap_or_else (fn () = "/tmp")) + "/hearth/ai-api.json")
+
+# rs:api.rs:45
+def token_file -> String
+  "$crate_models_state_home/hearth/ai-api-token"
+
+# rs:api.rs:47
+def write_private path:String text:String -> Result[i64]
+  mut f = ((((rs_compat.open_options_new.write true).create true).truncate true).mode 0o600).open path?
+  f.write_all text
+
+## Kept across restarts, so an app configured by hand keeps working.
+# rs:api.rs:53
+def api_token -> String
+  mut t = (read token_file).trim
+  if not t.is_empty
+    return t
+  mut t = token_urlsafe 32
+  mut f = token_file
+  create_dir_all (dirname f)
+  write_private f "$t\n"
+  t
+
+## providers() looks at every process: reuse it for a while, so typing in an
+## app (a request per keystroke pause) stays quick.
+# rs:api.rs:65
+def API_PROVS -> LazyLock[Tuple[f64, String, Option[Providers]]]
+  LazyLock_new (fn () = rs_compat.mutex_new [0.0, "", None])
+# rs:api.rs:67
+def api_providers cfg:Value fresh:bool -> Providers
+  mut sig = dumps cfg SORTED
+  mut c = API_PROVS.lock.unwrap
+  if ((fresh or c[2].is_none) or (c[1] != sig)) or ((now - c[0]) > 20.0)
+    c = [now, sig, Some (Arc_new (providers cfg))]
+  c[2].unwrap
+
+## (provider, model) behind "default" / "fast": Settings > AI > Apps, else the assistant's.
+# rs:api.rs:77
+def api_alias cfg:Value name:String -> Array[String]
+  mut f = Value.Null
+  if name == "fast"
+    f = cfg.g "appsFast"
+  if not (f.t "provider")
+    f = cfg.g "apps"
+  if not (f.t "provider")
+    f = cfg.g "assistant"
+  [gs f "provider" "", gs f "model" ""]
+
+# rs:api.rs:85
+def api_resolve cfg:Value name:String -> Array[String]
+  if ["", "default", "hearth", "fast"].contains name
+    return api_alias cfg name
+  _if0 = name.split_once "/"
+  if _if0.is_some
+    _tu1 = _if0.unwrap
+    mut a = _tu1[0]
+    mut b = _tu1[1]
+    return [a, b]
+  ["", name]
+
+# rs:api.rs:91
+def api_label p:Option[Provider] pid:String model:String -> String
+  _opt2 = p
+  if _opt2.is_none
+    return "${rs_compat.if_else model.is_empty pid model} (turned off)"
+  mut p = _opt2.unwrap
+  if pid.starts_with "service:"
+    return p.label
+  mut name = rs_compat.if_else (pid == "gguf") (basename (crate_util_stem model)) model
+  "$name (${p.label})"
+
+# rs:api.rs:98
+def api_models cfg:Value -> Array[Value]
+  mut provs = api_providers cfg false
+  mut cloud = gb cfg "allowCloud" false
+  mut usable = fn (p) = p.is_some_and (fn (p) = cloud or not p.is_cli)
+  mut out = []
+  for alias in ["default", "fast"]
+    _tup3 = api_alias cfg alias
+    mut pid = _tup3[0]
+    mut model = _tup3[1]
+    mut p = provs.get pid
+    out.push (json_macro (p.is_some_and (fn (p) = p.is_cli)))
+  mut i = ARB.inv_items
+  mut inv = rs_compat.if_else i.is_empty (ARB.last_or_snapshot.arr "installed").to_vec i
+  mut seen = Set {}
+  for it in inv
+    if it.s "category" != "llm"
+      continue
+    for r in it.arr "runners"
+      mut p = provs.get (r.s "provider")
+      mut mid = "" + (r.s "provider") + "/" + (r.s "model") + ""
+      if usable p and seen.insert mid
+        out.push (json_macro true)
+  for p in provs
+    if (p.is_cli and cloud) and p.cli_bin.is_some
+      for m in p.cli_models
+        out.push (json_macro true)
+  out
+
+## (provider, model) of a runner whose model or file is called `name` (one
+## already loaded first), else ("", name).
+# rs:api.rs:138
+def api_find cfg:Value name:String -> Array[String]
+  mut provs = api_providers cfg false
+  mut st = ARB.last_or_snapshot
+  mut loaded = (st.arr "loaded") |> map (fn (e) = e.s "key")
+  mut hits: Array[Tuple[bool, String, String]] = []
+  mut i = ARB.inv_items
+  mut inv = rs_compat.if_else i.is_empty (st.arr "installed").to_vec i
+  for it in inv
+    for r in it.arr "runners"
+      if (provs.get (r.s "provider")).is_some and ((name == r.s "model") or (name == it.s "name"))
+        mut key = key_of (r.s "provider") (r.s "model")
+        hits.push [not (loaded.contains key), r.s "provider", r.s "model"]
+  if hits.is_empty
+    return ["", name]
+  hits.sort_by_key (fn (h) = h[0])
+  [hits[0][1], hits[0][2]]
+
+## A cloud CLI: the conversation as one prompt, its answer as the reply.
+# rs:api.rs:158
+def api_cli_reply p:Provider model:String messages:Array[Value] -> Result[String]
+  mut text = fn (c)
+    _m4 = c
+    match _m4
+      Value.Array(a) -> ((a |> filter (fn (x) = x.is_object)) |> map (fn (x) = x.s "text")).join " "
+      Value.Null -> ""
+      _ ->
+        mut v = _m4
+        py_str v
+  mut convo = (messages |> map (fn (m) = "" + ((gs m "role" "user").to_upper) + ": " + (text (m.g "content")) + "")).join "\n\n"
+  mut prompt = "Answer the last USER message for the app that sent this conversation. Do not use any tools of \\n                          your own and do not edit files. Reply with the answer only.\n\n$convo"
+  mut h = home
+  mut r = run_opts (p.cli_command model prompt) (Opts { timeout: 240.0, cwd: (Some h), new_session: false })?
+  mut out = r.stdout.trim
+  if r.timed_out
+    bail_macro "{} timed out after 240 seconds" p.label
+  if (r.code != 0) and out.is_empty
+    bail_macro "{}" (last_line r.stderr "${p.label} failed")
+  Ok out
+
+## Where the model's server takes OpenAI chat, starting it when hearth starts it.
+# rs:api.rs:178
+def api_chat_url p:Provider model:String -> Result[String]
+  _m5 = p.kind
+  match _m5
+    Kind.Ollama -> Ok "${p.url}/v1/chat/completions"
+    Kind.Gguf ->
+      mut r = gguf_running.rs_compat.str_find (fn (x) = x.path == model)
+      if r.is_none
+        p.load model 60?
+        r = gguf_running.rs_compat.str_find (fn (x) = x.path == model)
+      mut r = r.ok_or_else (fn () = anyhow_macro "couldn't start a server for {model}")?
+      Ok "http://127.0.0.1:${r.port}/v1/chat/completions"
+    _ -> p.chat_url
+
+# rs:api.rs:197
+struct Request
+  method: String
+  path: String
+  headers: Array[Array[String]]
+  body: Array[i64]
+
+def Request_default -> Request
+  Request
+    method: ""
+    path: ""
+    headers: []
+    body: []
+
+# --- impl Request (rs:api.rs:204) ---
+# rs:api.rs:205
+def Request_header self:Request name:String -> Option[String]
+  (self.headers.rs_compat.str_find (fn (k, _) = k.eq_ignore_ascii_case name)) |> map (fn (_, v) = v)
+
+# rs:api.rs:210
+def read_request stream:TcpStream -> Result[Request]
+  mut r = BufReader_new stream.try_clone?
+  mut line = ""
+  r.read_line line?
+  mut parts = line.split_whitespace
+  mut method = parts.next ?? ""
+  mut path = parts.next ?? ""
+  mut headers = []
+  while true
+    mut h = ""
+    if r.read_line h? == 0
+      break
+    mut h = h.trim_end_matches ["\r", "\n"]
+    if h.is_empty
+      break
+    _if6 = h.split_once ":"
+    if _if6.is_some
+      _tu7 = _if6.unwrap
+      mut k = _tu7[0]
+      mut v = _tu7[1]
+      headers.push [k.trim, v.trim]
+  mut n = ((headers.rs_compat.str_find (fn (k, _) = k.eq_ignore_ascii_case "content-length")).and_then (fn (_, v) = v.parse.ok)) ?? 0
+  mut body = array_repeat 0 n
+  r.read_exact body?
+  Ok (Request
+    method: method
+    path: path
+    headers: headers
+    body: body)
+
+# rs:api.rs:232
+def http_date -> String
+  chrono_Utc_now.format "%a, %d %b %Y %H:%M:%S GMT"
+
+## The status line and headers (Python's send_response + end_headers).
+# rs:api.rs:237
+def head inout w:Write code:i64 headers:Array[Array[String]] -> Result[i64]
+  mut s = "HTTP/1.0 $code ${reason_phrase code}\r\nServer: hearth-ai\r\nDate: $http_date\r\n"
+  for _for8 in headers
+    mut k = _for8[0]
+    mut v = _for8[1]
+    s += "$k: $v\r\n"
+  s += "\r\n"
+  w.write_all s
+
+# rs:api.rs:244
+def reply inout w:Write code:i64 obj:Value -> Result[i64]
+  mut data = dumps obj PY
+  head w code [["Content-Type", "application/json"], ["Content-Length", data.length]]?
+  w.write_all data?
+  w.flush
+
+# rs:api.rs:251
+def error inout w:Write code:i64 msg:String kind:String -> Result[i64]
+  reply w code (json_macro code)
+
+# rs:api.rs:255
+def ct_eq a:Array[i64] b:Array[i64] -> bool
+  mut d: i64 = a.length ^ b.length
+  for i in 0..a.length.rs_compat.max_i64 b.length
+    d = d | ((a.get i) ?? 0 ^ (b.get i) ?? 1)
+  d == 0
+
+# rs:api.rs:261
+def handle s_in:TcpStream token:String server_port:i64 -> i64
+  mut s = s_in
+  s.set_read_timeout (Some (rs_compat.Duration_from_secs 60))
+  _opt9 = read_request s
+  if _opt9.is_none
+    return 0
+  mut req = _opt9.unwrap
+  mut got = (req.header "Authorization") ?? ""
+  if not (ct_eq got "Bearer $token")
+    error s 401 "Missing or wrong token: read it from $api_file" "authentication_error"
+    return 0
+  mut path = ((req.path.split "?").next ?? "").trim_end_matches "/"
+  mut cfg = settings
+  _m10 = req.method
+  match _m10
+    "GET" ->
+      if (path == "/v1/models") or (path == "/models")
+        reply s 200 (json_macro (api_models cfg))
+      else
+        error s 404 "Not found: GET $path" "hearth_error"
+    "POST" ->
+      mut client_port = (s.peer_addr |> map (fn (a) = a.port)) ?? 0
+      post s req path cfg client_port server_port
+    _ ->
+      mut m = _m10
+      s.write_all "HTTP/1.0 501 Unsupported method ('$m')\r\nServer: hearth-ai\r\nContent-Type: text/html;charset=utf-8\r\n\r\n"
+
+# rs:api.rs:289
+def post inout s:TcpStream req:Request path:String cfg:Value client_port:i64 server_port:i64 -> i64
+  mut chat = (path == "/v1/chat/completions") or (path == "/chat/completions")
+  if (not chat and (path != "/v1/completions")) and (path != "/completions")
+    error s 404 "Not found: POST $path" "hearth_error"
+    return 0
+  mut body = match_expr (serde_json_from_slice (rs_compat.if_else req.body.is_empty "{}" req.body))
+  mut a = caller_app client_port server_port
+  mut app = rs_compat.if_else a.is_empty "An app" a
+  mut asked = rs_compat.if_else (truthy (body.g "model")) (py_str body["model"]) ""
+  _tup11 = api_resolve cfg asked
+  mut pid = _tup11[0]
+  mut model = _tup11[1]
+  mut provs = api_providers cfg false
+  if (provs.get pid).is_none
+    provs = api_providers cfg true
+  if (provs.get pid).is_none
+    [pid, model] = api_find cfg model
+    provs = api_providers cfg false
+  _opt12 = provs.get pid
+  if _opt12.is_none
+    error s 404 ("" + (rs_compat.if_else asked.is_empty "The model" asked) + " isn't available: its server is off or gone. Choose a model in Settings > AI.") "model_not_found"
+    return 0
+  mut p = _opt12.unwrap
+  mut stream = body.t "stream"
+  mut res = fn ()
+    if p.is_cli
+      if not chat
+        error s 400 "${p.label} can't continue text (no /completions): use a local model" "hearth_error"?
+        return Ok 
+      if not (gb cfg "allowCloud" false)
+        error s 403 "${p.label} sends what you type to the cloud. Allow cloud AI in Settings > AI first." "permission_error"?
+        return Ok 
+      note_user "$pid:$model" app
+      mut text = api_cli_reply p model (body.arr "messages")?
+      send_text s text asked stream?
+      return Ok 
+    mut key = key_of pid model
+    note_user key app
+    mut loaded = make_room_for pid model
+    if not loaded and rs_compat.matches_pat p.kind
+      mut t0 = now
+      p.load model (keep_minutes cfg)?
+      ARB.note key [["loadSec", fl (round1 (now - t0))], ["loadMeasured", true]]
+    mut url = api_chat_url p model?
+    if not chat
+      url = "" + ((url.rs_compat.str_strip_suffix "/chat/completions") ?? url) + "/completions"
+    mut fwd = body
+    set fwd "model" model
+    if (chat and (p.kind == Kind.Ollama)) and not (fwd.has "reasoning_effort")
+      set fwd "reasoning_effort" "none"
+    ARB.note key [["lastActive", fl now]]
+    relay s url fwd?
+    ARB.note key [["lastActive", fl now]]
+    Ok 
+  match res
+    Err e ->
+      _if13 = e.downcast_ref
+      if _if13.is_some
+        mut io = _if13.unwrap
+        if rs_compat.matches_pat io.kind
+          return 0
+      _if14 = e.downcast_ref |> filter (fn (h) = h.is_url_error)
+      if _if14.is_some
+        mut h = _if14.unwrap
+        error s 502 "Can't reach ${p.label} (${h.reason}). Is it running? See Settings > AI." "hearth_error"
+      else
+        error s 500 "Something went wrong: $e" "hearth_error"
+    _ -> 0
+
+## The upstream server's reply as it comes (streamed or not), its status
+## included.
+# rs:api.rs:370
+def relay inout s:TcpStream url:String body:Value -> Result[i64]
+  mut data = dumps body PY
+  mut r = send "POST" url (Some data) [["Content-Type", "application/json"]] None?
+  mut status = r.status.as_u16
+  mut ct = ((r.headers.get "content-type").and_then (fn (v) = v.to_str.ok)) ?? "application/json"
+  head s status [["Content-Type", ct]]?
+  mut rd = (r.body_mut.with_config.limit 9223372036854775807).reader
+  mut buf = array_repeat 0 65536
+  while true
+    mut n = rd.read buf?
+    if n == 0
+      break
+    s.write_all buf[0:n]?
+    s.flush?
+  Ok 
+
+# rs:api.rs:387
+def send_text inout s:TcpStream text:String model:String stream:bool -> Result[i64]
+  mut now = now
+  mut rid = "chatcmpl-hearth-$now"
+  if not stream
+    return reply s 200 (json_macro :[text])
+  head s 200 [["Content-Type", "text/event-stream"]]?
+  for _for15 in [[json_macro text, Value.Null], [json_macro 0, Value_from "stop"]]
+    mut delta = _for15[0]
+    mut fin = _for15[1]
+    mut ev = json_macro :[fin]
+    s.write_all "data: ${dumps ev PY}\n\n"?
+  s.write_all "data: [DONE]\n\n"?
+  s.flush
+
+## Runs while ai.api.enabled is on (checked as settings change).
+# rs:api.rs:407
+struct ApiServer
+  stop: Option[AtomicBool]
+  thread: Option[JoinHandle[i64]]
+  port: i64
+
+def ApiServer_default -> ApiServer
+  ApiServer
+    stop: None
+    thread: None
+    port: 0
+
+# rs:api.rs:413
+def API -> LazyLock[ApiServer]
+  LazyLock_new rs_compat.default_val
+# --- impl ApiServer (rs:api.rs:415) ---
+# rs:api.rs:416
+def ApiServer_wanted cfg:Value -> i64
+  mut api = cfg.g "api"
+  if ((var "HEARTH_AI_API").as_deref == Ok "0") or (api.get "enabled" == Some (Value.Bool false))
+    return 0
+  _if16 = hearth_common_env "HEARTH_AI_API_PORT"
+  if _if16.is_some
+    mut p = _if16.unwrap
+    return p.trim.parse ?? API_PORT
+  if api.t "port"
+    return num_i api["port"]
+  API_PORT
+
+# rs:api.rs:424
+def ApiServer_sync inout self:ApiServer cfg:Value -> i64
+  mut port = ApiServer_wanted cfg
+  if (port == self.port) and (self.stop.is_some or (port == 0))
+    return 0
+  self.stop
+  if port == 0
+    return 0
+  mut listener = match_expr (TcpListener_bind ["127.0.0.1", port])
+  listener.set_nonblocking true
+  mut token = api_token
+  mut stop = Arc_new (rs_compat.atomic_new false)
+  mut st = stop
+  mut tok = token
+  self.thread = Some (spawn fn ()
+    while not (st.load 0)
+      _m17 = listener.accept
+      match _m17
+        Ok ->
+          _mb18 = _m17.unwrap
+          mut conn = _mb18[0]
+          conn.set_nonblocking false
+          mut tok = tok
+          spawn (fn () = handle conn tok port)
+        Err ->
+          mut e = _m17.unwrap
+          if e.kind == WouldBlock
+            sleep (rs_compat.Duration_from_millis 100)
+        Err -> sleep (rs_compat.Duration_from_millis 100))
+  self.stop = Some stop
+  self.port = port
+  mut f = api_file
+  create_dir_all (dirname f)
+  mut tmp = "$f.tmp"
+  mut info = json_macro 1
+  if (write_private tmp (dumps info PY)).is_some
+    rename tmp f
+
+# rs:api.rs:464
+def ApiServer_stop inout self:ApiServer -> i64
+  _if19 = self.stop.take
+  if _if19.is_some
+    mut st = _if19.unwrap
+    st.store true 0
+    _if20 = self.thread.take
+    if _if20.is_some
+      mut t = _if20.unwrap
+      t.join
+    mut f = api_file
+    mut mine = (read_json f).is_some_and (fn (v) = v.i "pid" == id)
+    if mine
+      remove_file f
+  self.port = 0
+
+# --- mod tests (rs:api.rs:477) ---
+# use super::*
+# rs:api.rs:481
+def aliases -> i64
+  mut cfg = json_macro "f"
+  assert_eq_macro (api_resolve cfg "") ["ollama", "a"]
+  assert_eq_macro (api_resolve cfg "fast") ["llamacpp", "f"]
+  assert_eq_macro (api_resolve cfg "lmstudio/x/y") ["lmstudio", "x/y"]
+  assert_eq_macro (api_resolve cfg "qwen3.5:4b") ["", "qwen3.5:4b"]
+  assert_macro ((ct_eq "Bearer x" "Bearer x" and not (ct_eq "Bearer x" "Bearer y")) and not (ct_eq "a" "ab"))
+

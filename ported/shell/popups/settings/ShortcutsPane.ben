@@ -1,0 +1,275 @@
+## Auto-ported from ShortcutsPane.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import Quickshell
+# qml_import ../../widgets
+# qml_import ../../services
+# qml_import ../..
+# qml:ShortcutsPane.qml:11 (ColumnLayout)
+ui.Column
+  id = pane
+  spacing = 14
+  Component.onCompleted = Binds.refreshGlobals()
+  mut query: String = ""
+  mut clash: Any = null
+  groupOrder: Any = ["Apps & Launcher", "Windows", "Workspaces & Overview", "Screenshots", "Sound, Media & Brightness", "Accessibility", "System"]
+  shown: Any = { const q = pane.query.trim().toLowerCase(); const words = q ? q.split(/ \ s + /) :[]; return Binds.effective.filter(e => words.every(w =>(e.title + " " + Binds.pretty(e.key) + " " + e.key + " " + e.group + " " + e.action).toLowerCase().includes(w))); }
+  groups: Any = { const out =[]; for(const g of groupOrder) { const items = shown.filter(e => e.group == = g); if(items.length) out.push({ name : g, items : items }); } return out; }
+  # qml:ShortcutsPane.qml:34
+  def tryKeys entry:Any combo:Any -> Any
+    { const other = Binds.conflict(combo, entry ? entry.key : ""); if(other) { pane.clash = { entry : entry, combo : combo, other : other }; return; } pane.clash = null; if(entry) Binds.changeKeys(entry, combo); else addForm.combo = combo; }
+  # qml:ShortcutsPane.qml:42 (Label)
+  ui.Label
+    visible = !Compositor.isArbor
+    Layout.fillWidth = true
+    text = "Shortcuts can be changed here under the arbor compositor."
+    color = Theme.warn
+  # qml:ShortcutsPane.qml:48 (Label)
+  ui.Label
+    Layout.fillWidth = true
+    text = "Click a shortcut's keys, then press the new ones. Changes work right away."
+    color = Theme.fgDim
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:ShortcutsPane.qml:55 (RowLayout)
+  ui.Row
+    Layout.fillWidth = true
+    spacing = 10
+    # qml:ShortcutsPane.qml:58 (TextBox)
+    ui.TextBox
+      Layout.fillWidth = true
+      placeholder = "Search shortcuts (name or keys)"
+      onTextChanged = pane.query = text
+    # qml:ShortcutsPane.qml:63 (PushButton)
+    ui.PushButton
+      text = addForm.visible ? "Cancel" : "Add Shortcut…"
+      tooltip = "Make a new shortcut: pick what it does, then press its keys."
+      onClicked = { addForm.visible = !addForm.visible; addForm.combo = ""; }
+  # qml:ShortcutsPane.qml:71 (Rectangle)
+  ui.Rect
+    visible = pane.clash != = null
+    Layout.fillWidth = true
+    implicitHeight = clashCol.implicitHeight + 20
+    radius = Theme.popupRadius
+    color = Qt.rgba(Theme.warn.r, Theme.warn.g, Theme.warn.b, 0.15)
+    border.color = Theme.warn
+    # qml:ShortcutsPane.qml:78 (ColumnLayout)
+    ui.Column
+      id = clashCol
+      x = 12
+      y = 10
+      width = parent.width - 24
+      # qml:ShortcutsPane.qml:82 (Label)
+      ui.Label
+        Layout.fillWidth = true
+        wrapMode = Text.Wrap
+        elide = Text.ElideNone
+        text = pane.clash ? ` $ { Binds.pretty(pane.clash.combo) }
+        $:
+         Your shortcut will win over the app's. = " Using it here turns that one off.") : ""
+      # qml:ShortcutsPane.qml:89 (RowLayout)
+      ui.Row
+        # qml:ShortcutsPane.qml:90 (Item)
+        ui.Box
+          Layout.fillWidth = true
+        # qml:ShortcutsPane.qml:91 (PushButton)
+        ui.PushButton
+          text = "Cancel"
+          onClicked = pane.clash = null
+        # qml:ShortcutsPane.qml:92 (PushButton)
+        ui.PushButton
+          text = "Use It Here"
+          primary = true
+          tooltip = "Give these keys to this shortcut."
+          onClicked = { const c = pane.clash; pane.clash = null; if(c.entry) Binds.changeKeys(c.entry, c.combo); else addForm.combo = c.combo; }
+  # qml:ShortcutsPane.qml:108 (SettingsGroup)
+  ui.SettingsGroup
+    id = addForm
+    visible = false
+    mut combo: String = ""
+    mut kind: String = "action"
+    mut action: String = ""
+    mut app: String = ""
+    appEntry: Any = DesktopEntries.applications.values.find(e => e.id == = app) or null
+    finalAction: String = kind == = "action" ? action : kind == = "app" ?(appEntry ? "spawn " + appEntry.command.map(a => ArborConfig.str(a)).join(" ") : "") :(cmd.text.trim() ? "spawn-sh " + ArborConfig.str(cmd.text.trim()) : "")
+    # qml:ShortcutsPane.qml:119 (SettingsRow)
+    ui.SettingsRow
+      label = "What it does"
+      note = "A built-in action, opening an app, or running a command."
+      # qml:ShortcutsPane.qml:122 (Segmented)
+      ui.Segmented
+        options = [{ value : "action", label : "Action" }
+        ,:
+          value = "app", label : "Open an app"
+        ,:
+          value = "command", label : "Command"
+        value = addForm.kind
+        onPicked = v => addForm.kind = v
+    # qml:ShortcutsPane.qml:128 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:ShortcutsPane.qml:129 (SettingsRow)
+    ui.SettingsRow
+      visible = addForm.kind == = "action"
+      label = "Action"
+      # qml:ShortcutsPane.qml:132 (Dropdown)
+      ui.Dropdown
+        implicitWidth = 300
+        options = Binds.actionChoices.map(a =>({ value : a.value, label : a.label, note : a.group }
+        value = addForm.action
+        searchable = true
+        listWidth = 360
+        onPicked = v => addForm.action = v
+    # qml:ShortcutsPane.qml:141 (SettingsRow)
+    ui.SettingsRow
+      visible = addForm.kind == = "app"
+      label = "App"
+      # qml:ShortcutsPane.qml:144 (Dropdown)
+      ui.Dropdown
+        implicitWidth = 300
+        options = DesktopEntries.applications.values.filter(e => !e.noDisplay).map(e =>({ value : e.id, label : e.name, icon : e.icon }
+        value = addForm.app
+        searchable = true
+        listWidth = 360
+        onPicked = v => addForm.app = v
+    # qml:ShortcutsPane.qml:154 (SettingsRow)
+    ui.SettingsRow
+      visible = addForm.kind == = "command"
+      label = "Command"
+      note = "Run as in a terminal, e.g. notify-send hello"
+      # qml:ShortcutsPane.qml:158 (TextBox)
+      ui.TextBox
+        id = cmd
+        implicitWidth = 300
+        placeholder = "command to run"
+    # qml:ShortcutsPane.qml:160 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:ShortcutsPane.qml:161 (SettingsRow)
+    ui.SettingsRow
+      label = "Name (optional)"
+      note = "Shown in Help's shortcut list."
+      # qml:ShortcutsPane.qml:164 (TextBox)
+      ui.TextBox
+        id = title
+        implicitWidth = 300
+        placeholder = "e.g. Open my notes"
+    # qml:ShortcutsPane.qml:166 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:ShortcutsPane.qml:167 (SettingsRow)
+    ui.SettingsRow
+      label = "Keys"
+      # qml:ShortcutsPane.qml:169 (KeyCapture)
+      ui.KeyCapture
+        keys = addForm.combo
+        emptyText = "Click to set"
+        onCaptured = c => pane.tryKeys(null, c)
+    # qml:ShortcutsPane.qml:175 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:ShortcutsPane.qml:176 (SettingsRow)
+    ui.SettingsRow
+      label = ""
+      # qml:ShortcutsPane.qml:178 (PushButton)
+      ui.PushButton
+        text = "Add"
+        primary = true
+        enabled = addForm.combo != = "" and addForm.finalAction != = ""
+        onClicked = { Binds.addBind(addForm.combo, addForm.finalAction, title.text.trim()); addForm.visible = false; addForm.combo = ""; title.text = ""; cmd.text = ""; }
+  # qml:ShortcutsPane.qml:194 (Repeater)
+  ui.List
+    model = pane.groups
+    # qml:ShortcutsPane.qml:196 (ColumnLayout)
+    ui.Column
+      id = grp
+      mut modelData: Any = None
+      Layout.fillWidth = true
+      spacing = 6
+      # qml:ShortcutsPane.qml:201 (Label)
+      ui.Label
+        text = grp.modelData.name
+        font.weight = Font.DemiBold
+      # qml:ShortcutsPane.qml:202 (SettingsGroup)
+      ui.SettingsGroup
+        # qml:ShortcutsPane.qml:203 (Repeater)
+        ui.List
+          model = grp.modelData.items
+          # qml:ShortcutsPane.qml:205 (SettingsRow)
+          ui.SettingsRow
+            id = br
+            mut modelData: Any = None
+            mut index: i64 = None
+            label = modelData.off ? modelData.title + " (off)" : modelData.title
+            note = modelData.source == = "added" ? "Added by you" : modelData.source == = "changed" ?(modelData.off ? ` Turned off(was $ { Binds.pretty(modelData.key) }
+            ` = "Changed by you") : "" tip : modelData.action Row { spacing : 6 KeyCapture { visible : !br.modelData.off keys : br.modelData.key onCaptured : c => pane.tryKeys(br.modelData, c) } PushButton { visible : !br.modelData.off text : br.modelData.source == = "added" ? "Remove" : "Turn Off" tooltip : br.modelData.source == = "added" ? "Delete this shortcut." : "These keys will do nothing (Reset brings it back)." onClicked : Binds.turnOff(br.modelData) } PushButton { visible : br.modelData.source == = "changed" text : "Reset" tooltip : "Back to arbor's default for " + Binds.pretty(br.modelData.key) + "." onClicked : Binds.resetBind(br.modelData) } }
+  # qml:ShortcutsPane.qml:238 (Label)
+  ui.Label
+    visible = pane.groups.length == = 0 and Compositor.isArbor
+    text = pane.query ? "No shortcut matches “" + pane.query + "”." : "Reading arbor's shortcuts…"
+    color = Theme.fgDim
+  # qml:ShortcutsPane.qml:245 (Label)
+  ui.Label
+    visible = Binds.globalSupported
+    text = "App shortcuts"
+    font.weight = Font.DemiBold
+  # qml:ShortcutsPane.qml:246 (Label)
+  ui.Label
+    visible = Binds.globalSupported
+    Layout.fillWidth = true
+    text = Binds.globals.length ? "Shortcuts apps asked for. They work everywhere, even when the app isn't in front. The shortcuts above win if both use the same keys." : "No app has asked for a shortcut yet. Apps such as OBS or Discord can, and theirs show up here."
+    color = Theme.fgDim
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:ShortcutsPane.qml:255 (SettingsGroup)
+  ui.SettingsGroup
+    visible = Binds.globalSupported and Binds.globals.length > 0
+    # qml:ShortcutsPane.qml:257 (Repeater)
+    ui.List
+      model = Binds.globals
+      # qml:ShortcutsPane.qml:259 (SettingsRow)
+      ui.SettingsRow
+        id = gr
+        mut modelData: Any = None
+        label = modelData.description or modelData.id
+        note = (modelData.app_id or "Unknown app") +(modelData.active ? "" : " · not running")
+        tip = "Shortcut \"" + modelData.id + "\" of " +(modelData.app_id or "an app") +(modelData.preferred_trigger ? ". The app suggested " + modelData.preferred_trigger + "." : ".")
+        # qml:ShortcutsPane.qml:266 (Row)
+        ui.Row
+          spacing = 6
+          # qml:ShortcutsPane.qml:268 (KeyCapture)
+          ui.KeyCapture
+            keys = gr.modelData.trigger or ""
+            onCaptured = c => { const other = Binds.conflict(c, gr.modelData.trigger or ""); if(other) Binds.globalError = ` $ { Binds.pretty(c) } is already used for “ $ { other.title } ”.Pick other keys.`; else Binds.setGlobal(gr.modelData, c); }
+          # qml:ShortcutsPane.qml:276 (PushButton)
+          ui.PushButton
+            text = "Clear"
+            enabled = !!gr.modelData.trigger
+            tooltip = "Take the keys away from this app shortcut."
+            onClicked = Binds.setGlobal(gr.modelData, null)
+  # qml:ShortcutsPane.qml:286 (Label)
+  ui.Label
+    visible = Binds.globalError != = ""
+    Layout.fillWidth = true
+    text = Binds.globalError
+    color = Theme.bad
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:ShortcutsPane.qml:295 (Label)
+  ui.Label
+    visible = Binds.error != = ""
+    Layout.fillWidth = true
+    text = Binds.error
+    color = Theme.bad
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:ShortcutsPane.qml:303 (RowLayout)
+  ui.Row
+    Layout.fillWidth = true
+    # qml:ShortcutsPane.qml:305 (Item)
+    ui.Box
+      Layout.fillWidth = true
+    # qml:ShortcutsPane.qml:306 (PushButton)
+    ui.PushButton
+      text = "Reset All Shortcuts"
+      enabled = Object.keys(Binds.overrides).length > 0
+      tooltip = "Forget every change made here and use arbor's default shortcuts."
+      onClicked = Binds.resetAll()

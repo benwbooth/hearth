@@ -1,0 +1,56 @@
+## Auto-ported from Mouse.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml:Mouse.qml:11 (Singleton)
+ui.Singleton
+  id = root
+  mut speed: i64 = - 0.1
+  mut acceleration: bool = true
+  mut naturalScroll: bool = true
+  mut tapToClick: bool = true
+  mut loaded: bool = false
+  # qml:Mouse.qml:20
+  def set key:Any value:Any -> Any
+    { root[key] = value; save(); apply(); }
+  # qml:Mouse.qml:25
+  def save -> Any
+    { file.setText(JSON.stringify({ speed : root.speed, acceleration : root.acceleration, naturalScroll : root.naturalScroll, tapToClick : root.tapToClick }, null, 2)); }
+  # qml:Mouse.qml:29
+  def apply -> Any
+    { const s = Math.round(root.speed * 100) / 100; const profile = root.acceleration ? "adaptive" : "flat"; if(Compositor.isArbor) { ArborConfig.write("arbor-input.kdl", ` input { mouse { accel - speed $ { s } accel - profile "${profile}" } touchpad { accel - speed $ { s } accel - profile "${profile}" $ { root.tapToClick ? "        tap\n" : "" } $ { root.naturalScroll ? "        natural-scroll\n" : "" } } } cursor { xcursor - theme "${root.cursorTheme}" xcursor - size $ { root.cursorSize } } `,(ok, err) => { if(!ok) console.warn("hearth: arbor-input.kdl not written:", err); }); } }
+  cursorChoice: String = Settings.appearance.cursor or "adwaita"
+  cursorTheme: String = cursorChoice == = "macos" and macInstalled ? "macOS" : cursorChoice == = "adwaita" and adwaitaInstalled ?
+  Adwaita = "breeze_cursors"
+  cursorSize: i64 = cursorTheme == = "macOS" ? 28 : 24
+  mut macInstalled: bool = false
+  mut adwaitaInstalled: bool = false
+  # qml:Mouse.qml:68 (Process)
+  ui.Process
+    id = findTheme
+    running = true
+    command = ["hearth-sys", "check", "icons:macOS/cursors", "icons:Adwaita/cursors"]
+    stdout:
+      # qml:Mouse.qml:72 (StdioCollector)
+      ui.StdioCollector
+        onStreamFinished = { let c = { }; try { c = JSON.parse(text); } catch(e) { } root.macInstalled = !!c["icons:macOS/cursors"]; root.adwaitaInstalled = !!c["icons:Adwaita/cursors"]; root.applyCursor(); }
+  onCursorThemeChanged = applyCursor()
+  # qml:Mouse.qml:83
+  def applyCursor -> Any
+    { if(findTheme.running) return; if(Compositor.isArbor) apply(); appCursorProc.command =["hearth-sys", "cursor", cursorTheme, String(cursorSize)]; appCursorProc.running = true; }
+  # qml:Mouse.qml:92 (Process)
+  ui.Process
+    id = cursorProc
+  # qml:Mouse.qml:93 (Process)
+  ui.Process
+    id = appCursorProc
+  # qml:Mouse.qml:94 (FileView)
+  ui.FileView
+    id = file
+    path = (Quickshell.env("XDG_CONFIG_HOME") or(Quickshell.env("HOME") + "/.config")) + "/hearth/mouse.json"
+    blockLoading = true
+    printErrors = false
+    onLoaded = { try { const d = JSON.parse(text()); if(typeof d.speed == = "number") root.speed = d.speed; if(typeof d.acceleration == = "boolean") root.acceleration = d.acceleration; if(typeof d.naturalScroll == = "boolean") root.naturalScroll = d.naturalScroll; if(typeof d.tapToClick == = "boolean") root.tapToClick = d.tapToClick; root.loaded = true; root.apply(); } catch(e) { } }

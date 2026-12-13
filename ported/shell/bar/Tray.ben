@@ -1,0 +1,371 @@
+## Auto-ported from Tray.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Services . SystemTray
+# qml_import ../widgets
+# qml_import ../services
+# qml_import ..
+# qml:Tray.qml:14 (Row)
+ui.Row
+  id = root
+  spacing = 0
+  mut overflowKeys: Any = []
+  overflowAnchor: Item = more
+  chevron: Item = more
+  mut sniOverflow: i64 = 0
+  mut menuRows: Any = []
+  iconsShow: String = BarItems.show("trayicons")
+  items: Any = SystemTray.items.values.filter(i => i.id != = "Fcitx")
+  # qml:Tray.qml:36
+  def orderKey sni:Any -> Any
+    { return String(sni.title or sni.id or "").toLowerCase(); }
+  savedOrder: Any = Settings.menubar.trayOrder or[]
+  # qml:Tray.qml:38
+  def sorted list:Any -> Any
+    { const rank = sni => savedOrder.indexOf(orderKey(sni)); const fresh = list.filter(i => rank(i) < 0); return fresh.concat(list.filter(i => rank(i) >= 0).sort((a, b) => rank(a) - rank(b))); }
+  shownItems: Any = iconsShow == = "hidden" ?[] : sorted(items.filter(i => i.status != = Status.Passive))
+  hiddenItems: Any = iconsShow == = "hidden" ?[] : sorted(items.filter(i => i.status == = Status.Passive))
+  sniInMenu: i64 = iconsShow == = "overflow" ? shownItems.length : Math.min(sniOverflow, shownItems.length)
+  barItems: Any = shownItems.slice(sniInMenu)
+  menuShown: Any = shownItems.slice(0, sniInMenu)
+  menuItems: Any = menuShown.concat(hiddenItems)
+  chevronWidth: i64 = more.implicitWidth
+  mut drag: TrayDrag = null
+  # qml:Tray.qml:58 (TrayDrag)
+  ui.TrayDrag
+    id = barDrag
+    rep = barRep
+    list = root.barItems
+  # qml:Tray.qml:61
+  def save group:Any from:Any to:Any -> Any
+    { if(to == = from or to < 0) return; const g = group.slice(); g.splice(to, 0, g.splice(from, 1)[0]); const all = group == = barItems ? menuShown.concat(g, hiddenItems) : g.concat(barItems); const keys = all.map(orderKey); const order = keys.concat(savedOrder.filter(k => keys.indexOf(k) < 0)); Qt.callLater(() => Settings.set("menubar.trayOrder", order)); }
+  TrayDrag:
+    # qml:Tray.qml:74 (QtObject)
+    ui.QtObject
+      id = td
+      mut rep: Repeater = None
+      mut list: Any = None
+      mut index: i64 = - 1
+      mut dx: i64 = 0
+      mut dy: i64 = 0
+      dropIndex: i64 = { if(index < 0) return - 1; const me = rep.itemAt(index); if(!me) return index; const cx = me.x + dx + me.width / 2, cy = me.y + dy + me.height / 2; let best = index, bestD = Infinity; for(let j = 0; j < rep.count; j + +) { const it = rep.itemAt(j); if(!it) continue; const d = Math.hypot(it.x + it.width / 2 - cx, it.y + it.height / 2 - cy); if(d < bestD) { bestD = d; best = j; } } return best; }
+      # qml:Tray.qml:99
+      def shift j:Any -> Any
+        { if(index < 0 or j == = index) return Qt.point(0, 0); let k = j; if(index < dropIndex and j > index and j <= dropIndex) k = j - 1; else if(dropIndex < index and j >= dropIndex and j < index) k = j + 1; const a = rep.itemAt(j), b = rep.itemAt(k); return a and b ? Qt.point(b.x - a.x, b.y - a.y) : Qt.point(0, 0); }
+      # qml:Tray.qml:107
+      def start i:Any -> Any
+        { dx = 0; dy = 0; index = i; root.drag = td; }
+      # qml:Tray.qml:108
+      def end apply:Any -> Any
+        { const from = index, to = dropIndex; index = - 1; dx = 0; dy = 0; if(root.drag == = td) root.drag = null; if(apply) root.save(list, from, to); }
+  # qml:Tray.qml:116 (Repeater)
+  ui.List
+    id = barRep
+    model = root.barItems
+    delegate:
+      # qml:Tray.qml:119 (TrayItem)
+      ui.TrayItem
+  # qml:Tray.qml:122 (Indicator)
+  ui.Indicator
+    id = more
+    implicitWidth = 26
+    icon = "arrow-up"
+    ipcName = "more"
+    tooltip = root.menuRows.length > 0 ? "More menu bar items" : "Show hidden icons"
+    tooltipSub = root.menuRows.length > 0 ? "App icons and items that don't fit the menu bar" : ""
+    shown = root.menuItems.length > 0 or root.menuRows.length > 0
+    popupContent:
+      # qml:Tray.qml:130 (Column)
+      ui.Column
+        id = list
+        spacing = 6
+        width = Math.max(grid.implicitWidth, root.menuRows.length > 0 ? 400 : 0)
+        # qml:Tray.qml:134 (Grid)
+        ui.Grid
+          id = grid
+          visible = root.menuItems.length > 0
+          columns = 6
+          spacing = 2
+          # qml:Tray.qml:139 (Repeater)
+          ui.List
+            id = menuRep
+            model = root.menuItems
+            delegate:
+              # qml:Tray.qml:142 (TrayItem)
+              ui.TrayItem
+                inMenu = true
+                drag = menuDrag
+          # qml:Tray.qml:145 (TrayDrag)
+          ui.TrayDrag
+            id = menuDrag
+            rep = menuRep
+            list = root.menuItems
+        # qml:Tray.qml:151 (Rectangle)
+        ui.Rect
+          visible = grid.visible and root.menuRows.length > 0
+          width = parent.width
+          height = 1
+          color = Theme.border
+        # qml:Tray.qml:157 (Repeater)
+        ui.List
+          model = root.menuRows
+          delegate:
+            # qml:Tray.qml:159 (OverflowRow)
+            ui.OverflowRow
+              width = list.width
+  # qml:Tray.qml:168 (BarPopup)
+  ui.BarPopup
+    id = trayMenu
+    mut sni: Any = null
+    anchorItem = more
+    align = "start"
+    padding = 0
+    bare = true
+    # qml:Tray.qml:175
+    def show sni:Any anchor:Any -> Any
+      { if(open and trayMenu.sni == = sni) { close(); return; } open = false; trayMenu.sni = sni; trayMenu.anchorItem = anchor; open = true; }
+    # qml:Tray.qml:182 (Connections)
+    ui.Connections
+      target = TrayWindows
+      # qml:Tray.qml:184
+      def onMenuRequested sni:Any -> Any
+        { const i = root.barItems.indexOf(sni); const btn = i >= 0 ? barRep.itemAt(i) : null; trayMenu.show(sni, btn or more); }
+    # qml:Tray.qml:190 (Loader)
+    ui.Loader
+      active = trayMenu.visible and !!trayMenu.sni
+      sourceComponent:
+        # qml:Tray.qml:193 (DBusMenuList)
+        ui.DBusMenuList
+          qsMenu = trayMenu.sni ? trayMenu.sni.menu : null
+          onDone = trayMenu.close()
+  OverflowRow:
+    # qml:Tray.qml:204 (MouseArea)
+    ui.MouseArea
+      id = row
+      mut modelData: Any = None
+      target: Any = modelData.item
+      key: String = modelData.key
+      isMap: bool = key == = "workspaces"
+      isMonitor: bool = key.startsWith("treetop.")
+      implicitHeight = isMap ? mapRow.implicitHeight + 8 : 32
+      hoverEnabled = true
+      acceptedButtons = isMap ? Qt.NoButton : Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+      onClicked = mouse => { if(isMonitor) { target.toggleTreetop(); more.popup.close(); return; } if(mouse.button == = Qt.LeftButton) { more.popup.close(); const t = target; if(key == = "notifications") Notifications.toggleCenter(); else if(key == = "search") Search.toggle(); else if(t.overflowActivate) Qt.callLater(() => t.overflowActivate()); } else if(mouse.button == = Qt.RightButton and target.rightClicked) target.rightClicked(); else if(mouse.button == = Qt.MiddleButton and key == = "notifications") Notifications.toggleDnd(); else if(mouse.button == = Qt.MiddleButton and target.middleClicked) target.middleClicked(); }
+      # qml:Tray.qml:226 (WheelNotches)
+      ui.WheelNotches
+        id = rowNotches
+      onWheel = w => { if(!target.scrolled) return; const n = rowNotches.feed(w); for(let i = 0; i < Math.min(Math.abs(n), 5); i + +) target.scrolled(n > 0 ? 120 : - 120); }
+      # qml:Tray.qml:233 (Rectangle)
+      ui.Rect
+        anchors.fill = parent
+        radius = Theme.radius
+        color = row.containsMouse and !row.isMap ? Theme.hover : "transparent"
+      # qml:Tray.qml:238 (Row)
+      ui.Row
+        id = mapRow
+        visible = row.isMap
+        x = 8
+        anchors.verticalCenter = parent.verticalCenter
+        spacing = 10
+        # qml:Tray.qml:244 (Label)
+        ui.Label
+          text = "Workspaces"
+          color = Theme.fgDim
+          anchors.verticalCenter = parent.verticalCenter
+        # qml:Tray.qml:245 (Workspaces)
+        ui.Workspaces
+          screen = root.QsWindow.window ? root.QsWindow.window.screen : null
+          fg = Theme.fg
+          anchors.verticalCenter = parent.verticalCenter
+      # qml:Tray.qml:251 (Row)
+      ui.Row
+        visible = !row.isMap
+        x = 8
+        anchors.verticalCenter = parent.verticalCenter
+        spacing = 10
+        # qml:Tray.qml:256 (Icon)
+        ui.Icon
+          anchors.verticalCenter = parent.verticalCenter
+          implicitSize = 18
+          name = row.isMonitor ? "utilities-system-monitor" :(row.target.icon or "")
+          fallback = row.isMonitor ? "application-x-executable" :(row.target.iconFallback or "application-x-executable")
+        # qml:Tray.qml:262 (Label)
+        ui.Label
+          anchors.verticalCenter = parent.verticalCenter
+          text = row.isMonitor ? BarItems.label(row.key) : String(row.target.tooltip or BarItems.label(row.key))
+          elide = Text.ElideRight
+          width = Math.max(40, Math.min(implicitWidth, row.width - 8 - 28 - value.implicitWidth - 24))
+      # qml:Tray.qml:269 (Label)
+      ui.Label
+        id = value
+        visible = !row.isMap
+        anchors.right = parent.right
+        anchors.rightMargin = 10
+        anchors.verticalCenter = parent.verticalCenter
+        color = Theme.fgDim
+        text = row.isMonitor ? row.target.compactText : String(row.target.text or "")
+      # qml:Tray.qml:278 (Tooltip)
+      ui.Tooltip
+        anchorItem = row
+        hovered = row.containsMouse and !row.isMap
+        text = row.isMonitor ? "Open treetop" : String(row.target.tooltip or "")
+        subtext = row.isMonitor ? "" : String(row.target.tooltipSub or "")
+  TrayItem:
+    # qml:Tray.qml:286 (BarButton)
+    ui.BarButton
+      id = item
+      mut modelData: Any = None
+      mut inMenu: bool = false
+      implicitWidth = Theme.menuBarItemWidth
+      icon = modelData.icon
+      monochrome = Settings.menubar.monochromeIcons != = false and / symbolic | panel | tray | indicator | - mono / i.test(String(modelData.icon))
+      colorKey: String = String(modelData.title or modelData.id or "").toLowerCase()
+      keepColor: bool = (Settings.menubar.colorTrayApps or["treetop"]).indexOf(colorKey) >= 0
+      adaptive = Settings.menubar.monochromeIcons != = false and !monochrome and !keepColor
+      toneOnly = 1
+      tooltip = modelData.tooltipTitle or modelData.title or modelData.id
+      tooltipSub = modelData.tooltipDescription
+      # qml:Tray.qml:309
+      def showMenu -> Any
+        { trayMenu.show(modelData, inMenu ? more : item); }
+      mut index: i64 = None
+      mut drag: TrayDrag = barDrag
+      mut ctrlPress: bool = false
+      mut pressAt: point = Qt.point(0, 0)
+      dragged: bool = drag.index == = index
+      shift: point = drag.shift(index)
+      z = dragged ? 2 : 0
+      opacity = dragged ? 0.85 : 1
+      transform:
+        # qml:Tray.qml:321 (Translate)
+        ui.Translate
+          x = item.dragged ? item.drag.dx : item.shift.x
+          y = item.dragged ? item.drag.dy : item.shift.y Behavior on
+          x:
+            enabled = !item.dragged
+            duration = 150
+            type = Easing.OutCubic
+      y:
+        enabled = !item.dragged
+        duration = 150
+        type = Easing.OutCubic
+# qml:Tray.qml:327 (onPressed)
+ui.onPressed
+# qml:Tray.qml:327 (:)
+ui.:
+# qml:Tray.qml:327 (mouse)
+ui.mouse
+# qml:Tray.qml:327 (=>)
+ui.=>
+# qml:Tray.qml:334 (onPositionChanged)
+ui.onPositionChanged
+# qml:Tray.qml:334 (:)
+ui.:
+# qml:Tray.qml:334 (mouse)
+ui.mouse
+# qml:Tray.qml:334 (=>)
+ui.=>
+# qml:Tray.qml:341 (onReleased)
+ui.onReleased
+# qml:Tray.qml:341 (:)
+ui.:
+# qml:Tray.qml:341 (if)
+ui.if
+# qml:Tray.qml:341 (()
+ui.(
+# qml:Tray.qml:341 (dragged)
+ui.dragged
+# qml:Tray.qml:341 ())
+ui.)
+# qml:Tray.qml:341 (drag.end)
+ui.drag.end
+# qml:Tray.qml:341 (()
+ui.(
+# qml:Tray.qml:341 (true)
+ui.true
+# qml:Tray.qml:341 ())
+ui.)
+# qml:Tray.qml:342 (onCanceled)
+ui.onCanceled
+# qml:Tray.qml:342 (:)
+ui.:
+# qml:Tray.qml:342 (if)
+ui.if
+# qml:Tray.qml:342 (()
+ui.(
+# qml:Tray.qml:342 (dragged)
+ui.dragged
+# qml:Tray.qml:342 ())
+ui.)
+# qml:Tray.qml:342 (drag.end)
+ui.drag.end
+# qml:Tray.qml:342 (()
+ui.(
+# qml:Tray.qml:342 (false)
+ui.false
+# qml:Tray.qml:342 ())
+ui.)
+# qml:Tray.qml:348 (function)
+ui.function
+# qml:Tray.qml:348 (openApp)
+ui.openApp
+# qml:Tray.qml:348 (()
+ui.(
+# qml:Tray.qml:348 ())
+ui.)
+# qml:Tray.qml:352 (onClicked)
+ui.onClicked
+# qml:Tray.qml:352 (:)
+ui.:
+# qml:Tray.qml:352 (mouse)
+ui.mouse
+# qml:Tray.qml:352 (=>)
+ui.=>
+  ):
+  ):
+# qml:Tray.qml:359 (onWheel)
+ui.onWheel
+# qml:Tray.qml:359 (:)
+ui.:
+# qml:Tray.qml:359 (w)
+ui.w
+# qml:Tray.qml:359 (=>)
+ui.=>
+# qml:Tray.qml:359 (modelData.scroll)
+ui.modelData.scroll
+# qml:Tray.qml:359 (()
+ui.(
+# qml:Tray.qml:359 (w.angleDelta.y)
+ui.w.angleDelta.y
+# qml:Tray.qml:359 (!=)
+ui.!=
+# qml:Tray.qml:359 (=)
+ui.=
+# qml:Tray.qml:359 (0)
+ui.0
+# qml:Tray.qml:359 (?)
+ui.?
+# qml:Tray.qml:359 (w.angleDelta.y)
+ui.w.angleDelta.y
+# qml:Tray.qml:359 (:)
+ui.:
+# qml:Tray.qml:359 (w.angleDelta.x)
+ui.w.angleDelta.x
+# qml:Tray.qml:359 (,)
+ui.,
+# qml:Tray.qml:360 (w.angleDelta.y)
+ui.w.angleDelta.y
+# qml:Tray.qml:360 (==)
+ui.==
+# qml:Tray.qml:360 (=)
+ui.=
+# qml:Tray.qml:360 (0)
+ui.0
+# qml:Tray.qml:360 ())
+ui.)
+# qml:Tray.qml:361 (})
+ui.}
+# qml:Tray.qml:362 (})
+ui.}

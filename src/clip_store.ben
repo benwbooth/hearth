@@ -1,0 +1,122 @@
+## Ported from `ported/helpers-rs/helpers/src/clipboard.ben` (originally `clipboard.rs`).
+## Reads and writes Hearth's `<db>.d/` clipboard store (`<id>.data` + `<id>.json`),
+## plus live Wayland clipboard paste/copy via `wl-paste` / `wl-copy`.
+import env
+import fs
+import json
+import process
+import string
+
+struct ClipMeta
+  id: i64
+  mime: String
+  preview: String
+
+def _sh_q s:String -> String
+  "'${s.replacen "'" "'\\''" 256}'"
+
+def default_store_dir -> String
+  env_db = (env.get "HEARTH_CLIP_DB") ?? ""
+  if not env_db.is_empty
+    return "${env_db}.d"
+  home = (env.get "HOME") ?? "/tmp"
+  "${home}/.local/share/hearth/clipboard.db.d"
+
+## Ported from `clipboard.ben::ibytes`
+def ibytes n:i64 -> String
+  if n < 1024
+    return "${n} B"
+  if n < 1048576
+    return "${n / 1024} KiB"
+  if n < 1073741824
+    return "${n / 1048576} MiB"
+  "${n / 1073741824} GiB"
+
+## Ported from `clipboard.ben::sniff_mime`
+def sniff_mime d:String -> String
+  if d.length >= 4 and (str_byte_at d 0) == 137 and (str_byte_at d 1) == 80 and (str_byte_at d 2) == 78 and (str_byte_at d 3) == 71
+    return "image/png"
+  if d.length >= 3 and (str_byte_at d 0) == 255 and (str_byte_at d 1) == 216 and (str_byte_at d 2) == 255
+    return "image/jpeg"
+  if d.starts_with "GIF8"
+    return "image/gif"
+  "text/plain"
+
+## Ported from `clipboard.ben::preview`
+def make_preview text:String mime:String -> String
+  mut eff_mime = mime
+  if eff_mime == "text/plain"
+    eff_mime = sniff_mime text
+  if eff_mime.starts_with "image/"
+    return "[[ binary data ${ibytes text.length} ${eff_mime[6:]} ]]"
+  cleaned = (text.replacen "\n" " " 512).replacen "\t" " " 512
+  t = cleaned.trim
+  if t.length > 120
+    return "${t[0:117]}..."
+  t
+
+## Lists stored items from `<db>.d/` (newest first, up to `limit`).
+def store_list limit:i64=20 -> Array[ClipMeta]
+  dir = default_store_dir
+  mut out: Array[ClipMeta] = []
+  if not (fs.path_exists dir)
+    return out
+  mut ids: Array[i64] = []
+  for fname in fs.list_dir dir
+    if fname.ends_with ".json"
+      stem = fname[0:(fname.length - 5)]
+      id = string.parse_i64 stem -1
+      if id >= 0
+        ids.push id
+  ## Sort descending (newest = highest id, matching Store_ids)
+  mut i: i64 = 0
+  while i < ids.length
+    mut j = i + 1
+    while j < ids.length
+      if ids[j] > ids[i]
+        tmp = ids[i]
+        ids.set i ids[j]
+        ids.set j tmp
+      j += 1
+    i += 1
+  mut k: i64 = 0
+  while k < ids.length and out.length < limit
+    id = ids[k]
+    raw = (fs.read_text "${dir}/${id}.json") ?? ""
+    if not raw.is_empty
+      j = json.parse raw
+      mime = (j.get "mime").as_str ?? "text/plain"
+      prev = (j.get "preview").as_str ?? ""
+      if not prev.is_empty
+        out.push (ClipMeta { id: id, mime: mime, preview: prev })
+    k += 1
+  out
+
+def store_add_text text:String -> i64
+  if text.trim.is_empty
+    return -1
+  dir = default_store_dir
+  _ = fs.mkdir_p dir
+  existing = store_list 200
+  mut next_id: i64 = 1
+  if existing.length > 0
+    next_id = existing[0].id + 1
+  _ = fs.write_text "${dir}/${next_id}.data" text
+  prev = make_preview text "text/plain"
+  meta_json = json.obj [
+    json.kv "mime" "text/plain",
+    json.kv "preview" prev,
+    json.kv "sha" "${text.length}"
+  ]
+  _ = fs.write_text "${dir}/${next_id}.json" meta_json
+  next_id
+
+def paste_live -> String
+  r = process.run_sh "wl-paste --no-newline 2>/dev/null || true"
+  if r.is_ok
+    return r.value_or ""
+  ""
+
+def copy_live text:String -> bool
+  r = process.run_sh "printf '%s' ${_sh_q text} | wl-copy 2>/dev/null"
+  r.is_ok

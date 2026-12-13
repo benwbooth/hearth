@@ -1,0 +1,403 @@
+## Auto-ported from CloudDrivesPane.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml_import ../../widgets
+# qml_import ../..
+# qml_import RcloneGuides.js as Guides
+# qml_import CloudIcons.js as CloudIcons
+# qml:CloudDrivesPane.qml:18 (ColumnLayout)
+ui.Column
+  id = pane
+  Layout.fillWidth = true
+  width = parent ? parent.width : 600
+  spacing = 10
+  mut mode: String = "list"
+  mut drives: Any = []
+  mut loaded: bool = false
+  mut providers: Any = []
+  mut provider: Any = null
+  mut status: String = ""
+  mut statusBad: bool = false
+  mut tests: Any = ({ }
+  mut confirmRemove: String = ""
+  mut renaming: String = ""
+  testMode: bool = Quickshell.env("HEARTH_RCLONE_TEST") != = ""
+  # qml:CloudDrivesPane.qml:36
+  def say msg:Any bad:Any -> Any
+    { status = msg; statusBad = !!bad; }
+  # qml:CloudDrivesPane.qml:40
+  def call args:Any cb:Any input:Any -> Any
+    { const j = jobComp.createObject(pane, { command :["hearth-rclone"].concat(args), cb : cb, input : input or "" }); j.running = true; return j; }
+  # qml:CloudDrivesPane.qml:45 (Component)
+  ui.Component
+    id = jobComp
+    # qml:CloudDrivesPane.qml:47 (Process)
+    ui.Process
+      id = job
+      mut cb: Any = None
+      mut input: String = None
+      stdinEnabled = input != = ""
+      onStarted = if(input != = "") write(input + "\n")
+      stdout:
+        # qml:CloudDrivesPane.qml:53 (StdioCollector)
+        ui.StdioCollector
+          onStreamFinished = { let r = null; try { r = JSON.parse(text.trim().split("\n").pop()); } catch(e) { } if(!r) r = { ok : false, error : "hearth-rclone didn't answer (is rclone installed?)." }; if(job.cb) job.cb(r); job.destroy(); }
+  # qml:CloudDrivesPane.qml:65
+  def openUrl u:Any -> Any
+    { if(testMode) { console.log("hearth-rclone test: would open " + u); return; } Qt.openUrlExternally(u); }
+  # qml:CloudDrivesPane.qml:69
+  def refresh -> Any
+    { call(["drives"], r => { pane.loaded = true; if(r.ok) pane.drives = r.drives; else pane.say(r.error, true); }); }
+  Component.onCompleted = refresh()
+  logoDir: String = Quickshell.env("HEARTH_CLOUD_ICONS") or ""
+  # qml:CloudDrivesPane.qml:80
+  def iconFor key:Any -> Any
+    { key = String(key or ""); if(logoDir and CloudIcons.icons[key]) return logoDir + "/" + CloudIcons.file(key); const type = key.split(":")[0]; if(type != = key and logoDir and CloudIcons.icons[type]) return logoDir + "/" + CloudIcons.file(type); if(["sftp", "ftp", "smb", "webdav", "http", "hdfs", "filescom"].indexOf(type) >= 0) return "network-server"; if(type == = "crypt") return "folder-locked"; if(type == = "local" or type == = "alias" or type == = "memory") return "folder"; if(["union", "combine", "chunker", "hasher", "compress", "cache", "archive"].indexOf(type) >= 0) return "folder-cloud"; if(type == = "drive" or type == = "google photos" or type == = "google cloud storage") return "folder-gdrive"; if(type == = "dropbox") return "folder-dropbox"; return "folder-cloud"; }
+  # qml:CloudDrivesPane.qml:93
+  def typeTitle type:Any summary:Any -> Any
+    { const g = Guides.guides[type]; if(type == = "s3" and summary) { const sg = Guides.guides["s3:" + summary.split(" · ")[0]]; if(sg) return sg.title; } return g ? g.title : type; }
+  mut pendingKey: String = ""
+  # qml:CloudDrivesPane.qml:106
+  def open arg:Any -> Any
+    { arg = String(arg or ""); if(arg.startsWith("add")) { pendingKey = arg.slice(4); startAdd(); } else if(arg.startsWith("edit:")) { const n = arg.slice(5); const go =() => { const d = pane.drives.find(x => x.name == = n); if(d) pane.edit(d); }; if(loaded) go(); else call(["drives"], r => { pane.loaded = true; if(r.ok) pane.drives = r.drives; go(); }); } else { mode = "list"; wizLoader.active = false; } }
+  # qml:CloudDrivesPane.qml:115
+  def takePending -> Any
+    { if(!pendingKey) return; const p = providers.find(x => x.key == = pendingKey); pendingKey = ""; if(p) pick(p); }
+  # qml:CloudDrivesPane.qml:121
+  def startAdd -> Any
+    { mode = "pick"; say("", false); search.text = ""; Qt.callLater(() => search.input.forceActiveFocus()); if(!providers.length) call(["providers"], r => { if(r.ok) pane.providers = r.providers.filter(p => !(p.name == = "s3" and !p.preset.provider)); else pane.say(r.error, true); pane.takePending(); }); else takePending(); }
+  # qml:CloudDrivesPane.qml:130
+  def pick p:Any -> Any
+    { provider = p; mode = "wizard"; wizLoader.active = true; wizLoader.setSource("CloudDriveWizard.qml", { host : pane, provider : p }); }
+  # qml:CloudDrivesPane.qml:136
+  def edit d:Any -> Any
+    { const preset = { }; provider = { key : d.type, name : d.type, title : typeTitle(d.type, d.summary), preset : preset }; mode = "wizard"; wizLoader.active = true; wizLoader.setSource("CloudDriveWizard.qml", { host : pane, provider : provider, editName : d.name }); }
+  # qml:CloudDrivesPane.qml:143
+  def test name:Any -> Any
+    { const t = Object.assign({ }, tests); t[name] = { ok : true, text : "Checking…" }; tests = t; call(["test", name], r => { const t2 = Object.assign({ }, pane.tests); t2[name] = { ok : !!r.ok, text : r.ok ? r.summary : r.error }; pane.tests = t2; }); }
+  # qml:CloudDrivesPane.qml:147
+  def remove name:Any -> Any
+    { confirmRemove = ""; call(["delete", name], r => { if(r.ok) pane.say("Removed “" + name + "”.", false); else pane.say(r.error, true); pane.refresh(); }); }
+  # qml:CloudDrivesPane.qml:151
+  def rename old:Any nw:Any -> Any
+    { renaming = ""; if(!nw.trim() or nw.trim() == = old) return; call(["rename", old, nw.trim()], r => { if(r.ok) pane.say("Renamed to “" + r.name + "”. Apps that remembered the old name need it picked again.", false); else pane.say(r.error, true); pane.refresh(); }); }
+  # qml:CloudDrivesPane.qml:158 (RowLayout)
+  ui.Row
+    visible = pane.mode == = "list"
+    Layout.fillWidth = true
+    # qml:CloudDrivesPane.qml:161 (Label)
+    ui.Label
+      text = "Cloud Drives"
+      font.pointSize = Theme.fontSize + 2
+      font.weight = Font.Bold
+      Layout.fillWidth = true
+    # qml:CloudDrivesPane.qml:162 (PushButton)
+    ui.PushButton
+      text = "Add Cloud Drive…"
+      tooltip = "Google Drive, OneDrive, Dropbox, iCloud, S3, SFTP and about 70 more, with step-by-step help"
+      onClicked = pane.startAdd()
+  # qml:CloudDrivesPane.qml:168 (Label)
+  ui.Label
+    visible = pane.mode == = "list"
+    Layout.fillWidth = true
+    text = "Drives set up here are rclone's: the Files app and anything else that uses rclone can open them."
+    color = Theme.fgDim
+    font.pointSize = Theme.smallFontSize
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:CloudDrivesPane.qml:177 (SettingsGroup)
+  ui.SettingsGroup
+    visible = pane.mode == = "list"
+    # qml:CloudDrivesPane.qml:179 (Label)
+    ui.Label
+      visible = pane.drives.length == = 0
+      width = parent.width
+      height = 44
+      text = pane.loaded ? "No cloud drives yet." : "Loading…"
+      color = Theme.fgDim
+    # qml:CloudDrivesPane.qml:186 (Repeater)
+    ui.List
+      model = pane.drives
+      # qml:CloudDrivesPane.qml:188 (Item)
+      ui.Box
+        id = dr
+        mut modelData: Any = None
+        mut index: i64 = None
+        width = parent.width
+        height = 54 +(testLine.visible ? testLine.implicitHeight + 4 : 0)
+        t: Any = pane.tests[modelData.name]
+        # qml:CloudDrivesPane.qml:195 (SettingsDivider)
+        ui.SettingsDivider
+          visible = dr.index > 0
+        # qml:CloudDrivesPane.qml:196 (RowLayout)
+        ui.Row
+          x = 0
+          y = 9
+          width = parent.width
+          height = 36
+          spacing = 10
+          # qml:CloudDrivesPane.qml:202 (Icon)
+          ui.Icon
+            implicitSize = 28
+            name = pane.iconFor(dr.modelData.type == = "s3" and dr.modelData.summary ? "s3:" + dr.modelData.summary.split(" · ")[0] : dr.modelData.type)
+            fallback = "folder-cloud"
+          # qml:CloudDrivesPane.qml:203 (ColumnLayout)
+          ui.Column
+            Layout.fillWidth = true
+            spacing = 0
+            visible = pane.renaming != = dr.modelData.name
+            # qml:CloudDrivesPane.qml:207 (Label)
+            ui.Label
+              Layout.fillWidth = true
+              text = dr.modelData.name
+            # qml:CloudDrivesPane.qml:208 (Label)
+            ui.Label
+              Layout.fillWidth = true
+              text = pane.typeTitle(dr.modelData.type, dr.modelData.summary) +(dr.modelData.summary ? "  ·  " + dr.modelData.summary : "")
+              color = Theme.fgDim
+              font.pointSize = Theme.smallFontSize
+          # qml:CloudDrivesPane.qml:215 (TextBox)
+          ui.TextBox
+            id = renameBox
+            visible = pane.renaming == = dr.modelData.name
+            Layout.fillWidth = true
+            onVisibleChanged = if(visible) { text = dr.modelData.name; input.forceActiveFocus(); input.selectAll(); }
+            onAccepted = pane.rename(dr.modelData.name, text) input.
+            Keys.onEscapePressed = pane.renaming = ""
+          # qml:CloudDrivesPane.qml:223 (PushButton)
+          ui.PushButton
+            visible = pane.renaming == = dr.modelData.name
+            text = "Save"
+            primary = true
+            onClicked = pane.rename(dr.modelData.name, renameBox.text)
+          # qml:CloudDrivesPane.qml:228 (PushButton)
+          ui.PushButton
+            visible = pane.confirmRemove != = dr.modelData.name and pane.renaming != = dr.modelData.name
+            text = "Check"
+            tooltip = "See that the drive answers (and how full it is)"
+            onClicked = pane.test(dr.modelData.name)
+          # qml:CloudDrivesPane.qml:234 (PushButton)
+          ui.PushButton
+            visible = pane.confirmRemove != = dr.modelData.name and pane.renaming != = dr.modelData.name
+            text = "Settings…"
+            tooltip = "Change any of its settings (address, password, rclone's advanced options)"
+            onClicked = pane.edit(dr.modelData)
+          # qml:CloudDrivesPane.qml:240 (PushButton)
+          ui.PushButton
+            visible = pane.confirmRemove != = dr.modelData.name and pane.renaming != = dr.modelData.name
+            text = "Rename"
+            tooltip = "Change the name apps show for it"
+            onClicked = pane.renaming = dr.modelData.name
+          # qml:CloudDrivesPane.qml:246 (PushButton)
+          ui.PushButton
+            visible = pane.confirmRemove != = dr.modelData.name and pane.renaming != = dr.modelData.name
+            text = "Remove…"
+            destructive = true
+            tooltip = "Forget this drive on this computer (its files stay where they are)"
+            onClicked = pane.confirmRemove = dr.modelData.name
+          # qml:CloudDrivesPane.qml:253 (Label)
+          ui.Label
+            visible = pane.confirmRemove == = dr.modelData.name
+            text = "Remove it? Files stay online."
+            color = Theme.fgDim
+          # qml:CloudDrivesPane.qml:254 (PushButton)
+          ui.PushButton
+            visible = pane.confirmRemove == = dr.modelData.name
+            text = "Keep"
+            onClicked = pane.confirmRemove = ""
+          # qml:CloudDrivesPane.qml:255 (PushButton)
+          ui.PushButton
+            visible = pane.confirmRemove == = dr.modelData.name
+            text = "Remove"
+            destructive = true
+            onClicked = pane.remove(dr.modelData.name)
+        # qml:CloudDrivesPane.qml:257 (Label)
+        ui.Label
+          id = testLine
+          visible = !!dr.t
+          x = 38
+          y = 48
+          width = parent.width - 38
+          text = dr.t ? dr.t.text : ""
+          color = !dr.t or dr.t.text == = "Checking…" ? Theme.fgDim : dr.t.ok ? Theme.good : Theme.bad
+          font.pointSize = Theme.smallFontSize
+          wrapMode = Text.Wrap
+          elide = Text.ElideNone
+  # qml:CloudDrivesPane.qml:274 (RowLayout)
+  ui.Row
+    visible = pane.mode == = "pick"
+    Layout.fillWidth = true
+    spacing = 8
+    # qml:CloudDrivesPane.qml:278 (Label)
+    ui.Label
+      text = "Add a Cloud Drive"
+      font.pointSize = Theme.fontSize + 2
+      font.weight = Font.Bold
+      Layout.fillWidth = true
+    # qml:CloudDrivesPane.qml:279 (PushButton)
+    ui.PushButton
+      text = "Cancel"
+      onClicked = pane.mode = "list"
+  # qml:CloudDrivesPane.qml:281 (TextBox)
+  ui.TextBox
+    id = search
+    visible = pane.mode == = "pick"
+    Layout.fillWidth = true
+    placeholder = "Search: google, s3, nextcloud, sftp…"
+    onAccepted = { const f = plist.model.find(p => !p.header); if(f) pane.pick(f); }
+  # qml:CloudDrivesPane.qml:288 (Rectangle)
+  ui.Rect
+    visible = pane.mode == = "pick"
+    Layout.fillWidth = true
+    implicitHeight = 380
+    radius = Theme.popupRadius
+    color = Theme.bgAlt
+    border.color = Theme.border
+    clip = true
+    # qml:CloudDrivesPane.qml:296 (Label)
+    ui.Label
+      anchors.centerIn = parent
+      visible = pane.providers.length == = 0
+      text = "Asking rclone which kinds it knows…"
+      color = Theme.fgDim
+    # qml:CloudDrivesPane.qml:302 (ScrollAssist)
+    ui.ScrollAssist
+      flickable = plist
+    # qml:CloudDrivesPane.qml:303 (ListView)
+    ui.List
+      id = plist
+      anchors.fill = parent
+      anchors.margins = 4
+      clip = true
+      boundsBehavior = Flickable.StopAtBounds
+      model = { const q = search.text.trim().toLowerCase(); const m = pane.providers.filter(p => { if(!q) return true; const g = Guides.guides[p.key] or { }; return(p.title + " " + p.description + " " + p.key + " " +(g.title or "")).toLowerCase().indexOf(q) >= 0; }); const pop = m.filter(p => p.popular), rest = m.filter(p => !p.popular); return(pop.length ?[{ header : "Popular" }].concat(pop) :[]).concat(rest.length ?[{ header : pop.length ? "Everything else" : "Matches" }] :[]).concat(rest); }
+      delegate:
+        # qml:CloudDrivesPane.qml:320 (MouseArea)
+        ui.MouseArea
+          id = pr
+          mut modelData: Any = None
+          width = plist.width
+          height = modelData.header ? 28 : 40
+          hoverEnabled = !modelData.header
+          cursorShape = modelData.header ? Qt.ArrowCursor : Qt.PointingHandCursor
+          onClicked = if(!modelData.header) pane.pick(modelData)
+          g: Any = modelData.header ? null :(Guides.guides[modelData.key] or null)
+          # qml:CloudDrivesPane.qml:329 (Rectangle)
+          ui.Rect
+            anchors.fill = parent
+            radius = Theme.radius
+            color = pr.containsMouse ? Theme.hover : "transparent"
+          # qml:CloudDrivesPane.qml:330 (Label)
+          ui.Label
+            visible = !!pr.modelData.header
+            x = 8
+            anchors.bottom = parent.bottom
+            anchors.bottomMargin = 4
+            text = pr.modelData.header or ""
+            color = Theme.fgDim
+            font.pointSize = Theme.smallFontSize
+            font.weight = Font.DemiBold
+          # qml:CloudDrivesPane.qml:340 (RowLayout)
+          ui.Row
+            visible = !pr.modelData.header
+            x = 8
+            width = parent.width - 16
+            anchors.verticalCenter = parent.verticalCenter
+            spacing = 10
+            # qml:CloudDrivesPane.qml:346 (Icon)
+            ui.Icon
+              implicitSize = 22
+              name = pane.iconFor(pr.modelData.key or pr.modelData.name or "")
+              fallback = "folder-cloud"
+            # qml:CloudDrivesPane.qml:347 (ColumnLayout)
+            ui.Column
+              Layout.fillWidth = true
+              spacing = 0
+              # qml:CloudDrivesPane.qml:350 (Label)
+              ui.Label
+                Layout.fillWidth = true
+                text = pr.g and pr.g.title ? pr.g.title :(pr.modelData.title or "")
+              # qml:CloudDrivesPane.qml:351 (Label)
+              ui.Label
+                Layout.fillWidth = true
+                text = pr.g and pr.g.need ? pr.g.need :(pr.modelData.description or "")
+                color = Theme.fgDim
+                font.pointSize = Theme.smallFontSize
+            # qml:CloudDrivesPane.qml:358 (Label)
+            ui.Label
+              text = pr.modelData.key or ""
+              color = Theme.fgDim
+              font.pointSize = Theme.smallFontSize
+  # qml:CloudDrivesPane.qml:366 (Loader)
+  ui.Loader
+    id = wizLoader
+    Layout.fillWidth = true
+    active = false
+  # qml:CloudDrivesPane.qml:371 (Connections)
+  ui.Connections
+    target = wizLoader.item
+    ignoreUnknownSignals = true
+    # qml:CloudDrivesPane.qml:374
+    def onFinished created:Any -> Any
+      { const edited = wizLoader.item and wizLoader.item.editName != = ""; pane.mode = "list"; wizLoader.active = false; if(created) pane.say((edited ? "Saved “" : "Added “") + created + "”.", false); pane.refresh(); }
+  # qml:CloudDrivesPane.qml:383 (Label)
+  ui.Label
+    Layout.fillWidth = true
+    visible = pane.status != = "" and pane.mode == = "list"
+    text = pane.status
+    color = pane.statusBad ? Theme.bad : Theme.good
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:CloudDrivesPane.qml:394 (IpcHandler)
+  ui.IpcHandler
+    target = "clouddrives-test"
+    enabled = pane.testMode
+    # qml:CloudDrivesPane.qml:397
+    def add -> Any
+      : void { pane.startAdd(); }
+    # qml:CloudDrivesPane.qml:398
+    def find q:Any ::Any string:Any -> Any
+      : void { search.text = q; }
+    # qml:CloudDrivesPane.qml:399
+    def pick key:Any ::Any string:Any -> Any
+      : void { const p = pane.providers.find(x => x.key == = key); if(p) pane.pick(p); }
+    # qml:CloudDrivesPane.qml:400
+    def next -> Any
+      : void { if(wizLoader.item) wizLoader.item.next(); }
+    # qml:CloudDrivesPane.qml:401
+    def back -> Any
+      : void { if(wizLoader.item) wizLoader.item.back(); }
+    # qml:CloudDrivesPane.qml:402
+    def set name:Any ::Any string:Any value:Any ::Any string:Any -> Any
+      : void { if(wizLoader.item) wizLoader.item.setValue(name, value); }
+    # qml:CloudDrivesPane.qml:403
+    def answer v:Any ::Any string:Any -> Any
+      : void { if(wizLoader.item) wizLoader.item.answer = v; }
+    # qml:CloudDrivesPane.qml:404
+    def advanced -> Any
+      : void { if(wizLoader.item) wizLoader.item.showAdvanced = !wizLoader.item.showAdvanced; }
+    # qml:CloudDrivesPane.qml:405
+    def signinPreview -> Any
+      : void { if(wizLoader.item) { wizLoader.item.lastAsked = "config_is_local"; wizLoader.item.busy = true; wizLoader.item.waitingLong = true; } }
+    # qml:CloudDrivesPane.qml:406
+    def cancel -> Any
+      : void { if(wizLoader.item) wizLoader.item.cancel(); else pane.mode = "list"; }
+    # qml:CloudDrivesPane.qml:407
+    def check name:Any ::Any string:Any -> Any
+      : void { pane.test(name); }
+    # qml:CloudDrivesPane.qml:408
+    def edit name:Any ::Any string:Any -> Any
+      : void { const d = pane.drives.find(x => x.name == = name); if(d) pane.edit(d); }
+    # qml:CloudDrivesPane.qml:409
+    def page -> Any
+      : string { return pane.mode +(wizLoader.item ? ":" + wizLoader.item.page + ":" + wizLoader.item.stepIndex + ":" + wizLoader.item.error : ""); }
+    # qml:CloudDrivesPane.qml:410
+    def refresh -> Any
+      : void { pane.refresh(); }
+    # qml:CloudDrivesPane.qml:411
+    def open arg:Any ::Any string:Any -> Any
+      : void { pane.open(arg); }

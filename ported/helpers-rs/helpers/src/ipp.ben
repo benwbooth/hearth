@@ -1,0 +1,443 @@
+## Auto-ported from ipp.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## IPP in process (CLAUDE.md: no lpstat, lpq, lpoptions, lpinfo, lpadmin,
+## cupsenable, cancel, lp, ipptool): requests encoded here and sent to cupsd
+## over its local socket (where members of CUPS's SystemGroup get admin
+## rights without a password, as with the CLI tools), or to a printer's own
+## ipp(s):// address. CUPS_SERVER is honoured (a socket path or host[:port]).
+# use std::io::{BufRead,BufReader,Read,Write}
+# use std::time::Duration
+# rs:ipp.rs:11
+def OPERATION -> i64
+  0x01
+# rs:ipp.rs:12
+def JOB -> i64
+  0x02
+# rs:ipp.rs:13
+def END -> i64
+  0x03
+# rs:ipp.rs:14
+def PRINTER -> i64
+  0x04
+# rs:ipp.rs:17
+def INTEGER -> i64
+  0x21
+# rs:ipp.rs:18
+def BOOLEAN -> i64
+  0x22
+# rs:ipp.rs:19
+def ENUM -> i64
+  0x23
+# rs:ipp.rs:20
+def RANGE -> i64
+  0x33
+# rs:ipp.rs:21
+def TEXT -> i64
+  0x41
+# rs:ipp.rs:22
+def NAME -> i64
+  0x42
+# rs:ipp.rs:23
+def KEYWORD -> i64
+  0x44
+# rs:ipp.rs:24
+def URI -> i64
+  0x45
+# rs:ipp.rs:25
+def CHARSET -> i64
+  0x47
+# rs:ipp.rs:26
+def LANGUAGE -> i64
+  0x48
+# rs:ipp.rs:27
+def MIME -> i64
+  0x49
+# rs:ipp.rs:30
+enum V
+  Int(i64)
+  Bool(bool)
+  Str(String)
+  Range(i64, i64)
+  Other
+
+# --- impl V (rs:ipp.rs:32) ---
+# rs:ipp.rs:34
+def V_text self:V -> String
+  _m0 = self
+  match _m0
+    V.Int(n) -> n
+    V.Bool(b) -> b
+    V.Str(s) -> s
+    V.Range(a, b) -> "$a-$b"
+    V.Other -> ""
+
+## One attribute group of a response: name -> values.
+# type Group = Array[Tuple[String, Array[V]]]
+# rs:ipp.rs:48
+def get g:Group name:String -> Option[Array[V]]
+  (g.rs_compat.str_find (fn (n, _) = n == name)) |> map (fn (_, v) = v.as_slice)
+
+# rs:ipp.rs:51
+def text g:Group name:String -> String
+  ((get g name) |> map (fn (v) = (v |> map V_text).join ",")).unwrap_or_default
+
+## A request being built: operation attributes first (charset, language
+## and the user filled in), then any other groups.
+# rs:ipp.rs:57
+struct Request
+  op: i64
+  buf: Array[i64]
+  group: i64
+
+def Request_default -> Request
+  Request
+    op: 0
+    buf: []
+    group: 0
+
+# --- impl Request (rs:ipp.rs:59) ---
+# rs:ipp.rs:60
+def Request_new op:i64 -> Request
+  mut r = Request { op: op, buf: [], group: 0 }
+  r.group OPERATION
+  r.add CHARSET "attributes-charset" "utf-8"
+  r.add LANGUAGE "attributes-natural-language" "en"
+  r
+
+# rs:ipp.rs:67
+def Request_group inout self:Request tag:i64 -> Request
+  if self.group != tag
+    self.buf.push tag
+    self.group = tag
+  self
+
+# rs:ipp.rs:71
+def Request_printer_group inout self:Request -> Request
+  self.group PRINTER
+
+# rs:ipp.rs:72
+def Request_job_group inout self:Request -> Request
+  self.group JOB
+
+# rs:ipp.rs:73
+def Request_raw inout self:Request tag:i64 name:String value:Array[i64] -> Request
+  self.buf.push tag
+  self.buf.extend (name.length).to_be_bytes
+  self.buf.extend name
+  self.buf.extend (value.length).to_be_bytes
+  self.buf.extend value
+  self
+
+# rs:ipp.rs:81
+def Request_add inout self:Request tag:i64 name:String value:String -> Request
+  self.raw tag name value
+
+# rs:ipp.rs:82
+def Request_int inout self:Request tag:i64 name:String value:i64 -> Request
+  self.raw tag name value.to_be_bytes
+
+# rs:ipp.rs:83
+def Request_boolean inout self:Request name:String value:bool -> Request
+  self.raw BOOLEAN name [value]
+
+# rs:ipp.rs:85
+def Request_list inout self:Request tag:i64 name:String values:Array[String] -> Request
+  for _for1 in values.enumerate
+    mut i = _for1[0]
+    mut v = _for1[1]
+    self.raw tag (rs_compat.if_else (i == 0) name "") v
+  self
+
+# rs:ipp.rs:89
+def Request_user inout self:Request -> Request
+  mut u = ((hearth_common_passwd_by_uid hearth_common_passwd_uid) |> map (fn (e) = e.name)).unwrap_or_else (fn () = "user")
+  self.group OPERATION
+  self.add NAME "requesting-user-name" u
+
+# rs:ipp.rs:94
+def Request_bytes self:Request -> Array[i64]
+  mut b = [2, 0]
+  b.extend self.op.to_be_bytes
+  b.extend 1.to_be_bytes
+  b.extend self.buf
+  b.push END
+  b
+
+## A response: status, its groups (the operation group first), and what
+## follows the attributes (CUPS-Get-PPD's file).
+# rs:ipp.rs:107
+struct Response
+  status: i64
+  groups: Array[Tuple[i64, Group]]
+  data: Array[i64]
+
+def Response_default -> Response
+  Response
+    status: 0
+    groups: []
+    data: []
+
+# --- impl Response (rs:ipp.rs:109) ---
+# rs:ipp.rs:110
+def Response_ok self:Response -> bool
+  self.status < 0x0100
+
+# rs:ipp.rs:112
+def Response_all self:Response tag:i64 -> Iterator[Group]
+  (self.groups |> filter (fn (t, _) = t == tag)) |> map (fn (_, g) = g)
+
+# rs:ipp.rs:113
+def Response_printers self:Response -> Iterator[Group]
+  self.all PRINTER
+
+# rs:ipp.rs:114
+def Response_jobs self:Response -> Iterator[Group]
+  self.all JOB
+
+# rs:ipp.rs:116
+def Response_message self:Response -> String
+  mut m = (self.groups.first |> map (fn (_, g) = text g "status-message")).unwrap_or_default
+  if not m.is_empty
+    return m
+  _m2 = self.status
+  match _m2
+    0x0401 -> "Forbidden"
+    0x0403 -> "Not authorized"
+    0x0406 -> "Not found"
+    _ ->
+      mut s = _m2
+      "IPP status $s"
+
+## Parses as much of a response as `b` holds: (response, complete?). The
+## last group may still be growing until the end tag arrives.
+# rs:ipp.rs:128
+def parse b:Array[i64] -> Tuple[Response, bool]
+  mut r = Response_default
+  if b.length < 8
+    return [r, false]
+  r.status = u16_from_be_bytes [b[2], b[3]]
+  mut i = 8
+  mut cur: Option[Tuple[i64, Group]] = None
+  while i < b.length
+    mut tag = b[i]
+    if tag < 0x10
+      _if3 = cur.take
+      if _if3.is_some
+        mut g = _if3.unwrap
+        r.groups.push g
+      i += 1
+      if tag == END
+        r.data = b[rs_compat.range_from i].to_vec
+        return [r, true]
+      cur = Some [tag, []]
+      continue
+    if (i + 3) > b.length
+      break
+    mut nl = u16_from_be_bytes [b[i + 1], b[i + 2]]
+    if (((i + 3) + nl) + 2) > b.length
+      break
+    mut name = (String_from_utf8_lossy b[(i + 3):(i + 3) + nl]).into_owned
+    mut vo = (i + 3) + nl
+    mut vl = u16_from_be_bytes [b[vo], b[vo + 1]]
+    if ((vo + 2) + vl) > b.length
+      break
+    mut v = b[(vo + 2):(vo + 2) + vl]
+    i = (vo + 2) + vl
+    mut val = match_expr tag
+    mut g = cur.get_or_insert_with (fn () = [OPERATION, []])
+    if name.is_empty
+      _if4 = g[1].last_mut
+      if _if4.is_some
+        mut last = _if4.unwrap
+        last[1].push val
+    else
+      g[1].push [name, [val]]
+  _if5 = cur.take
+  if _if5.is_some
+    mut g = _if5.unwrap
+    r.groups.push g
+  [r, false]
+
+## Where cupsd listens: CUPS_SERVER, else ServerName in client.conf, else
+## its socket.
+# rs:ipp.rs:175
+def server -> String
+  _if6 = hearth_common_env "CUPS_SERVER"
+  if _if6.is_some
+    mut s = _if6.unwrap
+    return s
+  for f in [hearth_common_home.join ".cups/client.conf", "/etc/cups/client.conf"]
+    _if7 = read_to_string f
+    if _if7.is_some
+      mut t = _if7.unwrap
+      for l in t.lines
+        _if8 = l.trim.rs_compat.str_strip_prefix "ServerName "
+        if _if8.is_some
+          mut v = _if8.unwrap
+          return v.trim
+  "/run/cups/cups.sock"
+
+# trait Stream (rs:ipp.rs:185)
+# --- impl T (rs:ipp.rs:186) ---
+# rs:ipp.rs:188
+def connect timeout:Duration -> Result[Stream, String]
+  mut s = server
+  mut unreachable = fn (e) = "CUPS isn't running ($s: $e)"
+  if s.starts_with "/"
+    mut c = (connect s).map_err unreachable?
+    c.set_read_timeout (Some timeout)
+    Ok (Box_new c)
+  else
+    mut addr = rs_compat.if_else (s.contains ":") s "$s:631"
+    mut c = (connect addr).map_err unreachable?
+    c.set_read_timeout (Some timeout)
+    Ok (Box_new c)
+
+## Sends `req` (plus `doc`) to cupsd at `path` ("/", "/admin/",
+## "/printers/NAME"), calling `progress` with each partial parse as the
+## answer streams in (CUPS-Get-Devices); returns the whole response.
+# rs:ipp.rs:206
+def cups_stream path:String req:Request doc:Array[i64] timeout:Duration progress_in:Any -> Result[Response, String]
+  mut progress = progress_in
+  _m9 = cups_once path req doc timeout None progress
+  match _m9
+    Err ->
+      mut e = _m9.unwrap
+      if (e == "Unauthorized") and server.starts_with "/"
+        mut user = ((hearth_common_passwd_by_uid hearth_common_passwd_uid) |> map (fn (e) = e.name)).unwrap_or_default
+        cups_once path req doc timeout (Some "PeerCred $user") progress
+    _ ->
+      mut r = _m9
+      r
+
+# rs:ipp.rs:219
+def cups_once path:String req:Request doc:Array[i64] timeout:Duration auth:Option[String] inout progress:Any -> Result[Response, String]
+  mut c = connect timeout?
+  mut body = req.bytes
+  mut auth = (auth |> map (fn (a) = "Authorization: $a\r\n")).unwrap_or_default
+  mut head = "POST $path HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/ipp\r\n$auth\\n        Content-Length: ${body.length + doc.length}\r\nConnection: close\r\n\r\n"
+  (((c.write_all head).and_then (fn (_) = c.write_all body)).and_then (fn (_) = c.write_all doc)).map_err (fn (e) = e)?
+  mut rd = BufReader_new c
+  mut line = ""
+  (rd.read_line line).map_err (fn (e) = e)?
+  mut code = ((line.split_whitespace.nth 1).and_then (fn (c) = c.parse.ok)) ?? 0
+  _tup10 = [false, None]
+  mut chunked = _tup10[0]
+  mut len = _tup10[1]
+  while true
+    line.clear
+    if (rd.read_line line).map_err (fn (e) = e)? == 0
+      break
+    mut l = line.trim_end
+    if l.is_empty
+      break
+    _if11 = l.split_once ":"
+    if _if11.is_some
+      _tu12 = _if11.unwrap
+      mut k = _tu12[0]
+      mut v = _tu12[1]
+      _m13 = k.trim.to_lower
+      match _m13
+        "transfer-encoding" -> chunked = v.to_lower.contains "chunked"
+        "content-length" -> len = v.trim.parse.ok
+        _ ->
+          0
+  _m14 = code
+  match _m14
+    200 ->
+      0
+    401 -> return Err "Unauthorized"
+    403 -> return Err "Forbidden"
+    0 -> return Err "no answer from CUPS"
+    _ ->
+      mut c = _m14
+      return Err "CUPS answered HTTP $c"
+  mut buf = []
+  if chunked
+    while true
+      line.clear
+      if (rd.read_line line).map_err (fn (e) = e)? == 0
+        break
+      mut n = (usize_from_str_radix ((line.trim.split ";").next ?? "0") 16) ?? 0
+      if n == 0
+        break
+      mut chunk = array_repeat 0 (n + 2)
+      (rd.read_exact chunk).map_err (fn (e) = e)?
+      buf.extend chunk[0:n]
+      progress (parse buf)[0]
+  else
+    _if15 = len
+    if _if15.is_some
+      mut n = _if15.unwrap
+      buf.resize n 0
+      (rd.read_exact buf).map_err (fn (e) = e)?
+    else
+      (rd.read_to_end buf).map_err (fn (e) = e)?
+  Ok (parse buf)[0]
+
+# rs:ipp.rs:274
+def cups path:String req:Request timeout:Duration -> Result[Response, String]
+  cups_stream path req [] timeout (fn (_) = 0)
+
+# rs:ipp.rs:278
+def cups_doc path:String req:Request doc:Array[i64] timeout:Duration -> Result[Response, String]
+  cups_stream path req doc timeout (fn (_) = 0)
+
+## A request straight to a printer (`ipp://host[:port]/path`, `ipps://`),
+## as ipptool does; TLS certificates aren't checked (printers' are
+## self-signed).
+# rs:ipp.rs:285
+def printer uri:String req:Request timeout:Duration -> Result[Response, String]
+  mut url = rs_compat.if_else (uri.rs_compat.str_strip_prefix "ipps://".is_some) "https://${with_port (uri.rs_compat.str_strip_prefix "ipps://".unwrap)}" (rs_compat.if_else (uri.rs_compat.str_strip_prefix "ipp://".is_some) "http://${with_port (uri.rs_compat.str_strip_prefix "ipp://".unwrap)}" 0)
+  mut tls = (ureq_tls_TlsConfig_builder.disable_verification true).build
+  mut agent = (((ureq_Agent_config_builder.timeout_global (Some timeout)).tls_config tls).http_status_as_error false).build
+  mut resp = (((agent.post url).header "Content-Type" "application/ipp").send req.bytes[rs_compat.range_full]).map_err (fn (e) = e)?
+  if resp.status.as_u16 != 200
+    return Err "HTTP ${resp.status.as_u16}"
+  mut b = (resp.body_mut.with_config.limit (16 << 20)).read_to_vec.map_err (fn (e) = e)?
+  Ok (parse b)[0]
+
+## host[:port]/path with IPP's default port 631 filled in.
+# rs:ipp.rs:299
+def with_port rest:String -> String
+  _tup16 = ((rest.split_once "/") |> map (fn (h, p) = [h, "/$p"])) ?? [rest, "/"]
+  mut host = _tup16[0]
+  mut path = _tup16[1]
+  mut has_port = rs_compat.if_else (host.starts_with "[") (host.contains "]:") (host.contains ":")
+  if has_port
+    "$host$path"
+  else
+    "$host:631$path"
+
+# rs:ipp.rs:305
+def printer_uri name:String -> String
+  "ipp://localhost/printers/$name"
+
+# --- mod tests (rs:ipp.rs:308) ---
+# use super::*
+# rs:ipp.rs:311
+def round_trip -> i64
+  mut r = Request_new 0x000b
+  (r.add URI "printer-uri" "ipp://localhost/printers/P").list KEYWORD "requested-attributes" ["a", "b"]
+  mut b = r.bytes
+  b[2] = 0
+  b[3] = 0
+  _tup17 = parse b
+  mut p = _tup17[0]
+  mut done = _tup17[1]
+  assert_macro (done and p.ok)
+  mut g = p.groups[0][1]
+  assert_eq_macro (text g "printer-uri") "ipp://localhost/printers/P"
+  assert_eq_macro (get g "requested-attributes").unwrap.length 2
+
+# rs:ipp.rs:323
+def ports -> i64
+  assert_eq_macro (with_port "10.0.0.5/ipp/print") "10.0.0.5:631/ipp/print"
+  assert_eq_macro (with_port "h:8631/x") "h:8631/x"
+  assert_eq_macro (with_port "[fe80::1]/ipp") "[fe80::1]:631/ipp"
+

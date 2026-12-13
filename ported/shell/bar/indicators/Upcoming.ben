@@ -1,0 +1,410 @@
+## Auto-ported from Upcoming.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Layouts
+# qml_import Quickshell
+# qml_import ../../widgets
+# qml_import ../../services
+# qml_import ../..
+# qml:Upcoming.qml:14 (Indicator)
+ui.Indicator
+  id = root
+  shown = Matinee.connected
+  icon = Quickshell.shellDir + "/assets/matinee.svg"
+  iconFallback = "matinee"
+  tooltip = Matinee.error ? "Upcoming: " + Matinee.error : Matinee.leftToday.length == = 0 ?
+  Upcoming: nothing more on today = "Upcoming: " +(Matinee.leftToday.length == = 1 ? "1 thing" : Matinee.leftToday.length + " things") + " on today"
+  tooltipSub = Matinee.leftToday.length ? "Next: " + Matinee.leftToday[0].title +(Matinee.leftToday[0].all_day ? "" : " at " + root.timeOf(Matinee.leftToday[0])) : "Click for the week's new episodes, movies and sports"
+  # qml:Upcoming.qml:28
+  def timeOf e:Any -> Any
+    { return e.all_day ? "All day" : Qt.formatTime(new Date(e.start), ClockFormat.h24 ? "HH:mm" : "h:mm AP"); }
+  # qml:Upcoming.qml:29
+  def dayLabel d:Any long:Any -> Any
+    { const t = Matinee.iso(Matinee.now); const date = new Date(d + "T12:00:00"); const rest = Qt.formatDate(date, long ? "d MMMM" : "d MMM"); if(d == = t) return "Today" +(long ? ", " + rest : ""); if(d == = Matinee.iso(Matinee.addDays(Matinee.now, 1))) return "Tomorrow" +(long ? ", " + rest : ""); if(d == = Matinee.iso(Matinee.addDays(Matinee.now, - 1))) return "Yesterday" +(long ? ", " + rest : ""); return Qt.formatDate(date, "dddd") + ", " + rest; }
+  # qml:Upcoming.qml:38
+  def stateColor s:Any live:Any -> Any
+    { return live ? Theme.bad : s == = "downloaded" ? Theme.good : s == = "missing" ? Theme.warn : s == = "airing" ? Theme.accent : Theme.fgDim; }
+  # qml:Upcoming.qml:41
+  def stateText s:Any live:Any -> Any
+    { return live ? "Live now" :({ downloaded : "Ready", missing : "Missing", upcoming : "Coming", airing : "On air", unmonitored : "Not followed" })[s] or s; }
+  # qml:Upcoming.qml:46
+  def thumb u:Any -> Any
+    { if(!u) return ""; if(u.indexOf("image.tmdb.org/t/p/") >= 0) return u.replace(/ \ / t \ / p \ /[^ /] + \ if(u.indexOf("artworks.thetvdb.com/banners/") >= 0 and !/ _t \.(jpg | png) $ /.test(u)) return u.replace(/ \.(jpg | png) $ /, "_t.$1"); return u; }
+  # qml:Upcoming.qml:52
+  def kindIcon k:Any -> Any
+    { return({ episode : "video-television", cinema : "video-x-generic", digital : "video-x-generic", physical : "media-optical", sports : "trophy" })[k] or "view-calendar"; }
+  # qml:Upcoming.qml:55
+  def kindText k:Any -> Any
+    { return({ episode : "New episode", cinema : "Movie in cinemas", digital : "Movie out to stream or buy", physical : "Movie out on disc", sports : "Sports event" })[k] or ""; }
+  popupContent:
+    # qml:Upcoming.qml:59 (ColumnLayout)
+    ui.Column
+      id = pop
+      spacing = 8
+      mode: String = Matinee.view
+      anchor: date = Matinee.pick
+      range: Any = mode == = "month"
+      ?:
+        from = weekStart(new Date(anchor.getFullYear(), anchor.getMonth(), 1)), days : 42
+      ::
+        from = Matinee.day0(anchor), days : mode == = "day" ? 1 : 7
+      # qml:Upcoming.qml:69
+      def weekStart d:Any -> Any
+        { const x = Matinee.day0(d); x.setDate(x.getDate() - x.getDay()); return x; }
+      onRangeChanged = Matinee.ensure(range.from, range.days)
+      Component.onCompleted = { Matinee.pick = Matinee.now; Matinee.ensure(range.from, range.days); Matinee.refresh(); }
+      # qml:Upcoming.qml:72
+      def step dir:Any -> Any
+        { if(mode == = "day") Matinee.pick = Matinee.addDays(anchor, dir); else if(mode == = "week") Matinee.pick = Matinee.addDays(anchor, 7 * dir); else Matinee.pick = new Date(anchor.getFullYear(), anchor.getMonth() + dir, Math.min(anchor.getDate(), 28)); }
+      heading: String = mode == = "day" ? root.dayLabel(Matinee.iso(anchor), true) : mode == = "week" ? Qt.formatDate(range.from, "d MMM") + " – " + Qt.formatDate(Matinee.addDays(range.from, 6), "d MMM yyyy") : Qt.formatDate(anchor, "MMMM yyyy")
+      weekDays: Any = { const out =[]; if(mode != = "week") return out; const evs = Matinee.events; for(let i = 0; i < 7; i + +) { const d = Matinee.iso(Matinee.addDays(range.from, i)); const items = Matinee.on(d); if(items.length) out.push({ day : d, items : items }); } return out; }
+      dayItems: Any = { const evs = Matinee.events; return mode == = "week" ?[] : Matinee.on(Matinee.iso(anchor)); }
+      loaded: bool = Matinee.from != = "" and Matinee.from <= Matinee.iso(range.from) and Matinee.iso(Matinee.addDays(range.from, range.days)) <= Matinee.to
+      # qml:Upcoming.qml:96 (RowLayout)
+      ui.Row
+        Layout.fillWidth = true
+        Layout.minimumWidth = 440
+        spacing = 4
+        # qml:Upcoming.qml:100 (Segmented)
+        ui.Segmented
+          options = [{ value : "day", label : "Day" }
+          ,:
+            value = "week", label : "Week"
+          ,:
+            value = "month", label : "Month"
+          value = pop.mode
+          onPicked = v => Matinee.view = v
+          # qml:Upcoming.qml:104 (Tooltip)
+          ui.Tooltip
+            anchorItem = parent
+            text = "Day: one day. Week: seven days from the day picked. Month: the month, pick a day to list it."
+            hovered = segHover.hovered
+          # qml:Upcoming.qml:105 (HoverHandler)
+          ui.HoverHandler
+            id = segHover
+        # qml:Upcoming.qml:107 (Item)
+        ui.Box
+          Layout.fillWidth = true
+        # qml:Upcoming.qml:108 (BarButton)
+        ui.BarButton
+          implicitHeight = 26
+          icon = "go-previous"
+          tooltip = pop.mode == = "month" ? "The month before" : pop.mode == = "week" ? "The week before" : "The day before"
+          onClicked = pop.step(- 1)
+        # qml:Upcoming.qml:114 (BarButton)
+        ui.BarButton
+          implicitHeight = 26
+          text = "Today"
+          tooltip = "Back to today"
+          onClicked = Matinee.pick = Matinee.now
+        # qml:Upcoming.qml:120 (BarButton)
+        ui.BarButton
+          implicitHeight = 26
+          icon = "go-next"
+          tooltip = pop.mode == = "month" ? "The next month" : pop.mode == = "week" ? "The next week" : "The next day"
+          onClicked = pop.step(1)
+      # qml:Upcoming.qml:127 (Label)
+      ui.Label
+        Layout.fillWidth = true
+        text = pop.heading
+        font.weight = Font.DemiBold
+        font.pointSize = Theme.fontSize + 1
+      # qml:Upcoming.qml:135 (GridLayout)
+      ui.Grid
+        id = grid
+        visible = pop.mode == = "month"
+        Layout.fillWidth = true
+        columns = 7
+        rowSpacing = 0
+        columnSpacing = 0
+        # qml:Upcoming.qml:142 (Repeater)
+        ui.List
+          model = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+          # qml:Upcoming.qml:144 (Label)
+          ui.Label
+            mut modelData: Any = None
+            Layout.fillWidth = true
+            Layout.preferredWidth = 1
+            horizontalAlignment = Text.AlignHCenter
+            text = modelData
+            color = Theme.fgDim
+            font.pointSize = Theme.smallFontSize
+        # qml:Upcoming.qml:154 (Repeater)
+        ui.List
+          model = pop.mode == = "month" ? 42 : 0
+          delegate:
+            # qml:Upcoming.qml:156 (MouseArea)
+            ui.MouseArea
+              id = cell
+              mut index: i64 = None
+              day: date = Matinee.addDays(pop.range.from, index)
+              key: String = Matinee.iso(day)
+              inMonth: bool = day.getMonth() == = pop.anchor.getMonth()
+              today: bool = key == = Matinee.iso(Matinee.now)
+              picked: bool = key == = Matinee.iso(pop.anchor)
+              evs: Any = { const e = Matinee.events; return Matinee.on(key); }
+              Layout.fillWidth = true
+              Layout.preferredWidth = 1
+              Layout.preferredHeight = 38
+              hoverEnabled = true
+              cursorShape = Qt.PointingHandCursor
+              onClicked = Matinee.pick = day
+              onDoubleClicked = { Matinee.pick = day; Matinee.view = "day"; }
+              # qml:Upcoming.qml:172 (Rectangle)
+              ui.Rect
+                anchors.fill = parent
+                anchors.margins = 2
+                radius = Theme.radius
+                color = cell.picked ? Theme.selected : cell.containsMouse ? Theme.hover : "transparent"
+                border.width = cell.today ? 1 : 0
+                border.color = Theme.accent
+              # qml:Upcoming.qml:180 (Label)
+              ui.Label
+                anchors.horizontalCenter = parent.horizontalCenter
+                y = 5
+                text = cell.day.getDate()
+                font.weight = cell.today or cell.picked ? Font.DemiBold : Font.Normal
+                color = cell.today ? Theme.accent : cell.inMonth ? Theme.fg : Theme.fgDim
+                opacity = cell.inMonth ? 1 : 0.6
+              # qml:Upcoming.qml:188 (Row)
+              ui.Row
+                anchors.horizontalCenter = parent.horizontalCenter
+                anchors.bottom = parent.bottom
+                anchors.bottomMargin = 6
+                spacing = 3
+                # qml:Upcoming.qml:193 (Repeater)
+                ui.List
+                  model = cell.evs.slice(0, 4)
+                  # qml:Upcoming.qml:195 (Rectangle)
+                  ui.Rect
+                    mut modelData: Any = None
+                    width = 5
+                    height = 5
+                    radius = 2.5
+                    color = root.stateColor(modelData.status, modelData.live)
+              # qml:Upcoming.qml:198 (Tooltip)
+              ui.Tooltip
+                anchorItem = cell
+                hovered = cell.containsMouse
+                text = root.dayLabel(cell.key, true)
+                subtext = cell.evs.length == = 0 ? "Nothing on" : cell.evs.length == = 1 ? cell.evs[0].title : cell.evs.length + " things on: click to list them, double-click for the Day view"
+      # qml:Upcoming.qml:207 (Rectangle)
+      ui.Rect
+        Layout.fillWidth = true
+        Layout.preferredHeight = 1
+        visible = pop.mode == = "month"
+        color = Theme.border
+      # qml:Upcoming.qml:213 (Label)
+      ui.Label
+        visible = pop.mode == = "month"
+        text = root.dayLabel(Matinee.iso(pop.anchor), true)
+        color = Theme.fgDim
+        font.weight = Font.DemiBold
+        font.pointSize = Theme.smallFontSize
+      # qml:Upcoming.qml:222 (Item)
+      ui.Box
+        Layout.fillWidth = true
+        Layout.preferredHeight = pop.mode == = "month" ? 190 : 430
+        # qml:Upcoming.qml:225 (ListView)
+        ui.List
+          id = list
+          anchors.fill = parent
+          clip = true
+          spacing = 2
+          boundsBehavior = Flickable.StopAtBounds
+          model = pop.mode == = "week" ? pop.weekDays :[{ day : "", items : pop.dayItems }
+          delegate:
+            # qml:Upcoming.qml:232 (Column)
+            ui.Column
+              mut modelData: Any = None
+              width = list.width
+              spacing = 2
+              # qml:Upcoming.qml:236 (Label)
+              ui.Label
+                visible = pop.mode == = "week"
+                topPadding = 4
+                leftPadding = 6
+                text = root.dayLabel(modelData.day, false)
+                color = modelData.day == = Matinee.iso(Matinee.now) ? Theme.accent : Theme.fgDim
+                font.weight = Font.DemiBold
+                font.pointSize = Theme.smallFontSize
+              # qml:Upcoming.qml:245 (Repeater)
+              ui.List
+                model = modelData.items
+                delegate:
+                  # qml:Upcoming.qml:247 (EventRow)
+                  ui.EventRow
+                    mut modelData: Any = None
+                    ev = modelData
+                    width = list.width
+          ScrollBar.vertical:
+            # qml:Upcoming.qml:250 (ScrollBar)
+            ui.ScrollBar
+              policy = ScrollBar.AsNeeded
+        # qml:Upcoming.qml:252 (Label)
+        ui.Label
+          anchors.centerIn = parent
+          width = parent.width - 40
+          horizontalAlignment = Text.AlignHCenter
+          wrapMode = Text.Wrap
+          visible = Matinee.error != = "" or(pop.loaded and(pop.mode == = "week" ? pop.weekDays.length == = 0 : pop.dayItems.length == = 0))
+          text = Matinee.error != = "" ? Matinee.error : pop.mode == = "week" ?
+          Nothing on these seven days. = "Nothing on this day."
+          color = Matinee.error != = "" ? Theme.warn : Theme.fgDim
+        # qml:Upcoming.qml:262 (Label)
+        ui.Label
+          anchors.centerIn = parent
+          visible = !pop.loaded and Matinee.error == = ""
+          text = "Loading…"
+          color = Theme.fgDim
+      # qml:Upcoming.qml:271 (Rectangle)
+      ui.Rect
+        Layout.fillWidth = true
+        Layout.preferredHeight = 1
+        color = Theme.border
+      # qml:Upcoming.qml:272 (RowLayout)
+      ui.Row
+        Layout.fillWidth = true
+        spacing = 10
+        # qml:Upcoming.qml:275 (Repeater)
+        ui.List
+          model = [["downloaded", "Ready", "Downloaded: ready to play"],["missing", "Missing", "Out already, not downloaded yet"],["upcoming", "Coming", "Not out yet"]]
+          # qml:Upcoming.qml:278 (Row)
+          ui.Row
+            id = legend
+            mut modelData: Any = None
+            spacing = 4
+            # qml:Upcoming.qml:282 (Rectangle)
+            ui.Rect
+              width = 7
+              height = 7
+              radius = 3.5
+              color = root.stateColor(legend.modelData[0], false)
+              anchors.verticalCenter = parent.verticalCenter
+            # qml:Upcoming.qml:283 (Label)
+            ui.Label
+              text = legend.modelData[1]
+              color = Theme.fgDim
+              font.pointSize = Theme.smallFontSize
+            # qml:Upcoming.qml:284 (HoverHandler)
+            ui.HoverHandler
+              id = legendHover
+            # qml:Upcoming.qml:285 (Tooltip)
+            ui.Tooltip
+              anchorItem = legend
+              text = legend.modelData[2]
+              hovered = legendHover.hovered
+        # qml:Upcoming.qml:288 (Item)
+        ui.Box
+          Layout.fillWidth = true
+        # qml:Upcoming.qml:289 (BarButton)
+        ui.BarButton
+          implicitHeight = 26
+          icon = "view-refresh"
+          tooltip = "Check again" +(Matinee.updated.getTime() ? " (last " + Qt.formatTime(Matinee.updated, ClockFormat.h24 ? "HH:mm" : "h:mm AP") + ")" : "") onClicked : Matinee.refresh()
+        # qml:Upcoming.qml:295 (BarButton)
+        ui.BarButton
+          implicitHeight = 26
+          text = "Open Matinee"
+          tooltip = "Open the Matinee app"
+          onClicked = { root.popup.close(); Matinee.openApp(); }
+  EventRow:
+    # qml:Upcoming.qml:305 (MouseArea)
+    ui.MouseArea
+      id = row
+      mut ev: Any = ({ }
+      height = 56
+      hoverEnabled = true
+      cursorShape = Qt.PointingHandCursor
+      onClicked = { root.popup.close(); Matinee.open(row.ev.title_id); }
+      # qml:Upcoming.qml:312 (Rectangle)
+      ui.Rect
+        anchors.fill = parent
+        radius = Theme.radius
+        color = row.containsMouse ? Theme.hover : "transparent"
+      # qml:Upcoming.qml:317 (Rectangle)
+      ui.Rect
+        id = art
+        x = 6
+        anchors.verticalCenter = parent.verticalCenter
+        width = 32
+        height = 48
+        radius = 3
+        color = Theme.hover
+        clip = true
+        # qml:Upcoming.qml:326 (Image)
+        ui.Image
+          id = poster
+          anchors.fill = parent
+          visible = status == = Image.Ready
+          source = root.thumb(row.ev.poster)
+          sourceSize.width = 96
+          fillMode = Image.PreserveAspectCrop
+          asynchronous = true
+          cache = true
+        # qml:Upcoming.qml:336 (Icon)
+        ui.Icon
+          anchors.centerIn = parent
+          visible = !poster.visible
+          implicitSize = 20
+          name = root.kindIcon(row.ev.kind)
+          fallback = "view-calendar"
+      # qml:Upcoming.qml:344 (ColumnLayout)
+      ui.Column
+        anchors.left = art.right
+        anchors.leftMargin = 10
+        anchors.right = when.left
+        anchors.rightMargin = 8
+        anchors.verticalCenter = parent.verticalCenter
+        spacing = 1
+        # qml:Upcoming.qml:351 (Label)
+        ui.Label
+          Layout.fillWidth = true
+          text = row.ev.title or ""
+          font.weight = Font.DemiBold
+          elide = Text.ElideRight
+        # qml:Upcoming.qml:352 (Label)
+        ui.Label
+          Layout.fillWidth = true
+          visible = text != = ""
+          text = row.ev.subtitle or ""
+          color = Theme.fgDim
+          font.pointSize = Theme.smallFontSize
+          elide = Text.ElideRight
+      # qml:Upcoming.qml:354 (Column)
+      ui.Column
+        id = when
+        anchors.right = parent.right
+        anchors.rightMargin = 8
+        anchors.verticalCenter = parent.verticalCenter
+        spacing = 2
+        # qml:Upcoming.qml:360 (Label)
+        ui.Label
+          anchors.right = parent.right
+          text = root.timeOf(row.ev)
+          color = row.ev.all_day ? Theme.fgDim : Theme.fg
+          font.pointSize = Theme.smallFontSize
+        # qml:Upcoming.qml:361 (Row)
+        ui.Row
+          anchors.right = parent.right
+          spacing = 4
+          # qml:Upcoming.qml:364 (Rectangle)
+          ui.Rect
+            width = 7
+            height = 7
+            radius = 3.5
+            color = root.stateColor(row.ev.status, row.ev.live)
+            anchors.verticalCenter = parent.verticalCenter
+          # qml:Upcoming.qml:365 (Label)
+          ui.Label
+            text = root.stateText(row.ev.status, row.ev.live)
+            color = Theme.fgDim
+            font.pointSize = Theme.smallFontSize - 0.5
+      # qml:Upcoming.qml:368 (Tooltip)
+      ui.Tooltip
+        anchorItem = row
+        hovered = row.containsMouse
+        text = (row.ev.title or "") +(row.ev.subtitle ? " · " + row.ev.subtitle : "")
+        subtext = root.kindText(row.ev.kind) + " · " + root.dayLabel(Matinee.dayOf(row.ev), true) +(row.ev.all_day ? "" : " at " + root.timeOf(row.ev)) + " · " + root.stateText(row.ev.status, row.ev.live) + ". Click to open it in Matinee."

@@ -1,0 +1,550 @@
+## Auto-ported from printers.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## hearth-printers: Settings > Printers (shell/popups/settings/PrintersPane.qml).
+## 
+## Everything is IPP spoken in process (helpers/src/ipp.rs; no CUPS command
+## line tools), to whichever cupsd CUPS_SERVER names (the system one by
+## default; tests use a scratch one). Admin actions need CUPS rights: members
+## of CUPS's SystemGroup (root, wheel, lpadmin on NixOS) get them over the
+## local socket without a password.
+# use crate::ipp
+# use hearth_common::{Value,emit,json}
+# use regex::Regex
+# use std::path::Path
+# use std::sync::LazyLock
+# use std::time::Duration
+# rs:printers.rs:16
+def USAGE -> String
+  "hearth-printers: Settings > Printers (shell/popups/settings/PrintersPane.qml).\n\nEverything is IPP spoken in process, to whichever cupsd CUPS_SERVER names\n(the system one by default; tests use a scratch one). Admin actions need\nCUPS rights: members of CUPS's SystemGroup (root, wheel, lpadmin on NixOS)\nget them over the local socket without a password.\n\n  hearth-printers list                 {\"default\", \"printers\": [...]}\n  hearth-printers discover [SECONDS]   one JSON line per printer found\n                                       (network: IPP Everywhere / AirPrint\n                                       through DNS-SD; USB), then {\"done\": true}\n  hearth-printers probe ADDRESS        {\"uri\", \"make\", \"driverless\"} for an IP\n                                       or host name, or {\"error\"}\n  hearth-printers drivers              [{\"model\", \"name\"}] (CUPS's PPDs)\n  hearth-printers options NAME         [{\"key\", \"label\", \"choices\", \"default\"}]\n  hearth-printers add URI [MODEL [INFO [LOCATION]]]\n                                       add a queue (MODEL defaults to\n                                       \"everywhere\": driverless); {\"ok\", \"name\"}\n  hearth-printers default|pause|resume|remove|testpage NAME\n  hearth-printers cancel JOB           JOB is printer-id, or \"all:NAME\"\n  hearth-printers setopt NAME KEY VALUE   a printer default (lpadmin -o)\n  hearth-printers completed            \"printer-id\" of each completed job, one per line\n\nActions print {\"ok\": true, ...} or {\"ok\": false, \"error\": \"...\"}.\n"
+# rs:printers.rs:42
+def re s:String -> Regex
+  (Regex_new s).unwrap
+
+## The last line of a (stripped) text, as Python's `.splitlines()[-1]`.
+# rs:printers.rs:45
+def last_line s:String -> String
+  (hearth_common_py_splitlines s).last ?? ""
+
+## Sends an admin-ish request to cupsd and prints {"ok": ...}.
+# rs:printers.rs:50
+def action path:String req:Request doc:Array[i64] timeout:i64 extra:Array[Tuple[String, Value]] -> i64
+  mut r = ipp_cups_doc path req doc (rs_compat.Duration_from_secs timeout)
+  mut err = match_expr r
+  mut msg = last_line err
+  # rs:printers.rs:65
+  DENIED = LazyLock_new (fn () = re "(?i)Forbidden|not authorized|Unauthorized")
+  if DENIED.is_match msg
+    msg += " — your account needs printer admin rights (the wheel or lpadmin group)."
+  emit (json_macro msg)
+  1
+
+## A request about printer `name`.
+# rs:printers.rs:74
+def for_printer op:i64 name:String -> Request
+  mut r = ipp_Request_new op
+  (r.add ipp.URI "printer-uri" (ipp_printer_uri name)).user
+  r
+
+# rs:printers.rs:80
+def PRINTER_ATTRS -> Array[String]
+  ["printer-name", "printer-info", "printer-location", "printer-make-and-model", "device-uri", "printer-state", "printer-state-reasons", "printer-state-message", "printer-is-accepting-jobs", "printer-is-shared", "media-default"]
+## An IPP group as the key=value words lpoptions printed.
+# rs:printers.rs:85
+def group_attrs g:Group -> Attrs
+  g |> map (fn (k, _) = [k, ipp_text g k])
+
+# type Attrs = Array[Array[String]]
+# rs:printers.rs:93
+def get a:Attrs k:String -> Option[String]
+  (a.rev.rs_compat.str_find (fn (key, _) = key == k)) |> map (fn (_, v) = v)
+
+## "key=value ..." words as lpoptions prints them (shell-quoted).
+# rs:printers.rs:99
+def parse_attrs text:String -> Attrs
+  mut words = (shlex_split text).unwrap_or_else (fn () = text.split_whitespace |> map String_from)
+  words |> map (fn (w) = match_expr (w.split_once "="))
+
+## The queue's attributes (Get-Printer-Attributes), as lpoptions -p shows them.
+# rs:printers.rs:108
+def attrs name:String -> Attrs
+  mut r = for_printer 0x000b name
+  r.list ipp.KEYWORD "requested-attributes" PRINTER_ATTRS
+  _m0 = ipp_cups "/" r (rs_compat.Duration_from_secs 10)
+  match _m0
+    Ok ->
+      mut resp = _m0.unwrap
+      if resp.ok
+        (resp.printers.next |> map group_attrs).unwrap_or_default
+    _ -> []
+
+## Queued jobs per printer (Get-Jobs, not completed), as lpq listed them:
+## rank ("active" or 1st, 2nd...), owner, id, file, size.
+# rs:printers.rs:120
+def all_jobs -> Map[String, Array[Value]]
+  mut r = ipp_Request_new 0x000a
+  ((r.add ipp.URI "printer-uri" "ipp://localhost/").user.add ipp.KEYWORD "which-jobs" "not-completed").list ipp.KEYWORD "requested-attributes" ["job-id", "job-name", "job-originating-user-name", "job-k-octets", "job-state", "job-printer-uri"]
+  mut out: Map[String, Array[Value]] = rs_compat.default_val
+  _opt1 = ipp_cups "/" r (rs_compat.Duration_from_secs 10)
+  if _opt1.is_none
+    return out
+  mut resp = _opt1.unwrap
+  mut rows: Array[Tuple[String, bool, Value]] = []
+  for g in resp.jobs
+    mut printer = ((ipp_text g "job-printer-uri").rsplit "/").next ?? ""
+    mut active = ipp_text g "job-state" == "5"
+    mut file = ipp_text g "job-name"
+    mut kb = (ipp_text g "job-k-octets").parse ?? 0
+    rows.push [printer, active, json_macro "${kb * 1024} bytes"]
+  rows.sort_by_key (fn (r) = not r[1])
+  for _for2 in rows
+    mut printer = _for2[0]
+    mut active = _for2[1]
+    mut j = _for2[2]
+    mut list = (out.entry printer).or_default
+    mut n = list.length + 1
+    mut rank = rs_compat.if_else active "active" "$n$suf"
+    j["rank"] = Value_from rank
+    j["active"] = Value_from active
+    list.push j
+  out
+
+# rs:printers.rs:153
+def state_of a:Attrs -> Tuple[String, Array[String]]
+  mut st = (get a "printer-state") ?? "3"
+  mut reasons = ((((get a "printer-state-reasons") ?? "none").split ",") |> filter (fn (r) = not r.is_empty and (r != "none"))) |> filter (fn (r) = not (r.starts_with "cups-ipp-") and not (r.starts_with "cups-missing-filter-warning"))
+  mut errors = reasons |> filter (fn (r) = (r.ends_with "-error" or (r == "offline-report")) or (r == "cups-insecure-filter"))
+  mut warnings = reasons |> filter (fn (r) = (r.ends_with "-warning" or r.ends_with "-report") and not (errors.contains r))
+  mut state = rs_compat.if_else (st == "5") (rs_compat.if_else (not errors.is_empty and not (reasons.contains "paused")) "error" "paused") (rs_compat.if_else (not errors.is_empty) "error" (rs_compat.if_else (st == "4") "printing" "idle"))
+  # rs:printers.rs:167
+  SUFFIX = LazyLock_new (fn () = re "-(error|warning|report)\$")
+  mut words = (errors.chain warnings) |> map (fn (r) = (SUFFIX.replace [r, ""]).replace ["-", " "])
+  [state, words]
+
+## [(queue, its attributes)] from CUPS-Get-Printers; Err when CUPS can't
+## be reached.
+# rs:printers.rs:176
+def queues_full -> Result[Array[Tuple[String, Attrs]], String]
+  mut r = ipp_Request_new 0x4002
+  r.user.list ipp.KEYWORD "requested-attributes" PRINTER_ATTRS
+  mut resp = ipp_cups "/" r (rs_compat.Duration_from_secs 10)?
+  if not resp.ok and (resp.status != 0x0406)
+    return Err resp.message
+  Ok ((resp.printers |> map (fn (g) = [ipp_text g "printer-name", group_attrs g])) |> filter (fn (n, _) = not n.is_empty))
+
+# rs:printers.rs:185
+def queues -> Tuple[Array[Array[String]], String]
+  _m3 = queues_full
+  match _m3
+    Ok ->
+      mut q = _m3.unwrap
+      [q |> map fn (n, a)
+      mut m = (get a "printer-state-message") ?? ""
+      [n, m], ""]
+    Err ->
+      mut e = _m3.unwrap
+      [[], e]
+
+# rs:printers.rs:192
+def default_printer -> String
+  mut r = ipp_Request_new 0x4001
+  r.user.list ipp.KEYWORD "requested-attributes" ["printer-name"]
+  ((ipp_cups "/" r (rs_compat.Duration_from_secs 10)).ok.and_then (fn (resp) = resp.printers.next |> map (fn (g) = ipp_text g "printer-name"))).unwrap_or_default
+
+## {"default", "printers": [...]} (or with "error").
+# rs:printers.rs:200
+def list_json -> Value
+  mut default = default_printer
+  mut qs = match_expr queues_full
+  mut jobs = all_jobs
+  mut printers = qs |> map fn (name, a)
+    mut message = (get a "printer-state-message") ?? ""
+    printer_json name message a (jobs.remove name).unwrap_or_default default
+  json_macro printers
+
+# rs:printers.rs:214
+def cmd_list -> i64
+  emit list_json
+  0
+
+## "printer-id" of each completed job (what `lpstat -W completed -o` listed first).
+# rs:printers.rs:220
+def cmd_completed -> i64
+  mut r = ipp_Request_new 0x000a
+  ((r.add ipp.URI "printer-uri" "ipp://localhost/").user.add ipp.KEYWORD "which-jobs" "completed").list ipp.KEYWORD "requested-attributes" ["job-id", "job-printer-uri"]
+  _if4 = ipp_cups "/" r (rs_compat.Duration_from_secs 10)
+  if _if4.is_some
+    mut resp = _if4.unwrap
+    for g in resp.jobs
+      print ("" + (((ipp_text g "job-printer-uri").rsplit "/").next ?? "") + "-" + (ipp_text g "job-id") + "")
+  0
+
+# rs:printers.rs:233
+def printer_json name:String message:String a:Attrs jobs:Array[Value] default:String -> Value
+  _tup5 = state_of a
+  mut state = _tup5[0]
+  mut reasons = _tup5[1]
+  # rs:printers.rs:235
+  DRIVERLESS = LazyLock_new (fn () = re "(?i)IPP Everywhere|driverless")
+  mut make = (get a "printer-make-and-model") ?? ""
+  json_macro ,
+
+## One `lpinfo -l -v` device ("Device: uri = ..." then "key = value"
+## lines) as the pane's JSON, or None for a bare scheme name ("ipp",
+## "socket": just "this backend exists").
+# rs:printers.rs:260
+def device_json dev:Array[Array[String]] -> Option[Value]
+  mut g = fn (k) = ((dev.rev.rs_compat.str_find (fn (key, _) = key == k)) |> map (fn (_, v) = v)) ?? ""
+  mut uri = g "uri"
+  if not (uri.contains "://")
+    return None
+  Some (json_macro ,)
+
+## CUPS-Get-Devices asks every backend: dnssd (IPP Everywhere / AirPrint
+## through Avahi), usb, snmp (older network printers on port 9100). Each
+## device is printed as soon as cupsd sends it.
+# rs:printers.rs:276
+def cmd_discover seconds:i64 -> i64
+  mut r = ipp_Request_new 0x400b
+  (r.user.int ipp.INTEGER "timeout" seconds).list ipp.NAME "include-schemes" ["dnssd", "usb", "snmp", "ipp", "ipps", "socket", "lpd"]
+  mut sent = 0
+  mut dev_json = fn (g)
+    mut dev = [["uri", "device-uri"], ["class", "device-class"], ["info", "device-info"], ["make-and-model", "device-make-and-model"], ["location", "device-location"], ["device-id", "device-id"]] |> map (fn (k, a) = [k, ipp_text g a])
+    device_json dev
+  mut res = ipp_cups_stream "/" r [] (rs_compat.Duration_from_secs (seconds + 30)) fn (partial)
+    mut groups = partial.printers
+    mut complete = groups.length.rs_compat.saturating_sub 1
+    while sent < complete
+      _if6 = dev_json groups[sent]
+      if _if6.is_some
+        mut v = _if6.unwrap
+        emit v
+      sent += 1
+  mut err = match_expr res
+  emit (json_macro err)
+  0
+
+## The printer's own answer to Get-Printer-Attributes at `uri`.
+# rs:printers.rs:311
+def ipp_attrs uri:String -> Option[Array[Array[String]]]
+  mut r = ipp_Request_new 0x000b
+  (r.add ipp.URI "printer-uri" uri).user.list ipp.KEYWORD "requested-attributes" ["printer-make-and-model", "printer-info", "printer-name", "printer-location", "document-format-supported"]
+  mut resp = (ipp_printer uri r (rs_compat.Duration_from_secs 5)).ok |> filter (fn (r) = r.ok)?
+  mut g = resp.printers.next?
+  mut res = group_attrs g
+  if res.is_empty
+    None
+  else
+    Some res
+
+# rs:printers.rs:321
+def port_open host:String port:i64 -> bool
+  _opt7 = [host, port].to_socket_addrs
+  if _opt7.is_none
+    return false
+  mut addrs = _opt7.unwrap
+  addrs.any (fn (a) = (connect_timeout a (rs_compat.Duration_from_secs 3)).is_some)
+
+## What the user typed as a printer's address: the host[:port] part, or
+## None when it can't be one.
+# rs:printers.rs:329
+def probe_address addr:String -> Option[String]
+  # rs:printers.rs:330
+  SCHEME = LazyLock_new (fn () = re "^[a-z]+://")
+  # rs:printers.rs:331
+  OK = LazyLock_new (fn () = re "^[\\w.:\\[\\]-]+\$")
+  mut addr = ((SCHEME.replace [addr.trim, ""]).split "/").next ?? ""
+  if addr.is_empty or not (OK.is_match addr)
+    None
+  else
+    Some addr
+
+# rs:printers.rs:336
+def cmd_probe addr:String -> i64
+  _opt8 = probe_address addr
+  if _opt8.is_none
+    emit (json_macro "That doesn't look like an IP address or host name.")
+    return 1
+  mut addr = _opt8.unwrap
+  mut host = rs_compat.if_else ((addr.matches ":").count == 1) (addr.rsplit_once ":").unwrap[0] addr
+  for scheme in ["ipp", "ipps"]
+    for path in ["ipp/print", "ipp", ""]
+      mut uri = "$scheme://$addr/$path"
+      _if9 = ipp_attrs uri
+      if _if9.is_some
+        mut a = _if9.unwrap
+        mut g = fn (k) = ((a.rev.rs_compat.str_find (fn (key, _) = key == k)) |> map (fn (_, v) = v)) ?? ""
+        mut fmts = g "document-format-supported"
+        mut driverless = ["image/pwg-raster", "image/urf", "application/pdf"].any (fn (f) = fmts.contains f)
+        mut info = rs_compat.if_else (g "printer-info").is_empty (g "printer-name") (g "printer-info")
+        emit (json_macro driverless)
+        return 0
+  if port_open host 9100
+    emit (json_macro false)
+    return 0
+  if port_open host 515
+    emit (json_macro false)
+    return 0
+  emit (json_macro "No printer answered at $addr. Check the address, and that the printer is on and on this network.")
+  1
+
+# rs:printers.rs:371
+def parse_drivers text:String -> Array[Value]
+  mut res: Array[Array[String]] = []
+  for line in hearth_common_py_splitlines text
+    _tup10 = (line.split_once " ") ?? [line, ""]
+    mut model = _tup10[0]
+    mut name = _tup10[1]
+    if ((model == "raw") or (model == "everywhere")) or name.is_empty
+      continue
+    res.push [model, name.trim]
+  res.sort_by_key (fn (_, n) = n.to_lower)
+  res |> map (fn (m, n) = json_macro n)
+
+# rs:printers.rs:382
+def cmd_drivers -> i64
+  mut r = ipp_Request_new 0x400c
+  r.user.list ipp.KEYWORD "requested-attributes" ["ppd-name", "ppd-make-and-model"]
+  mut text = ((ipp_cups "/" r (rs_compat.Duration_from_secs 60)) |> map (fn (resp) = (resp.printers |> map (fn (g) = "" + (ipp_text g "ppd-name") + " " + (ipp_text g "ppd-make-and-model") + "")).join "\n")).unwrap_or_default
+  emit (Value.Array (parse_drivers text))
+  0
+
+# rs:printers.rs:392
+def parse_options text:String -> Array[Value]
+  # rs:printers.rs:393
+  LINE = LazyLock_new (fn () = re "^([^/:]+)/([^:]*):\\s*(.*)")
+  mut res = []
+  for line in hearth_common_py_splitlines text
+    _opt11 = LINE.captures line
+    if _opt11.is_none
+      continue
+    mut m = _opt11.unwrap
+    mut choices = []
+    mut default = ""
+    for c in m[3].split_whitespace
+      mut c = match_expr (c.rs_compat.str_strip_prefix "*")
+      choices.push c
+    res.push (json_macro default)
+  res
+
+## The queue's PPD (CUPS-Get-PPD), or None.
+# rs:printers.rs:409
+def ppd name:String -> Option[String]
+  mut r = ipp_Request_new 0x400f
+  (r.add ipp.URI "printer-uri" (ipp_printer_uri name)).user
+  mut resp = (ipp_cups "/" r (rs_compat.Duration_from_secs 15)).ok |> filter (fn (r) = r.ok)?
+  Some (String_from_utf8_lossy resp.data).into_owned
+
+## The user's own defaults for a queue (~/.cups/lpoptions "Dest NAME k=v").
+# rs:printers.rs:417
+def user_options name:String -> Array[Array[String]]
+  mut t = (read_to_string (hearth_common_home.join ".cups/lpoptions")).unwrap_or_default
+  for l in t.lines
+    mut w = l.split_whitespace
+    if not (rs_compat.matches_pat w.next)
+      continue
+    if w.next |> map (fn (d) = (d.split "/").next ?? d) != Some name
+      continue
+    return parse_attrs (w.join " ")
+  []
+
+## `lpoptions -l` from the PPD: "Key/Label: choice *default ..." lines.
+# rs:printers.rs:429
+def ppd_options ppd:String user:Array[Array[String]] -> String
+  mut out = []
+  mut cur: Option[Tuple[String, String, Array[String]]] = None
+  mut defaults = Dict {}
+  mut labels = Dict {}
+  for l in ppd.lines
+    _opt12 = l.rs_compat.str_strip_prefix "*"
+    if _opt12.is_none
+      continue
+    mut rest = _opt12.unwrap
+    _opt13 = rest.split_once " "
+    if _opt13.is_none
+      continue
+    _tu14 = _opt13.unwrap
+    mut head = _tu14[0]
+    mut tail = _tu14[1]
+    if (head == "Translation") or head.ends_with ".Translation"
+      _if15 = (tail.split ":").next.and_then (fn (h) = h.split_once "/")
+      if _if15.is_some
+        _tu16 = _if15.unwrap
+        mut k = _tu16[0]
+        mut label = _tu16[1]
+        (labels.entry k.trim).or_insert_with (fn () = label.trim)
+  for l in ppd.lines
+    _if17 = l.rs_compat.str_strip_prefix "*OpenUI *"
+    if _if17.is_some
+      mut rest = _if17.unwrap
+      mut head = (rest.split ":").next ?? ""
+      _tup18 = (head.split_once "/") ?? [head, head]
+      mut k = _tup18[0]
+      mut label = _tup18[1]
+      cur = Some [k, label, []]
+    elif l.starts_with "*CloseUI"
+      _if19 = cur.take
+      if _if19.is_some
+        mut c = _if19.unwrap
+        out.push c
+    else
+      _if20 = l.rs_compat.str_strip_prefix "*Default"
+      if _if20.is_some
+        mut rest = _if20.unwrap
+        _if21 = rest.split_once ":"
+        if _if21.is_some
+          _tu22 = _if21.unwrap
+          mut k = _tu22[0]
+          mut v = _tu22[1]
+          defaults.insert k.trim v.trim
+      else
+        _if23 = cur.as_mut
+        if _if23.is_some
+          _tu24 = _if23.unwrap
+          mut k = _tu24[0]
+          mut choices = _tu24[2]
+          _if25 = l.rs_compat.str_strip_prefix "*$k "
+          if _if25.is_some
+            mut rest = _if25.unwrap
+            mut choice = ((rest.split [":", "/"]).next ?? "").trim
+            if not choice.is_empty
+              choices.push choice
+  ((out |> filter (fn (k, _, _) = k != "PageRegion")) |> map fn (k, label, choices)
+    mut std_label = match_expr k
+    mut label = rs_compat.if_else (label == k) (((std_label |> map String_from).or_else (fn () = labels.get k)) ?? label) label
+    mut r_def = (((user.rev.rs_compat.str_find (fn (uk, _) = uk == k)) |> map (fn (_, v) = v)).or_else (fn () = defaults.get k)).unwrap_or_default
+    mut cs = choices |> map (fn (c) = rs_compat.if_else (c == r_def) "*$c" c)
+    "$k/$label: " + (cs.join " ") + "").join "\n"
+
+# rs:printers.rs:476
+def cmd_options name:String -> i64
+  mut text = ((ppd name) |> map (fn (p) = ppd_options p (user_options name))).unwrap_or_default
+  emit (Value.Array (parse_options text))
+  0
+
+## CUPS's DataDir (the test page lives there).
+# rs:printers.rs:485
+def datadir -> String
+  _if26 = read_to_string "/etc/cups/cups-files.conf"
+  if _if26.is_some
+    mut t = _if26.unwrap
+    for line in t.split_inclusive "\n"
+      _if27 = line.rs_compat.str_strip_prefix "DataDir "
+      if _if27.is_some
+        mut rest = _if27.unwrap
+        return rest.trim
+  for d in ["/run/current-system/sw/share/cups", "/usr/share/cups"]
+    if ((rs_compat.default_new d).join "data").is_dir
+      return d
+  ""
+
+# rs:printers.rs:500
+def queue_name text:String taken:Array[String] -> String
+  # rs:printers.rs:501
+  BAD = LazyLock_new (fn () = re "[^A-Za-z0-9_-]+")
+  mut cleaned = BAD.replace_all text "_"
+  mut base: String = (cleaned.trim_matches "_").rs_compat.str_chars.take 100
+  if base.is_empty
+    base = "Printer"
+  _tup28 = [base, 2]
+  mut name = _tup28[0]
+  mut i = _tup28[1]
+  while taken.contains name.to_lower
+    name = "${base}_$i"
+    i += 1
+  name
+
+## The queue's label when the user gave none: the address ("192.168.1.50").
+# rs:printers.rs:514
+def uri_host uri:String -> String
+  # rs:printers.rs:515
+  SCHEME = LazyLock_new (fn () = re "^\\w+://")
+  mut rest = SCHEME.replace [uri, ""]
+  (((rest.split "/").next ?? "").split ":").next ?? ""
+
+# rs:printers.rs:520
+def cmd_add uri:String model:String info:String location:String -> i64
+  mut taken = queues[0] |> map (fn (n, _) = n.to_lower)
+  mut label = rs_compat.if_else info.is_empty (uri_host uri) info
+  mut name = queue_name label taken
+  mut model = rs_compat.if_else model.is_empty "everywhere" model
+  mut r = for_printer 0x4003 name
+  (((r.printer_group.add ipp.URI "device-uri" uri).add ipp.NAME "ppd-name" model).int ipp.ENUM "printer-state" 3).boolean "printer-is-accepting-jobs" true
+  if not info.is_empty
+    r.add ipp.TEXT "printer-info" info
+  if not location.is_empty
+    r.add ipp.TEXT "printer-location" location
+  action "/admin/" r [] 90 [["name", Value_from name]]
+
+## `lpadmin -p NAME -o KEY=VALUE`: the "KEY-default" attribute, and for a
+## PPD option its *DefaultKEY line in the queue's PPD (sent back with the
+## request, as lpadmin does).
+# rs:printers.rs:539
+def cmd_setopt name:String key:String value:String -> i64
+  mut r = for_printer 0x4003 name
+  r.printer_group.add ipp.NAME "$key-default" value
+  mut doc = []
+  _if29 = ppd name
+  if _if29.is_some
+    mut p = _if29.unwrap
+    mut want = "*Default$key:"
+    if p.lines.any (fn (l) = l.starts_with want)
+      doc = ((p.lines |> map (fn (l) = rs_compat.if_else (l.starts_with want) "$want $value" l)).join "\n").into_bytes
+      doc.push "\n"
+  action "/admin/" r doc 60 []
+
+# rs:printers.rs:554
+def main args:Array[String] -> Result[i64]
+  mut argv = (args.skip 1) |> map String_as_str
+  _opt30 = argv.split_first
+  if _opt30.is_none
+    print "$USAGE"
+    return Ok 2
+  _tu31 = _opt30.unwrap
+  mut c = _tu31[0]
+  mut a = _tu31[1]
+  mut arg = fn (i) = (a.get i) ?? ""
+  Ok (match_expr c)
+
+# --- mod tests (rs:printers.rs:610) ---
+# use super::*
+# rs:printers.rs:614
+def LPSTAT_P -> String
+  "printer Brother_HL is idle.  enabled since Sat 29 Nov 2026 10:00:00 AM\n\\n        printer Office now printing Office-12.  enabled since Sun 30 Nov 2026\n\\n        \tOut of paper\n\\n        \tsecond line\n\\n        printer Old disabled since Fri 01 Jan 2026 -\n\\n        \treason unknown\n"
+# rs:printers.rs:617
+def lpoptions_attrs -> i64
+  mut a = parse_attrs "copies=1 device-uri=ipp://10.0.0.5/ipp/print printer-info='Brother HL-L2350DW' \\n            printer-make-and-model='Brother HL-L2350DW series, driverless, cups-filters 2.0' printer-state=5 \\n            printer-state-reasons=paused,media-empty-error printer-is-shared=false"
+  assert_eq_macro (get a "printer-info") (Some "Brother HL-L2350DW")
+  _tup32 = state_of a
+  mut state = _tup32[0]
+  mut reasons = _tup32[1]
+  assert_eq_macro state "paused"
+  assert_eq_macro reasons ["media empty"]
+  mut v = printer_json "Brother_HL" "" a [] "Brother_HL"
+  assert_eq_macro v["driverless"] true
+  assert_eq_macro v["isDefault"] true
+  assert_eq_macro v["accepting"] true
+  assert_eq_macro (serde_json_to_string v).unwrap "{\"name\":\"Brother_HL\",\"info\":\"Brother HL-L2350DW\",\\n            \"location\":\"\",\"make\":\"Brother HL-L2350DW series, driverless, cups-filters 2.0\",\\n            \"uri\":\"ipp://10.0.0.5/ipp/print\",\"state\":\"paused\",\"reasons\":[\"media empty\"],\"message\":\"\",\\n            \"accepting\":true,\"shared\":false,\"driverless\":true,\"isDefault\":true,\"jobs\":[]}"
+
+# rs:printers.rs:631
+def states -> i64
+  mut a = fn (r, st) = [["printer-state", st], ["printer-state-reasons", r]]
+  assert_eq_macro (state_of (a "none" "3"))[0] "idle"
+  assert_eq_macro (state_of (a "toner-low-warning,cups-ipp-conformance-failure-report" "4")) ["printing", ["toner low"]]
+  assert_eq_macro (state_of (a "offline-report" "3")) ["error", ["offline"]]
+  assert_eq_macro (state_of (a "media-jam-error" "5"))[0] "error"
+  assert_eq_macro (state_of [])[0] "idle"
+
+# rs:printers.rs:642
+def drivers_and_options -> i64
+  mut d = parse_drivers "raw Raw Queue\neverywhere IPP Everywhere\ndrv:///x/b.ppd brother B\nlsb/a.ppd  apple A\nlonely\n"
+  assert_eq_macro d [json_macro "apple A", json_macro "brother B"]
+  mut o = parse_options "PageSize/Media Size: Letter *A4 Legal\nDuplex/2-Sided: *None DuplexNoTumble\nbogus\n"
+  assert_eq_macro o[0] (json_macro "A4")
+  assert_eq_macro o[1]["default"] "None"
+

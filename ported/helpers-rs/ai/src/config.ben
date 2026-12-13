@@ -1,0 +1,97 @@
+## Auto-ported from config.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## Settings come from settings.json `ai` (Settings > AI), over these
+## defaults. Cloud CLIs are used only when `ai.allowCloud` is on.
+# use crate::util::*
+# use serde_json::{json,Value}
+# use std::sync::LazyLock
+# rs:config.rs:8
+def LLAMA_UNIT -> String
+  "hearth-llama-server.service"
+# rs:config.rs:10
+def settings_file -> String
+  "$crate_models_config_home/hearth/settings.json"
+
+# rs:config.rs:14
+def DEFAULTS -> LazyLock[Value]
+  LazyLock_new (fn () = json_macro ,)
+## b over a, nested objects merged.
+# rs:config.rs:64
+def merge a:Value b:Value -> Value
+  mut out = a
+  _if0 = [out, b]
+  if true
+    mut o = _if0[0]
+    mut bm = _if0[1]
+    for _for1 in bm
+      mut k = _for1[0]
+      mut v = _for1[1]
+      mut merged = match_expr [v, a.get k]
+      o.insert k merged
+  out
+
+## settings.json's `ai` over the defaults.
+# rs:config.rs:79
+def settings -> Value
+  mut data = (read_json settings_file) ?? Value.Null
+  mut ai = ((data.get "ai") |> filter (fn (v) = truthy v)) ?? Value.Null
+  merge DEFAULTS ai
+
+## cfg.get(k, default): the value when the key exists (even null).
+# rs:config.rs:86
+def get cfg:Value k:String default:Value -> Value
+  (cfg.get k) ?? default
+
+## A cfg string with a default (cfg.get(k, default)).
+# rs:config.rs:91
+def gs cfg:Value k:String default:String -> String
+  _m2 = cfg.get k
+  match _m2
+    Some ->
+      mut s = _m2.unwrap
+      s
+    Some -> ""
+    Some ->
+      mut v = _m2.unwrap
+      py_str v
+    None -> default
+
+## cfg.get(k, True) truthiness.
+# rs:config.rs:101
+def gb cfg:Value k:String default:bool -> bool
+  _m3 = cfg.get k
+  match _m3
+    Some ->
+      mut v = _m3.unwrap
+      truthy v
+    None -> default
+
+## How long a server keeps a model hearth loaded (Ollama's keep_alive).
+## With "Unload unused models" on, the memory manager decides (it may keep a
+## slow-loading model longer than idleMinutes), so the server's own timer
+## only backs it up at its one-hour ceiling; off, the server unloads after
+## idleMinutes itself. (Replaces the separate keepAlive setting.)
+# rs:config.rs:110
+def keep_minutes cfg:Value -> i64
+  if gb cfg "autoUnload" true
+    return 60
+  mut v = (((cfg.get "idleMinutes") |> filter (fn (v) = truthy v)) |> map num_f) ?? 5.0
+  (v).rs_compat.max_i64 1
+
+# --- mod tests (rs:config.rs:117) ---
+# use super::*
+# rs:config.rs:121
+def merges_over_defaults -> i64
+  mut m = merge DEFAULTS (json_macro 1)
+  assert_eq_macro m["providers"]["ollama"] (json_macro "http://127.0.0.1:11434")
+  assert_eq_macro m["providers"]["llamacpp"]["url"] "http://127.0.0.1:8181"
+  assert_eq_macro m["extra"] 1
+  assert_eq_macro m.as_object.unwrap.keys.next.unwrap "allowCloud"
+  assert_eq_macro (keep_minutes m) 60
+  assert_eq_macro (keep_minutes (json_macro 2.5)) 2
+

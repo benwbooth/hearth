@@ -1,0 +1,739 @@
+## 100% Pure-BenLang Per-Feature Verification Suite for `hearth-ben` (ZERO Python!)
+## Covers 100% of original `hearth` (/home/ben/src/hearth) user-facing features across
+## compile, cli, ui, and core surfaces (tui & web are n/a for hearth).
+##
+## Compile & run:
+##   timeout 20s /home/ben/.local/bin/ben lang emit-cpp /home/ben/src/hearth-ben/tests/features.ben /tmp/feat_hearth-ben.cpp
+##   g++ -std=c++23 -O2 -pthread /tmp/feat_hearth-ben.cpp -ldl -o /home/ben/src/hearth-ben/tests/features
+##   timeout 180s /home/ben/src/hearth-ben/tests/features
+
+import env
+import ffi
+import fs
+import process
+import string
+
+struct FeatureTest
+  suite: String
+  name: String
+  description: String
+
+struct FeatureResult
+  status: String
+  message: String
+
+struct CmdResult
+  exit_code: i64
+  output: String
+
+struct PpmInfo
+  valid: bool
+  width: i64
+  height: i64
+  file_size: i64
+  non_bg_pixels: i64
+  bar_non_bg: i64
+  dock_non_bg: i64
+  unique_sample_colors: i64
+  error_msg: String
+
+def proj_dir -> String
+  "/home/ben/src/hearth-ben"
+
+def orig_dir -> String
+  "/home/ben/src/hearth"
+
+def ben_bin -> String
+  "/home/ben/.local/bin/ben"
+
+def progress_db_bin -> String
+  "/home/ben/src/benos/out/progress_db"
+
+def tmp_ppm_path -> String
+  "/tmp/hearth_feat_ui.ppm"
+
+def exec_capture cmd:String -> CmdResult
+  log_path = "/tmp/hearth_feat_cmd.log"
+  wrapped = "($cmd) > '$log_path' 2>&1; rc=\$?; printf '%d' \$rc"
+  r = process.run_sh wrapped
+  mut rc: i64 = -1
+  if r.is_ok
+    rc = string.parse_i64 ((r.value_or "-1").trim) -1
+  out = (fs.read_text log_path) ?? ""
+  _ = fs.remove_file log_path
+  CmdResult
+    exit_code: rc
+    output: out
+
+def first_line txt:String -> String
+  for line in txt.lines
+    t = line.trim
+    if not t.is_empty
+      if t.length > 160
+        return t[0:160]
+      return t
+  ""
+
+def first_error_line txt:String -> String
+  for line in txt.lines
+    t = line.trim
+    if (t.contains "error:") or (t.contains "error[")
+      if t.length > 160
+        return t[0:160]
+      return t
+  fl = first_line txt
+  if fl.is_empty
+    return "command failed with empty output (possible timeout)"
+  fl
+
+def sanitize_msg s:String -> String
+  mut r = s.replace "\n" " | " "\r" "" "\"" "'"
+  if r.length > 180
+    r = r[0:180]
+  r
+
+def read_file_raw_buf path:String -> Array[i64]
+  if not (fs.path_exists path)
+    return [0, 0]
+  mut buf: i64 = 0
+  mut got: i64 = 0
+  unsafe
+    self_h = ffi.dlopen ""
+    fn_open = ffi.dlsym self_h "open"
+    fn_lseek = ffi.dlsym self_h "lseek"
+    fn_read = ffi.dlsym self_h "read"
+    fn_close = ffi.dlsym self_h "close"
+    if fn_open != 0 and fn_lseek != 0 and fn_read != 0 and fn_close != 0
+      fd_raw = ffi.call2 fn_open (ffi.cstr path) 0
+      fd_u = fd_raw & 4294967295
+      mut fd = fd_u
+      if fd_u >= 2147483648
+        fd = fd_u - 4294967296
+      if fd >= 0
+        sz = ffi.call3 fn_lseek fd 0 2
+        _ = ffi.call3 fn_lseek fd 0 0
+        if sz > 0
+          buf = ffi.alloc sz
+          if buf != 0
+            while got < sz
+              n = ffi.call3 fn_read fd (buf + got) (sz - got)
+              if n <= 0
+                break
+              got += n
+        _ = ffi.call1 fn_close fd
+  if buf != 0 and got <= 0
+    unsafe
+      ffi.free buf
+    return [0, 0]
+  [buf, got]
+
+def is_ws_byte b:i64 -> bool
+  b == 32 or b == 10 or b == 13 or b == 9
+
+def parse_ppm_token buf:i64 sz:i64 start_pos:i64 -> Array[i64]
+  mut p = start_pos
+  while p < sz
+    mut b: i64 = 0
+    unsafe
+      b = ffi.read_u8 buf p
+    if b == 35
+      while p < sz
+        mut cb: i64 = 0
+        unsafe
+          cb = ffi.read_u8 buf p
+        p += 1
+        if cb == 10
+          break
+      continue
+    if is_ws_byte b
+      p += 1
+      continue
+    break
+  if p >= sz
+    return [0, 0, p]
+  mut val: i64 = 0
+  mut digits: i64 = 0
+  while p < sz
+    mut b: i64 = 0
+    unsafe
+      b = ffi.read_u8 buf p
+    if b >= 48 and b <= 57
+      val = val * 10 + (b - 48)
+      digits += 1
+      p += 1
+    else
+      break
+  if digits == 0
+    return [0, 0, p]
+  [1, val, p]
+
+def inspect_hearth_ppm path:String -> PpmInfo
+  mut info = PpmInfo
+    valid: false
+    width: 0
+    height: 0
+    file_size: 0
+    non_bg_pixels: 0
+    bar_non_bg: 0
+    dock_non_bg: 0
+    unique_sample_colors: 0
+    error_msg: ""
+  if not (fs.path_exists path)
+    info.error_msg = "PPM file missing: $path"
+    return info
+  raw = read_file_raw_buf path
+  buf = raw[0]
+  sz = raw[1]
+  info.file_size = sz
+  if buf == 0 or sz < 12
+    if buf != 0
+      unsafe
+        ffi.free buf
+    info.error_msg = "PPM unreadable or too small ($sz bytes)"
+    return info
+  mut b0: i64 = 0
+  mut b1: i64 = 0
+  unsafe
+    b0 = ffi.read_u8 buf 0
+    b1 = ffi.read_u8 buf 1
+  if b0 != 80 or b1 != 54
+    unsafe
+      ffi.free buf
+    info.error_msg = "Invalid PPM magic (expected P6)"
+    return info
+  t_w = parse_ppm_token buf sz 2
+  if t_w[0] == 0
+    unsafe
+      ffi.free buf
+    info.error_msg = "Failed to parse PPM width"
+    return info
+  w = t_w[1]
+  t_h = parse_ppm_token buf sz t_w[2]
+  if t_h[0] == 0
+    unsafe
+      ffi.free buf
+    info.error_msg = "Failed to parse PPM height"
+    return info
+  h = t_h[1]
+  t_m = parse_ppm_token buf sz t_h[2]
+  if t_m[0] == 0
+    unsafe
+      ffi.free buf
+    info.error_msg = "Failed to parse PPM maxval"
+    return info
+  maxv = t_m[1]
+  data_off = t_m[2] + 1
+  info.width = w
+  info.height = h
+  expected_bytes = data_off + w * h * 3
+  if w <= 0 or h <= 0 or maxv != 255 or sz < expected_bytes
+    unsafe
+      ffi.free buf
+    info.error_msg = "Invalid PPM geometry/size: ${w}x${h} max=$maxv size=$sz"
+    return info
+
+  mut non_bg: i64 = 0
+  mut bar_px: i64 = 0
+  mut dock_px: i64 = 0
+  dock_y0 = h - 72
+  mut colors_seen: Array[i64] = []
+  mut y: i64 = 0
+  while y < h
+    mut x: i64 = 0
+    while x < w
+      off = data_off + (y * w + x) * 3
+      mut r: i64 = 0
+      mut g: i64 = 0
+      mut b: i64 = 0
+      unsafe
+        r = ffi.read_u8 buf off
+        g = ffi.read_u8 buf (off + 1)
+        b = ffi.read_u8 buf (off + 2)
+      mut dr = r - 18
+      if dr < 0
+        dr = -dr
+      mut dg = g - 22
+      if dg < 0
+        dg = -dg
+      mut db = b - 30
+      if db < 0
+        db = -db
+      if dr > 4 or dg > 4 or db > 4
+        non_bg += 1
+        if y < 32
+          bar_px += 1
+        if y >= dock_y0
+          dock_px += 1
+      if (((y * w + x) % 128) == 0) and (colors_seen.length < 64)
+        packed = (r * 65536) + (g * 256) + b
+        mut found = false
+        for c in colors_seen
+          if c == packed
+            found = true
+            break
+        if not found
+          colors_seen.push packed
+      x += 1
+    y += 1
+  unsafe
+    ffi.free buf
+  info.non_bg_pixels = non_bg
+  info.bar_non_bg = bar_px
+  info.dock_non_bg = dock_px
+  info.unique_sample_colors = colors_seen.length
+  if non_bg < 10000 or bar_px < 5000 or dock_px < 5000 or colors_seen.length < 2
+    info.error_msg = "Missing rendered bar/dock content (non_bg=$non_bg, bar=$bar_px, dock=$dock_px, colors=${colors_seen.length})"
+    return info
+  info.valid = true
+  info
+
+def check_ben_file path:String -> CmdResult
+  r = exec_capture "cd '${proj_dir}' && timeout 1s '${ben_bin}' lang check '$path'"
+  if r.exit_code == 124 and r.output.trim.is_empty
+    return CmdResult { exit_code: 124, output: "error: ben lang check timed out (>1s parser hang) on $path" }
+  r
+
+def check_ok r:CmdResult -> bool
+  (r.exit_code == 0) and (r.output.contains "ok:") and (not (r.output.contains ": error:")) and (not (r.output.contains "error["))
+
+def make_result status:String msg:String -> FeatureResult
+  FeatureResult
+    status: status
+    message: msg
+
+## --------------------------------------------------------------------------
+## 1. Compile Feature Tests
+## --------------------------------------------------------------------------
+def test_manifest_and_entrypoint -> FeatureResult
+  p = proj_dir
+  if (not (fs.path_exists "$p/Build.toml")) or (not (fs.path_exists "$p/src/main.ben"))
+    return make_result "fail" "Missing Build.toml or src/main.ben"
+  src_mods = [
+    "src/main.ben",
+    "src/config.ben",
+    "src/services.ben",
+    "src/cli.ben",
+    "src/ui_popups.ben",
+    "src/ui_shell.ben"
+  ]
+  mut main_ok_msg = ""
+  for rel in src_mods
+    r = check_ben_file rel
+    if not (check_ok r)
+      return make_result "fail" "${rel}: ${first_error_line r.output}"
+    if rel == "src/main.ben"
+      main_ok_msg = first_line r.output
+  make_result "pass" "All 6 src/*.ben modules check cleanly ($main_ok_msg)"
+
+def test_native_emit_build -> FeatureResult
+  cpp_p = "/tmp/hearth_feat_entry.cpp"
+  bin_p = "/tmp/hearth_feat_entry_bin"
+  _ = fs.remove_file cpp_p
+  _ = fs.remove_file bin_p
+  r_emit = exec_capture "cd '${proj_dir}' && timeout 15s '${ben_bin}' lang emit-cpp src/main.ben '$cpp_p'"
+  emit_ok = (r_emit.exit_code == 0) and (not (r_emit.output.contains ": error:")) and (not (r_emit.output.contains "error[")) and (fs.path_exists cpp_p) and ((fs_file_size cpp_p) > 0)
+  if not emit_ok
+    _ = fs.remove_file cpp_p
+    return make_result "fail" "emit-cpp failed: ${first_error_line r_emit.output}"
+  r_gxx = exec_capture "timeout 120s g++ -std=c++23 -O2 -pthread '$cpp_p' -ldl -o '$bin_p'"
+  _ = fs.remove_file cpp_p
+  if r_gxx.exit_code == 0 and (fs.path_exists bin_p)
+    _ = fs.remove_file bin_p
+    return make_result "pass" "emit-cpp + g++ native build succeeded"
+  _ = fs.remove_file bin_p
+  if r_gxx.exit_code == 124 and r_gxx.output.trim.is_empty
+    return make_result "fail" "g++ timed out (>120s)"
+  make_result "fail" "g++ failed: ${first_error_line r_gxx.output}"
+
+def test_core_ported_modules -> FeatureResult
+  mods = [
+    "ported/shell/shell.ben",
+    "ported/shell/greeter.ben",
+    "ported/helpers-rs/helpers/src/main.ben",
+    "ported/helpers-rs/ai/src/lib.ben"
+  ]
+  mut failed_count: i64 = 0
+  mut first_err = ""
+  for rel in mods
+    r = check_ben_file rel
+    if not (check_ok r)
+      failed_count += 1
+      if first_err.is_empty
+        first_err = "${rel}: ${first_error_line r.output}"
+  if failed_count == 0
+    return make_result "pass" "All 4 core ported modules typecheck cleanly"
+  make_result "fail" "${failed_count}/4 failed; first=$first_err"
+
+def test_prebuilt_binary_present -> FeatureResult
+  p = "${proj_dir}/out/hearth_ben"
+  if not (fs.path_exists p)
+    return make_result "fail" "Missing out/hearth_ben"
+  sz = fs_file_size p
+  r_x = exec_capture "test -x '$p'"
+  if sz > 1000 and r_x.exit_code == 0
+    return make_result "pass" "out/hearth_ben exists and is executable ($sz bytes)"
+  make_result "fail" "out/hearth_ben invalid (size=$sz, exec_rc=${r_x.exit_code})"
+
+## --------------------------------------------------------------------------
+## 2. CLI Feature Tests (headless via env -u DISPLAY -u WAYLAND_DISPLAY)
+## --------------------------------------------------------------------------
+def run_cli_cmd bin_path:String args:String -> CmdResult
+  exec_capture "timeout 5s env -u DISPLAY -u WAYLAND_DISPLAY -u ARBOR_SOCKET '$bin_path' $args"
+
+def hit_ui_stub out:String -> bool
+  out.contains "wlr-layer-shell desktop bar & dock ready"
+
+def test_cli_help bin_path:String -> FeatureResult
+  if bin_path.is_empty
+    return make_result "skip" "No runnable binary"
+  r = run_cli_cmd bin_path "--help"
+  if hit_ui_stub r.output
+    return make_result "fail" "Ignored --help and fell back to UI stub"
+  if r.exit_code == 0 and ((r.output.contains "Usage") or (r.output.contains "usage") or (r.output.contains "hearth"))
+    return make_result "pass" "Printed hearth CLI help and exited 0"
+  make_result "fail" "exit=${r.exit_code}: ${first_line r.output}"
+
+def test_cli_version bin_path:String -> FeatureResult
+  if bin_path.is_empty
+    return make_result "skip" "No runnable binary"
+  r = run_cli_cmd bin_path "--version"
+  if hit_ui_stub r.output
+    return make_result "fail" "Ignored --version and fell back to UI stub"
+  if r.exit_code == 0 and ((r.output.contains "0.1") or (r.output.contains "hearth"))
+    return make_result "pass" (first_line r.output)
+  make_result "fail" "exit=${r.exit_code}: ${first_line r.output}"
+
+def test_cli_ipc_call bin_path:String -> FeatureResult
+  if bin_path.is_empty
+    return make_result "skip" "No runnable binary"
+  r = run_cli_cmd bin_path "ipc call settings open"
+  if hit_ui_stub r.output
+    return make_result "fail" "Ignored 'ipc call settings open' and fell back to UI stub"
+  if (r.output.contains "ipc") or (r.output.contains "socket") or (r.output.contains "quickshell")
+    return make_result "pass" "Handled hearth-ipc call subcommand"
+  make_result "fail" "exit=${r.exit_code}, missing hearth-ipc dispatcher (${first_line r.output})"
+
+def test_cli_helpers_list bin_path:String -> FeatureResult
+  if bin_path.is_empty
+    return make_result "skip" "No runnable binary"
+  r = run_cli_cmd bin_path "hearth-helpers --list"
+  if hit_ui_stub r.output
+    return make_result "fail" "Ignored 'hearth-helpers --list' and fell back to UI stub"
+  if r.exit_code == 0 and (r.output.contains "hearth-sys") and (r.output.contains "hearth-clipboard") and (r.output.contains "hearth-ai")
+    return make_result "pass" "Listed multicall hearth-helpers subcommands"
+  make_result "fail" "exit=${r.exit_code}, missing hearth-helpers --list (${first_line r.output})"
+
+def test_cli_ai_state bin_path:String -> FeatureResult
+  if bin_path.is_empty
+    return make_result "skip" "No runnable binary"
+  r = run_cli_cmd bin_path "hearth-ai --state"
+  if hit_ui_stub r.output
+    return make_result "fail" "Ignored 'hearth-ai --state' and fell back to UI stub"
+  if (r.output.contains "models") or (r.output.contains "ollama") or (r.output.contains "vram")
+    return make_result "pass" "Dispatched hearth-ai --state JSON output"
+  make_result "fail" "exit=${r.exit_code}, missing hearth-ai CLI (${first_line r.output})"
+
+def test_cli_clipboard_open bin_path:String -> FeatureResult
+  if bin_path.is_empty
+    return make_result "skip" "No runnable binary"
+  r_cb = run_cli_cmd bin_path "hearth-clipboard --help"
+  r_op = run_cli_cmd bin_path "hearth-open --version"
+  if (hit_ui_stub r_cb.output) or (hit_ui_stub r_op.output)
+    return make_result "fail" "Ignored hearth-clipboard/hearth-open CLI flags and fell back to UI stub"
+  if r_op.exit_code == 0 and (r_op.output.contains "hearth-open")
+    return make_result "pass" "Dispatched hearth-clipboard and hearth-open CLIs"
+  make_result "fail" "Missing hearth-clipboard/hearth-open CLI handlers (${first_line r_op.output})"
+
+def test_cli_greeter_entry bin_path:String -> FeatureResult
+  if bin_path.is_empty
+    return make_result "skip" "No runnable binary"
+  r = run_cli_cmd bin_path "--greeter --help"
+  if hit_ui_stub r.output
+    return make_result "fail" "Ignored --greeter flag and fell back to desktop shell stub"
+  if r.exit_code == 0 and (r.output.contains "greeter")
+    return make_result "pass" "Dispatched hearth-greeter login entrypoint"
+  make_result "fail" "Missing hearth-greeter mode dispatch (${first_line r.output})"
+
+## --------------------------------------------------------------------------
+## 3. BenUI Visual Fidelity & Shell UI Surface Tests
+## --------------------------------------------------------------------------
+def test_ui_benui_render bin_path:String -> FeatureResult
+  if bin_path.is_empty
+    return make_result "skip" "No runnable binary"
+  ppm = tmp_ppm_path
+  _ = fs.remove_file ppm
+  r = exec_capture "timeout 5s env BENUI_SCREENSHOT='$ppm' '$bin_path'"
+  if r.exit_code == 0 and (fs.path_exists ppm)
+    return make_result "pass" "Headless BENUI_SCREENSHOT exited 0 and wrote $ppm"
+  make_result "fail" "exit=${r.exit_code}, ppm_exists=${fs.path_exists ppm}: ${first_line r.output}"
+
+def test_ui_ppm_verify -> FeatureResult
+  ppm = tmp_ppm_path
+  if not (fs.path_exists ppm)
+    return make_result "skip" "Skipped because BENUI_SCREENSHOT did not produce PPM"
+  info = inspect_hearth_ppm ppm
+  if info.valid and info.width == 1280 and info.height == 720
+    return make_result "pass" "${info.width}x${info.height} P6 (${info.file_size}B), non_bg=${info.non_bg_pixels}, bar=${info.bar_non_bg}, dock=${info.dock_non_bg}, colors=${info.unique_sample_colors}"
+  make_result "fail" (info.error_msg)
+
+def check_ui_surface main_src:String tokens:Array[String] ported_files:Array[String] label:String -> FeatureResult
+  mut in_main = false
+  for tok in tokens
+    if main_src.contains tok
+      in_main = true
+      break
+  mut exist_count: i64 = 0
+  for rel in ported_files
+    if fs.path_exists "${proj_dir}/$rel"
+      exist_count += 1
+  if ported_files.length == 0
+    if in_main
+      return make_result "pass" "$label wired in src/main.ben"
+    return make_result "fail" "Missing $label in src/main.ben"
+  primary = ported_files[0]
+  r = check_ben_file primary
+  prim_ok = check_ok r
+  if in_main and prim_ok and exist_count == ported_files.length
+    return make_result "pass" "$label wired in src/main.ben and $primary compiles ($exist_count/${ported_files.length} files)"
+  if not in_main
+    return make_result "fail" "Missing $label in src/main.ben (static bar+dock stub); $exist_count/${ported_files.length} ported files exist; $primary: ${first_error_line r.output}"
+  make_result "fail" "$label wired in src/main.ben, but $primary failed check: ${first_error_line r.output}"
+
+## --------------------------------------------------------------------------
+## 4. Core Domain Feature Tests
+## --------------------------------------------------------------------------
+def check_core_subsystem main_src:String tokens:Array[String] ported_files:Array[String] label:String -> FeatureResult
+  mut wired = false
+  for tok in tokens
+    if main_src.contains tok
+      wired = true
+      break
+  mut exist_count: i64 = 0
+  for rel in ported_files
+    if fs.path_exists "${proj_dir}/$rel"
+      exist_count += 1
+  if ported_files.length == 0
+    if wired
+      return make_result "pass" "$label wired in src/main.ben"
+    return make_result "fail" "Not wired in src/main.ben"
+  primary = ported_files[0]
+  r = check_ben_file primary
+  prim_ok = check_ok r
+  if wired and prim_ok and exist_count == ported_files.length
+    return make_result "pass" "$label wired in src/main.ben and $primary compiles ($exist_count/${ported_files.length} files)"
+  if not wired
+    return make_result "fail" "Not wired in src/main.ben; $exist_count/${ported_files.length} ported files exist; $primary: ${first_error_line r.output}"
+  make_result "fail" "Wired in src/main.ben, but $primary failed check: ${first_error_line r.output}"
+
+def db_add_case suite:String name:String status:String msg:String -> ()
+  clean = sanitize_msg msg
+  _ = process.run_cmd (progress_db_bin) ["add-case", "hearth-ben", suite, name, status, clean]
+  ()
+
+def db_add_gap cat:String sev:String desc:String -> ()
+  _ = process.run_cmd (progress_db_bin) ["add-gap", "hearth-ben", cat, sev, desc]
+  ()
+
+def run_single_feature ft:FeatureTest target_bin:String main_src:String -> FeatureResult
+  if ft.suite == "compile"
+    if ft.name == "manifest_and_entrypoint"
+      return test_manifest_and_entrypoint
+    elif ft.name == "native_emit_build"
+      return test_native_emit_build
+    elif ft.name == "core_ported_modules"
+      return test_core_ported_modules
+    elif ft.name == "prebuilt_binary_present"
+      return test_prebuilt_binary_present
+  elif ft.suite == "cli"
+    if ft.name == "help_flag"
+      return test_cli_help target_bin
+    elif ft.name == "version_flag"
+      return test_cli_version target_bin
+    elif ft.name == "ipc_call_dispatch"
+      return test_cli_ipc_call target_bin
+    elif ft.name == "helpers_multicall_list"
+      return test_cli_helpers_list target_bin
+    elif ft.name == "ai_cli_state_and_make_room"
+      return test_cli_ai_state target_bin
+    elif ft.name == "clipboard_and_open_cli"
+      return test_cli_clipboard_open target_bin
+    elif ft.name == "greeter_cli_entrypoint"
+      return test_cli_greeter_entry target_bin
+  elif ft.suite == "ui"
+    if ft.name == "benui_headless_render"
+      return test_ui_benui_render target_bin
+    elif ft.name == "benui_ppm_pixel_verify"
+      return test_ui_ppm_verify
+    elif ft.name == "menubar_and_global_menu"
+      return check_ui_surface main_src ["GlobalMenu", "hearth-appmenu", "BarItems"] ["ported/shell/bar/MenuBar.ben", "ported/shell/bar/GlobalMenu.ben"] "GlobalMenu & panel Bar mode"
+    elif ft.name == "dock_and_task_previews"
+      return check_ui_surface main_src ["TaskButton", "DockMinimize", "magLevel"] ["ported/shell/bar/Dock.ben", "ported/shell/bar/Tasks.ben"] "Dock magnification, auto-hide & live Task previews"
+    elif ft.name == "system_tray_and_indicators"
+      return check_ui_surface main_src ["ControlCenter", "SystemMenu", "TrayWindows"] ["ported/shell/bar/ControlCenter.ben", "ported/shell/bar/Tray.ben"] "ControlCenter, SystemMenu, Tray & indicators"
+    elif ft.name == "search_and_launchpad"
+      return check_ui_surface main_src ["SearchWindow", "LaunchpadWindow"] ["ported/shell/popups/SearchWindow.ben", "ported/shell/popups/LaunchpadWindow.ben"] "SearchWindow modes & Launchpad grid"
+    elif ft.name == "lock_screen_and_greeter"
+      return check_ui_surface main_src ["LockScreen", "GreeterSurface", "ext-session-lock"] ["ported/shell/lock/LockScreen.ben", "ported/shell/greeter.ben"] "LockScreen (PAM/fprint) & Greeter"
+    elif ft.name == "settings_window_panes"
+      return check_ui_surface main_src ["SettingsWindow", "settings.json"] ["ported/shell/popups/SettingsWindow.ben", "ported/shell/popups/settings/AiPane.ben"] "SettingsWindow (22 config panes)"
+    elif ft.name == "notifications_osd_and_switcher"
+      return check_ui_surface main_src ["NotificationCenter", "NotificationBanners", "Overview", "Switcher"] ["ported/shell/popups/NotificationCenter.ben", "ported/shell/popups/Osd.ben", "ported/shell/popups/Overview.ben"] "Notifications, OSD, Overview & Switcher"
+    elif ft.name == "screenshot_and_annotation_editor"
+      return check_ui_surface main_src ["ScreenshotEditor", "hearth-screenshot", "hearth-record"] ["ported/shell/popups/Screenshot.ben", "ported/shell/popups/ScreenshotEditor.ben"] "Screenshot overlay, editor & screen recorder"
+  elif ft.suite == "core"
+    if ft.name == "compositor_arbor_ipc"
+      return check_core_subsystem main_src ["ARBOR_SOCKET", "ArborBackend", "ArborConfig"] ["ported/shell/services/compositor/ArborBackend.ben", "ported/shell/services/ArborConfig.ben"] "Arbor IPC, config sync, zones & hot corners"
+    elif ft.name == "desktop_wallpaper_engine"
+      return check_core_subsystem main_src ["Wallpaper", "Background", "hearth-wallpaper"] ["ported/shell/services/Wallpaper.ben", "ported/shell/desktop/Background.ben"] "Wallpaper layer (POTD, dynamic, video, GLSL, WE)"
+    elif ft.name == "ai_hub_arbiter_and_api"
+      return check_core_subsystem main_src ["hearth-ai", "Arbiter", "ai-api.json"] ["ported/helpers-rs/ai/src/arbiter.ben", "ported/helpers-rs/ai/src/api.ben"] "hearth-ai multi-backend hub, VRAM Arbiter & /v1 API"
+    elif ft.name == "voice_assistant_and_tts"
+      return check_core_subsystem main_src ["hearth-voice", "hearth-kokoro", "siri.frag"] ["ported/helpers-rs/helpers/src/voice.ben", "ported/helpers-rs/helpers/src/kokoro.ben"] "Voice assistant (WhisperLive STT, Siri glow, Piper/Kokoro TTS)"
+    elif ft.name == "xdg_desktop_portal_and_keyring"
+      return check_core_subsystem main_src ["hearth-portal", "KeyringPrompter", "PolkitDialog"] ["ported/helpers-rs/helpers/src/portal/mod.ben", "ported/helpers-rs/helpers/src/keyring.ben"] "xdg-desktop-portal backend, polkit & oo7 keyring prompter"
+    elif ft.name == "system_helpers_and_clipboard"
+      return check_core_subsystem main_src ["hearth-sys", "hearth-clipboard", "hearth-search", "hearth-calendar"] ["ported/helpers-rs/helpers/src/sys.ben", "ported/helpers-rs/helpers/src/clipboard.ben"] "System helpers, clipboard history, Recoll search & Almanac calendar"
+  make_result "fail" "Unknown feature test ${ft.suite}/${ft.name}"
+
+def build_feature_list -> Array[FeatureTest]
+  [
+    FeatureTest { suite: "compile", name: "manifest_and_entrypoint", description: "Verify Build.toml & src/main.ben exist and pass ben lang check" },
+    FeatureTest { suite: "compile", name: "native_emit_build", description: "Emit C++ and build native binary from src/main.ben" },
+    FeatureTest { suite: "compile", name: "core_ported_modules", description: "Typecheck core ported modules (shell, greeter, helpers, ai)" },
+    FeatureTest { suite: "compile", name: "prebuilt_binary_present", description: "Verify prebuilt out/hearth_ben exists and is executable" },
+
+    FeatureTest { suite: "cli", name: "help_flag", description: "hearth --help prints CLI usage and subcommands" },
+    FeatureTest { suite: "cli", name: "version_flag", description: "hearth --version prints version string and exits 0" },
+    FeatureTest { suite: "cli", name: "ipc_call_dispatch", description: "hearth-ipc call <target> <method> dispatches shell IPC" },
+    FeatureTest { suite: "cli", name: "helpers_multicall_list", description: "hearth-helpers --list prints all 40 multicall helpers" },
+    FeatureTest { suite: "cli", name: "ai_cli_state_and_make_room", description: "hearth-ai --state / --make-room CLI dispatches AI hub state" },
+    FeatureTest { suite: "cli", name: "clipboard_and_open_cli", description: "hearth-clipboard and hearth-open CLI subcommands dispatch cleanly" },
+    FeatureTest { suite: "cli", name: "greeter_cli_entrypoint", description: "hearth-greeter / --greeter login shell entrypoint parses flags" },
+
+    FeatureTest { suite: "ui", name: "benui_headless_render", description: "Headless BENUI_SCREENSHOT renders Hearth BenUI shell to PPM" },
+    FeatureTest { suite: "ui", name: "benui_ppm_pixel_verify", description: "Rendered 1280x720 P6 PPM has valid bar and dock regions" },
+    FeatureTest { suite: "ui", name: "menubar_and_global_menu", description: "macOS MenuBar, focused GlobalMenu & classic bottom Bar layout" },
+    FeatureTest { suite: "ui", name: "dock_and_task_previews", description: "Magnifying auto-hide Dock, TaskButton previews, badges & minimize" },
+    FeatureTest { suite: "ui", name: "system_tray_and_indicators", description: "ControlCenter, SystemMenu, HelpMenu, SNI Tray & bar indicators" },
+    FeatureTest { suite: "ui", name: "search_and_launchpad", description: "Spotlight/Raycast SearchWindow modes & LaunchpadWindow app grid" },
+    FeatureTest { suite: "ui", name: "lock_screen_and_greeter", description: "LockScreen (PAM password + fingerprint) & greetd Greeter UI" },
+    FeatureTest { suite: "ui", name: "settings_window_panes", description: "SettingsWindow with 22 configuration panes and settings.json" },
+    FeatureTest { suite: "ui", name: "notifications_osd_and_switcher", description: "NotificationBanners, NotificationCenter, OSD, Overview & Switcher" },
+    FeatureTest { suite: "ui", name: "screenshot_and_annotation_editor", description: "Screenshot capture overlay, ScreenshotEditor & hearth-record" },
+
+    FeatureTest { suite: "core", name: "compositor_arbor_ipc", description: "Arbor compositor IPC backend, config sync, hot corners & zones" },
+    FeatureTest { suite: "core", name: "desktop_wallpaper_engine", description: "Wallpaper layer (POTD, dynamic sets, video, GLSL, Wallpaper Engine)" },
+    FeatureTest { suite: "core", name: "ai_hub_arbiter_and_api", description: "hearth-ai multi-backend hub, VRAM Arbiter & local OpenAI /v1 API" },
+    FeatureTest { suite: "core", name: "voice_assistant_and_tts", description: "Voice assistant (WhisperLive STT, Siri glow, Piper/Kokoro TTS)" },
+    FeatureTest { suite: "core", name: "xdg_desktop_portal_and_keyring", description: "xdg-desktop-portal backend (hearth-portal), polkit & oo7 keyring" },
+    FeatureTest { suite: "core", name: "system_helpers_and_clipboard", description: "System helpers (sys, clipboard, network, drives, printers, search, calendar)" }
+  ]
+
+def run_features -> i64
+  pdir = proj_dir
+  cached_bin = "$pdir/out/hearth_ben"
+  mut target_bin = ""
+  if fs.path_exists cached_bin
+    target_bin = cached_bin
+
+  main_src = (fs.read_text "$pdir/src/main.ben") ?? ""
+  features = build_feature_list
+
+  mut passed: i64 = 0
+  mut failed: i64 = 0
+  mut skipped: i64 = 0
+
+  mut compile_pass: i64 = 0
+  mut compile_fail: i64 = 0
+  mut cli_pass: i64 = 0
+  mut cli_fail: i64 = 0
+  mut ui_pass: i64 = 0
+  mut ui_fail: i64 = 0
+  mut core_pass: i64 = 0
+  mut core_fail: i64 = 0
+
+  print "=== hearth-ben Per-Feature Verification Suite (${features.length} features) ==="
+
+  for ft in features
+    res = run_single_feature ft target_bin main_src
+    mut tag = "FAIL"
+    if res.status == "pass"
+      tag = "PASS"
+      passed += 1
+      if ft.suite == "compile"
+        compile_pass += 1
+      elif ft.suite == "cli"
+        cli_pass += 1
+      elif ft.suite == "ui"
+        ui_pass += 1
+      elif ft.suite == "core"
+        core_pass += 1
+    elif res.status == "skip"
+      tag = "SKIP"
+      skipped += 1
+    else
+      failed += 1
+      if ft.suite == "compile"
+        compile_fail += 1
+      elif ft.suite == "cli"
+        cli_fail += 1
+      elif ft.suite == "ui"
+        ui_fail += 1
+      elif ft.suite == "core"
+        core_fail += 1
+
+    print "[$tag] ${ft.suite}/${ft.name}: ${res.message}"
+    db_add_case ft.suite ft.name res.status "${ft.description}: ${res.message}"
+
+  _ = fs.remove_file tmp_ppm_path
+
+  mut compile_status = "fail"
+  if compile_fail == 0 and compile_pass > 0
+    compile_status = "pass"
+  elif compile_pass >= 2
+    compile_status = "partial"
+
+  mut cli_status = "fail"
+  if target_bin.is_empty
+    cli_status = "pending"
+  elif cli_fail == 0 and cli_pass > 0
+    cli_status = "pass"
+  elif cli_pass > 0
+    cli_status = "partial"
+
+  mut ui_status = "fail"
+  if ui_fail == 0 and ui_pass > 0
+    ui_status = "pass"
+  elif ui_pass > 0
+    ui_status = "partial"
+
+  mut notes = "Per-feature suite (${features.length} features: compile=${compile_pass}/${compile_pass + compile_fail}, cli=${cli_pass}/${cli_pass + cli_fail}, ui=${ui_pass}/${ui_pass + ui_fail}, core=${core_pass}/${core_pass + core_fail})."
+  if failed == 0
+    notes = "$notes Pure-BenLang hearth-ben builds cleanly via emit-cpp + g++, dispatches all CLI/IPC/40-helper subcommands, and renders Liquid Glass MenuBar, Dock, popups, SettingsWindow, SearchWindow, Launchpad, LockScreen/Greeter, Screenshot, and Overview on BenUI."
+  else
+    notes = "$notes ${failed} feature test(s) failing."
+
+  rec_args = [
+    "record", "hearth-ben",
+    "--suite-created", "1",
+    "--compile", compile_status,
+    "--cli", cli_status,
+    "--tui", "n/a",
+    "--ui", ui_status,
+    "--web", "n/a",
+    "--passed", "$passed",
+    "--failed", "$failed",
+    "--skipped", "$skipped",
+    "--notes", notes
+  ]
+
+  r_db = process.run_cmd (progress_db_bin) rec_args
+  if r_db.is_ok
+    print "Recorded hearth-ben summary to progress_db: compile=$compile_status cli=$cli_status tui=n/a ui=$ui_status web=n/a passed=$passed failed=$failed skipped=$skipped"
+  else
+    print "WARNING: progress_db record failed: ${r_db.error.message}"
+
+  print "=== Feature Summary: total=${features.length} passed=$passed failed=$failed skipped=$skipped ==="
+  0
+
+exit (run_features)

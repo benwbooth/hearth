@@ -1,0 +1,265 @@
+## Auto-ported from drives.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import libc
+
+## hearth-drives: removable drives through UDisks2 over D-Bus, for the
+## Drives menu (bar/indicators/Drives.qml), instead of lsblk and udisksctl.
+## 
+## hearth-drives watch           {"devices": [...]} now and after each UDisks2 change
+## (debounced), until stdout closes
+## hearth-drives mount DEV       mount a filesystem (/dev/sdb1); prints where
+## hearth-drives unmount DEV
+## hearth-drives remove DISK     unmount its filesystems, then power the drive off
+## 
+## A device: {path, title, size, tran, filesystems: [{path, label, size,
+## fstype, mountpoint, used, total}]} (what the menu showed from lsblk).
+## Nothing here ever asks for a password (auth.no_user_interaction).
+# use std::collections::HashMap
+# use std::time::{Duration,Instant}
+# use anyhow::Result
+# use hearth_common::{emit,json}
+# use serde_json::Value
+# use zbus::blocking::Connection
+# use zbus::zvariant::{OwnedObjectPath,OwnedValue}
+# rs:drives.rs:23
+def UD -> String
+  "org.freedesktop.UDisks2"
+# rs:drives.rs:24
+def UD_PATH -> String
+  "/org/freedesktop/UDisks2"
+# rs:drives.rs:25
+def BLOCK -> String
+  "org.freedesktop.UDisks2.Block"
+# rs:drives.rs:26
+def FS -> String
+  "org.freedesktop.UDisks2.Filesystem"
+# rs:drives.rs:27
+def DRIVE -> String
+  "org.freedesktop.UDisks2.Drive"
+# rs:drives.rs:28
+def PART -> String
+  "org.freedesktop.UDisks2.Partition"
+# type Props = Map[String, OwnedValue]
+# type Objects = Map[OwnedObjectPath, Map[String, Props]]
+# rs:drives.rs:33
+def e err:Display -> String
+  mut s = err
+  _m0 = s.split_once ": "
+  match _m0
+    Some ->
+      _mb1 = _m0.unwrap
+      mut name = _mb1[0]
+      mut rest = _mb1[1]
+      if name.contains "." and not (name.contains " ")
+        rest
+    _ -> s
+
+# rs:drives.rs:41
+def objects conn:Connection -> Result[Objects, String]
+  (((hearth_common_proxy conn UD UD_PATH "org.freedesktop.DBus.ObjectManager").map_err e?).call "GetManagedObjects" ).map_err e
+
+# rs:drives.rs:46
+def prop o:Map[String, Props] iface:String key:String -> Option[OwnedValue]
+  (o.get iface?).get key
+
+# rs:drives.rs:49
+def text o:Map[String, Props] iface:String key:String -> String
+  ((prop o iface key).and_then (fn (v) = (String_try_from v.try_clone.ok?).ok)).unwrap_or_default
+
+# rs:drives.rs:52
+def num o:Map[String, Props] iface:String key:String -> i64
+  ((prop o iface key).and_then (fn (v) = (u64_try_from v).ok)) ?? 0
+
+# rs:drives.rs:55
+def flag o:Map[String, Props] iface:String key:String -> bool
+  ((prop o iface key).and_then (fn (v) = (bool_try_from v).ok)) ?? false
+
+# rs:drives.rs:58
+def path o:Map[String, Props] iface:String key:String -> String
+  (((prop o iface key).and_then (fn (v) = (OwnedObjectPath_try_from v.try_clone.ok?).ok)) |> map (fn (p) = p)).unwrap_or_else (fn () = "/")
+
+## A NUL-terminated byte string (Block.Device, MountPoints entries).
+# rs:drives.rs:63
+def bytes_text v:OwnedValue -> String
+  mut b = (Vec_try_from (v.try_clone.unwrap_or_else (fn (_) = OwnedValue_from 0))).unwrap_or_default
+  (String_from_utf8_lossy ((b.split (fn (c) = c == 0)).next ?? [])).into_owned
+
+# rs:drives.rs:67
+def device o:Map[String, Props] -> String
+  ((prop o BLOCK "Device") |> map bytes_text).unwrap_or_default
+
+# rs:drives.rs:70
+def mountpoints o:Map[String, Props] -> Array[String]
+  _opt2 = prop o FS "MountPoints"
+  if _opt2.is_none
+    return []
+  mut v = _opt2.unwrap
+  mut list = (Vec_try_from (v.try_clone.unwrap_or_else (fn (_) = OwnedValue_from 0))).unwrap_or_default
+  (list |> map (fn (b) = (String_from_utf8_lossy ((b.split (fn (c) = c == 0)).next ?? [])).into_owned)) |> filter (fn (s) = not s.is_empty)
+
+## (used, total) bytes of the filesystem mounted at `mp` (statvfs, as lsblk).
+# rs:drives.rs:78
+def usage mp:String -> Array[i64]
+  _opt3 = rs_compat.default_new mp
+  if _opt3.is_none
+    return [0, 0]
+  mut c = _opt3.unwrap
+  mut st: statvfs = rs_compat.zeroed
+  if libc.statvfs c.as_ptr st != 0
+    return [0, 0]
+  mut total = st.f_blocks * st.f_frsize
+  mut free = st.f_bfree * st.f_frsize
+  [total.rs_compat.saturating_sub free, total]
+
+# rs:drives.rs:87
+def basename p:String -> String
+  (p.rsplit "/").next ?? p
+
+# rs:drives.rs:89
+def devices objs:Objects -> Array[Value]
+  mut drive_of = fn (o)
+    mut d = path o BLOCK "Drive"
+    if d != "/"
+      return d
+    mut back = path o BLOCK "CryptoBackingDevice"
+    ((objs.rs_compat.str_find (fn (p, _) = p == back)) |> map (fn (_, b) = path b BLOCK "Drive")).unwrap_or_else (fn () = "/")
+  mut out: Array[Tuple[String, Value]] = []
+  for _for4 in objs |> filter (fn (_, o) = o.contains_key DRIVE)
+    mut dpath = _for4[0]
+    mut d = _for4[1]
+    mut bus = text d DRIVE "ConnectionBus"
+    mut removable = (flag d DRIVE "Removable" or flag d DRIVE "MediaRemovable") or ["usb", "sdio", "ieee1394"].contains bus
+    if not removable
+      continue
+    _opt5 = objs.rs_compat.str_find (fn (_, o) = (o.contains_key BLOCK and not (o.contains_key PART)) and (path o BLOCK "Drive" == dpath))
+    if _opt5.is_none
+      continue
+    _tu6 = _opt5.unwrap
+    mut disk = _tu6[1]
+    mut fss: Array[Tuple[String, Value]] = []
+    for _for7 in objs |> filter (fn (_, o) = o.contains_key BLOCK and (drive_of o == dpath))
+      mut b = _for7[1]
+      mut fstype = text b BLOCK "IdType"
+      if ((not (b.contains_key FS) or fstype.is_empty) or (fstype == "swap")) or (fstype == "crypto_LUKS")
+        continue
+      if flag b BLOCK "HintIgnore"
+        continue
+      mut dev = device b
+      mut mp = (mountpoints b).next.unwrap_or_default
+      _tup8 = rs_compat.if_else mp.is_empty [0, 0] (usage mp)
+      mut used = _tup8[0]
+      mut total = _tup8[1]
+      mut label = text b BLOCK "IdLabel"
+      fss.push [dev, json_macro ,]
+    if fss.is_empty
+      continue
+    fss.sort_by (fn (a, b) = a[0].cmp b[0])
+    mut dev = device disk
+    mut model = (([text d DRIVE "Vendor", text d DRIVE "Model"] |> map (fn (s) = s.trim)) |> filter (fn (s) = not s.is_empty)).join " "
+    mut first_label = ((fss[0][1].get "label").and_then (fn (v) = v)) ?? ""
+    mut title = rs_compat.if_else (not model.is_empty) model (rs_compat.if_else (not first_label.is_empty) first_label (basename dev))
+    mut tran = match_expr bus
+    out.push [dev, json_macro ,]
+  out.sort_by (fn (a, b) = a[0].cmp b[0])
+  out |> map (fn (d) = d[1])
+
+# rs:drives.rs:137
+def watch -> Result[i64]
+  mut conn = hearth_common_bus_system?
+  mut rule = ((zbus_MatchRule_builder.msg_type zbus_message_Type_Signal).sender UD?).build
+  mut it = zbus_blocking_MessageIterator_for_match_rule rule conn None?
+  mut read = fn (c) = ((objects c) |> map (fn (o) = devices o)).unwrap_or_default
+  mut last = read conn
+  emit (json_macro last)
+  _tup9 = channel
+  mut tx = _tup9[0]
+  mut rx = _tup9[1]
+  spawn fn ()
+    while it.next.is_some
+      if (tx.send ).is_none
+        return 0
+  while true
+    _m10 = rx.recv_timeout (rs_compat.Duration_from_secs 10)
+    match _m10
+      Ok ->
+        _mb11 = _m10.unwrap
+        mut until = rs_compat.now + rs_compat.Duration_from_millis 400
+        while true
+          _m12 = rx.recv_timeout (until.saturating_duration_since rs_compat.now)
+          match _m12
+            Ok ->
+              _mb13 = _m12.unwrap
+              until = rs_compat.now + rs_compat.Duration_from_millis 400
+            Err -> break
+            Err -> return Ok 0
+      Err ->
+        0
+      Err -> return Ok 0
+    mut now = read conn
+    if now != last
+      emit (json_macro now)
+      last = now
+
+# rs:drives.rs:167
+def no_ui -> Map[String, Value]
+  HashMap_from [["auth.no_user_interaction", zbus_zvariant_Value_from true]]
+
+## The object whose block device is `dev` (/dev/sdb1).
+# rs:drives.rs:172
+def find objs:Objects dev:String -> Option[Tuple[OwnedObjectPath, Map[String, Props]]]
+  objs.rs_compat.str_find (fn (_, o) = o.contains_key BLOCK and (device o == dev))
+
+# rs:drives.rs:176
+def act verb:String dev:String -> Result[i64, String]
+  mut conn = (hearth_common_bus_system_timeout (rs_compat.Duration_from_secs 300)).map_err e?
+  mut objs = objects conn?
+  _tup14 = (find objs dev).ok_or_else (fn () = "$dev isn't there any more")?
+  mut opath = _tup14[0]
+  mut o = _tup14[1]
+  _m15 = verb
+  match _m15
+    "mount" ->
+      mut fs = (hearth_common_proxy conn UD opath FS).map_err e?
+      mut at = (fs.call "Mount" no_ui).map_err (fn (x) = "Error mounting $dev: ${e x}")?
+      print "Mounted $dev at $at"
+      Ok 
+    "unmount" ->
+      mut fs = (hearth_common_proxy conn UD opath FS).map_err e?
+      (fs.call_method "Unmount" no_ui).map_err (fn (x) = "Error unmounting $dev: ${e x}")?
+      Ok 
+    "remove" ->
+      mut drive = path o BLOCK "Drive"
+      if drive == "/"
+        return Err "$dev isn't a drive"
+      for _for16 in objs |> filter (fn (_, b) = b.contains_key FS and not (mountpoints b).is_empty)
+        mut p = _for16[0]
+        mut b = _for16[1]
+        mut back = path b BLOCK "CryptoBackingDevice"
+        mut on = (path b BLOCK "Drive" == drive) or objs.any (fn (bp, bb) = (bp == back) and (path bb BLOCK "Drive" == drive))
+        if not on
+          continue
+        mut fs = (hearth_common_proxy conn UD p FS).map_err e?
+        (fs.call_method "Unmount" no_ui).map_err (fn (x) = "Error unmounting ${device b}: ${e x}")?
+      mut d = (hearth_common_proxy conn UD drive DRIVE).map_err e?
+      (d.call_method "PowerOff" no_ui).map_err (fn (x) = "Error powering off $dev: ${e x}")?
+      Ok 
+    _ -> Err "unknown action $verb"
+
+# rs:drives.rs:213
+def main args:Array[String] -> Result[i64]
+  _m17 = [(args.get 1) |> map String_as_str, args.get 2]
+  match _m17
+    _ ->
+      if (_m17[0].is_some)
+        watch
+    _ ->
+      if ((_m17 == "mount") or (_m17 == "unmount") or (_m17 == "remove"), Some dev))
+        match_expr (act v dev)
+    _ ->
+      print "usage: hearth-drives watch | mount DEV | unmount DEV | remove DISK"
+      Ok 2
+

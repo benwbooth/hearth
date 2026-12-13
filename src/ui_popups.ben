@@ -1,0 +1,955 @@
+## Hearth Desktop Shell — Liquid Glass Menus, Control Center, Notification Center,
+## SearchWindow, LaunchpadWindow, SettingsWindow (28 panes), LockScreen/Greeter, Screenshot & Overview.
+## 100% Pure BenLang on BenUI.
+import ui
+import ui_anim
+import string
+import config
+import services
+
+struct ShellUiState
+  settings: config.HearthSettings
+  telemetry: config.SysTelemetry
+  arbor: services.ArborState
+  sys: services.LiveSystemState
+  apps: Array[config.DesktopApp]
+  notifs: Array[services.NotificationItem]
+  clipboard: Array[services.ClipboardEntry]
+  active_menu: String = ""
+  active_popup: String = ""
+  settings_pane: String = "appearance"
+  settings_search: String = ""
+  search_query: String = ""
+  lock_password: String = ""
+  lock_error: String = ""
+  greeter_mode: bool = false
+  screenshot_mode: String = "region"
+  screenshot_delay: i64 = 0
+  active_ws: i64 = 1
+  focused_app: String = "Hearth"
+  osd_text: String = ""
+  osd_pct: i64 = 0
+  osd_ticks: i64 = 0
+  toast_msg: String = ""
+  scroll_y: i64 = 0
+  should_quit: bool = false
+
+def glass_menu_bg s:config.HearthSettings -> ui.Color
+  if s.appearance_mode == "light"
+    if s.reduce_transparency
+      return ui.rgba 248 248 250 255
+    return ui.rgba 248 248 250 205
+  if s.reduce_transparency
+    return ui.rgba 34 36 42 255
+  ui.rgba 38 40 46 188
+
+def glass_card_bg s:config.HearthSettings -> ui.Color
+  if s.appearance_mode == "light"
+    if s.reduce_transparency
+      return ui.rgba 245 246 248 255
+    return ui.rgba 246 247 250 212
+  if s.reduce_transparency
+    return ui.rgba 32 35 40 255
+  ui.rgba 34 37 44 196
+
+def glass_rim_col s:config.HearthSettings -> ui.Color
+  if s.appearance_mode == "light"
+    return ui.rgba 0 0 0 32
+  ui.rgba 255 255 255 42
+
+def glass_inner_bg s:config.HearthSettings -> ui.Color
+  if s.appearance_mode == "light"
+    return ui.rgba 255 255 255 150
+  ui.rgba 255 255 255 18
+
+def fg_main s:config.HearthSettings -> ui.Color
+  if s.appearance_mode == "light"
+    return ui.rgb 28 30 34
+  ui.rgb 244 246 250
+
+def fg_dim s:config.HearthSettings -> ui.Color
+  if s.appearance_mode == "light"
+    return ui.rgb 100 108 118
+  ui.rgb 158 166 178
+
+def accent_col -> ui.Color
+  ui.rgb 10 132 255
+
+def _glass_menu_separator s:config.HearthSettings -> ui.El
+  ## Exact Hearth MenuSeparator.qml: 9pt (~10px) tall, 1px hairline inset 10px left & right
+  mut sep_c = ui.rgba 255 255 255 33
+  if s.appearance_mode == "light"
+    sep_c = ui.rgba 0 0 0 28
+  ui.Row spacing=0 pad=0 height=10 children=[
+    ui.Label text="" width=10 height=1,
+    ui.Column spacing=0 pad=0 flex=1 children=[
+      ui.Label text="" height=4,
+      ui.Row spacing=0 pad=0 height=1 has_bg=true bg=sep_c children=[],
+      ui.Label text="" height=5
+    ],
+    ui.Label text="" width=10 height=1
+  ]
+
+def _menu_item s:config.HearthSettings txt:String act:String checked:bool=false shortcut:String="" -> ui.El
+  ## Exact Hearth MenuItem.qml / orchard-ben sheets.ben:
+  ## 24pt (27px) row, radius=9 concentric #0a84ff hover pill via BenUI _ui_render_menu_item_lit,
+  ## Breeze SVG checkmark in 16px gutter, right-aligned dim shortcut with 10px inset.
+  fg = fg_main s
+  mut chk_text = ""
+  if checked
+    chk_text = "@icon:checkmark-symbolic"
+  mut key_fg = ui.rgba 255 255 255 140
+  if s.appearance_mode == "light"
+    key_fg = ui.rgba 0 0 0 128
+  mut ch: Array[ui.El] = [
+    ui.Label text="" width=5 height=27,
+    ui.Label text=chk_text width=16 height=27 size=12 fg=fg,
+    ui.Label text=txt height=27 size=13 flex=1 fg=fg
+  ]
+  if not shortcut.is_empty
+    ch.push (ui.Label text=shortcut height=27 size=12 align=2 fg=key_fg)
+  ch.push (ui.Label text="" width=10 height=27)
+  ui.Row spacing=2 pad=0 height=27 radius=9 has_bg=false bg=(ui.rgba 0 0 0 0) action=act children=ch
+
+def build_dropdown_menu st:ShellUiState -> ui.El
+  s = st.settings
+  mut items: Array[ui.El] = []
+  mut mx: i64 = 12
+  mut mw: i64 = 250
+  if st.active_menu == "system"
+    mx = 8
+    mw = 252
+    items = [
+      _menu_item s "About This Computer" "action:about",
+      _glass_menu_separator s,
+      _menu_item s "System Settings…" "popup:settings",
+      _menu_item s "Orchard App Store…" "action:open_orchard",
+      _menu_item s "Spotlight Search…" "popup:search" false "Super+Space",
+      _glass_menu_separator s,
+      _menu_item s "Sleep" "action:sleep",
+      _menu_item s "Restart…" "action:reboot",
+      _menu_item s "Shut Down…" "action:poweroff",
+      _glass_menu_separator s,
+      _menu_item s "Lock Screen" "popup:lock" false "Super+L",
+      _menu_item s "Log Out…" "action:logout" false "Shift+Super+Q"
+    ]
+  elif st.active_menu == "app"
+    mx = 42
+    mw = 244
+    items = [
+      _menu_item s "About ${st.focused_app}" "action:about",
+      _glass_menu_separator s,
+      _menu_item s "Settings…" "popup:settings" false "Ctrl+,",
+      _menu_item s "Overview & Windows" "popup:overview" false "Super+Tab",
+      _glass_menu_separator s,
+      _menu_item s "Hide ${st.focused_app}" "menu:close" false "Ctrl+H",
+      _menu_item s "Quit ${st.focused_app}" "menu:close" false "Ctrl+Q"
+    ]
+  elif st.active_menu == "file"
+    mx = 104
+    mw = 248
+    items = [
+      _menu_item s "New Window" "action:new_window" false "Ctrl+N",
+      _menu_item s "Spotlight Search…" "popup:search" false "Super+Space",
+      _menu_item s "Open Launchpad" "popup:launchpad",
+      _glass_menu_separator s,
+      _menu_item s "Take Screenshot…" "popup:screenshot" false "Print",
+      _menu_item s "Close Menu" "menu:close" false "Esc"
+    ]
+  elif st.active_menu == "edit"
+    mx = 148
+    mw = 256
+    items = [
+      _menu_item s "Clipboard History…" "popup:clipboard" false "Super+V",
+      _menu_item s "Voice Assistant…" "action:voice" false "Super+Alt+Space",
+      _glass_menu_separator s,
+      _menu_item s "Dark Mode" "toggle:appearance" (s.appearance_mode == "dark"),
+      _menu_item s "Do Not Disturb" "toggle:dnd" s.dnd
+    ]
+  elif st.active_menu == "view"
+    mx = 192
+    mw = 252
+    is_panel = s.layout == "panel"
+    items = [
+      _menu_item s "macOS Menu Bar + Dock" "set:layout:mac" (not is_panel),
+      _menu_item s "Classic Bottom Panel" "set:layout:panel" is_panel,
+      _glass_menu_separator s,
+      _menu_item s "Dock Auto-Hide" "toggle:dock_autohide" s.dock_autohide,
+      _menu_item s "Dock Magnification" "toggle:dock_magnify" s.dock_magnify,
+      _menu_item s "Arbor Window Docking" "toggle:docking" s.docking_enabled,
+      _glass_menu_separator s,
+      _menu_item s "Show Overview" "popup:overview" false "Super+O"
+    ]
+  elif st.active_menu == "window"
+    mx = 240
+    mw = 240
+    items = [
+      _menu_item s "Workspace 1" "ws:1" (st.active_ws == 1) "Super+1",
+      _menu_item s "Workspace 2" "ws:2" (st.active_ws == 2) "Super+2",
+      _menu_item s "Workspace 3" "ws:3" (st.active_ws == 3) "Super+3",
+      _glass_menu_separator s,
+      _menu_item s "Window Switcher" "popup:overview" false "Alt+Tab"
+    ]
+  else
+    mx = 304
+    mw = 244
+    items = [
+      _menu_item s "Hearth Help & Shortcuts" "popup:overview" false "Super+/",
+      _menu_item s "Getting Started" "popup:settings",
+      _menu_item s "Keyboard Shortcuts" "set:pane:shortcuts",
+      _glass_menu_separator s,
+      _menu_item s "System Settings…" "popup:settings"
+    ]
+
+  my = ui_anim.animate_i64 "menu_y" 32 140
+  ui.Popup x=mx y=my width=mw dismiss_action="menu:close" children=[
+    ui.Card pad=5 spacing=0 width=mw radius=14 bg=(glass_menu_bg s) border=(glass_rim_col s) children=items
+  ]
+
+def _cc_toggle_row icon:String title:String detail:String on:bool act:String fg:ui.Color dim:ui.Color acc:ui.Color off_bg:ui.Color show_more:bool=true -> ui.El
+  mut circle_bg = off_bg
+  mut icon_fg = fg
+  if on
+    circle_bg = acc
+    icon_fg = ui.rgb 255 255 255
+  mut ch: Array[ui.El] = [
+    ui.Button text="@icon:$icon" width=30 height=30 pad=6 radius=15 size=14 has_bg=true bg=circle_bg has_fg=true fg=icon_fg action=act,
+    ui.Column spacing=1 flex=1 children=[
+      ui.Label text=title size=12 bold=true fg=fg action=act,
+      ui.Label text=detail size=10 fg=dim action=act
+    ]
+  ]
+  if show_more
+    ch.push (ui.Label text="›" width=12 size=15 align=2 fg=dim action=act)
+  ui.Row spacing=8 pad=0 height=36 action=act children=ch
+
+def build_control_center st:ShellUiState win_w:i64 -> ui.El
+  s = st.settings
+  fg = fg_main s
+  dim = fg_dim s
+  card_bg = glass_card_bg s
+  sub_bg = glass_inner_bg s
+  rim = glass_rim_col s
+  acc = accent_col
+  mut off_circle = ui.rgba 255 255 255 34
+  if s.appearance_mode == "light"
+    off_circle = ui.rgba 0 0 0 22
+
+  mut wifi_txt = "Off"
+  if st.sys.network.connected
+    wifi_txt = st.sys.network.ssid
+  elif s.wifi_enabled
+    if st.telemetry.net_up
+      wifi_txt = st.telemetry.net_iface
+    else
+      wifi_txt = "On"
+  mut bt_txt = st.sys.bluetooth.summary
+  if bt_txt.is_empty
+    if s.bt_enabled
+      bt_txt = "On"
+    else
+      bt_txt = "Off"
+  mut ns_txt = "Off"
+  if s.night_shift
+    ns_txt = "${s.night_temp} K"
+  mut dnd_txt = "Off"
+  if s.dnd
+    dnd_txt = "Do Not Disturb"
+  mut dark_txt = "Off"
+  if s.appearance_mode == "dark"
+    dark_txt = "On"
+
+  mut play_icon = "media-playback-start-symbolic"
+  if st.sys.mpris_status == "Playing"
+    play_icon = "media-playback-pause-symbolic"
+  mut media_sub = st.sys.mpris_artist
+  if media_sub.is_empty
+    if not st.sys.mpris_player.is_empty
+      media_sub = "${st.sys.mpris_player} · ${st.sys.mpris_status}"
+    else
+      media_sub = "Not Playing"
+
+  mut vol_txt = "${s.volume_pct}%"
+  if s.volume_muted
+    vol_txt = "Muted"
+
+  mut wifi_icon = "network-wireless-symbolic|network-wireless-connected-100"
+  if not s.wifi_enabled
+    wifi_icon = "network-wireless-offline-symbolic|network-wireless-disconnected"
+
+  pw: i64 = 348
+  px = win_w - pw - 10
+  py = ui_anim.animate_i64 "cc_y" 34 140
+
+  ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
+    ui.Card pad=11 spacing=10 width=pw radius=20 bg=card_bg border=rim children=[
+      ## Top 2x2 module grid (exact ControlCenter.qml layout)
+      ui.Row spacing=10 children=[
+        ## Connectivity tall module (Wi-Fi, Bluetooth, Night Shift)
+        ui.Card pad=10 spacing=6 width=160 radius=16 bg=sub_bg border=rim children=[
+          _cc_toggle_row wifi_icon "Wi-Fi" wifi_txt s.wifi_enabled "toggle:wifi" fg dim acc off_circle true,
+          _cc_toggle_row "network-bluetooth-symbolic|bluetooth-active" "Bluetooth" bt_txt s.bt_enabled "toggle:bt" fg dim acc off_circle true,
+          _cc_toggle_row "redshift-status-on|weather-clear-night-symbolic" "Night Shift" ns_txt s.night_shift "toggle:night_shift" fg dim (ui.rgb 246 116 0) off_circle true
+        ],
+        ## Right column: Focus + Dark Mode
+        ui.Column spacing=10 flex=1 children=[
+          ui.Card pad=10 spacing=0 height=64 radius=16 bg=sub_bg border=rim action="toggle:dnd" children=[
+            _cc_toggle_row "notifications-disabled-symbolic|notifications-symbolic" "Focus" dnd_txt s.dnd "toggle:dnd" fg dim (ui.rgb 94 92 230) off_circle false
+          ],
+          ui.Card pad=10 spacing=0 height=64 radius=16 bg=sub_bg border=rim action="toggle:appearance" children=[
+            _cc_toggle_row "contrast-symbolic|weather-clear-night-symbolic" "Dark Mode" dark_txt (s.appearance_mode == "dark") "toggle:appearance" fg dim acc off_circle false
+          ]
+        ]
+      ],
+      ## Display Brightness thick pill slider module
+      ui.Card pad=10 spacing=8 radius=16 bg=sub_bg border=rim children=[
+        ui.Row spacing=8 children=[
+          ui.Label text="Display" size=12 bold=true fg=fg,
+          ui.Spacer flex=1,
+          ui.Label text="${s.brightness_pct}%" size=11 mono=true fg=dim,
+          ui.Button text="−" width=22 height=20 pad=2 radius=10 size=12 has_bg=true bg=off_circle has_fg=true fg=fg action="bright:down",
+          ui.Button text="+" width=22 height=20 pad=2 radius=10 size=12 has_bg=true bg=off_circle has_fg=true fg=fg action="bright:up"
+        ],
+        ui.Button text="" height=22 pad=0 radius=11 has_bg=true bg=(ui.rgba 0 0 0 0) action="slider:brightness"
+      ],
+      ## Sound Volume thick pill slider module
+      ui.Card pad=10 spacing=8 radius=16 bg=sub_bg border=rim children=[
+        ui.Row spacing=8 children=[
+          ui.Label text="Sound" size=12 bold=true fg=fg,
+          ui.Spacer flex=1,
+          ui.Label text=vol_txt size=11 mono=true fg=dim,
+          ui.Button text="@icon:audio-volume-muted-symbolic" width=22 height=20 pad=3 radius=10 size=11 has_bg=true bg=off_circle has_fg=true fg=fg action="toggle:mute",
+          ui.Button text="−" width=22 height=20 pad=2 radius=10 size=12 has_bg=true bg=off_circle has_fg=true fg=fg action="vol:down",
+          ui.Button text="+" width=22 height=20 pad=2 radius=10 size=12 has_bg=true bg=off_circle has_fg=true fg=fg action="vol:up"
+        ],
+        ui.Button text="" height=22 pad=0 radius=11 has_bg=true bg=(ui.rgba 0 0 0 0) action="slider:volume"
+      ],
+      ## Now Playing MPRIS media card
+      ui.Card pad=10 spacing=8 radius=16 bg=sub_bg border=rim children=[
+        ui.Row spacing=10 children=[
+          ui.Button text="@icon:audio-x-generic|media-optical" width=40 height=40 pad=8 radius=10 size=18 has_bg=true bg=off_circle has_fg=true fg=fg action="media:play_pause",
+          ui.Column spacing=2 flex=1 children=[
+            ui.Label text=st.sys.mpris_title size=12 bold=true fg=fg,
+            ui.Label text=media_sub size=11 fg=dim
+          ],
+          ui.Button text="@icon:media-skip-backward-symbolic" width=28 height=28 pad=5 radius=14 size=12 has_bg=true bg=off_circle has_fg=true fg=fg action="media:prev",
+          ui.Button text="@icon:$play_icon" width=30 height=30 pad=5 radius=15 size=13 has_bg=true bg=acc has_fg=true fg=(ui.rgb 255 255 255) action="media:play_pause",
+          ui.Button text="@icon:media-skip-forward-symbolic" width=28 height=28 pad=5 radius=14 size=12 has_bg=true bg=off_circle has_fg=true fg=fg action="media:next"
+        ]
+      ]
+    ]
+  ]
+
+def _calendar_widget s:config.HearthSettings date_big:String -> ui.El
+  fg = fg_main s
+  dim = fg_dim s
+  sub_bg = glass_inner_bg s
+  rim = glass_rim_col s
+  acc = accent_col
+  ## Extract day-of-month from date_big (e.g. "Sun, Dec 13" or "Sat, Dec 12")
+  mut today_dom: i64 = 13
+  parts = date_big.split " "
+  if parts.length > 0
+    last_tok = parts[parts.length - 1]
+    parsed = string.parse_i64 last_tok 0
+    if parsed >= 1 and parsed <= 31
+      today_dom = parsed
+
+  hdr = ui.Row spacing=2 children=[
+    ui.Label text="Su" size=10 bold=true align=1 flex=1 fg=dim,
+    ui.Label text="Mo" size=10 bold=true align=1 flex=1 fg=dim,
+    ui.Label text="Tu" size=10 bold=true align=1 flex=1 fg=dim,
+    ui.Label text="We" size=10 bold=true align=1 flex=1 fg=dim,
+    ui.Label text="Th" size=10 bold=true align=1 flex=1 fg=dim,
+    ui.Label text="Fr" size=10 bold=true align=1 flex=1 fg=dim,
+    ui.Label text="Sa" size=10 bold=true align=1 flex=1 fg=dim
+  ]
+
+  ## Compact 5-row month grid (Dec 2026 starts on Tuesday, offset 2)
+  mut rows: Array[ui.El] = [
+    ui.Row spacing=6 children=[
+      ui.Label text=date_big size=12 bold=true fg=fg,
+      ui.Spacer flex=1,
+      ui.Label text="2026" size=11 mono=true fg=dim
+    ],
+    hdr
+  ]
+  mut d: i64 = -1
+  mut r: i64 = 0
+  while r < 5
+    mut cells: Array[ui.El] = []
+    mut c: i64 = 0
+    while c < 7
+      if d >= 1 and d <= 31
+        is_today = d == today_dom
+        mut cbg = ui.rgba 0 0 0 0
+        mut cfg = fg
+        if is_today
+          cbg = acc
+          cfg = ui.rgb 255 255 255
+        cells.push (ui.Button text="$d" width=36 height=22 pad=2 radius=11 size=11 bold=is_today has_bg=true bg=cbg has_fg=true fg=cfg action="popup:notifications")
+      else
+        cells.push (ui.Label text="" width=36 height=22)
+      d += 1
+      c += 1
+    rows.push (ui.Row spacing=2 children=cells)
+    r += 1
+
+  ui.Card pad=10 spacing=4 radius=16 bg=sub_bg border=rim children=rows
+
+def build_notification_center st:ShellUiState win_w:i64 -> ui.El
+  s = st.settings
+  fg = fg_main s
+  dim = fg_dim s
+  card_bg = glass_card_bg s
+  sub_bg = glass_inner_bg s
+  rim = glass_rim_col s
+  pw: i64 = 356
+  px = win_w - pw - 10
+  py = ui_anim.animate_i64 "nc_y" 34 140
+
+  mut cards: Array[ui.El] = []
+  for n in st.notifs
+    cards.push (ui.Card pad=10 spacing=4 radius=16 bg=sub_bg border=rim children=[
+      ui.Row spacing=6 children=[
+        ui.Label text=n.app size=11 bold=true fg=(accent_col),
+        ui.Spacer flex=1,
+        ui.Label text=n.time_str size=11 mono=true fg=dim
+      ],
+      ui.Label text=n.summary size=13 bold=true fg=fg,
+      ui.WrapLabel text=n.body size=12 fg=dim
+    ])
+  if cards.length == 0
+    cards.push (ui.Card pad=16 spacing=4 radius=16 bg=sub_bg border=rim children=[
+      ui.Label text="No Notifications" size=13 bold=true align=1 fg=fg,
+      ui.Label text="You are all caught up." size=12 align=1 fg=dim
+    ])
+
+  ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
+    ui.Card pad=12 spacing=10 width=pw radius=20 bg=card_bg border=rim children=[
+      ui.Row spacing=8 children=[
+        ui.Label text="Notifications" size=13 bold=true flex=1 fg=fg,
+        ui.Switch label="DND" checked=s.dnd width=76 action="toggle:dnd",
+        ui.Button text="Clear All" height=24 pad=10 radius=12 size=11 has_bg=true bg=sub_bg has_fg=true fg=fg action="notif:clear"
+      ],
+      _calendar_widget s st.telemetry.date_big,
+      ui.Column spacing=8 children=cards
+    ]
+  ]
+
+def build_clipboard_popup st:ShellUiState win_w:i64 -> ui.El
+  s = st.settings
+  fg = fg_main s
+  dim = fg_dim s
+  pw: i64 = 330
+  px = win_w - pw - 160
+  mut rows: Array[ui.El] = []
+  for item in st.clipboard
+    rows.push (ui.Button text="${item.preview}  (${item.age})" height=30 pad=10 radius=8 size=12 has_bg=true bg=(glass_inner_bg s) has_fg=true fg=fg action="clip:${item.id}")
+  ui.Popup x=px y=34 width=pw dismiss_action="popup:close" children=[
+    ui.Card pad=12 spacing=8 width=pw radius=16 bg=(glass_card_bg s) border=(glass_rim_col s) children=[
+      ui.Row spacing=8 children=[
+        ui.Label text="Clipboard History (hearth-clipboard)" size=13 bold=true fg=fg,
+        ui.Spacer flex=1,
+        ui.Button text="Done" width=54 height=24 pad=8 radius=12 size=11 has_bg=true bg=(glass_inner_bg s) has_fg=true fg=fg action="popup:close"
+      ],
+      ui.Column spacing=6 children=rows
+    ]
+  ]
+
+def _search_row left_txt:String right_txt:String act:String bg:ui.Color fg:ui.Color dim:ui.Color -> ui.El
+  ui.Row spacing=8 pad=10 height=34 radius=9 has_bg=true bg=bg action=act children=[
+    ui.Label text=left_txt size=13 bold=true flex=1 fg=fg action=act,
+    ui.Label text=right_txt size=12 fg=dim action=act
+  ]
+
+def eval_calc_expr raw_expr:String -> String
+  ## Pure BenLang arithmetic evaluator for Spotlight (`=2+2`, `128*4`, `100/8`, `50-18`)
+  e = raw_expr.trim
+  if e.is_empty
+    return ""
+  mut op_idx: i64 = -1
+  mut op_ch = ""
+  mut i: i64 = 1
+  while i < e.length
+    c = e[i:(i + 1)]
+    if c == "+" or c == "-" or c == "*" or c == "/"
+      op_idx = i
+      op_ch = c
+      break
+    i += 1
+  if op_idx <= 0 or op_idx + 1 >= e.length
+    return ""
+  lhs_s = e[0:op_idx].trim
+  rhs_s = e[(op_idx + 1):].trim
+  lhs = string.parse_i64 lhs_s -999999999
+  rhs = string.parse_i64 rhs_s -999999999
+  if lhs == -999999999 or rhs == -999999999
+    return ""
+  if op_ch == "+"
+    return "${lhs + rhs}"
+  if op_ch == "-"
+    return "${lhs - rhs}"
+  if op_ch == "*"
+    return "${lhs * rhs}"
+  if op_ch == "/" and rhs != 0
+    q_int = lhs / rhs
+    rem = lhs % rhs
+    if rem == 0
+      return "$q_int"
+    dec = ((rem * 100) / rhs)
+    mut adec = dec
+    if adec < 0
+      adec = -adec
+    return "$q_int.$adec"
+  ""
+
+def top_search_action st:ShellUiState -> String
+  q = st.search_query.to_ascii_lower.trim
+  if q.starts_with "="
+    return "popup:close"
+  if q == "settings"
+    return "popup:settings"
+  if q == "lock"
+    return "popup:lock"
+  if q == "sleep"
+    return "action:sleep"
+  if q == "screenshot"
+    return "popup:screenshot"
+  if q == "dark" or q == "light"
+    return "toggle:appearance"
+  for app in st.apps
+    if q.is_empty or ((app.name.to_ascii_lower).contains q) or ((app.category.to_ascii_lower).contains q)
+      return "dock:${app.id}"
+  ""
+
+def _search_matches st:ShellUiState -> Array[ui.El]
+  s = st.settings
+  fg = fg_main s
+  dim = fg_dim s
+  sub_bg = glass_inner_bg s
+  q = st.search_query.to_ascii_lower.trim
+  mut rows: Array[ui.El] = []
+
+  if q.starts_with "clip " or q == "clip"
+    for item in st.clipboard
+      rows.push (_search_row item.preview item.mime "clip:${item.id}" sub_bg fg dim)
+    return rows
+
+  if q.starts_with "win " or q == "win"
+    for w in st.arbor.windows
+      rows.push (_search_row w.title "Workspace ${w.workspace}" "win:${w.id}" sub_bg fg dim)
+    return rows
+
+  ## Live inline calculator (with or without leading '=')
+  mut calc_in = q
+  if calc_in.starts_with "="
+    calc_in = calc_in[1:].trim
+  calc_res = eval_calc_expr calc_in
+  if not calc_res.is_empty
+    rows.push (ui.Card pad=10 spacing=2 radius=12 bg=sub_bg border=(glass_rim_col s) children=[
+      ui.Label text="= $calc_res" size=18 bold=true mono=true fg=(accent_col),
+      ui.Label text="Calculator · $calc_in" size=11 fg=dim
+    ])
+
+  ## Quick commands
+  if (not q.is_empty) and ("lock screen".contains q)
+    rows.push (_search_row "Lock Screen" "Command · Super+L" "popup:lock" sub_bg fg dim)
+  if (not q.is_empty) and ("screenshot".contains q)
+    rows.push (_search_row "Take Screenshot" "Command · Print" "popup:screenshot" sub_bg fg dim)
+  if (not q.is_empty) and (("dark mode".contains q) or ("light mode".contains q))
+    rows.push (_search_row "Toggle Dark / Light Mode" "Command" "toggle:appearance" sub_bg fg dim)
+  if (not q.is_empty) and ("control center".contains q)
+    rows.push (_search_row "Open Control Center" "Command" "popup:controlcenter" sub_bg fg dim)
+
+  ## Applications
+  mut count: i64 = 0
+  for app in st.apps
+    if count >= 7
+      break
+    nm_lo = app.name.to_ascii_lower
+    cat_lo = app.category.to_ascii_lower
+    if q.is_empty or (nm_lo.contains q) or (cat_lo.contains q)
+      rows.push (_search_row app.name app.category "dock:${app.id}" sub_bg fg dim)
+      count += 1
+
+  ## Settings panes
+  mut pcount: i64 = 0
+  for pane_spec in services.settings_panes
+    if pcount >= 4
+      break
+    parts = pane_spec.split ":"
+    if parts.length >= 2
+      pid = parts[0]
+      plabel = parts[1]
+      if (not q.is_empty) and ((plabel.to_ascii_lower).contains q)
+        rows.push (_search_row plabel "System Settings" "set:pane:$pid" sub_bg fg dim)
+        pcount += 1
+
+  if rows.length == 0
+    rows.push (ui.Label text="No local matches — press Ask hearth-ai (${s.ai_model})" size=13 fg=dim)
+  rows
+
+def build_search_window st:ShellUiState win_w:i64 win_h:i64 -> ui.El
+  s = st.settings
+  fg = fg_main s
+  dim = fg_dim s
+  rim = glass_rim_col s
+  sub_bg = glass_inner_bg s
+  rows = _search_matches st
+  pw: i64 = 680
+  px = (win_w - pw) / 2
+  py = (win_h - 440) / 2 - 12
+
+  ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
+    ui.Card pad=16 spacing=12 width=pw height=440 radius=18 bg=(glass_card_bg s) border=rim children=[
+      ui.Row spacing=10 children=[
+        ui.Icon name="edit-find-symbolic|search|edit-find" width=22 height=22 fg=(accent_col),
+        ui.TextField text=st.search_query placeholder="Search apps, settings, clip , win , =calc, or Ask hearth…" focused=true width=556 action="focus:search",
+        ui.Button text="Esc" width=48 height=30 pad=8 radius=15 size=12 has_bg=true bg=sub_bg has_fg=true fg=fg action="popup:close"
+      ],
+      ui.Row spacing=6 children=[
+        ui.Button text="All" height=24 pad=10 radius=12 size=11 primary=(st.search_query.is_empty) action="search:mode:",
+        ui.Button text="Clipboard (clip )" height=24 pad=10 radius=12 size=11 has_bg=true bg=sub_bg has_fg=true fg=fg action="search:mode:clip ",
+        ui.Button text="Windows (win )" height=24 pad=10 radius=12 size=11 has_bg=true bg=sub_bg has_fg=true fg=fg action="search:mode:win ",
+        ui.Button text="Ask AI (${s.ai_model})" height=24 pad=10 radius=12 size=11 has_bg=true bg=sub_bg has_fg=true fg=(accent_col) action="set:pane:ai"
+      ],
+      ui.Divider,
+      ui.Scroll scroll_y=0 pad=2 spacing=6 flex=1 children=rows,
+      ui.Divider,
+      ui.Row spacing=10 children=[
+        ui.Label text="SearchWindow · Super+Space" size=11 fg=dim,
+        ui.Spacer flex=1,
+        ui.Label text="Enter Open · Esc Close" size=11 fg=dim
+      ]
+    ]
+  ]
+
+def build_launchpad_window st:ShellUiState win_w:i64 win_h:i64 -> ui.El
+  s = st.settings
+  fg = fg_main s
+  dim = fg_dim s
+  rim = glass_rim_col s
+  sub_bg = glass_inner_bg s
+  q = st.search_query.to_ascii_lower.trim
+
+  mut grid_items: Array[ui.El] = []
+  for app in st.apps
+    if (not q.is_empty) and (not ((app.name.to_ascii_lower).contains q))
+      continue
+    tile_bg = ui.rgb app.color_r app.color_g app.color_b
+    grid_items.push (ui.Card pad=10 spacing=6 width=124 height=104 radius=16 bg=sub_bg border=rim action="dock:${app.id}" children=[
+      ui.Row spacing=0 children=[
+        ui.Spacer flex=1,
+        ui.Button text=(app.name[0:1]) width=48 height=48 pad=6 radius=13 size=20 bold=true has_bg=true bg=tile_bg has_fg=true fg=(ui.rgb 255 255 255) action="dock:${app.id}",
+        ui.Spacer flex=1
+      ],
+      ui.Label text=app.name size=12 bold=true align=1 fg=fg action="dock:${app.id}"
+    ])
+
+  pw: i64 = 960
+  px = (win_w - pw) / 2
+  py = (win_h - 560) / 2
+  ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
+    ui.Card pad=20 spacing=14 width=pw height=560 radius=22 bg=(glass_card_bg s) border=rim children=[
+      ui.Row spacing=10 children=[
+        ui.Label text="Launchpad" size=18 bold=true fg=fg,
+        ui.Spacer flex=1,
+        ui.TextField text=st.search_query placeholder="Filter installed applications…" focused=true width=300 action="focus:search",
+        ui.Button text="Close" width=68 height=30 pad=12 radius=15 size=12 has_bg=true bg=sub_bg has_fg=true fg=fg action="popup:close"
+      ],
+      ui.Scroll scroll_y=0 pad=4 spacing=12 flex=1 children=[
+        ui.Flow spacing=14 pad=4 children=grid_items
+      ],
+      ui.Row spacing=8 children=[
+        ui.Label text="LaunchpadWindow · ${grid_items.length} applications discovered" size=11 fg=dim,
+        ui.Spacer flex=1,
+        ui.Label text="Click an app to launch" size=11 fg=dim
+      ]
+    ]
+  ]
+
+def _setting_row_switch title:String note:String checked:bool act:String fg:ui.Color dim:ui.Color -> ui.El
+  ui.Row spacing=12 children=[
+    ui.Column spacing=2 flex=1 children=[
+      ui.Label text=title size=13 bold=true fg=fg,
+      ui.Label text=note size=11 fg=dim
+    ],
+    ui.Switch checked=checked width=40 action=act
+  ]
+
+def _settings_pane_body st:ShellUiState -> Array[ui.El]
+  s = st.settings
+  fg = fg_main s
+  dim = fg_dim s
+  sub_bg = glass_inner_bg s
+  rim = glass_rim_col s
+  p = st.settings_pane
+
+  if p == "appearance"
+    return [
+      ui.Label text="Appearance" size=18 bold=true fg=fg,
+      ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
+        ui.Row spacing=10 children=[
+          ui.Label text="Color Mode" size=13 bold=true flex=1 fg=fg,
+          ui.Button text="Dark" width=72 height=28 pad=10 radius=14 size=12 primary=(s.appearance_mode == "dark") action="set:mode:dark",
+          ui.Button text="Light" width=72 height=28 pad=10 radius=14 size=12 primary=(s.appearance_mode == "light") action="set:mode:light"
+        ],
+        _setting_row_switch "Real Liquid Glass" "Compositor refraction, blur and specular edge highlights" s.real_glass "toggle:real_glass" fg dim,
+        _setting_row_switch "Reduce Transparency" "Replace translucent glass surfaces with solid Breeze fills" s.reduce_transparency "toggle:reduce_trans" fg dim
+      ]
+    ]
+
+  if p == "menubar" or p == "layout"
+    return [
+      ui.Label text="Menu Bar & Desktop Layout" size=18 bold=true fg=fg,
+      ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
+        ui.Row spacing=10 children=[
+          ui.Label text="Shell Layout" size=13 bold=true flex=1 fg=fg,
+          ui.Button text="macOS Bar + Dock" width=136 height=28 pad=10 radius=14 size=12 primary=(s.layout == "mac") action="set:layout:mac",
+          ui.Button text="Classic Panel" width=112 height=28 pad=10 radius=14 size=12 primary=(s.layout == "panel") action="set:layout:panel"
+        ],
+        _setting_row_switch "24-Hour Clock" "Show 24-hour time in the menu bar" s.menubar_clock24h "toggle:clock24h" fg dim,
+        _setting_row_switch "Show Date & Weekday" "Display weekday and date beside the clock" s.menubar_show_date "toggle:show_date" fg dim,
+        _setting_row_switch "Show Active App Name" "Display focused application title beside Hearth logo" s.menubar_show_app_name "toggle:show_app_name" fg dim
+      ]
+    ]
+
+  if p == "dock" or p == "docking"
+    return [
+      ui.Label text="Desktop, Dock & Arbor Docking" size=18 bold=true fg=fg,
+      ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
+        _setting_row_switch "Dock Magnification" "Magnify app icons under the pointer" s.dock_magnify "toggle:dock_magnify" fg dim,
+        _setting_row_switch "Automatically Hide Dock" "Slide dock off-screen until pointer touches edge" s.dock_autohide "toggle:dock_autohide" fg dim,
+        _setting_row_switch "Show Launchpad Icon" "Pin Launchpad at the start of the Dock" s.dock_show_launchpad "toggle:dock_launchpad" fg dim,
+        _setting_row_switch "Arbor Window Docking" "Tile windows side by side under Arbor zoomable camera" s.docking_enabled "toggle:docking" fg dim
+      ]
+    ]
+
+  if p == "ai"
+    vram = services.read_gpu_vram
+    return [
+      ui.Label text="AI Hub & VRAM Arbiter (hearth-ai)" size=18 bold=true fg=fg,
+      ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
+        ui.Row spacing=10 children=[
+          ui.Label text="GPU: ${vram.gpu_name}" size=13 bold=true flex=1 fg=fg,
+          ui.Label text="${vram.used_mb} / ${vram.total_mb} MiB VRAM" size=12 fg=dim
+        ],
+        ui.Row spacing=10 children=[
+          ui.Label text="Default Assistant Model" size=13 flex=1 fg=fg,
+          ui.Button text="qwen3.5:4b" width=106 height=26 pad=10 radius=13 size=12 primary=(s.ai_model == "qwen3.5:4b") action="set:ai_model:qwen3.5:4b",
+          ui.Button text="qwen4-35b-a3b" width=124 height=26 pad=10 radius=13 size=12 primary=(s.ai_model == "qwen4-35b-a3b") action="set:ai_model:qwen4-35b-a3b"
+        ],
+        _setting_row_switch "Allow Cloud Coding CLIs" "Allow Claude Code / Codex / Gemini fallback when local VRAM is busy" s.ai_allow_cloud "toggle:ai_cloud" fg dim
+      ]
+    ]
+
+  if p == "wallpaper"
+    return [
+      ui.Label text="Wallpaper Engine" size=18 bold=true fg=fg,
+      ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
+        ui.Row spacing=8 children=[
+          ui.Label text="Source" size=13 bold=true flex=1 fg=fg,
+          ui.Button text="Aurora" width=76 height=28 pad=8 radius=14 size=12 primary=(s.wallpaper_source == "aurora") action="set:wall:aurora",
+          ui.Button text="NASA POTD" width=94 height=28 pad=8 radius=14 size=12 primary=(s.wallpaper_source == "nasa") action="set:wall:nasa",
+          ui.Button text="GLSL Shader" width=100 height=28 pad=8 radius=14 size=12 primary=(s.wallpaper_source == "shader") action="set:wall:shader"
+        ],
+        ui.Label text="Supports Picture of the Day, dynamic sets, VA-API video, GLSL, and Wallpaper Engine." size=12 fg=dim
+      ]
+    ]
+
+  if p == "notifications" or p == "sound" or p == "night"
+    return [
+      ui.Label text="Sound, Night Light & Notifications" size=18 bold=true fg=fg,
+      ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
+        _setting_row_switch "Do Not Disturb" "Silence notification banners (urgent alerts still appear)" s.dnd "toggle:dnd" fg dim,
+        _setting_row_switch "Night Shift (${s.night_temp}K)" "Shift display color temperature warmer in the evening" s.night_shift "toggle:night_shift" fg dim,
+        ui.Row spacing=10 children=[
+          ui.Label text="Output Volume: ${s.volume_pct}%" size=13 flex=1 fg=fg,
+          ui.Button text="Mute" width=68 height=26 pad=10 radius=13 size=12 primary=s.volume_muted action="toggle:mute"
+        ]
+      ]
+    ]
+
+  mut pane_title = p
+  for spec in services.settings_panes
+    parts = spec.split ":"
+    if parts.length >= 2 and parts[0] == p
+      pane_title = parts[1]
+      break
+
+  [
+    ui.Label text=pane_title size=18 bold=true fg=fg,
+    ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
+      ui.Label text="Configuration stored in ${config.settings_file_path}" size=12 fg=dim,
+      _setting_row_switch "Live Apply via Arbor & hearth-sys" "Changes take effect immediately across desktop surfaces" true "popup:settings" fg dim,
+      ui.Row spacing=8 children=[
+        ui.Label text="Voice Engine: ${s.voice_stt_engine} + ${s.voice_tts_engine}" size=12 fg=fg,
+        ui.Spacer flex=1,
+        ui.Label text="Clipboard Max: ${s.clipboard_max_items}" size=12 fg=dim
+      ]
+    ]
+  ]
+
+def build_settings_window st:ShellUiState win_w:i64 win_h:i64 -> ui.El
+  s = st.settings
+  fg = fg_main s
+  dim = fg_dim s
+  rim = glass_rim_col s
+  sub_bg = glass_inner_bg s
+  q = st.settings_search.to_ascii_lower.trim
+
+  mut nav_items: Array[ui.El] = []
+  for spec in services.settings_panes
+    parts = spec.split ":"
+    if parts.length >= 2
+      pid = parts[0]
+      plabel = parts[1]
+      if (not q.is_empty) and (not ((plabel.to_ascii_lower).contains q))
+        continue
+      active = st.settings_pane == pid
+      mut bg = ui.rgba 0 0 0 0
+      mut bfg = fg
+      if active
+        bg = accent_col
+        bfg = ui.rgb 255 255 255
+      nav_items.push (ui.Row spacing=8 pad=10 height=28 radius=8 has_bg=true bg=bg action="set:pane:$pid" children=[
+        ui.Label text=plabel size=12 bold=active flex=1 fg=bfg action="set:pane:$pid"
+      ])
+
+  body_els = _settings_pane_body st
+  pw: i64 = 880
+  px = (win_w - pw) / 2
+  py: i64 = 56
+
+  ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
+    ui.Card pad=0 spacing=0 width=pw height=540 radius=18 bg=(glass_card_bg s) border=rim children=[
+      ui.Row spacing=0 flex=1 children=[
+        ## Left Sidebar
+        ui.Column spacing=8 pad=14 width=236 bg=(ui.rgba 20 22 28 190) has_bg=true children=[
+          ui.Row spacing=6 children=[
+            ui.ChromeButtons,
+            ui.Spacer flex=1,
+            ui.Label text="Settings" size=13 bold=true fg=fg
+          ],
+          ui.TextField text=st.settings_search placeholder="Search settings…" focused=false width=208 action="focus:settings_search",
+          ui.Scroll scroll_y=st.scroll_y pad=0 spacing=3 flex=1 children=nav_items
+        ],
+        ui.Divider,
+        ## Right Pane
+        ui.Column spacing=14 pad=20 flex=1 children=[
+          ui.Row spacing=8 children=[
+            ui.Spacer flex=1,
+            ui.Button text="Save settings.json" width=134 height=28 pad=12 radius=14 size=12 primary=true action="action:save_settings",
+            ui.Button text="Done" width=68 height=28 pad=12 radius=14 size=12 has_bg=true bg=sub_bg has_fg=true fg=fg action="popup:close"
+          ],
+          ui.Scroll scroll_y=0 pad=2 spacing=12 flex=1 children=body_els
+        ]
+      ]
+    ]
+  ]
+
+def build_lock_or_greeter st:ShellUiState win_w:i64 win_h:i64 -> ui.El
+  s = st.settings
+  fg = ui.rgb 250 250 255
+  dim = ui.rgb 185 194 210
+  rim = ui.rgba 255 255 255 56
+  user = (env.get "USER") ?? "ben"
+  mut title = "LockScreen · ext-session-lock"
+  if st.greeter_mode or st.active_popup == "greeter"
+    title = "GreeterSurface · greetd login"
+
+  mut dots = ""
+  mut i: i64 = 0
+  while i < st.lock_password.length
+    dots = "$dots•"
+    i += 1
+
+  pw: i64 = 460
+  px = (win_w - pw) / 2
+  py = (win_h - 440) / 2
+  ui.Popup x=px y=py width=pw dismiss_action="" children=[
+    ui.Card pad=28 spacing=18 width=pw height=440 radius=24 bg=(ui.rgba 20 24 34 228) border=rim children=[
+      ui.Label text=title size=11 align=1 fg=dim,
+      ui.Label text=st.telemetry.clock_big size=52 bold=true height=64 align=1 fg=fg,
+      ui.Label text=st.telemetry.date_big size=15 align=1 fg=dim,
+      ui.Spacer flex=1,
+      ui.Row spacing=0 children=[
+        ui.Spacer flex=1,
+        ui.Button text=(user[0:1].to_ascii_lower) width=64 height=64 pad=6 radius=32 size=24 bold=true primary=true action="lock:unlock",
+        ui.Spacer flex=1
+      ],
+      ui.Label text=user size=16 bold=true align=1 fg=fg,
+      ui.Row spacing=0 children=[
+        ui.Spacer flex=1,
+        ui.TextField text=dots placeholder="Enter Password (or Unlock)" focused=true width=280 action="focus:lock",
+        ui.Spacer flex=1
+      ],
+      ui.Label text="Touch the fingerprint reader (PAM + fprintd)" size=12 align=1 fg=dim,
+      ui.Row spacing=10 children=[
+        ui.Spacer flex=1,
+        ui.Button text="Sleep" width=76 height=30 pad=10 radius=15 size=12 has_bg=true bg=(ui.rgba 255 255 255 26) has_fg=true fg=fg action="action:sleep",
+        ui.Button text="Unlock" width=96 height=30 pad=12 radius=15 size=12 primary=true action="lock:unlock",
+        ui.Spacer flex=1
+      ]
+    ]
+  ]
+
+def build_screenshot_overlay st:ShellUiState -> ui.El
+  s = st.settings
+  fg = fg_main s
+  sub_bg = glass_inner_bg s
+  rim = glass_rim_col s
+  ui.Popup x=310 y=46 width=660 dismiss_action="popup:close" children=[
+    ui.Card pad=12 spacing=10 width=660 radius=18 bg=(glass_card_bg s) border=rim children=[
+      ui.Row spacing=8 children=[
+        ui.Label text="ScreenshotEditor" size=13 bold=true fg=fg,
+        ui.Button text="Region" width=72 height=28 pad=10 radius=14 size=12 primary=(st.screenshot_mode == "region") action="shot:mode:region",
+        ui.Button text="Window" width=76 height=28 pad=10 radius=14 size=12 primary=(st.screenshot_mode == "window") action="shot:mode:window",
+        ui.Button text="Screen" width=72 height=28 pad=10 radius=14 size=12 primary=(st.screenshot_mode == "screen") action="shot:mode:screen",
+        ui.Button text="Record" width=74 height=28 pad=10 radius=14 size=12 has_bg=true bg=(ui.rgb 218 68 83) has_fg=true fg=(ui.rgb 255 255 255) action="shot:record",
+        ui.Spacer flex=1,
+        ui.Button text="Capture" width=82 height=28 pad=12 radius=14 size=12 primary=true action="shot:capture",
+        ui.Button text="✕" width=28 height=28 pad=6 radius=14 size=12 has_bg=true bg=sub_bg has_fg=true fg=fg action="popup:close"
+      ]
+    ]
+  ]
+
+def build_overview_modal st:ShellUiState win_w:i64 win_h:i64 -> ui.El
+  s = st.settings
+  fg = fg_main s
+  dim = fg_dim s
+  rim = glass_rim_col s
+  sub_bg = glass_inner_bg s
+  mut win_cards: Array[ui.El] = []
+  for w in st.arbor.windows
+    mut wst = "Active"
+    if w.focused
+      wst = "Focused"
+    win_cards.push (ui.Card pad=12 spacing=6 width=216 height=118 radius=14 bg=sub_bg border=rim action="win:${w.id}" children=[
+      ui.Row spacing=6 children=[
+        ui.Label text=w.app_id size=12 bold=true fg=(accent_col),
+        ui.Spacer flex=1,
+        ui.Label text="WS ${w.workspace}" size=11 fg=dim
+      ],
+      ui.WrapLabel text=w.title size=13 bold=true fg=fg,
+      ui.Spacer flex=1,
+      ui.Label text=wst size=11 fg=dim
+    ])
+
+  pw: i64 = 740
+  px = (win_w - pw) / 2
+  py = (win_h - 380) / 2
+  ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
+    ui.Card pad=20 spacing=14 width=pw height=380 radius=20 bg=(glass_card_bg s) border=rim children=[
+      ui.Row spacing=10 children=[
+        ui.Label text="Overview & Switcher (Arbor Workspaces)" size=16 bold=true fg=fg,
+        ui.Spacer flex=1,
+        ui.Label text="Load ${st.telemetry.load1} · Mem ${st.telemetry.mem_used_gb}/${st.telemetry.mem_total_gb}G" size=12 fg=dim,
+        ui.Button text="Close" width=68 height=28 pad=10 radius=14 size=12 has_bg=true bg=sub_bg has_fg=true fg=fg action="popup:close"
+      ],
+      ui.MeterBar spec="${st.telemetry.cpu_pct}:10,132,255;${st.telemetry.mem_pct}:48,209,88|CPU ${st.telemetry.cpu_pct}% · RAM ${st.telemetry.mem_pct}%" height=18,
+      ui.Sparkline series="12,18,22,19,28,24,31,26,22,${st.telemetry.cpu_pct}" height=40 max_val=100,
+      ui.Flow spacing=12 pad=2 children=win_cards
+    ]
+  ]

@@ -1,0 +1,881 @@
+## Auto-ported from AccountsPane.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import QtQuick . Dialogs
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml_import ../../widgets
+# qml_import ../../services
+# qml_import ../..
+# qml_import AccountSetups.js as Setups
+# qml:AccountsPane.qml:19 (ColumnLayout)
+ui.Column
+  id = pane
+  spacing = 14
+  mut arg: String = ""
+  onArgChanged = Qt.callLater(applyArg)
+  # qml:AccountsPane.qml:28
+  def applyArg -> Any
+    { const a = arg.split(":"); if(a[0] == = "clouddrives") { page = "list"; if(cloudDrives.item) cloudDrives.item.open(a.slice(1).join(":")); } else if(a[0] == = "add") page = "add"; else if(a[0] == = "setup") { provider = a[1]; againId = ""; step = parseInt(a[2]) or 0; page = "setup"; showStep(); } else if(a[0] == = "mail") newMail(presets.find(p => p.id == = a[1]) or { id : "other", name : "Other mail account", detail : "" }); else if(a[0] == = "server") edit({ kind : "server", protocol : "sftp" }); else if(a[0] == = "nextcloud") page = "nextcloud"; else if(a[0] == = "signin") { provider = a[1]; page = "signin"; busy = true; } }
+  mut accounts: Any = []
+  mut registrations: Any = ({ }
+  mut presets: Any = []
+  mut loaded: bool = false
+  mut loadError: String = ""
+  mut page: String = "list"
+  mut provider: String = ""
+  mut againId: String = ""
+  mut step: i64 = 0
+  mut opened: Any = ({ }
+  mut status: String = ""
+  mut statusBad: bool = false
+  mut busy: bool = false
+  mut signInUrl: String = ""
+  mut preset: Any = null
+  mut editId: String = ""
+  browser: String = Quickshell.env("HEARTH_ACCOUNTS_BROWSER") or "xdg-open"
+  kindNames: Any = ({ google : "Google", microsoft : "Microsoft", yahoo : "Yahoo", aol : "AOL", dropbox : "Dropbox", box : "Box", nextcloud : "Nextcloud", mail : "Mail", server : "Server" }
+  kindColors: Any = ({ google : "#4285f4", microsoft : "#00a4ef", yahoo : "#6001d2", aol : "#3d6fe0", dropbox : "#0061fe", box : "#0061d5", nextcloud : "#0082c9", mail : "#8e8e93", server : "#5b6370" }
+  useNames: Any = ({ mail : "Mail", calendar : "Calendars", contacts : "Contacts", drive : "Attachments as links", files : "Files" }
+  # qml:AccountsPane.qml:70
+  def say msg:Any bad:Any -> Any
+    { status = msg; statusBad = !!bad; }
+  # qml:AccountsPane.qml:71
+  def openUrl url:Any -> Any
+    { if(url) run([browser, url], null, null); }
+  # qml:AccountsPane.qml:72
+  def reg p:Any -> Any
+    { return registrations[p] or { }; }
+  # qml:AccountsPane.qml:77 (Component)
+  ui.Component
+    id = runner
+    # qml:AccountsPane.qml:79 (Process)
+    ui.Process
+      id = proc
+      mut done: Any = null
+      stdout:
+        # qml:AccountsPane.qml:82 (StdioCollector)
+        ui.StdioCollector
+          onStreamFinished = { let r = null; const lines = text.trim().split("\n").filter(l => l.trim() != = ""); try { r = JSON.parse(lines[lines.length - 1]); } catch(e) { } if(proc.done) proc.done(r or { ok : false, error : "The accounts service didn't answer." }); proc.destroy(); }
+  # qml:AccountsPane.qml:93
+  def run cmd:Any env:Any done:Any -> Any
+    { const p = runner.createObject(pane, { command : cmd, done : done }); if(env) p.environment = env; p.running = true; }
+  # qml:AccountsPane.qml:99
+  def refresh -> Any
+    { run(["hearth-accounts", "list"], null, r => { pane.loaded = true; if(!r.ok) { pane.loadError = r.error or "The accounts service isn't running."; return; } pane.loadError = ""; pane.accounts = r.accounts; pane.registrations = r.registrations; }); }
+  Component.onCompleted = { refresh(); run(["hearth-accounts", "presets"], null, r => { if(r.ok) { pane.presets = r.presets; if(pane.arg.indexOf("mail:") == = 0) pane.applyArg(); } }); }
+  # qml:AccountsPane.qml:113 (Process)
+  ui.Process
+    running = true
+    command = ["hearth-accounts", "watch"]
+    stdout:
+      # qml:AccountsPane.qml:116 (SplitParser)
+      ui.SplitParser
+        onRead = line => { if(line.indexOf("changed") >= 0) pane.refresh(); }
+  # qml:AccountsPane.qml:121
+  def startProvider p:Any aid:Any -> Any
+    { provider = p; againId = aid or ""; say("", false); if(reg(p).ready) signIn(); else { step = 0; page = "setup"; showStep(); } }
+  # qml:AccountsPane.qml:126
+  def showStep -> Any
+    { const s = Setups.steps(provider, reg(provider).project)[step]; const key = provider + ":" + step; if(s and s.url and !opened[key]) { const o = opened; o[key] = true; opened = o; openUrl(s.url); } }
+  # qml:AccountsPane.qml:131
+  def signIn -> Any
+    { page = "signin"; busy = true; signInUrl = ""; say("", false); const arg = provider == = "nextcloud" ? ncServer.text.trim() : againId; run(["hearth-accounts", "sign-in", provider, arg], { HEARTH_ACCOUNTS_BROWSER : browser }, r => { pane.busy = false; if(r.ok and r.id) { pane.page = "list"; pane.say((pane.againId ? "Signed in again" : "Added") +(r.email ? " " + r.email : "") + ". Your apps use it from now on.", false); pane.refresh(); } else if(r.cancelled) { pane.page = "list"; } else { pane.say(r.error or "Sign-in failed.", true); } }); }
+  # qml:AccountsPane.qml:148
+  def saveRegistration values:Any -> Any
+    { const p = provider; run(["hearth-accounts", "registration", p, JSON.stringify(values)], null, r => { if(!r.ok) { pane.say(r.error, true); return; } pane.refresh(); Qt.callLater(() => pane.signIn()); }); }
+  # qml:AccountsPane.qml:156
+  def remove a:Any -> Any
+    { run(["hearth-accounts", "remove", a.id], null, r => { pane.say(r.ok ? a.name + " was removed. Apps stop using it; what they downloaded stays." : r.error, !r.ok); pane.refresh(); }); }
+  # qml:AccountsPane.qml:162
+  def test a:Any -> Any
+    { say("Trying " + a.name + "…", false); run(["hearth-accounts", "test", a.id], null, r => pane.say(r.ok ?(r.detail or "It works.") : r.error, !r.ok)); }
+  # qml:AccountsPane.qml:166
+  def saveRecord rec:Any done:Any -> Any
+    { busy = true; run(["hearth-accounts", "save", "-"], { HEARTH_ACCOUNTS_INPUT : JSON.stringify(rec) }, r => { pane.busy = false; if(!r.ok) { pane.say(r.error, true); return; } pane.refresh(); if(done) done(r.id); }); }
+  # qml:AccountsPane.qml:178 (Label)
+  ui.Label
+    Layout.fillWidth = true
+    visible = pane.page == = "list"
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+    color = Theme.fgDim
+    text = "Set up an account once here and every app uses it: mail, calendars and contacts in your mail app, servers and Google documents in the file manager. Passwords and sign-ins are kept in your keyring."
+  # qml:AccountsPane.qml:187 (Label)
+  ui.Label
+    visible = pane.loadError != = ""
+    Layout.fillWidth = true
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+    color = Theme.bad
+    text = pane.loadError
+  # qml:AccountsPane.qml:196 (SettingsGroup)
+  ui.SettingsGroup
+    visible = pane.page == = "list" and pane.accounts.length > 0
+    # qml:AccountsPane.qml:198 (Repeater)
+    ui.List
+      model = pane.accounts
+      # qml:AccountsPane.qml:200 (SettingsRow)
+      ui.SettingsRow
+        id = arow
+        mut modelData: Any = None
+        label = modelData.name +(modelData.email and modelData.email != = modelData.name ? "  ·  " + modelData.email : "")
+        note = modelData.signed_out ? "Signed out — " +(pane.kindNames[modelData.kind] or "") + " ended the sign-in. Sign in again; nothing is lost." :(pane.kindNames[modelData.kind] or modelData.kind) +(modelData.kind == = "server" ? " (" +(modelData.protocol or "").toUpperCase() + ", " + modelData.host + ")" : "") +((modelData.uses or[]).length ? " · " + modelData.uses.map(u => pane.useNames[u] or u).join(", ") : "") Row { spacing : 6 PushButton { visible : arow.modelData.kind in pane.registrations text : arow.modelData.signed_out ? "Sign In Again" : "Sign In Again…" primary : !!arow.modelData.signed_out tooltip : "Sign in on " +(pane.kindNames[arow.modelData.kind] or "") + "'s page again (to allow more, or after it signed you out)" onClicked : pane.startProvider(arow.modelData.kind, arow.modelData.id) } PushButton { visible : arow.modelData.kind == = "mail" or arow.modelData.kind == = "server" text : "Edit…" onClicked : pane.edit(arow.modelData) } PushButton { text : "Try"; tooltip : "Check that it signs in"; onClicked : pane.test(arow.modelData) } PushButton { text : "Remove"; destructive : true; onClicked : confirm.ask(arow.modelData) } }
+  # qml:AccountsPane.qml:228 (SettingsGroup)
+  ui.SettingsGroup
+    id = confirm
+    mut acct: Any = null
+    # qml:AccountsPane.qml:231
+    def ask a:Any -> Any
+      { acct = a; }
+    visible = pane.page == = "list" and acct != = null
+    # qml:AccountsPane.qml:233 (SettingsRow)
+    ui.SettingsRow
+      label = confirm.acct ? "Remove " + confirm.acct.name + "?" : ""
+      note = "Your apps stop using it. Nothing is deleted on the server; mail and files the apps downloaded stay until you remove them there."
+      # qml:AccountsPane.qml:236 (Row)
+      ui.Row
+        spacing = 6
+        # qml:AccountsPane.qml:238 (PushButton)
+        ui.PushButton
+          text = "Cancel"
+          onClicked = confirm.acct = null
+        # qml:AccountsPane.qml:239 (PushButton)
+        ui.PushButton
+          text = "Remove"
+          destructive = true
+          onClicked = { pane.remove(confirm.acct); confirm.acct = null; }
+  # qml:AccountsPane.qml:243 (Label)
+  ui.Label
+    visible = pane.page == = "list" and pane.loaded and pane.accounts.length == = 0 and pane.loadError == = ""
+    color = Theme.fgDim
+    text = "No accounts yet."
+  # qml:AccountsPane.qml:248 (RowLayout)
+  ui.Row
+    visible = pane.page == = "list"
+    # qml:AccountsPane.qml:250 (PushButton)
+    ui.PushButton
+      text = "Add Account…"
+      primary = true
+      enabled = pane.loadError == = ""
+      onClicked = { pane.page = "add"; pane.say("", false); }
+    # qml:AccountsPane.qml:251 (Item)
+    ui.Box
+      Layout.fillWidth = true
+  # qml:AccountsPane.qml:253 (Label)
+  ui.Label
+    visible = pane.status != = "" and pane.page != = "signin"
+    Layout.fillWidth = true
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+    color = pane.statusBad ? Theme.bad : Theme.good
+    text = pane.status
+  # qml:AccountsPane.qml:263 (Loader)
+  ui.Loader
+    Layout.fillWidth = true
+    Layout.topMargin = 10
+    id = cloudDrives
+    visible = pane.page == = "list" and status == = Loader.Ready
+    source = "CloudDrivesPane.qml"
+    onLoaded = if(pane.arg.indexOf("clouddrives") == = 0) pane.applyArg()
+  Choice:
+    # qml:AccountsPane.qml:274 (MouseArea)
+    ui.MouseArea
+      id = ch
+      mut title: String = None
+      mut detail: String = None
+      mut kind: String = None
+      # signal picked()
+      Layout.fillWidth = true
+      implicitHeight = 52
+      hoverEnabled = true
+      cursorShape = Qt.PointingHandCursor
+      onClicked = picked()
+      # qml:AccountsPane.qml:285 (Rectangle)
+      ui.Rect
+        anchors.fill = parent
+        radius = Theme.radius
+        color = ch.containsMouse ? Theme.hover : "transparent"
+        border.color = Theme.border
+      # qml:AccountsPane.qml:286 (Rectangle)
+      ui.Rect
+        id = badge
+        x = 10
+        anchors.verticalCenter = parent.verticalCenter
+        width = 30
+        height = 30
+        radius = 15
+        color = pane.kindColors[ch.kind] or Theme.accent
+        # qml:AccountsPane.qml:291 (Label)
+        ui.Label
+          x = (parent.width - implicitWidth) / 2
+          anchors.verticalCenter = parent.verticalCenter
+          text = ch.title.charAt(0)
+          color = "white"
+          font.weight = Font.Bold
+      # qml:AccountsPane.qml:293 (Column)
+      ui.Column
+        anchors.left = badge.right
+        anchors.leftMargin = 10
+        anchors.right = parent.right
+        anchors.rightMargin = 10
+        anchors.verticalCenter = parent.verticalCenter
+        # qml:AccountsPane.qml:296 (Label)
+        ui.Label
+          text = ch.title
+          font.weight = Font.DemiBold
+          width = parent.width
+        # qml:AccountsPane.qml:297 (Label)
+        ui.Label
+          text = ch.detail
+          color = Theme.fgDim
+          font.pointSize = Theme.smallFontSize
+          width = parent.width
+  # qml:AccountsPane.qml:301 (ColumnLayout)
+  ui.Column
+    visible = pane.page == = "add"
+    Layout.fillWidth = true
+    spacing = 8
+    # qml:AccountsPane.qml:305 (Label)
+    ui.Label
+      text = "Mail, calendars and contacts"
+      font.weight = Font.DemiBold
+    # qml:AccountsPane.qml:306 (GridLayout)
+    ui.Grid
+      Layout.fillWidth = true
+      columns = 2
+      columnSpacing = 8
+      rowSpacing = 8
+      # qml:AccountsPane.qml:311 (Repeater)
+      ui.List
+        model = pane.presets
+        # qml:AccountsPane.qml:313 (Choice)
+        ui.Choice
+          mut modelData: Any = None
+          title = modelData.name
+          detail = modelData.detail +(modelData.how == = "oauth" and !pane.reg(modelData.id).ready ? " (one-time setup first)" : "")
+          kind = modelData.how == = "oauth" ? modelData.id : "mail"
+          onPicked = modelData.how == = "oauth" ? pane.startProvider(modelData.id, "") : pane.newMail(modelData)
+    # qml:AccountsPane.qml:322 (Label)
+    ui.Label
+      Layout.topMargin = 6
+      text = "Files"
+      font.weight = Font.DemiBold
+    # qml:AccountsPane.qml:323 (GridLayout)
+    ui.Grid
+      Layout.fillWidth = true
+      columns = 2
+      columnSpacing = 8
+      rowSpacing = 8
+      # qml:AccountsPane.qml:328 (Choice)
+      ui.Choice
+        title = "File Server"
+        detail = "SFTP (SSH), Windows share (SMB) or WebDAV"
+        kind = "server"
+        onPicked = pane.edit({ kind : "server", protocol : "sftp" }
+      # qml:AccountsPane.qml:329 (Choice)
+      ui.Choice
+        title = "Nextcloud"
+        detail = "Your Nextcloud or ownCloud server"
+        kind = "nextcloud"
+        onPicked = { pane.page = "nextcloud"; pane.say("", false); }
+      # qml:AccountsPane.qml:330 (Choice)
+      ui.Choice
+        title = "Dropbox"
+        detail = "Big mail attachments sent as links" +(pane.reg("dropbox").ready ? "" : " (one-time setup first)")
+        kind = "dropbox"
+        onPicked = pane.startProvider("dropbox", "")
+      # qml:AccountsPane.qml:331 (Choice)
+      ui.Choice
+        title = "Box"
+        detail = "Big mail attachments sent as links" +(pane.reg("box").ready ? "" : " (one-time setup first)")
+        kind = "box"
+        onPicked = pane.startProvider("box", "")
+    # qml:AccountsPane.qml:333 (Label)
+    ui.Label
+      Layout.fillWidth = true
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+      color = Theme.fgDim
+      font.pointSize = Theme.smallFontSize
+      text = "Google Drive and OneDrive come with your Google or Microsoft account. Other cloud drives (pCloud, MEGA, S3, …) are under Cloud Drives."
+    # qml:AccountsPane.qml:341 (RowLayout)
+    ui.Row
+      # qml:AccountsPane.qml:341 (PushButton)
+      ui.PushButton
+        text = "Back"
+        onClicked = pane.page = "list"
+  # qml:AccountsPane.qml:346 (ColumnLayout)
+  ui.Column
+    id = guide
+    visible = pane.page == = "setup"
+    Layout.fillWidth = true
+    spacing = 10
+    steps: Any = Setups.steps(pane.provider, pane.reg(pane.provider).project)
+    cur: Any = steps[pane.step] or null
+    last: bool = pane.step == = steps.length - 1
+    fields: Any = Setups.fields(pane.provider)
+    mut values: Any = ({ }
+    # qml:AccountsPane.qml:356 (Label)
+    ui.Label
+      text = "Set up " +(pane.kindNames[pane.provider] or "") + " sign-in — step " +(pane.step + 1) + " of " + guide.steps.length
+      font.pointSize = Theme.fontSize + 2
+      font.weight = Font.Bold
+    # qml:AccountsPane.qml:361 (Label)
+    ui.Label
+      visible = pane.step == = 0
+      Layout.fillWidth = true
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+      color = Theme.fgDim
+      text = (pane.kindNames[pane.provider] or "") + " only lets an app sign in with an app registration from its own developer site. Apps like Thunderbird come with one; here you make your own, once (a few minutes, free), and every app uses it. Each step opens its page in your browser."
+    # qml:AccountsPane.qml:369 (Label)
+    ui.Label
+      Layout.fillWidth = true
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+      text = guide.cur ? guide.cur.say : ""
+    # qml:AccountsPane.qml:371 (Loader)
+    ui.Loader
+      id = picture
+      Layout.fillWidth = true
+      Layout.preferredHeight = item ? item.implicitHeight : 0
+      source = "StepPicture.qml"
+      # qml:AccountsPane.qml:376 (Binding)
+      ui.Binding
+        target = picture.item
+        mut address: : = None
+        value = guide.cur ? guide.cur.address : ""
+        when = !!picture.item
+      # qml:AccountsPane.qml:377 (Binding)
+      ui.Binding
+        target = picture.item
+        mut heading: : = None
+        value = guide.cur ? guide.cur.heading : ""
+        when = !!picture.item
+      # qml:AccountsPane.qml:378 (Binding)
+      ui.Binding
+        target = picture.item
+        mut rows: : = None
+        value = guide.cur ? guide.cur.rows :[]
+        when = !!picture.item
+    # qml:AccountsPane.qml:380 (GridLayout)
+    ui.Grid
+      visible = guide.last
+      Layout.fillWidth = true
+      columns = 2
+      columnSpacing = 10
+      rowSpacing = 6
+      # qml:AccountsPane.qml:386 (Repeater)
+      ui.List
+        model = guide.last ? guide.fields.length * 2 : 0
+        # qml:AccountsPane.qml:388 (Item)
+        ui.Box
+          mut index: i64 = None
+          f: Any = guide.fields[Math.floor(index / 2)]
+          Layout.fillWidth = index % 2 == = 1
+          implicitHeight = 28
+          implicitWidth = index % 2 == = 0 ? lab.implicitWidth : 200
+          # qml:AccountsPane.qml:394 (Label)
+          ui.Label
+            id = lab
+            visible = index % 2 == = 0
+            anchors.verticalCenter = parent.verticalCenter
+            text = parent.f.label
+            color = Theme.fgDim
+          # qml:AccountsPane.qml:395 (TextBox)
+          ui.TextBox
+            visible = index % 2 == = 1
+            anchors.fill = parent
+            placeholder = parent.f.placeholder or ""
+            input.echoMode = parent.f.secret ? TextInput.Password : TextInput.Normal
+            onTextChanged = { const v = Object.assign({ }, guide.values); v[parent.f.key] = text; guide.values = v; }
+    # qml:AccountsPane.qml:405 (RowLayout)
+    ui.Row
+      Layout.fillWidth = true
+      spacing = 6
+      # qml:AccountsPane.qml:408 (PushButton)
+      ui.PushButton
+        text = "Back"
+        onClicked = { if(pane.step > 0) { pane.step - -; pane.showStep(); } else pane.page = "add"; }
+      # qml:AccountsPane.qml:409 (PushButton)
+      ui.PushButton
+        visible = !!(guide.cur and guide.cur.url)
+        text = "Open This Page Again"
+        tooltip = guide.cur ? guide.cur.url : ""
+        onClicked = pane.openUrl(guide.cur.url)
+      # qml:AccountsPane.qml:410 (PushButton)
+      ui.PushButton
+        visible = guide.last and pane.provider == = "google"
+        text = "Load File…"
+        tooltip = "The client_secret_….json file from Download JSON"
+        onClicked = clientFile.open()
+      # qml:AccountsPane.qml:411 (Item)
+      ui.Box
+        Layout.fillWidth = true
+      # qml:AccountsPane.qml:412 (PushButton)
+      ui.PushButton
+        visible = !guide.last
+        text = "Next"
+        primary = true
+        onClicked = { pane.step + +; pane.showStep(); }
+      # qml:AccountsPane.qml:413 (PushButton)
+      ui.PushButton
+        visible = guide.last
+        text = "Save and Sign In"
+        primary = true
+        enabled = Setups.valid(pane.provider, guide.values)
+        onClicked = { const v = { }; for(const f of guide.fields) v[f.key] =(guide.values[f.key] or "").trim(); pane.saveRegistration(v); }
+    # qml:AccountsPane.qml:425 (Label)
+    ui.Label
+      visible = pane.status != = ""
+      Layout.fillWidth = true
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+      color = pane.statusBad ? Theme.bad : Theme.good
+      text = pane.status
+  # qml:AccountsPane.qml:427 (FileDialog)
+  ui.FileDialog
+    id = clientFile
+    title = "Load the downloaded client file"
+    nameFilters = ["Google client file (*.json)", "All files (*)"]
+    onAccepted = pane.run(["hearth-accounts", "load-registration", pane.provider, decodeURIComponent(String(selectedFile).replace(/ ^ file : \ / \ if(!r.ok) { pane.say(r.error, true); return; }
+# qml:AccountsPane.qml:440 (SettingsGroup)
+ui.SettingsGroup
+  visible = pane.page == = "signin"
+  # qml:AccountsPane.qml:442 (Column)
+  ui.Column
+    width = parent.width
+    spacing = 10
+    topPadding = 12
+    bottomPadding = 12
+    # qml:AccountsPane.qml:447 (Label)
+    ui.Label
+      width = parent.width
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+      font.weight = Font.DemiBold
+      text = pane.busy ? "Sign in on " +(pane.kindNames[pane.provider] or "the") + "'s page in your browser…" : "Sign-in didn't finish"
+    # qml:AccountsPane.qml:454 (Label)
+    ui.Label
+      width = parent.width
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+      color = Theme.fgDim
+      text = pane.provider == = "google" ? "Choose the account you added as a test user. Google says “Google hasn't verified this app”: it's your own, so click Continue. Allow everything on the next page, so every app can use it." : pane.provider == = "yahoo" or pane.provider == = "aol" ?
+      Sign in and press Agree. The page then shows a short code: copy it into the box below. = pane.provider == = "nextcloud" ? "Log in on your Nextcloud's page and grant access. Settings carries on by itself." : "Sign in and allow access. Settings carries on by itself when you're done."
+    # qml:AccountsPane.qml:464 (Row)
+    ui.Row
+      visible = pane.busy and(pane.provider == = "yahoo" or pane.provider == = "aol")
+      spacing = 6
+      # qml:AccountsPane.qml:467 (TextBox)
+      ui.TextBox
+        id = codeBox
+        width = 260
+        placeholder = "Code from the sign-in page"
+        onAccepted = codeOk.clicked(null)
+      # qml:AccountsPane.qml:468 (PushButton)
+      ui.PushButton
+        id = codeOk
+        text = "Continue"
+        primary = true
+        enabled = codeBox.text.trim() != = ""
+        onClicked = pane.run(["hearth-accounts", "code", codeBox.text.trim()], null, null)
+    # qml:AccountsPane.qml:470 (Label)
+    ui.Label
+      visible = pane.status != = ""
+      width = parent.width
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+      color = pane.statusBad ? Theme.bad : Theme.good
+      text = pane.status
+    # qml:AccountsPane.qml:471 (Row)
+    ui.Row
+      spacing = 6
+      # qml:AccountsPane.qml:473 (PushButton)
+      ui.PushButton
+        visible = pane.busy
+        text = "Cancel"
+        onClicked = pane.run(["hearth-accounts", "cancel"], null, null)
+      # qml:AccountsPane.qml:474 (PushButton)
+      ui.PushButton
+        visible = !pane.busy
+        text = "Try Again"
+        primary = true
+        onClicked = pane.signIn()
+      # qml:AccountsPane.qml:475 (PushButton)
+      ui.PushButton
+        visible = !pane.busy and pane.provider != = "nextcloud"
+        text = "Set Up Again…"
+        tooltip = "Go through the developer site steps again (wrong ID, or a new registration)"
+        onClicked = { pane.step = 0; pane.page = "setup"; pane.showStep(); }
+      # qml:AccountsPane.qml:481 (PushButton)
+      ui.PushButton
+        visible = !pane.busy
+        text = "Back"
+        onClicked = pane.page = "list"
+# qml:AccountsPane.qml:488 (function)
+ui.function
+# qml:AccountsPane.qml:488 (newMail)
+ui.newMail
+# qml:AccountsPane.qml:488 (()
+ui.(
+# qml:AccountsPane.qml:488 (p)
+ui.p
+# qml:AccountsPane.qml:488 ())
+ui.)
+  ):
+  ):
+# qml:AccountsPane.qml:499 (function)
+ui.function
+# qml:AccountsPane.qml:499 (edit)
+ui.edit
+# qml:AccountsPane.qml:499 (()
+ui.(
+# qml:AccountsPane.qml:499 (a)
+ui.a
+# qml:AccountsPane.qml:499 ())
+ui.)
+  ):
+    name = ""
+    ) = ""
+  =:
+    id = "other", name : "Mail", detail : ""
+  ||:
+  ) = ""
+  ) = ""
+# qml:AccountsPane.qml:519 (function)
+ui.function
+# qml:AccountsPane.qml:519 (discover)
+ui.discover
+# qml:AccountsPane.qml:519 (()
+ui.(
+# qml:AccountsPane.qml:519 ())
+ui.)
+  =>:
+  ):
+  ):
+# qml:AccountsPane.qml:529 ())
+ui.)
+# qml:AccountsPane.qml:529 (;)
+ui.;
+# qml:AccountsPane.qml:530 (})
+ui.}
+# qml:AccountsPane.qml:532 (component)
+ui.component
+# qml:AccountsPane.qml:532 (FormRow)
+ui.FormRow
+# qml:AccountsPane.qml:532 (:)
+ui.:
+# qml:AccountsPane.qml:532 (RowLayout)
+ui.Row
+  mut label: Any = fl.text
+  mut content: Any = holder.data
+  Layout.fillWidth = true
+  spacing = 10
+  # qml:AccountsPane.qml:537 (Label)
+  ui.Label
+    id = fl
+    Layout.preferredWidth = 150
+    color = Theme.fgDim
+    horizontalAlignment = Text.AlignRight
+  # qml:AccountsPane.qml:538 (RowLayout)
+  ui.Row
+    id = holder
+    Layout.fillWidth = true
+    spacing = 6
+# qml:AccountsPane.qml:541 (ColumnLayout)
+ui.Column
+  visible = pane.page == = "mail"
+  Layout.fillWidth = true
+  spacing = 8
+  # qml:AccountsPane.qml:545 (Label)
+  ui.Label
+    text = pane.editId ? "Change " + mEmail.text : "Add " +(pane.preset ? pane.preset.name : "Mail")
+    font.pointSize = Theme.fontSize + 2
+    font.weight = Font.Bold
+  # qml:AccountsPane.qml:546 (Label)
+  ui.Label
+    visible = !!(pane.preset and pane.preset.detail)
+    Layout.fillWidth = true
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+    color = Theme.fgDim
+    text = pane.preset ? pane.preset.detail : ""
+  # qml:AccountsPane.qml:551 (PushButton)
+  ui.PushButton
+    visible = !!(pane.preset and pane.preset.help)
+    text = "Open the Page for an App Password"
+    onClicked = pane.openUrl(pane.preset.help)
+  # qml:AccountsPane.qml:552 (FormRow)
+  ui.FormRow
+    label = "Your name"
+    # qml:AccountsPane.qml:552 (TextBox)
+    ui.TextBox
+      id = mName
+      Layout.fillWidth = true
+      placeholder = "as people see it on your mail"
+  # qml:AccountsPane.qml:553 (FormRow)
+  ui.FormRow
+    label = "Email address"
+    # qml:AccountsPane.qml:553 (TextBox)
+    ui.TextBox
+      id = mEmail
+      Layout.fillWidth = true
+      placeholder = "you@example.com"
+      input.onEditingFinished = pane.discover()
+  # qml:AccountsPane.qml:554 (FormRow)
+  ui.FormRow
+    label = "Password"
+    # qml:AccountsPane.qml:554 (TextBox)
+    ui.TextBox
+      id = mPassword
+      Layout.fillWidth = true
+      input.echoMode = TextInput.Password
+      placeholder = pane.editId ? "leave empty to keep it" :(pane.preset and pane.preset.help ? "the app password" : "")
+  # qml:AccountsPane.qml:555 (PushButton)
+  ui.PushButton
+    text = mAdvanced.shown ? "Hide Servers" : "Servers…"
+    onClicked = mAdvanced.shown = !mAdvanced.shown
+  # qml:AccountsPane.qml:556 (ColumnLayout)
+  ui.Column
+    id = mAdvanced
+    mut shown: bool = false
+    visible = shown
+    Layout.fillWidth = true
+    spacing = 8
+    # qml:AccountsPane.qml:562 (FormRow)
+    ui.FormRow
+      label = "Incoming"
+      # qml:AccountsPane.qml:564 (Segmented)
+      ui.Segmented
+        id = mIncoming
+        value = ""
+        options = [{ label : "IMAP", value : "" }
+        ,:
+          label = "POP", value : "pop"
+        ,:
+          label = "Exchange", value : "ews"
+        onPicked = v => value = v
+    # qml:AccountsPane.qml:571 (FormRow)
+    ui.FormRow
+      label = mIncoming.value == = "ews" ? "Exchange (EWS) address" : "Incoming server"
+      # qml:AccountsPane.qml:573 (TextBox)
+      ui.TextBox
+        id = mImapHost
+        Layout.fillWidth = true
+        placeholder = mIncoming.value == = "ews" ? "empty: found from your address" : "imap.example.com"
+      # qml:AccountsPane.qml:574 (TextBox)
+      ui.TextBox
+        id = mImapPort
+        visible = mIncoming.value != = "ews"
+        implicitWidth = 70
+        placeholder = mIncoming.value == = "pop" ? "995" : "993"
+    # qml:AccountsPane.qml:576 (FormRow)
+    ui.FormRow
+      visible = mIncoming.value != = "ews"
+      label = "Outgoing server"
+      # qml:AccountsPane.qml:579 (TextBox)
+      ui.TextBox
+        id = mSmtpHost
+        Layout.fillWidth = true
+        placeholder = "smtp.example.com"
+      # qml:AccountsPane.qml:580 (TextBox)
+      ui.TextBox
+        id = mSmtpPort
+        implicitWidth = 70
+        placeholder = "465"
+    # qml:AccountsPane.qml:582 (FormRow)
+    ui.FormRow
+      label = "User name"
+      # qml:AccountsPane.qml:582 (TextBox)
+      ui.TextBox
+        id = mUser
+        Layout.fillWidth = true
+        placeholder = "empty: your email address"
+    # qml:AccountsPane.qml:583 (FormRow)
+    ui.FormRow
+      visible = mIncoming.value != = "ews"
+      label = "Calendars (CalDAV)"
+      # qml:AccountsPane.qml:583 (TextBox)
+      ui.TextBox
+        id = mCaldav
+        Layout.fillWidth = true
+        placeholder = "optional"
+    # qml:AccountsPane.qml:584 (FormRow)
+    ui.FormRow
+      visible = mIncoming.value != = "ews"
+      label = "Contacts (CardDAV)"
+      # qml:AccountsPane.qml:584 (TextBox)
+      ui.TextBox
+        id = mCarddav
+        Layout.fillWidth = true
+        placeholder = "optional"
+  # qml:AccountsPane.qml:586 (Label)
+  ui.Label
+    visible = pane.status != = ""
+    Layout.fillWidth = true
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+    color = pane.statusBad ? Theme.bad : Theme.good
+    text = pane.status
+  # qml:AccountsPane.qml:587 (RowLayout)
+  ui.Row
+    # qml:AccountsPane.qml:588 (PushButton)
+    ui.PushButton
+      text = "Cancel"
+      onClicked = pane.page = pane.editId ? "list" : "add"
+    # qml:AccountsPane.qml:589 (Item)
+    ui.Box
+      Layout.fillWidth = true
+    # qml:AccountsPane.qml:590 (PushButton)
+    ui.PushButton
+      text = pane.editId ? "Save" : "Add Account"
+      primary = true
+      enabled = !pane.busy and mEmail.text.indexOf("@") > 0 and(pane.editId != = "" or mPassword.text != = "") and(mIncoming.value == = "ews" or mImapHost.text.trim() != = "")
+      onClicked = { const rec = { kind : "mail", email : mEmail.text.trim(), name : mEmail.text.trim(), full_name : mName.text.trim(), username : mUser.text.trim() or mEmail.text.trim(), mail : { incoming : mIncoming.value, imap_host : mImapHost.text.trim(), imap_port : parseInt(mImapPort.text) or(mIncoming.value == = "pop" ? 995 : 993), smtp_host : mSmtpHost.text.trim(), smtp_port : parseInt(mSmtpPort.text) or 465 }, caldav_url : mCaldav.text.trim(), carddav_url : mCarddav.text.trim() }; if(pane.editId) rec.id = pane.editId; if(mPassword.text != = "") rec.password = mPassword.text; pane.saveRecord(rec, id => { mPassword.text = ""; pane.page = "list"; pane.test({ id : id, name : rec.email }); }); }
+# qml:AccountsPane.qml:615 (ColumnLayout)
+ui.Column
+  visible = pane.page == = "server"
+  Layout.fillWidth = true
+  spacing = 8
+  # qml:AccountsPane.qml:619 (Label)
+  ui.Label
+    text = pane.editId ? "Change " + sName.text : "Add a File Server"
+    font.pointSize = Theme.fontSize + 2
+    font.weight = Font.Bold
+  # qml:AccountsPane.qml:620 (Label)
+  ui.Label
+    Layout.fillWidth = true
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+    color = Theme.fgDim
+    text = "A computer or NAS your file manager connects to. SFTP is SSH (Linux, Macs with Remote Login, most NAS boxes), SMB is a Windows or Samba share, WebDAV a web folder."
+  # qml:AccountsPane.qml:624 (FormRow)
+  ui.FormRow
+    label = "Kind"
+    # qml:AccountsPane.qml:626 (Segmented)
+    ui.Segmented
+      id = sProto
+      value = "sftp"
+      options = [{ label : "SFTP", value : "sftp" }
+      ,:
+        label = "SMB", value : "smb"
+      ,:
+        label = "WebDAV", value : "webdav"
+      onPicked = v => value = v
+  # qml:AccountsPane.qml:628 (FormRow)
+  ui.FormRow
+    label = sProto.value == = "webdav" ? "Address" : "Server"
+    # qml:AccountsPane.qml:630 (TextBox)
+    ui.TextBox
+      id = sHost
+      Layout.fillWidth = true
+      placeholder = sProto.value == = "webdav" ? "https://dav.example.com/files" : "nas.local or 192.168.1.10"
+    # qml:AccountsPane.qml:631 (TextBox)
+    ui.TextBox
+      id = sPort
+      visible = sProto.value != = "webdav"
+      implicitWidth = 70
+      placeholder = sProto.value == = "sftp" ? "22" : "445"
+  # qml:AccountsPane.qml:633 (FormRow)
+  ui.FormRow
+    label = "User name"
+    # qml:AccountsPane.qml:633 (TextBox)
+    ui.TextBox
+      id = sUser
+      Layout.fillWidth = true
+  # qml:AccountsPane.qml:634 (FormRow)
+  ui.FormRow
+    label = "Password"
+    # qml:AccountsPane.qml:634 (TextBox)
+    ui.TextBox
+      id = sPassword
+      Layout.fillWidth = true
+      input.echoMode = TextInput.Password
+      placeholder = pane.editId ? "leave empty to keep it" :(sProto.value == = "sftp" ? "empty: use your SSH key" : "")
+  # qml:AccountsPane.qml:635 (FormRow)
+  ui.FormRow
+    label = sProto.value == = "smb" ? "Share and folder" : "Folder"
+    # qml:AccountsPane.qml:635 (TextBox)
+    ui.TextBox
+      id = sPath
+      Layout.fillWidth = true
+      placeholder = sProto.value == = "smb" ? "share/folder (optional)" : "optional"
+  # qml:AccountsPane.qml:636 (FormRow)
+  ui.FormRow
+    label = "Name"
+    # qml:AccountsPane.qml:636 (TextBox)
+    ui.TextBox
+      id = sName
+      Layout.fillWidth = true
+      placeholder = "as it shows in the sidebar"
+  # qml:AccountsPane.qml:637 (Label)
+  ui.Label
+    visible = pane.status != = ""
+    Layout.fillWidth = true
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+    color = pane.statusBad ? Theme.bad : Theme.good
+    text = pane.status
+  # qml:AccountsPane.qml:638 (RowLayout)
+  ui.Row
+    # qml:AccountsPane.qml:639 (PushButton)
+    ui.PushButton
+      text = "Cancel"
+      onClicked = pane.page = pane.editId ? "list" : "add"
+    # qml:AccountsPane.qml:640 (Item)
+    ui.Box
+      Layout.fillWidth = true
+    # qml:AccountsPane.qml:641 (PushButton)
+    ui.PushButton
+      text = pane.editId ? "Save" : "Add Server"
+      primary = true
+      enabled = !pane.busy and sHost.text.trim() != = ""
+      onClicked = { const rec = { kind : "server", protocol : sProto.value, host : sHost.text.trim(), port : parseInt(sPort.text) or 0, user : sUser.text.trim(), path : sPath.text.trim(), name : sName.text.trim() or sHost.text.trim() }; if(pane.editId) rec.id = pane.editId; if(sPassword.text != = "") rec.password = sPassword.text; pane.saveRecord(rec, id => { sPassword.text = ""; pane.page = "list"; pane.test({ id : id, name : rec.name }); }); }
+# qml:AccountsPane.qml:658 (ColumnLayout)
+ui.Column
+  visible = pane.page == = "nextcloud"
+  Layout.fillWidth = true
+  spacing = 8
+  # qml:AccountsPane.qml:662 (Label)
+  ui.Label
+    text = "Add Nextcloud"
+    font.pointSize = Theme.fontSize + 2
+    font.weight = Font.Bold
+  # qml:AccountsPane.qml:663 (Label)
+  ui.Label
+    Layout.fillWidth = true
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+    color = Theme.fgDim
+    text = "Type your Nextcloud's address. Its login page opens in your browser; once you grant access, Nextcloud hands over an app password of its own (your real password is never stored)."
+  # qml:AccountsPane.qml:667 (FormRow)
+  ui.FormRow
+    label = "Server"
+    # qml:AccountsPane.qml:667 (TextBox)
+    ui.TextBox
+      id = ncServer
+      Layout.fillWidth = true
+      placeholder = "cloud.example.com"
+      onAccepted = ncGo.clicked(null)
+  # qml:AccountsPane.qml:668 (RowLayout)
+  ui.Row
+    # qml:AccountsPane.qml:669 (PushButton)
+    ui.PushButton
+      text = "Cancel"
+      onClicked = pane.page = "add"
+    # qml:AccountsPane.qml:670 (Item)
+    ui.Box
+      Layout.fillWidth = true
+    # qml:AccountsPane.qml:671 (PushButton)
+    ui.PushButton
+      id = ncGo
+      text = "Sign In"
+      primary = true
+      enabled = ncServer.text.trim() != = ""
+      onClicked = { pane.provider = "nextcloud"; pane.againId = ""; pane.signIn(); }
+# qml:AccountsPane.qml:674 (})
+ui.}

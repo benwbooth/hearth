@@ -1,0 +1,156 @@
+## Auto-ported from Clipboard.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml:Clipboard.qml:15 (Singleton)
+ui.Singleton
+  id = root
+  cfg: Any = Settings.clipboard
+  enabled: bool = cfg.enabled != = false
+  historySize: i64 = Math.max(5, Math.min(5000, Number(cfg.historySize) or 100))
+  home: String = Quickshell.env("HOME")
+  cacheDir: String = (Quickshell.env("XDG_CACHE_HOME") or home + "/.cache") + "/hearth"
+  stateDir: String = (Quickshell.env("XDG_STATE_HOME") or home + "/.local/state") + "/hearth"
+  runtimeDir: String = Quickshell.env("XDG_RUNTIME_DIR") or "/tmp"
+  historyDb: String = cfg.clearOnLogout ? runtimeDir + "/hearth/clipboard.db" : cacheDir + "/clipboard.db"
+  pinsDb: String = stateDir + "/clipboard-pins.db"
+  thumbDir: String = cacheDir + "/clipboard-thumbs"
+  helperEnv: Any = ({ HEARTH_CLIP_DB : root.historyDb, HEARTH_CLIP_PINS : root.pinsDb, HEARTH_CLIP_THUMBS : root.thumbDir, HEARTH_CLIP_MAX : String(root.historySize), HEARTH_CLIP_SECRETS : root.cfg.ignoreSecrets == = false ? "0" : "1", HEARTH_CLIP_IGNORE :[].concat(root.cfg.ignoreApps or[]).join("\n") }
+  mut items: Any = []
+  mut loaded: bool = false
+  mut error: String = ""
+  # signal toggleRequested()
+  # signal openRequested()
+  # signal closeRequested()
+  # qml:Clipboard.qml:52
+  def parse text:Any -> Any
+    { const out =[]; for(const line of text.split("\n")) { if(!line) continue; const f = line.split("\t"); if(f.length < 3) continue; const kind = f[0], id = f[1], prev = f[2], thumb = f[3] or ""; const m = prev.match(/ ^ \[\[binary data(.+)([a - z] +)(\ d +) x(\ d +) \] \] $ /); const it = { key : kind + id, kind : kind, id : id, pinned : kind == = "p", text : prev, image : !!m, thumb : thumb, fmt : m ? m[2] : "", size : m ? m[1] : "", w : m ? Number(m[3]) : 0, h : m ? Number(m[4]) : 0, dims : m ? m[3] + "×" + m[4] : "", url : "", path : "" }; if(m) it.text = "Image " + it.dims + " (" + it.fmt.toUpperCase() + ", " + it.size + ")"; else if(/ ^(https ? | ftp) : \ / \ / \ S + $ / i.test(prev) or / ^ www \.\ S + \.\ S + $ / i.test(prev)) it.url = / ^ www \./ i.test(prev) ? "https://" + prev : prev; else if(/ ^(file : \ / \ / | ~ \ / | \ /) \ S + $ /.test(prev) and !/ … $ /.test(prev)) it.path = prev.replace(/ ^ ~ \ out.push(it); } root.items = out; root.loaded = true; }
+  Watcher:
+    # qml:Clipboard.qml:77 (Process)
+    ui.Process
+      id = w
+      mut primary: bool = false
+      mut textOnly: bool = false
+      mut env: Any = ({ }
+      mut wanted: bool = false
+      mut quickFails: i64 = 0
+      mut startedAt: f64 = 0
+      # signal stored()
+      # signal failing(string why)
+      command = ["hearth-clipboard", "watch"].concat(primary ?["--primary"] :[]).concat(textOnly ?["--text-only"] :[])
+      environment = env
+      stdout:
+        # qml:Clipboard.qml:92 (SplitParser)
+        ui.SplitParser
+          onRead = line => { if(line == = "stored") w.stored(); }
+      stderr:
+        # qml:Clipboard.qml:93 (StdioCollector)
+        ui.StdioCollector
+          id = err
+      onRunningChanged = if(running) startedAt = Date.now()
+      onExited = (code, status) => { if(!w.wanted) return; w.quickFails = Date.now() - w.startedAt < 3000 ? w.quickFails + 1 : 0; if(w.quickFails >= 3) w.failing(err.text.trim() or "the clipboard watcher stopped (exit " + code + ")"); restart.interval = w.quickFails >= 3 ? 30000 : 1000; restart.restart(); }
+      Component.onDestruction = { wanted = false; running = false; }
+      # qml:Clipboard.qml:106
+      def apply on:Any -> Any
+        { wanted = on; quickFails = 0; restart.interval = 300; if(running) running = false; if(on) restart.restart(); }
+      mut restart: Timer = Timer { interval : 300 onTriggered : if(w.wanted and !w.running) w.running = true }
+  # qml:Clipboard.qml:118 (Watcher)
+  ui.Watcher
+    id = clipWatch
+    textOnly = root.cfg.images == = false
+    env = root.helperEnv
+    onStored = refreshSoon.restart()
+    onFailing = why => root.error = why
+  # qml:Clipboard.qml:125 (Watcher)
+  ui.Watcher
+    id = primaryWatch
+    primary = true
+    textOnly = true
+    env = root.helperEnv
+    onStored = refreshSoon.restart()
+  watchKey: String = JSON.stringify([enabled, cfg.images, cfg.primary, helperEnv])
+  onWatchKeyChanged = applySoon.restart()
+  # qml:Clipboard.qml:136 (Timer)
+  ui.Timer
+    id = applySoon
+    interval = 200
+    onTriggered = { root.error = ""; clipWatch.apply(root.enabled); primaryWatch.apply(root.enabled and !!root.cfg.primary); root.refresh(); }
+  Component.onCompleted = applySoon.start()
+  # qml:Clipboard.qml:149 (Timer)
+  ui.Timer
+    id = refreshSoon
+    interval = 150
+    onTriggered = root.refresh()
+  mut refreshAgain: bool = false
+  # qml:Clipboard.qml:151
+  def refresh -> Any
+    { if(lister.running) { refreshAgain = true; return; } lister.running = true; }
+  # qml:Clipboard.qml:155 (Process)
+  ui.Process
+    id = lister
+    command = ["hearth-clipboard", "list"]
+    environment = root.helperEnv
+    stdout:
+      # qml:Clipboard.qml:159 (StdioCollector)
+      ui.StdioCollector
+        onStreamFinished = root.parse(text)
+    onExited = if(root.refreshAgain) { root.refreshAgain = false; root.refresh(); }
+  mut queue: Any = []
+  # qml:Clipboard.qml:165
+  def run args:Any then:Any -> Any
+    { queue = queue.concat([{ args : args, then : then or null }]); if(!actor.running) next(); }
+  # qml:Clipboard.qml:169
+  def next -> Any
+    { if(!queue.length) { refresh(); return; } const job = queue[0]; queue = queue.slice(1); actor.job = job; actor.command =["hearth-clipboard"].concat(job.args); actor.running = true; }
+  # qml:Clipboard.qml:177 (Process)
+  ui.Process
+    id = actor
+    mut job: Any = null
+    environment = root.helperEnv
+    stdout:
+      # qml:Clipboard.qml:181 (StdioCollector)
+      ui.StdioCollector
+        id = actorOut
+    onExited = (code, status) => { const j = actor.job; if(j and j.then) j.then(code == = 0 ? actorOut.text : null); root.next(); }
+  # qml:Clipboard.qml:189
+  def copy it:Any -> Any
+    { run(["copy", it.kind, it.id]); }
+  # qml:Clipboard.qml:190
+  def remove it:Any -> Any
+    { items = items.filter(x => x.key != = it.key); run(["delete", it.kind, it.id]); }
+  # qml:Clipboard.qml:194
+  def pin it:Any -> Any
+    { run([it.pinned ? "unpin" : "pin", it.id]); }
+  # qml:Clipboard.qml:195
+  def clear -> Any
+    { items = items.filter(x => x.pinned); run(["wipe"]); }
+  # qml:Clipboard.qml:200
+  def fullText it:Any cb:Any -> Any
+    { run(["decode", it.kind, it.id], cb); }
+  # qml:Clipboard.qml:201
+  def copyText text:Any -> Any
+    { Quickshell.execDetached(["hearth-clipboard", "copy-text", text]); }
+  # qml:Clipboard.qml:202
+  def open it:Any -> Any
+    { if(it.url or it.path) Launch.open(it.url or it.path); }
+  # qml:Clipboard.qml:206 (IpcHandler)
+  ui.IpcHandler
+    target = "clipboard"
+    # qml:Clipboard.qml:208
+    def toggle -> Any
+      : void { root.toggleRequested(); }
+    # qml:Clipboard.qml:209
+    def open -> Any
+      : void { root.openRequested(); }
+    # qml:Clipboard.qml:210
+    def close -> Any
+      : void { root.closeRequested(); }
+    # qml:Clipboard.qml:211
+    def clear -> Any
+      : void { root.clear(); }
+    # qml:Clipboard.qml:212
+    def list -> Any
+      : string { return JSON.stringify(root.items.map(i =>[i.key, i.text])); }

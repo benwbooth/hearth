@@ -1,0 +1,90 @@
+## Auto-ported from InputSources.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import Quickshell
+# qml_import ../../widgets
+# qml_import ../../services
+# qml_import ../..
+# qml:InputSources.qml:13 (Indicator)
+ui.Indicator
+  id = root
+  layouts: Any = Compositor.keyboardLayouts.names.length ? Compositor.
+  keyboardLayouts.names = Keyboard.layouts.map(l => Keyboard.describe(l))
+  layoutIndex: i64 = Compositor.keyboardLayouts.names.length ? Compositor.keyboardLayouts.current : Keyboard.currentIndex
+  methods: Any = InputMethods.running ? InputMethods.methods :[]
+  method: bool = InputMethods.typingWithMethod
+  layoutCode: String = { const l = Keyboard.layouts[root.layoutIndex]; return l ? l.layout.toUpperCase() : ""; }
+  shown = Compositor.isArbor and(methods.length > 0 or layouts.length > 1)
+  icon = ""
+  text = method ? InputMethods.shortLabel(InputMethods.current) :(layoutCode or "⌨")
+  tooltip = method ? InputMethods.info(InputMethods.current).title :(layouts[layoutIndex] or "Keyboard")
+  tooltipSub = "Input sources: click to choose" +(InputMethods.running and InputMethods.cfg.switchKey ? "; " + InputMethods.prettyKey(InputMethods.cfg.switchKey) + " switches" : "")
+  onScrolled = delta => { if(root.methods.length) InputMethods.step(delta < 0 ? 1 : - 1); else Compositor.arborAction("SwitchLayout", { layout : delta < 0 ? "Next" : "Prev" }); }
+  onRightClicked = Settings.openRequested("keyboard")
+  # qml:InputSources.qml:38
+  def chooseLayout i:Any -> Any
+    { Compositor.arborAction("SwitchLayout", { layout : { Index : i } }); if(InputMethods.running and root.method) InputMethods.select(InputMethods.keyboardItem); }
+  # qml:InputSources.qml:45 (Connections)
+  ui.Connections
+    target = root.popup
+    # qml:InputSources.qml:47
+    def onOpenChanged -> Any
+      { if(root.popup.open) InputMethods.refresh(); }
+  popupContent:
+    # qml:InputSources.qml:50 (ColumnLayout)
+    ui.Column
+      spacing = 0
+      # qml:InputSources.qml:53 (MenuHeader)
+      ui.MenuHeader
+        text = root.layouts.length > 1 ? "Keyboard Layouts" : "Keyboard"
+        Layout.fillWidth = true
+      # qml:InputSources.qml:54 (Repeater)
+      ui.List
+        model = root.layouts
+        delegate:
+          # qml:InputSources.qml:56 (MenuItem)
+          ui.MenuItem
+            mut modelData: Any = None
+            mut index: i64 = None
+            Layout.fillWidth = true
+            Layout.minimumWidth = 260
+            checkable = true
+            radio = true
+            checked = !root.method and index == = root.layoutIndex
+            text = modelData
+            onTriggered = root.chooseLayout(index)
+      # qml:InputSources.qml:68 (MenuHeader)
+      ui.MenuHeader
+        visible = root.methods.length > 0
+        text = "Input Methods"
+        Layout.fillWidth = true
+      # qml:InputSources.qml:69 (Repeater)
+      ui.List
+        model = root.methods
+        delegate:
+          # qml:InputSources.qml:71 (MenuItem)
+          ui.MenuItem
+            mut modelData: Any = None
+            im: Any = InputMethods.info(modelData)
+            Layout.fillWidth = true
+            checkable = true
+            radio = true
+            checked = InputMethods.current == = modelData
+            text = im.title +(im.label and im.label != = im.title ? "   " + im.label : "")
+            onTriggered = InputMethods.select(modelData)
+      # qml:InputSources.qml:82 (MenuSeparator)
+      ui.MenuSeparator
+        Layout.fillWidth = true
+      # qml:InputSources.qml:83 (MenuItem)
+      ui.MenuItem
+        Layout.fillWidth = true
+        visible = InputMethods.installed and InputMethods.off
+        text = "Turn On Input Methods"
+        onTriggered = InputMethods.setEnabled(true)
+      # qml:InputSources.qml:89 (MenuItem)
+      ui.MenuItem
+        Layout.fillWidth = true
+        text = "Input Sources Settings…"
+        onTriggered = Settings.openRequested("keyboard")

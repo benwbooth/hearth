@@ -1,0 +1,153 @@
+## Auto-ported from CloudDriveOption.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import ../../widgets
+# qml_import ../..
+# qml:CloudDriveOption.qml:14 (ColumnLayout)
+ui.Column
+  id = row
+  mut opt: Any = ({ }
+  mut hint: String = ""
+  mut value: String = ""
+  mut providerValue: String = ""
+  mut compact: bool = false
+  # signal edited(string value)
+  onValueChanged = if(field.text != = value) field.text = value
+  # signal submitted()
+  spacing = 4
+  # qml:CloudDriveOption.qml:26
+  def forProvider p:Any -> Any
+    { if(!p or !row.providerValue) return true; const neg = p.startsWith("!"); const has =(neg ? p.slice(1) : p).split(",").indexOf(row.providerValue) >= 0; return neg ? !has : has; }
+  examples: Any = (opt.Examples or[]).filter(e => forProvider(e.Provider))
+  isBool: bool = opt.Type == = "bool"
+  choiceOnly: bool = examples.length > 0 and !!opt.Exclusive and !isBool
+  helpLines: Any = String(opt.Help or "").split("\n")
+  # qml:CloudDriveOption.qml:36
+  def pretty n:Any -> Any
+    { n = String(n or "").replace(/ ^ config_ /, "").replace(/ _ / g, " "); return n.charAt(0).toUpperCase() + n.slice(1); }
+  question: String = { const h =(helpLines[0] or "").trim().replace(/[.:] $ /, ""); return h.length > 2 and h.length < 90 ? h : pretty(opt.Name); }
+  detail: String = hint != = "" ? hint : helpLines.slice(1).join(" ").replace(/ \ s + / g, " ").trim().slice(0, 240)
+  # qml:CloudDriveOption.qml:46
+  def focusField -> Any
+    { if(field.visible) field.input.forceActiveFocus(); }
+  # qml:CloudDriveOption.qml:48 (RowLayout)
+  ui.Row
+    Layout.fillWidth = true
+    spacing = 8
+    # qml:CloudDriveOption.qml:51 (Label)
+    ui.Label
+      id = qLabel
+      Layout.fillWidth = true
+      text = row.question
+      font.weight = Font.DemiBold
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+      # qml:CloudDriveOption.qml:58 (HoverHandler)
+      ui.HoverHandler
+        id = qHov
+      # qml:CloudDriveOption.qml:59 (Tooltip)
+      ui.Tooltip
+        anchorItem = qLabel
+        hovered = qHov.hovered
+        text = "rclone: " +(row.opt.Name or "") + "\n" + String(row.opt.Help or "").trim()
+    # qml:CloudDriveOption.qml:61 (Label)
+    ui.Label
+      visible = !row.isBool
+      text = row.opt.Required ? "Required" : "Optional"
+      color = row.opt.Required ? Theme.accent : Theme.fgDim
+      font.pointSize = Theme.smallFontSize
+    # qml:CloudDriveOption.qml:67 (Toggle)
+    ui.Toggle
+      visible = row.isBool
+      checked = row.value == = "true"
+      onToggled = c => row.edited(c ? "true" : "false")
+  # qml:CloudDriveOption.qml:73 (Label)
+  ui.Label
+    Layout.fillWidth = true
+    visible = row.detail != = ""
+    text = row.detail
+    color = Theme.fgDim
+    font.pointSize = Theme.smallFontSize
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:CloudDriveOption.qml:84 (Repeater)
+  ui.List
+    model = row.choiceOnly and row.examples.length <= 6 ? row.examples :[]
+    # qml:CloudDriveOption.qml:86 (MouseArea)
+    ui.MouseArea
+      id = ch
+      mut modelData: Any = None
+      Layout.fillWidth = true
+      implicitHeight = Math.max(28, chText.implicitHeight + 10)
+      hoverEnabled = true
+      cursorShape = Qt.PointingHandCursor
+      on: bool = row.value == = modelData.Value
+      onClicked = row.edited(modelData.Value)
+      # qml:CloudDriveOption.qml:95 (Rectangle)
+      ui.Rect
+        anchors.fill = parent
+        radius = Theme.radius
+        color = ch.on ? Theme.accentDim : ch.containsMouse ? Theme.hover : "transparent"
+        border.color = ch.on ? Theme.accent : Theme.border
+      # qml:CloudDriveOption.qml:101 (Rectangle)
+      ui.Rect
+        id = dot
+        x = 10
+        anchors.verticalCenter = parent.verticalCenter
+        width = 14
+        height = 14
+        radius = 7
+        color = "transparent"
+        border.width = 2
+        border.color = ch.on ? Theme.accent : Theme.fgDim
+        # qml:CloudDriveOption.qml:109 (Rectangle)
+        ui.Rect
+          anchors.centerIn = parent
+          width = 6
+          height = 6
+          radius = 3
+          color = Theme.accent
+          visible = ch.on
+      # qml:CloudDriveOption.qml:111 (Label)
+      ui.Label
+        id = chText
+        x = 34
+        width = parent.width - 44
+        anchors.verticalCenter = parent.verticalCenter
+        wrapMode = Text.Wrap
+        elide = Text.ElideNone
+        text = { const h = String(ch.modelData.Help or "").split("\n")[0]; return h and h != = ch.modelData.Value ? h + "  (" + ch.modelData.Value + ")" : ch.modelData.Value; }
+  # qml:CloudDriveOption.qml:126 (Dropdown)
+  ui.Dropdown
+    visible = row.choiceOnly and row.examples.length > 6
+    Layout.fillWidth = true
+    Layout.maximumWidth = 420
+    options = row.examples.map(e =>({ value : e.Value, label : String(e.Help or e.Value).split("\n")[0], note : e.Help and e.Help.split("\n")[0] != = e.Value ? e.Value : "" }
+    value = row.value
+    onPicked = v => row.edited(v)
+  # qml:CloudDriveOption.qml:135 (RowLayout)
+  ui.Row
+    visible = !row.isBool and !row.choiceOnly
+    Layout.fillWidth = true
+    spacing = 8
+    # qml:CloudDriveOption.qml:139 (TextBox)
+    ui.TextBox
+      id = field
+      Layout.fillWidth = true
+      Layout.maximumWidth = 420
+      input.echoMode = row.opt.IsPassword ? TextInput.Password : TextInput.Normal
+      placeholder = row.opt.IsPassword ? "hidden; stored scrambled in rclone's config" : row.opt.DefaultStr ? "default: " + row.
+      opt.DefaultStr = row.opt.Required ? "" : "leave empty if not needed"
+      Component.onCompleted = text = row.value
+      onTextChanged = if(text != = row.value) row.edited(text)
+      onAccepted = row.submitted()
+    # qml:CloudDriveOption.qml:151 (Dropdown)
+    ui.Dropdown
+      visible = row.examples.length > 0
+      implicitWidth = 150
+      placeholder = "Suggestions"
+      listWidth = 380
+      options = row.examples.map(e =>({ value : e.Value, label : e.Value, note : String(e.Help or "").split("\n")[0] }
+      onPicked = v => { field.text = v; }

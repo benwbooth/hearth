@@ -1,0 +1,228 @@
+## Auto-ported from Brightness.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml:Brightness.qml:20 (Singleton)
+ui.Singleton
+  id = root
+  mut displays: list = []
+  available: bool = displays.length > 0
+  percent: i64 = available ? displays[0].value : 0
+  known: bool = available and !!displays[0].ready
+  dryRun: bool = Quickshell.env("HEARTH_BRIGHTNESS_DRYRUN") == = "1"
+  mut nightLight: bool = scheduledNight()
+  mut temperature: i64 = 4500
+  minTemperature: i64 = 2500
+  maxTemperature: i64 = 6500
+  # signal osd(int percent)
+  # qml:Brightness.qml:42
+  def set device:Any pct:Any showOsd:Any -> Any
+    { if(!device) return; device.set(pct); if(showOsd) root.osd(device.value); }
+  # qml:Brightness.qml:47
+  def setAll pct:Any showOsd:Any -> Any
+    { for(const d of root.displays) d.set(pct); if(showOsd and root.available) root.osd(root.displays[0].value); }
+  # qml:Brightness.qml:51
+  def step delta:Any showOsd:Any -> Any
+    { for(const d of root.displays) d.set(d.value + delta); if(showOsd and root.available) root.osd(root.displays[0].value); }
+  # qml:Brightness.qml:55
+  def refresh -> Any
+    { for(const d of root.displays) d.read(); }
+  # qml:Brightness.qml:59
+  def setNightLight on:Any -> Any
+    { root.nightLight = on; root.overrideUntil = on == = root.scheduledNight() ? 0 : root.nextScheduleChange(); root.applyNightLight(); root.saveState(); }
+  # qml:Brightness.qml:68
+  def setTemperature k:Any -> Any
+    { root.temperature = Math.max(root.minTemperature, Math.min(root.maxTemperature, Math.round(k / 100) * 100)); tempDebounce.restart(); root.saveState(); }
+  # qml:Brightness.qml:74 (IpcHandler)
+  ui.IpcHandler
+    target = "brightness"
+    # qml:Brightness.qml:76
+    def up -> Any
+      : void { root.step(5, true); }
+    # qml:Brightness.qml:77
+    def down -> Any
+      : void { root.step(- 5, true); }
+    # qml:Brightness.qml:78
+    def set percent:Any ::Any int:Any -> Any
+      : void { root.setAll(percent, true); }
+    # qml:Brightness.qml:79
+    def get -> Any
+      : string { return root.displays.map(d => ` $ { d.name } : $ { d.value } % `).join("\n"); }
+    # qml:Brightness.qml:80
+    def refresh -> Any
+      : void { root.refresh(); }
+    # qml:Brightness.qml:81
+    def toggleNightLight -> Any
+      : void { root.setNightLight(!root.nightLight); }
+    # qml:Brightness.qml:82
+    def nightLightOn -> Any
+      : void { root.setNightLight(true); }
+    # qml:Brightness.qml:83
+    def nightLightOff -> Any
+      : void { root.setNightLight(false); }
+    # qml:Brightness.qml:84
+    def setTemperature kelvin:Any ::Any int:Any -> Any
+      : void { root.setTemperature(kelvin); }
+  mut ddcInfo: Any = []
+  mut backlightInfo: Any = []
+  ddcEnabled: bool = Quickshell.env("HEARTH_NO_DDC") != = "1" and Quickshell.env("ARBOR_BACKEND") != = "headless" and Quickshell.env("HEARTH_SESSION_DRYRUN") != = "1"
+  # qml:Brightness.qml:104 (Process)
+  ui.Process
+    id = detect
+    command = ["hearth-sys", "ddc-detect"]
+    running = root.ddcEnabled
+    stdout:
+      # qml:Brightness.qml:108 (StdioCollector)
+      ui.StdioCollector
+        onStreamFinished = { let out =[]; try { out = JSON.parse(text).filter(d => d.bus >= 0); } catch(e) { } root.ddcInfo = out; }
+  # qml:Brightness.qml:117 (Process)
+  ui.Process
+    id = listBacklights
+    command = ["hearth-sys", "ls", "/sys/class/backlight"]
+    running = true
+    stdout:
+      # qml:Brightness.qml:121 (StdioCollector)
+      ui.StdioCollector
+        onStreamFinished = root.backlightInfo = text.split("\n").filter(s => s).map(s =>({ device : s }
+  # qml:Brightness.qml:126 (Instantiator)
+  ui.Instantiator
+    id = ddcInst
+    model = root.ddcInfo
+    delegate:
+      # qml:Brightness.qml:129 (Device)
+      ui.Device
+        mut modelData: Any = None
+        kind = "ddc"
+        bus = modelData.bus
+        name = modelData.connector or("i2c-" + modelData.bus)
+        model = modelData.model
+    onObjectAdded = root.collect()
+    onObjectRemoved = root.collect()
+  # qml:Brightness.qml:139 (Instantiator)
+  ui.Instantiator
+    id = blInst
+    model = root.backlightInfo
+    delegate:
+      # qml:Brightness.qml:142 (Device)
+      ui.Device
+        mut modelData: Any = None
+        kind = "backlight"
+        device = modelData.device
+        name = modelData.device
+        model = "Built-in display"
+    onObjectAdded = root.collect()
+    onObjectRemoved = root.collect()
+  # qml:Brightness.qml:152
+  def collect -> Any
+    { const a =[]; for(let i = 0; i < ddcInst.count; i + +) if(ddcInst.objectAt(i)) a.push(ddcInst.objectAt(i)); for(let i = 0; i < blInst.count; i + +) if(blInst.objectAt(i)) a.push(blInst.objectAt(i)); root.displays = a; }
+  Device:
+    # qml:Brightness.qml:161 (Scope)
+    ui.Scope
+      id = dev
+      mut kind: String = "ddc"
+      mut bus: i64 = - 1
+      mut device: String = ""
+      mut name: String = ""
+      mut model: String = ""
+      mut value: i64 = 0
+      mut max: i64 = 100
+      mut ready: bool = false
+      mut error: String = ""
+      mut wanted: i64 = - 1
+      mut written: i64 = - 1
+      # qml:Brightness.qml:176
+      def read -> Any
+        { if(writer.running) return; if(dev.kind == = "ddc") reader.running = true; else { blMax.reload(); blCur.reload(); } }
+      # qml:Brightness.qml:181
+      def set pct:Any -> Any
+        { pct = Math.max(dev.kind == = "backlight" ? 1 : 0, Math.min(100, Math.round(pct))); dev.value = pct; dev.wanted = Math.round(pct * dev.max / 100); dev.flush(); }
+      # qml:Brightness.qml:187
+      def flush -> Any
+        { if(writer.running or dev.wanted < 0 or dev.wanted == = dev.written) return; const raw = dev.wanted; dev.written = raw; let cmd; if(dev.kind == = "ddc") cmd =["hearth-sys", "ddc-set", String(dev.bus), String(raw)]; else cmd =["hearth-sys", "call", "--system", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", dev.device, String(raw)]; if(root.dryRun) { console.info("hearth brightness (dry run):", cmd.join(" ")); cmd =["hearth-sys", "wait-file", "/nonexistent", "300"]; } writer.command = cmd; writer.running = true; }
+      Component.onCompleted = read()
+      # qml:Brightness.qml:207 (Process)
+      ui.Process
+        id = reader
+        command = ["hearth-sys", "ddc-get", String(dev.bus)]
+        stdout:
+          # qml:Brightness.qml:210 (StdioCollector)
+          ui.StdioCollector
+            onStreamFinished = { const m = text.match(/ VCP \ s + 10 \ s + C \ s +(\ d +) \ s +(\ d +) /); if(m) { dev.max = Math.max(1, parseInt(m[2])); dev.written = parseInt(m[1]); dev.value = Math.round(parseInt(m[1]) * 100 / dev.max); dev.ready = true; dev.error = ""; } else { dev.error = text.trim() or "No reply over DDC/CI"; } }
+        stderr:
+          # qml:Brightness.qml:225 (StdioCollector)
+          ui.StdioCollector
+            onStreamFinished = if(text.trim()) dev.error = text.trim()
+      # qml:Brightness.qml:230 (Process)
+      ui.Process
+        id = writer
+        stderr:
+          # qml:Brightness.qml:232 (StdioCollector)
+          ui.StdioCollector
+            onStreamFinished = if(text.trim()) console.warn("hearth brightness:", dev.name, text.trim())
+        onExited = (code, status) => dev.flush()
+      # qml:Brightness.qml:238 (FileView)
+      ui.FileView
+        id = blMax
+        path = dev.kind == = "backlight" ? ` / sys / class / backlight / $ { dev.device }
+        ` = ""
+        printErrors = false
+        onLoaded = dev.max = Math.max(1, parseInt(text()))
+      # qml:Brightness.qml:244 (FileView)
+      ui.FileView
+        id = blCur
+        path = dev.kind == = "backlight" ? ` / sys / class / backlight / $ { dev.device }
+        ` = ""
+        printErrors = false
+        onLoaded = { dev.written = parseInt(text()); dev.value = Math.round(dev.written * 100 / dev.max); dev.ready = true; }
+  cfg: Any = Settings.nightShift or({ }
+  scheduleOn: bool = cfg.schedule == = "custom"
+  nightStartHour: i64 = cfg.from != = undefined ? cfg.from : 19
+  nightEndHour: i64 = cfg.to != = undefined ? cfg.to : 7
+  # qml:Brightness.qml:265
+  def scheduledNight -> Any
+    { if(!root.scheduleOn) return false; const h = new Date().getHours(); return root.nightStartHour <= root.nightEndHour ? h >= root.nightStartHour and h < root.nightEndHour : h >= root.nightStartHour or h < root.nightEndHour; }
+  # qml:Brightness.qml:275
+  def nextScheduleChange -> Any
+    { const d = new Date(); d.setMinutes(0, 0, 0); do d.setHours(d.getHours() + 1); while(d.getHours() != = root.nightEndHour and !(root.scheduleOn and d.getHours() == = root.nightStartHour)); return d.getTime(); }
+  onScheduleOnChanged = followSchedule()
+  onNightStartHourChanged = followSchedule()
+  onNightEndHourChanged = followSchedule()
+  # qml:Brightness.qml:286
+  def followSchedule -> Any
+    { if(!root.stateRead) return; root.overrideUntil = 0; const now = root.scheduledNight(); if(now != = root.nightLight) { root.nightLight = now; root.applyNightLight(); } root.saveState(); }
+  mut overrideUntil: i64 = 0
+  mut stateRead: bool = false
+  # qml:Brightness.qml:301
+  def applyNightLight -> Any
+    { if(!Compositor.isArbor) return; gammastep.running = false; gammastep.command =["hearth-gamma", String(root.temperature)]; gammastep.running = root.nightLight; }
+  # qml:Brightness.qml:309 (Process)
+  ui.Process
+    id = gammastep
+  # qml:Brightness.qml:310
+  def stateReady -> Any
+    { if(root.stateRead) return; root.stateRead = true; if(Compositor.isArbor) root.applyNightLight(); }
+  # qml:Brightness.qml:316 (Timer)
+  ui.Timer
+    id = tempDebounce
+    interval = 150
+    onTriggered = if(root.nightLight) root.applyNightLight()
+  # qml:Brightness.qml:323 (Timer)
+  ui.Timer
+    interval = 60000
+    running = true
+    repeat = true
+    mut last: bool = root.scheduledNight()
+    onTriggered = { if(root.overrideUntil > 0 and Date.now() >= root.overrideUntil) { root.overrideUntil = 0; const s = root.scheduledNight(); if(s != = root.nightLight) { root.nightLight = s; if(Compositor.isArbor) root.applyNightLight(); } root.saveState(); } const now = root.scheduledNight(); if(now != = last) { last = now; root.overrideUntil = 0; root.nightLight = now; if(Compositor.isArbor) root.applyNightLight(); root.saveState(); } }
+  # qml:Brightness.qml:350
+  def saveState -> Any
+    { const s = { temperature : root.temperature }; if(root.overrideUntil > Date.now()) s.override = { on : root.nightLight, until : root.overrideUntil }; state.setText(JSON.stringify(s, null, 2)); }
+  # qml:Brightness.qml:356 (FileView)
+  ui.FileView
+    id = state
+    path = Quickshell.statePath("brightness.json")
+    printErrors = false
+    onLoaded = { try { const s = JSON.parse(text()); if(s.temperature) root.temperature = s.temperature; if(s.override and s.override.until > Date.now()) { root.overrideUntil = s.override.until; root.nightLight = !!s.override.on; } } catch(e) { } root.stateReady(); }
+    onLoadFailed = root.stateReady()

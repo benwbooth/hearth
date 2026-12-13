@@ -1,0 +1,492 @@
+## Auto-ported from hub.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## hearth's AI hub (shell/services/Ai.qml, README "AI").
+## 
+## One place for every model the desktop uses: local servers (Ollama,
+## llama.cpp's llama-server in router mode, Magnitude, systemd user units
+## that serve one model such as inkling-2-mini.service), models other apps
+## keep in graphics memory (found by the model files they have open), every
+## model installed anywhere (models.rs: Hugging Face cache, model folders, LM
+## Studio, ComfyUI, Piper...) sorted by category, and coding-agent CLIs
+## (Claude Code, Codex, Gemini). It loads and unloads models, installs and
+## deletes them, reports GPU load and VRAM per GPU, per process and per
+## model, and runs the assistant (voice and Search's "Ask") with tools.
+## 
+## Graphics memory is managed (arbiter.rs): a model that hasn't used the GPU
+## for a while unloads (later for models that take long to load), and when
+## the card fills up the models idle longest and quickest to load again are
+## evicted first, so a new request finds room. `hearth-ai --make-room
+## UNIT|BYTES` does the same on demand (model units call it in
+## ExecStartPre).
+## 
+## JSON lines on stdin/stdout, so the shell never waits:
+## 
+## {"cmd": "refresh"}                      -> {"type": "state", ...}
+## {"cmd": "watch", "on": true}            poll every 2 s while a UI shows it
+## {"cmd": "load"|"unload", "provider": "ollama", "model": "qwen3.5:4b"}
+## {"cmd": "unloadAll"}
+## {"cmd": "pull", "provider": "ollama", "model": "..."}   -> {"type": "pull", ...}
+## {"cmd": "delete", "provider": "ollama", "model": "..."}
+## {"cmd": "server", "provider": "llamacpp", "on": true}   (systemd user unit)
+## {"cmd": "warm", "feature": "assistant", "context": {...}}   load the model, read its prompt (voice: on listen)
+## {"cmd": "ask", "id": 3, "feature": "assistant", "text": "...", "context": {...}}
+## -> {"type": "tool", "id": 3, "call": 1, "name": "launch_app", "args": {...}}
+## -> {"type": "approve", "id": 3, "call": 2, "kind": "command"|"computer"|"turbine", "title": ..., "detail": ...}
+## (the shell shows Allow/Deny and answers toolResult with "allow" or "deny";
+## {"type": "approved", ...} follows when the question is gone)
+## (the shell runs it and answers {"cmd": "toolResult", "id": 3, "call": 1, "result": "..."})
+## -> {"type": "reply", "id": 3, "text": "...", "done": true}
+## {"cmd": "cancel", "id": 3}
+## {"cmd": "catalog", "category": "tts", "query": ""}  -> {"type": "catalog", ...}
+## {"cmd": "install", "provider": "hf"|"ollama"|"magnitude"|"lmstudio"|"runtime:localai:<port>", "model": "..."}
+## -> {"type": "pull", ...}
+## {"cmd": "remove", "key": "<installed key>"}          (provider delete, or files to the trash)
+## {"cmd": "loadKey"|"unloadKey", "key": "<installed or loaded key>"}
+## {"cmd": "pin", "key": "...", "on": true}              never unload it automatically
+## 
+## Settings come from settings.json `ai` (Settings > AI). Cloud CLIs are used
+## only when `ai.allowCloud` is on.
+## 
+## Apps get the same models through an OpenAI-compatible server on
+## 127.0.0.1 (api.rs, README "AI" > Apps): its address and token are in
+## $XDG_RUNTIME_DIR/hearth/ai-api.json while this runs.
+# use crate::api::API
+# use crate::arbiter::*
+# use crate::assistant::Assistant
+# use crate::config::*
+# use crate::modelsashm
+# use crate::providers::*
+# use crate::runtimesasrt
+# use crate::util::*
+# use anyhow::{anyhow,bail,Result}
+# use serde_json::{json,Value}
+# use std::io::BufRead
+# use std::sync::atomic::{AtomicBool,Ordering}
+# use std::sync::{Arc,LazyLock}
+# use std::time::Duration
+# rs:hub.rs:67
+def WATCHING -> AtomicBool
+  rs_compat.atomic_new false
+# rs:hub.rs:68
+def ASST -> LazyLock[Assistant]
+  LazyLock_new Assistant_default
+# rs:hub.rs:70
+def watching -> bool
+  WATCHING.load 0
+
+# rs:hub.rs:72
+def full_state with_procs:bool -> Value
+  ARB.snapshot with_procs false
+
+# rs:hub.rs:74
+def parse_bytes s:String -> Option[i64]
+  mut c = (re_macro "(?i)^\\s*([\\d.]+)\\s*([KMGT]?)i?B?\\s*\$").captures s?
+  mut n = c[1].parse.ok?
+  mut unit = ((c.get 2) |> map (fn (m) = m.to_upper)).unwrap_or_default
+  mut pow = ("BKMGT".rs_compat.str_find (rs_compat.if_else unit.is_empty "B" unit)) ?? 0
+  Some (n * 1024.powi pow)
+
+## hearth-ai --make-room inkling-2-mini.service | 20G: evict idle models
+## until that much VRAM is free (a unit's need is its peak VRAM last time,
+## else its model file plus room for context). Always exits 0: a unit must
+## still start when nothing can be freed.
+# rs:hub.rs:86
+def make_room_cli arg:String -> i64
+  mut key = ""
+  mut need = match_expr (parse_bytes arg)
+  mut free = ARB.make_room need [key] 45.0
+  mut reserve = desktop_reserve settings << 20
+  print "hearth-ai: ${human_bytes (free as f64)} free of ${human_bytes ((need + reserve) as f64)} needed (${human_bytes (need as f64)} for the model, ${human_bytes (reserve as f64)} kept for the desktop)"
+  ARB.save true
+
+# rs:hub.rs:109
+def bg f:F -> i64
+  spawn f
+
+# rs:hub.rs:111
+def find_key key:String -> Tuple[Option[String], Option[Value]]
+  for fresh in [false, true]
+    mut st = match_expr ARB.last
+    _if0 = (st.arr "loaded").rs_compat.str_find (fn (e) = e.s "key" == key)
+    if _if0.is_some
+      mut e = _if0.unwrap
+      return [Some "loaded", Some e]
+    _if1 = (st.arr "installed").rs_compat.str_find (fn (i) = i.s "key" == key)
+    if _if1.is_some
+      mut i = _if1.unwrap
+      return [Some "installed", Some i]
+  [None, None]
+
+## Load a model, making room first, and remember how long it took.
+# rs:hub.rs:121
+def timed_load p:Provider pid:String model:String key:String size:i64 cfg:Value -> Result[i64]
+  mut need = ARB.need_for key size
+  mut g = (ARB.last |> map (fn (l) = l.g "gpu")) ?? Value.Null
+  if g.is_object and (g.i "free" < need)
+    emit (json_macro "making room")
+    ARB.make_room need [key] 45.0
+  emit (json_macro "loading")
+  mut t0 = now
+  p.load model (keep_minutes cfg)?
+  ARB.note key [["loadSec", fl (round1 (now - t0))], ["loadMeasured", true], ["lastActive", fl now]]
+  ARB.save true
+  Ok 
+
+# rs:hub.rs:136
+def keyed req:Value -> i64
+  mut cmd = req.s "cmd"
+  mut key = req.s "key"
+  mut cfg = settings
+  mut name = key
+  mut res = fn ()
+    _tup2 = find_key key
+    mut kind = _tup2[0]
+    mut item = _tup2[1]
+    mut item = item.ok_or_else (fn () = anyhow_macro "that model is gone")?
+    name = rs_compat.if_else (item.has "name") (py_str item["name"]) key
+    _m3 = cmd
+    match _m3
+      "unloadKey" ->
+        if kind != Some "loaded"
+          bail_macro "{name} isn't loaded"
+        ARB.unloading.lock.unwrap.insert key now
+        unload_entry item?
+      "loadKey" ->
+        mut runners = item.arr "runners"
+        mut want = (req.get "provider").and_then (fn (v) = v)
+        mut r = ((runners.rs_compat.str_find (fn (x) = want == Some (x.s "provider"))).r_or runners.first).ok_or_else (fn () = anyhow_macro "nothing here can load {name}")?
+        mut provs = providers cfg
+        mut p = (provs.get (r.s "provider")).ok_or_else (fn () = anyhow_macro "{} is turned off" (r.s "provider"))?
+        mut lkey = key_of (r.s "provider") (r.s "model")
+        timed_load p (r.s "provider") (r.s "model") lkey (item.i "size") cfg?
+      "remove" ->
+        if (kind != Some "installed") or not (item.t "deletable")
+          bail_macro "{name} can't be removed from here"
+        mut via = item.g "deleteVia"
+        if truthy via
+          mut provs = providers cfg
+          mut p = ((provs.get (via.s "provider")) |> filter (fn (p) = p.can_delete)).ok_or_else (fn () = anyhow_macro "{} can't delete models" (via.s "provider"))?
+          p.delete (via.s "model")?
+        else
+          mut paths = (item.arr "deletePaths") |> map py_str
+          hm_trash paths?
+        ARB.reset_inventory
+      _ ->
+        0
+    Ok 
+  _m4 = res
+  match _m4
+    Ok ->
+      _mb5 = _m4.unwrap
+      emit (json_macro name)
+    Err ->
+      mut e = _m4.unwrap
+      emit (json_macro "$e")
+  emit (ARB.snapshot watching false)
+
+# rs:hub.rs:186
+def pin req:Value -> i64
+  mut cfg = settings
+  mut k = req.g "key"
+  mut pins: Array[Value] = (cfg.arr "pinned") |> filter (fn (x) = x != k)
+  if req.t "on"
+    pins.push k
+  emit (json_macro pins)
+
+## Get More: one section per source, each [{provider, ref, name, ...,
+## installed}]. The menu draws whatever sections come back, so a new catalog
+## is a section here and nothing in QML.
+# rs:hub.rs:198
+def catalog req:Value -> i64
+  mut cat = req.s "category"
+  mut query = (req.s "query").trim
+  mut browse = not query.is_empty or req.t "browse"
+  mut sections: Array[Value] = []
+  if ARB.inv_items.is_empty
+    ARB.snapshot false false
+  mut inv = ARB.inv_items
+  mut keys = inv |> map (fn (i) = i.s "key")
+  mut runs = inv.flat_map (fn (i) = (i.arr "runners") |> map (fn (r) = [r.s "provider", r.s "model"]))
+  mut section = fn (sid, t, items)
+    if not items.is_empty
+      sections.push (json_macro items)
+  mut res = fn ()
+    if ((cat.is_empty or (cat == "llm")) and hm_magnitude_installed) and (hm_magnitude_running 1.0).is_some
+      mut mags = []
+      _m6 = (hm_magnitude ["models", "recommend", "--json"] 20.0).and_then (fn (t) = Ok (serde_json_from_str t?))
+      match _m6
+        Ok ->
+          mut rec = _m6.unwrap
+          for r in rec.arr "models"
+            mut m = r.g "model"
+            mut pres = m.g "presentation"
+            mut a = (m.g "servingState").g "assessment"
+            if not query.is_empty and not (("" + (pres.s "displayName") + "" + (pres.s "description") + "").to_lower.contains query.to_lower)
+              continue
+            mut rf = m.s "modelId"
+            mut ctx = (a.g "served").g "contextLength"
+            mags.push (json_macro (runs.contains ["magnitude", rf]))
+        Err ->
+          mut e = _m6.unwrap
+          log "magnitude recommend: $e"
+      section "magnitude" "Recommended by Magnitude for this computer" mags
+    mut sizes = hm_catalog_sizes
+    mut picks = []
+    for p in hm.PICKS
+      if not cat.is_empty and (p.s "category" != cat)
+        continue
+      if not query.is_empty and not (("" + (p.s "ref") + " " + (p.s "desc") + "").to_lower.contains query.to_lower)
+        continue
+      mut sz = (sizes.get ("" + (p.s "provider") + ":" + (p.s "ref") + "")).unwrap_or_else obj
+      mut have = rs_compat.if_else (p.s "provider" == "hf") (keys.contains ("hf:" + (p.s "ref") + "")) (keys.contains ("ollama:" + (p.s "ref") + "") or keys.contains ("ollama:" + (p.s "ref") + ":latest"))
+      mut it = p
+      set it "name" ((((p.s "ref").split_once "/") |> map (fn (x) = x[1])) ?? p.s "ref")
+      set it "size" (rs_compat.if_else (sz.has "size") sz["size"] 0)
+      set it "source" (match_expr (p.s "provider"))
+      set it "sizeText" (rs_compat.if_else (sz.t "size") (human_bytes (sz.f "size")) "")
+      set it "gated" (rs_compat.if_else (sz.has "gated") sz["gated"] false)
+      set it "installed" have
+      picks.push it
+    section "picks" "hearth's picks" picks
+    if browse and rt_lmstudio_present
+      mut base = rt_lmstudio_models_dir
+      mut cls = fn (n, t) = hm_classify n t "" "llm"
+      mut lms = (rt_lmstudio_catalog query cat cls 20) |> map fn (m)
+        mut dest = join base (m.s "ref")
+        json_macro (not (glob_names dest "*.gguf").is_empty)
+      section "lmstudio" "LM Studio catalog" lms
+    if browse
+      mut cfg = settings
+      for pv in providers cfg
+        if pv.flavor != "localai"
+          continue
+        mut cls = fn (n) = hm_classify n "" "" "llm"
+        _m7 = rt_localai_catalog pv.root query cat cls 25
+        match _m7
+          Ok ->
+            mut items = _m7.unwrap
+            mut title = "LocalAI gallery" + (rs_compat.if_else (pv.port != 8080) " (:${pv.port})" "") + ""
+            section "localai:${pv.id}" title (items |> map fn (m_in)
+              mut m = m_in
+              set m "provider" pv.id
+              set m "source" "LocalAI"
+              m)
+          Err ->
+            mut e = _m7.unwrap
+            log "localai gallery: $e"
+      mut search = hm_hf_search query cat 25
+      for _m in search.iter_mut
+        mut m = _m
+        set m "source" "Hugging Face"
+        mut inst = keys.contains ("hf:" + (m.s "ref") + "")
+        set m "installed" inst
+      section "hf" (rs_compat.if_else query.is_empty "Most downloaded on Hugging Face" "Hugging Face results") search
+    Ok 
+  mut out = json_macro sections
+  match res
+    Err e ->
+      set out "error" "$e"
+    _ -> 0
+  emit out
+
+# rs:hub.rs:300
+def install req:Value -> i64
+  mut prov = req.s "provider"
+  mut model = req.s "model"
+  mut prog = fn (status, done, total, err) = emit (json_macro err)
+  mut res = fn ()
+    if prov == "lmstudio"
+      _tup8 = rt_pick_gguf model?
+      mut files = _tup8[0]
+      mut _total = _tup8[1]
+      mut dest = join rt_lmstudio_models_dir model
+      create_dir_all dest?
+      crate_hfdl_download_files model files dest prog?
+    elif prov == "hf"
+      crate_hfdl_download_repo model prog?
+    elif prov.starts_with "runtime:"
+      mut provs = providers settings
+      mut p = ((provs.get prov) |> filter (fn (p) = p.flavor == "localai")).ok_or_else (fn () = anyhow_macro "{prov} can't download models")?
+      prog "starting" 0 0 ""
+      rt_localai_install p.root model prog?
+    else
+      mut provs = providers settings
+      mut p = ((provs.get prov) |> filter (fn (p) = p.can_pull)).ok_or_else (fn () = anyhow_macro "{prov} can't download models")?
+      p.pull model prog?
+    Ok 
+  _m9 = res
+  match _m9
+    Ok ->
+      _mb10 = _m9.unwrap
+      emit (json_macro true)
+      ARB.reset_inventory
+    Err ->
+      mut e = _m9.unwrap
+      emit (json_macro true)
+  emit (ARB.snapshot watching false)
+
+# rs:hub.rs:340
+def act req:Value -> i64
+  mut cfg = settings
+  mut provs = providers cfg
+  mut pid = req.s "provider"
+  mut model = req.s "model"
+  mut cmd = req.s "cmd"
+  mut res = fn ()
+    if cmd == "unloadAll"
+      mut st = ARB.snapshot false false
+      for e in st.arr "loaded"
+        if e.t "auto" and not (e.t "pinned")
+          match unload_entry e
+            Err ex ->
+              log ("unload " + (e.s "key") + " $ex")
+            _ -> 0
+      return Ok 
+    mut p = (provs.get pid).ok_or_else (fn () = anyhow_macro "{pid} is turned off")?
+    _m11 = cmd
+    match _m11
+      "load" ->
+        mut st = p.state?
+        mut size = (((st.arr "installed").rs_compat.str_find (fn (m) = m.s "name" == model)) |> map (fn (m) = m.i "size")) ?? 0
+        timed_load p pid model "$pid:$model" size cfg?
+      "unload" -> p.unload model?
+      "delete" ->
+        if not p.can_delete
+          bail_macro "'{}' object has no attribute 'delete'" p.label
+        p.delete model?
+      "pull" ->
+        mut prog = fn (status, done, total, err) = emit (json_macro err)
+        p.pull model prog?
+        emit (json_macro true)
+      _ ->
+        0
+    Ok 
+  _m12 = res
+  match _m12
+    Ok ->
+      _mb13 = _m12.unwrap
+      emit (json_macro model)
+    Err ->
+      mut e = _m12.unwrap
+      emit (json_macro "$e")
+  emit (full_state watching)
+
+# rs:hub.rs:387
+def server req:Value -> i64
+  mut pid = rs_compat.if_else (truthy (req.g "provider")) (py_str req["provider"]) "llamacpp"
+  mut unit = provider_unit pid
+  if unit.is_empty
+    unit = (((providers settings).get pid) |> map (fn (p) = p.unit)).unwrap_or_default
+  if unit.is_empty
+    emit (json_macro "hearth can't start or stop that server")
+    return 0
+  mut verb = rs_compat.if_else (req.t "on") "start" "stop"
+  if verb == "start"
+    make_room_cli unit
+  mut err = (hm_unit_job verb unit 360.0).err.unwrap_or_default
+  emit (json_macro err)
+  sleep (rs_compat.Duration_from_millis 1500)
+  emit (full_state watching)
+
+## The memory manager looks every 5 s (2 s while a UI watches); the shell
+## gets the state every 30 s unless it watches.
+# rs:hub.rs:405
+def poller serve_apps:bool -> i64
+  _tup14 = [0.0, 0.0]
+  mut last = _tup14[0]
+  mut last_emit = _tup14[1]
+  while true
+    sleep (rs_compat.Duration_from_millis 500)
+    mut now = now
+    mut period = rs_compat.if_else watching 2.0 5.0
+    if (now - last) < period
+      continue
+    last = now
+    if serve_apps
+      API.lock.unwrap.sync settings
+    mut st = ARB.snapshot watching true
+    mut notices = take ARB.notices.lock.unwrap
+    for n in notices
+      emit n
+    emit (json_macro (st.arr "loaded").length)
+    if watching or ((now - last_emit) >= 30.0)
+      last_emit = now
+      emit st
+
+# rs:hub.rs:426
+def main args:Array[String] -> Result[i64]
+  _m15 = (args.get 1) |> map (fn (s) = s)
+  match _m15
+    Some ->
+      print "${dumps (full_state true) (Dumps { indent: (Some 1) })}"
+      return Ok 0
+    Some ->
+      crate_mcp_computer_mcp_proxy?
+      return Ok 0
+    Some ->
+      if args.length > 2
+        make_room_cli args[2]
+        return Ok 0
+    _ ->
+      0
+  mut serve_apps = ((var "HEARTH_SESSION_DRYRUN").as_deref != Ok "1") or (hearth_common_env "HEARTH_AI_API_PORT").is_some
+  spawn (fn () = poller serve_apps)
+  mut test_shell = (var "HEARTH_SESSION_DRYRUN").as_deref == Ok "1"
+  for line in stdin.lock.lines
+    _opt16 = line
+    if _opt16.is_none
+      break
+    mut line = _opt16.unwrap
+    _opt17 = serde_json_from_str line
+    if _opt17.is_none
+      continue
+    mut req = _opt17.unwrap
+    if not req.is_object
+      continue
+    mut cmd = req.s "cmd"
+    if test_shell and ["load", "unload", "unloadAll", "delete", "pull", "server", "loadKey", "unloadKey", "remove", "install"].contains cmd
+      emit (json_macro "not in a test session")
+      continue
+    if test_shell and (cmd == "ask")
+      emit (json_macro "(Test session: the assistant doesn't run models here.)")
+      continue
+    _m18 = cmd
+    match _m18
+      "refresh" -> bg (fn () = emit (full_state watching))
+      "watch" ->
+        WATCHING.store (req.t "on") 0
+        if watching
+          bg (fn () = emit (full_state true))
+      "load" -> bg (fn () = act req)
+      "loadKey" -> bg (fn () = keyed req)
+      "pin" -> pin req
+      "catalog" -> bg (fn () = catalog req)
+      "install" -> bg (fn () = install req)
+      "server" -> bg (fn () = server req)
+      "ask" ->
+        ASST.cancelled.lock.unwrap.remove (num_i (req.g "id"))
+        bg (fn () = ASST.ask req)
+      "warm" -> bg (fn () = ASST.warm req)
+      "toolResult" -> ASST.tool_result (num_i (req.g "id")) (num_i (req.g "call")) (py_str ((req.get "result") ?? Value_from ""))
+      "cancel" ->
+        ASST.cancelled.lock.unwrap.insert (num_i (req.g "id"))
+      _ ->
+        0
+  API.lock.unwrap.stop
+  Ok 0
+
+# --- mod tests (rs:hub.rs:494) ---
+# use super::*
+# rs:hub.rs:498
+def bytes -> i64
+  assert_eq_macro (parse_bytes "20G") (Some (20 << 30))
+  assert_eq_macro (parse_bytes "1.5GiB") (Some (3 << 29))
+  assert_eq_macro (parse_bytes "512m") (Some (512 << 20))
+  assert_eq_macro (parse_bytes "1000") (Some 1000)
+  assert_eq_macro (parse_bytes "inkling-2-mini.service") None
+

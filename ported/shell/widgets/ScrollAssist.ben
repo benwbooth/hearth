@@ -1,0 +1,120 @@
+## Auto-ported from ScrollAssist.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import ..
+# qml:ScrollAssist.qml:22 (Item)
+ui.Box
+  id = root
+  mut flickable: Flickable = None
+  anchors.fill = flickable
+  z = (flickable ? flickable.z : 0) + 1
+  scrollable: bool = !!flickable and flickable.contentHeight > flickable.height + 1
+  maxY: i64 = flickable ? Math.max(0, flickable.contentHeight - flickable.height) + flickable.originY : 0
+  minY: i64 = flickable ? flickable.originY : 0
+  mut lastT: i64 = 0
+  # qml:ScrollAssist.qml:34
+  def clampY y:Any -> Any
+    { return Math.max(root.minY, Math.min(root.maxY, y)); }
+  # qml:ScrollAssist.qml:35
+  def clampFor f:Any y:Any -> Any
+    { return Math.max(f.originY, Math.min(Math.max(0, f.contentHeight - f.height) + f.originY, y)); }
+  mut last: Any = null
+  # qml:ScrollAssist.qml:39
+  def pick x:Any y:Any dy:Any -> Any
+    { const canMove = f => f.contentHeight > f.height + 1 and(dy == = 0 ? true : dy > 0 ? f.contentY < Math.max(0, f.contentHeight - f.height) + f.originY - 0.5 : dy < 0 ? f.contentY > f.originY + 0.5 : false); let found = null; let item = root.flickable.contentItem; let p = root.mapToItem(item, x, y); for(let depth = 0; item and depth < 64; depth + +) { const c = item.childAt(p.x, p.y); if(!c) break; p = item.mapToItem(c, p.x, p.y); item = c; const f = c.flickable != = undefined and c.flickable and c.flickable.contentItem ? c.flickable :(c.contentItem != = undefined and c.contentY != = undefined and typeof c.flick == = "function") ? c : null; if(f and f != = root.flickable and canMove(f)) found = f; if(f and f != = c) { item = f.contentItem; p = c.mapToItem(item, p.x, p.y); } } return found or root.flickable; }
+  mut glider: Any = null
+  mut glideV: i64 = 0
+  mut pixelV: i64 = 0
+  mut lastPixelTime: f64 = 0
+  maxV: i64 = 9000
+  decel: i64 = 2300
+  # qml:ScrollAssist.qml:73
+  def stopGlide -> Any
+    { glide.stop(); release.stop(); root.glideV = 0; root.pixelV = 0; root.lastPixelTime = 0; }
+  # qml:ScrollAssist.qml:74
+  def applyPixels f:Any dy:Any now:Any -> Any
+    { glide.stop(); root.glideV = 0; if(f.flicking) f.cancelFlick(); f.contentY = root.clampFor(f, f.contentY + dy); root.glider = f; const dt = root.lastPixelTime > 0 ?(now - root.lastPixelTime) / 1000 : 0; if(dt >= 0.004 and dt <= 0.08) { const inst = dy / dt; root.pixelV = root.pixelV == = 0 ? inst : root.pixelV * 0.65 + inst * 0.35; } else { root.pixelV = dy * 60; } root.pixelV = Math.max(- root.maxV, Math.min(root.maxV, root.pixelV)); root.lastPixelTime = now; release.restart(); }
+  # qml:ScrollAssist.qml:90
+  def finishPixels -> Any
+    { release.stop(); root.lastPixelTime = 0; root.glideV = root.pixelV; root.pixelV = 0; if(Math.abs(root.glideV) < 40 or !root.glider) { root.glideV = 0; return; } glide.start(); }
+  # qml:ScrollAssist.qml:98 (Timer)
+  ui.Timer
+    id = release
+    interval = 45
+    onTriggered = root.finishPixels()
+  # qml:ScrollAssist.qml:99 (FrameAnimation)
+  ui.FrameAnimation
+    id = glide
+    onTriggered = { const f = root.glider; const dt = Math.min(0.05, frameTime); if(!f) { root.stopGlide(); return; } if(dt <= 0) return; const next = root.clampFor(f, f.contentY + root.glideV * dt); const hit = next == = f.contentY; f.contentY = next; const speed = Math.max(0, Math.abs(root.glideV) - root.decel * dt); root.glideV = Math.sign(root.glideV) * speed; if(hit or speed < 1) root.stopGlide(); }
+  wheelDebug: bool = Quickshell.env("HEARTH_WHEEL_DEBUG") == = "1"
+  mut debugLeft: i64 = 4
+  # qml:ScrollAssist.qml:123
+  def wheel x:Any y:Any pdy:Any ady:Any phase:Any now:Any -> Any
+    { if(root.wheelDebug or root.debugLeft > 0) { root.debugLeft - -; console.warn("hearth wheel: pixel", pdy, "angle", ady, "phase", phase, "t", now % 100000); } if(pdy == = 0 and ady == = 0) { if(phase == = Qt.ScrollEnd and root.lastPixelTime > 0) root.finishPixels(); return; } const dir = pdy != = 0 ? - pdy : - ady; const f = root.last and now - root.lastT < 200 ? root.last : root.pick(x, y, dir); if(f != = root.last and root.glider and root.glider != = f) root.stopGlide(); root.last = f; root.lastT = now; if(pdy != = 0) { root.applyPixels(f, - pdy, now); if(phase == = Qt.ScrollEnd) root.finishPixels(); } else { root.stopGlide(); const add = - ady / 120 * 1600; const v = f.flicking and Math.sign(- f.verticalVelocity) == = Math.sign(- add) ? - f.verticalVelocity : 0; f.flick(0, -(v + add)); } root.poke(); }
+  # qml:ScrollAssist.qml:154 (WheelHandler)
+  ui.WheelHandler
+    target = null
+    enabled = root.scrollable
+    acceptedDevices = PointerDevice.Mouse | PointerDevice.TouchPad
+    onWheel = event => { root.wheel(point.position.x, point.position.y, event.pixelDelta.y, event.angleDelta.y, event.phase, Date.now()); event.accepted = true; }
+  mut shown: bool = false
+  # qml:ScrollAssist.qml:166
+  def poke -> Any
+    { root.shown = true; hideTimer.restart(); }
+  # qml:ScrollAssist.qml:167 (Timer)
+  ui.Timer
+    id = hideTimer
+    interval = 900
+    onTriggered = if(!barArea.containsMouse and !barArea.pressed) root.shown = false
+  # qml:ScrollAssist.qml:168 (Connections)
+  ui.Connections
+    target = root.flickable
+    # qml:ScrollAssist.qml:170
+    def onContentYChanged -> Any
+      { root.poke(); }
+  # qml:ScrollAssist.qml:174 (MouseArea)
+  ui.MouseArea
+    id = edgeHover
+    anchors.right = parent.right
+    width = 16
+    height = parent.height
+    hoverEnabled = true
+    acceptedButtons = Qt.NoButton
+    onContainsMouseChanged = if(containsMouse and root.scrollable) root.poke()
+  # qml:ScrollAssist.qml:184 (Rectangle)
+  ui.Rect
+    id = bar
+    visible = root.scrollable
+    track: i64 = root.height - 4
+    h: i64 = Math.max(28, root.flickable.visibleArea.heightRatio * track)
+    frac: i64 = root.maxY > root.minY ?(root.flickable.contentY - root.minY) /(root.maxY - root.minY) : 0
+    x = parent.width - width - 2
+    y = 2 + Math.max(0, Math.min(1, frac)) *(track - h)
+    width = barArea.containsMouse or barArea.pressed ? 9 : 6
+    height = h
+    radius = width / 2
+    color = Theme.dark ? Qt.rgba(1, 1, 1, barArea.pressed ? 0.6 : 0.42) : Qt.rgba(0, 0, 0, barArea.pressed ? 0.55 : 0.38)
+    opacity = root.shown or barArea.containsMouse or barArea.pressed ? 1 : 0 Behavior on
+    opacity:
+      duration = root.shown ? 120 : 300
+      type = Easing.OutCubic
+  width:
+    duration = 120
+# qml:ScrollAssist.qml:200 (MouseArea)
+ui.MouseArea
+  id = barArea
+  anchors.fill = parent
+  anchors.margins = - 4
+  hoverEnabled = true
+  enabled = bar.opacity > 0.05
+  mut grabY: i64 = 0
+  mut startY: i64 = 0
+  onPressed = mouse => { grabY = mapToItem(root, 0, mouse.y).y; startY = root.flickable.contentY; root.flickable.cancelFlick(); root.stopGlide(); }
+  onPositionChanged = mouse => { if(!pressed) return; const dy = mapToItem(root, 0, mouse.y).y - grabY; const span = bar.track - bar.h; if(span > 0) root.flickable.contentY = root.clampY(startY + dy / span *(root.maxY - root.minY)); }
+  onReleased = root.poke()
+# qml:ScrollAssist.qml:217 (})
+ui.}
+# qml:ScrollAssist.qml:218 (})
+ui.}

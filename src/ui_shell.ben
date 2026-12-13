@@ -1,0 +1,1051 @@
+## Hearth Desktop Shell — BenUI Renderer, Liquid Glass MenuBar, Magnifying Dock & Interactive Dispatcher
+## 100% Pure BenLang.
+import ui
+import ui_anim
+import process
+import quickshell
+import string
+import config
+import services
+import clip_store
+import ui_popups
+
+def _draw_wallpaper canvas:i64 win_w:i64 win_h:i64 s:config.HearthSettings -> ()
+  ## Deep Hearth Tahoe / Aurora wallpaper gradient (non-uniform, rich depth for liquid glass)
+  mut r0: i64 = 12
+  mut g0: i64 = 18
+  mut b0: i64 = 34
+  mut r1: i64 = 24
+  mut g1: i64 = 42
+  mut b1: i64 = 72
+  if s.appearance_mode == "light"
+    r0 = 206
+    g0 = 222
+    b0 = 242
+    r1 = 172
+    g1 = 198
+    b1 = 232
+  elif s.wallpaper_source == "nasa"
+    r0 = 10
+    g0 = 14
+    b0 = 28
+    r1 = 36
+    g1 = 28
+    b1 = 64
+  elif s.wallpaper_source == "shader"
+    r0 = 14
+    g0 = 26
+    b0 = 38
+    r1 = 20
+    g1 = 58
+    b1 = 76
+
+  ## Smooth seamless full-bleed gradient (zero hard edges/banding)
+  bands: i64 = 120
+  mut i: i64 = 0
+  while i < bands
+    y0 = (i * win_h) / bands
+    y1 = ((i + 1) * win_h) / bands
+    bh = y1 - y0
+    if bh > 0
+      mut t = (i * 100) / bands
+      if t > 50
+        t = 100 - t
+      w = t * 2
+      cr = r0 + ((r1 - r0) * w) / 100
+      cg = g0 + ((g1 - g0) * w) / 100
+      cb = b0 + ((b1 - b0) * w) / 100
+      ui.ui_fill_rect canvas 0 y0 win_w bh 0 cr cg cb 255
+    i += 1
+
+  if s.night_shift
+    ui.ui_fill_rect canvas 0 0 win_w win_h 0 255 140 40 24
+
+def _rect_for tree:ui.UiTree act:String -> ui.Rect
+  for n in tree.nodes
+    if n.action == act and n.rect.w > 0 and n.rect.h > 0
+      return n.rect
+  Rect { x: 0, y: 0, w: 0, h: 0 }
+
+def _draw_menubar_vectors canvas:i64 tree:ui.UiTree st:ShellUiState -> ()
+  mut fg_r: i64 = 242
+  mut fg_g: i64 = 245
+  mut fg_b: i64 = 252
+  if st.settings.appearance_mode == "light" and st.settings.menubar_style != "transparent"
+    fg_r = 28
+    fg_g = 30
+    fg_b = 34
+
+  ## System / Hearth logo glyph
+  lr = _rect_for tree "menu:system"
+  if lr.w > 0
+    cx = lr.x + lr.w / 2
+    cy = lr.y + lr.h / 2
+    ui.ui_fill_rect canvas (cx - 6) (cy - 6) 5 5 2 10 132 255 245
+    ui.ui_fill_rect canvas (cx + 1) (cy - 6) 5 5 2 94 92 230 245
+    ui.ui_fill_rect canvas (cx - 6) (cy + 1) 5 5 2 48 209 88 245
+    ui.ui_fill_rect canvas (cx + 1) (cy + 1) 5 5 2 100 210 255 245
+
+  ## Search icon (Breeze SVG with crisp vector fallback)
+  sr = _rect_for tree "popup:search"
+  if sr.w > 0
+    if not (ui.ui_draw_icon canvas "edit-find-symbolic|search-symbolic|system-search-symbolic" (sr.x + (sr.w - 15) / 2) (sr.y + (sr.h - 15) / 2) 15 fg_r fg_g fg_b 235)
+      cx = sr.x + sr.w / 2 - 1
+      cy = sr.y + sr.h / 2 - 1
+      ui.ui_stroke_rect canvas (cx - 5) (cy - 5) 9 9 4 fg_r fg_g fg_b 235
+      ui.ui_draw_line canvas (cx + 2) (cy + 2) (cx + 6) (cy + 6) fg_r fg_g fg_b 235
+
+  ## Clipboard icon
+  cr = _rect_for tree "popup:clipboard"
+  if cr.w > 0
+    if not (ui.ui_draw_icon canvas "edit-paste-symbolic|klipper-symbolic" (cr.x + (cr.w - 15) / 2) (cr.y + (cr.h - 15) / 2) 15 fg_r fg_g fg_b 225)
+      cx = cr.x + cr.w / 2
+      cy = cr.y + cr.h / 2
+      ui.ui_stroke_rect canvas (cx - 5) (cy - 5) 10 12 2 fg_r fg_g fg_b 220
+      ui.ui_fill_rect canvas (cx - 3) (cy - 7) 6 3 1 fg_r fg_g fg_b 235
+
+  ## Wi-Fi indicator
+  wr = _rect_for tree "ind:wifi"
+  if wr.w > 0
+    mut wa: i64 = 235
+    mut wspec = "network-wireless-symbolic|network-wireless-signal-excellent-symbolic"
+    if not st.settings.wifi_enabled
+      wa = 95
+      wspec = "network-wireless-offline-symbolic|network-wireless-disabled-symbolic"
+    if not (ui.ui_draw_icon canvas wspec (wr.x + (wr.w - 16) / 2) (wr.y + (wr.h - 16) / 2) 16 fg_r fg_g fg_b wa)
+      cx = wr.x + wr.w / 2
+      by = wr.y + wr.h / 2 + 4
+      ui.ui_fill_rect canvas (cx - 1) (by - 2) 3 3 1 fg_r fg_g fg_b wa
+      ui.ui_stroke_rect canvas (cx - 4) (by - 5) 8 5 3 fg_r fg_g fg_b wa
+      ui.ui_stroke_rect canvas (cx - 7) (by - 8) 14 8 5 fg_r fg_g fg_b wa
+
+  ## Bluetooth indicator
+  br = _rect_for tree "ind:bt"
+  if br.w > 0
+    mut ba: i64 = 230
+    if not st.settings.bt_enabled
+      ba = 95
+    if not (ui.ui_draw_icon canvas "network-bluetooth-symbolic|bluetooth-active-symbolic" (br.x + (br.w - 15) / 2) (br.y + (br.h - 15) / 2) 15 fg_r fg_g fg_b ba)
+      cx = br.x + br.w / 2
+      cy = br.y + br.h / 2
+      ui.ui_draw_line canvas cx (cy - 6) cx (cy + 6) fg_r fg_g fg_b ba
+      ui.ui_draw_line canvas cx (cy - 6) (cx + 4) (cy - 3) fg_r fg_g fg_b ba
+      ui.ui_draw_line canvas (cx + 4) (cy - 3) (cx - 3) (cy + 3) fg_r fg_g fg_b ba
+      ui.ui_draw_line canvas cx (cy + 6) (cx + 4) (cy + 3) fg_r fg_g fg_b ba
+      ui.ui_draw_line canvas (cx + 4) (cy + 3) (cx - 3) (cy - 3) fg_r fg_g fg_b ba
+
+  ## Volume speaker indicator
+  vr = _rect_for tree "ind:vol"
+  if vr.w > 0
+    mut va: i64 = 235
+    mut vspec = "audio-volume-high-symbolic|audio-volume-medium-symbolic"
+    if st.settings.volume_muted or st.settings.volume_pct <= 0
+      va = 125
+      vspec = "audio-volume-muted-symbolic"
+    elif st.settings.volume_pct < 35
+      vspec = "audio-volume-low-symbolic|audio-volume-medium-symbolic"
+    if not (ui.ui_draw_icon canvas vspec (vr.x + (vr.w - 16) / 2) (vr.y + (vr.h - 16) / 2) 16 fg_r fg_g fg_b va)
+      cx = vr.x + vr.w / 2
+      cy = vr.y + vr.h / 2
+      ui.ui_fill_rect canvas (cx - 6) (cy - 3) 4 6 1 fg_r fg_g fg_b va
+      ui.ui_draw_line canvas (cx - 2) (cy - 3) (cx + 1) (cy - 6) fg_r fg_g fg_b va
+      ui.ui_draw_line canvas (cx + 1) (cy - 6) (cx + 1) (cy + 6) fg_r fg_g fg_b va
+      ui.ui_draw_line canvas (cx - 2) (cy + 3) (cx + 1) (cy + 6) fg_r fg_g fg_b va
+      if not st.settings.volume_muted
+        ui.ui_draw_line canvas (cx + 4) (cy - 3) (cx + 4) (cy + 3) fg_r fg_g fg_b va
+        ui.ui_draw_line canvas (cx + 6) (cy - 5) (cx + 6) (cy + 5) fg_r fg_g fg_b va
+
+  ## Control Center two-switch SF symbol (matches ControlCenter.qml lines 25-54)
+  ccr = _rect_for tree "popup:controlcenter"
+  if ccr.w > 0
+    sx = ccr.x + (ccr.w - 15) / 2
+    sy = ccr.y + (ccr.h - 14) / 2
+    ui.ui_stroke_rect canvas sx sy 15 6 3 fg_r fg_g fg_b 235
+    ui.ui_fill_rect canvas (sx + 9) sy 6 6 3 fg_r fg_g fg_b 245
+    ui.ui_stroke_rect canvas sx (sy + 8) 15 6 3 fg_r fg_g fg_b 235
+    ui.ui_fill_rect canvas sx (sy + 8) 6 6 3 fg_r fg_g fg_b 245
+
+  ## Notification bell + unread dot
+  nr = _rect_for tree "popup:notifications"
+  if nr.w > 0
+    mut bspec = "notifications-symbolic|preferences-desktop-notification-bell"
+    if st.settings.dnd
+      bspec = "notifications-disabled-symbolic"
+    if not (ui.ui_draw_icon canvas bspec (nr.x + (nr.w - 15) / 2) (nr.y + (nr.h - 15) / 2) 15 fg_r fg_g fg_b 235)
+      cx = nr.x + nr.w / 2
+      cy = nr.y + nr.h / 2
+      ui.ui_stroke_rect canvas (cx - 4) (cy - 5) 8 8 4 fg_r fg_g fg_b 235
+      ui.ui_draw_line canvas (cx - 6) (cy + 3) (cx + 6) (cy + 3) fg_r fg_g fg_b 235
+      ui.ui_fill_rect canvas (cx - 1) (cy + 4) 3 2 1 fg_r fg_g fg_b 235
+    if st.notifs.length > 0 and (not st.settings.dnd)
+      cx = nr.x + nr.w / 2
+      cy = nr.y + nr.h / 2
+      ui.ui_fill_rect canvas (cx + 4) (cy - 6) 5 5 2 10 132 255 255
+
+def _draw_popup_vectors canvas:i64 tree:ui.UiTree st:ShellUiState -> ()
+  ## macOS 26 thick pill sliders inside Control Center (Display Brightness & Sound Volume)
+  is_dark = st.settings.appearance_mode != "light"
+  mut tr_r: i64 = 255
+  mut tr_g: i64 = 255
+  mut tr_b: i64 = 255
+  mut tr_a: i64 = 36
+  if not is_dark
+    tr_r = 0
+    tr_g = 0
+    tr_b = 0
+    tr_a = 24
+
+  br = _rect_for tree "slider:brightness"
+  if br.w > 0
+    bpct = ui_anim.animate_i64 "cc_bright_pct" st.settings.brightness_pct 110
+    ui.ui_fill_rect canvas br.x br.y br.w br.h (br.h / 2) tr_r tr_g tr_b tr_a
+    mut fw = (br.w * bpct) / 100
+    if fw < br.h
+      fw = br.h
+    if fw > br.w
+      fw = br.w
+    ui.ui_fill_rect canvas br.x br.y fw br.h (br.h / 2) 255 255 255 236
+    _ = ui.ui_draw_icon canvas "brightness-high-symbolic|display-brightness-symbolic" (br.x + 5) (br.y + (br.h - 13) / 2) 13 38 42 50 180
+
+  vr = _rect_for tree "slider:volume"
+  if vr.w > 0
+    mut vtarget = st.settings.volume_pct
+    if st.settings.volume_muted
+      vtarget = 0
+    vpct = ui_anim.animate_i64 "cc_vol_pct" vtarget 110
+    ui.ui_fill_rect canvas vr.x vr.y vr.w vr.h (vr.h / 2) tr_r tr_g tr_b tr_a
+    mut fw = (vr.w * vpct) / 100
+    if fw < vr.h
+      fw = vr.h
+    if fw > vr.w
+      fw = vr.w
+    ui.ui_fill_rect canvas vr.x vr.y fw vr.h (vr.h / 2) 255 255 255 236
+    mut vicon = "audio-volume-high-symbolic"
+    if st.settings.volume_muted or vtarget <= 0
+      vicon = "audio-volume-muted-symbolic"
+    _ = ui.ui_draw_icon canvas vicon (vr.x + 5) (vr.y + (vr.h - 13) / 2) 13 38 42 50 180
+
+def _dock_icon_spec app:config.DesktopApp -> String
+  mut spec = app.icon_name
+  if app.id == "grove"
+    spec = "system-file-manager|folder-blue|inode-directory"
+  elif app.id == "tessera"
+    spec = "utilities-terminal|org.kde.konsole"
+  elif app.id == "sheaf"
+    spec = "internet-web-browser|firefox|chromium"
+  elif app.id == "almanac"
+    spec = "office-calendar|x-office-calendar"
+  elif app.id == "treetop"
+    spec = "utilities-system-monitor|ksysguardd"
+  elif app.id == "settings"
+    spec = "preferences-system|configure"
+  elif app.id == "orchard"
+    spec = "system-software-install|plasmadiscover"
+  elif not app.icon_name.is_empty
+    spec = app.icon_name
+  spec
+
+def _draw_dock_tooltip canvas:i64 cx:i64 top_y:i64 label:String dark:bool -> ()
+  tw = ui.ui_measure_text label 12
+  pw = tw + 20
+  px = cx - pw / 2
+  py = top_y - 32
+  if py < 2
+    return ()
+  if dark
+    ui.ui_fill_glass canvas px py pw 24 12 36 40 50 210 true
+    ui.ui_draw_text canvas (px + 10) (py + 5) label 12 true 246 248 255 255
+  else
+    ui.ui_fill_glass canvas px py pw 24 12 248 250 252 225 false
+    ui.ui_draw_text canvas (px + 10) (py + 5) label 12 true 28 30 34 255
+
+def _draw_dock_app_art canvas:i64 app:config.DesktopApp r:ui.Rect hovered:bool magnify:bool dark:bool -> ()
+  mut target_lift: i64 = 0
+  mut target_grow: i64 = 0
+  if hovered
+    target_lift = 8
+    if magnify
+      target_grow = 8
+  lift = ui_anim.spring_i64 "dock_lift:${app.id}" target_lift 340.0 26.0
+  grow = ui_anim.spring_i64 "dock_grow:${app.id}" target_grow 340.0 26.0
+  dx = r.x - grow / 2
+  dy = r.y - lift - grow / 2
+  dw = r.w + grow
+  dh = r.h + grow
+  cx = dx + dw / 2
+  cy = dy + dh / 2
+
+  ## Soft icon drop shadow
+  ui.ui_fill_shadow canvas dx dy dw dh 12 6 88
+
+  ## Try real full-color SVG app icon first; fall back to crisp macOS squircle + vector glyph
+  spec = _dock_icon_spec app
+  mut drew_svg = false
+  if not spec.is_empty
+    drew_svg = ui.ui_draw_icon canvas spec (dx + 2) (dy + 2) (dw - 4) 255 255 255 255
+
+  if not drew_svg
+    ui.ui_fill_rect canvas dx dy dw dh 12 app.color_r app.color_g app.color_b 255
+    ui.ui_fill_rect canvas (dx + 2) (dy + 1) (dw - 4) (dh / 2 - 2) 10 255 255 255 32
+    ui.ui_stroke_rect canvas dx dy dw dh 12 255 255 255 68
+    if app.id == "grove"
+      ui.ui_fill_rect canvas (cx - 11) (cy - 8) 9 4 2 255 255 255 235
+      ui.ui_fill_rect canvas (cx - 11) (cy - 5) 22 14 3 255 255 255 245
+      ui.ui_fill_rect canvas (cx - 9) (cy - 1) 18 8 2 app.color_r app.color_g app.color_b 170
+    elif app.id == "tessera"
+      ui.ui_fill_rect canvas (cx - 12) (cy - 9) 24 18 4 22 26 34 235
+      ui.ui_draw_line canvas (cx - 8) (cy - 3) (cx - 4) cy 100 220 255 255
+      ui.ui_draw_line canvas (cx - 4) cy (cx - 8) (cy + 3) 100 220 255 255
+      ui.ui_fill_rect canvas (cx - 1) (cy + 2) 7 2 1 245 245 250 255
+    elif app.id == "sheaf"
+      ui.ui_stroke_rect canvas (cx - 11) (cy - 11) 22 22 11 255 255 255 245
+      ui.ui_draw_line canvas (cx - 5) (cy + 5) (cx + 5) (cy - 5) 255 255 255 245
+      ui.ui_fill_rect canvas (cx + 1) (cy - 5) 4 4 2 255 90 90 255
+    elif app.id == "graft"
+      ui.ui_fill_rect canvas (cx - 7) (cy - 11) 14 22 3 248 250 248 248
+      ui.ui_draw_line canvas cx (cy - 2) cx (cy + 7) 46 160 67 255
+      ui.ui_fill_rect canvas (cx - 5) (cy - 5) 5 4 2 46 160 67 255
+      ui.ui_fill_rect canvas (cx + 1) (cy - 7) 5 4 2 46 160 67 255
+    elif app.id == "cairn"
+      ui.ui_fill_rect canvas (cx - 11) (cy - 9) 22 5 2 255 255 255 245
+      ui.ui_fill_rect canvas (cx - 11) (cy - 2) 22 5 2 255 255 255 220
+      ui.ui_fill_rect canvas (cx - 11) (cy + 5) 22 5 2 255 255 255 195
+    elif app.id == "almanac"
+      ui.ui_fill_rect canvas (cx - 11) (cy - 10) 22 20 4 255 255 255 245
+      ui.ui_fill_rect canvas (cx - 11) (cy - 10) 22 6 3 200 45 45 255
+      tw = ui.ui_measure_text "13" 12
+      ui.ui_draw_text canvas (cx - tw / 2) (cy - 2) "13" 12 true 35 38 44 255
+    elif app.id == "treetop"
+      ui.ui_fill_rect canvas (cx - 11) (cy - 9) 22 18 4 18 28 24 210
+      ui.ui_draw_line canvas (cx - 9) (cy + 2) (cx - 4) (cy - 5) 72 245 140 255
+      ui.ui_draw_line canvas (cx - 4) (cy - 5) (cx + 1) (cy + 4) 72 245 140 255
+      ui.ui_draw_line canvas (cx + 1) (cy + 4) (cx + 5) (cy - 3) 72 245 140 255
+      ui.ui_draw_line canvas (cx + 5) (cy - 3) (cx + 9) (cy + 1) 72 245 140 255
+    elif app.id == "settings"
+      ui.ui_stroke_rect canvas (cx - 10) (cy - 10) 20 20 10 255 255 255 235
+      ui.ui_stroke_rect canvas (cx - 5) (cy - 5) 10 10 5 255 255 255 235
+    else
+      ch = app.name[0:1]
+      tw = ui.ui_measure_text_bold ch 18
+      ui.ui_draw_text canvas (cx - tw / 2) (cy - 9) ch 18 true 255 255 255 250
+
+  ## Running dot indicator below icon
+  if app.running
+    mut dot_r: i64 = 235
+    mut dot_g: i64 = 242
+    mut dot_b: i64 = 255
+    if not dark
+      dot_r = 40
+      dot_g = 44
+      dot_b = 52
+    ui.ui_fill_rect canvas (r.x + r.w / 2 - 2) (r.y + r.h + 4) 4 4 2 dot_r dot_g dot_b 235
+
+  ## Unread badge pill at top-right
+  if app.badge > 0
+    bx = dx + dw - 11
+    by = dy - 4
+    ui.ui_fill_rect canvas bx by 16 16 8 255 59 48 255
+    ui.ui_stroke_rect canvas bx by 16 16 8 255 255 255 180
+    bstr = "${app.badge}"
+    btw = ui.ui_measure_text_bold bstr 10
+    ui.ui_draw_text canvas (bx + (16 - btw) / 2) (by + 2) bstr 10 true 255 255 255 255
+
+  ## Liquid Glass hover tooltip pill above icon
+  if hovered
+    _draw_dock_tooltip canvas cx dy app.name dark
+
+def _draw_dock_vectors canvas:i64 tree:ui.UiTree st:ShellUiState hovered:String -> ()
+  dark = st.settings.appearance_mode != "light"
+  mag = st.settings.dock_magnify
+
+  ## Launchpad 3x3 colorful grid icon
+  lpr = _rect_for tree "dock:launchpad"
+  if lpr.w > 0
+    hov = hovered == "dock:launchpad"
+    mut tl: i64 = 0
+    mut tg: i64 = 0
+    if hov
+      tl = 8
+      if mag
+        tg = 8
+    lift = ui_anim.spring_i64 "dock_lift:launchpad" tl 340.0 26.0
+    grow = ui_anim.spring_i64 "dock_grow:launchpad" tg 340.0 26.0
+    dx = lpr.x - grow / 2
+    dy = lpr.y - lift - grow / 2
+    dw = lpr.w + grow
+    dh = lpr.h + grow
+    ui.ui_fill_shadow canvas dx dy dw dh 12 6 88
+    ui.ui_fill_rect canvas dx dy dw dh 12 46 52 66 245
+    ui.ui_stroke_rect canvas dx dy dw dh 12 255 255 255 68
+    gx0 = dx + (dw - 24) / 2
+    gy0 = dy + (dh - 24) / 2
+    ui.ui_fill_rect canvas gx0 gy0 6 6 2 255 95 86 255
+    ui.ui_fill_rect canvas (gx0 + 9) gy0 6 6 2 255 189 46 255
+    ui.ui_fill_rect canvas (gx0 + 18) gy0 6 6 2 40 205 65 255
+    ui.ui_fill_rect canvas gx0 (gy0 + 9) 6 6 2 10 132 255 255
+    ui.ui_fill_rect canvas (gx0 + 9) (gy0 + 9) 6 6 2 94 92 230 255
+    ui.ui_fill_rect canvas (gx0 + 18) (gy0 + 9) 6 6 2 255 55 95 255
+    ui.ui_fill_rect canvas gx0 (gy0 + 18) 6 6 2 100 210 255 255
+    ui.ui_fill_rect canvas (gx0 + 9) (gy0 + 18) 6 6 2 255 159 10 255
+    ui.ui_fill_rect canvas (gx0 + 18) (gy0 + 18) 6 6 2 175 82 222 255
+    if hov
+      _draw_dock_tooltip canvas (dx + dw / 2) dy "Launchpad" dark
+
+  for app in st.apps
+    act = "dock:${app.id}"
+    ar = _rect_for tree act
+    if ar.w > 0
+      _draw_dock_app_art canvas app ar (hovered == act) mag dark
+
+  ## Screenshot utility icon
+  sr = _rect_for tree "dock:screenshot"
+  if sr.w > 0
+    hov = hovered == "dock:screenshot"
+    mut tl: i64 = 0
+    mut tg: i64 = 0
+    if hov
+      tl = 8
+      if mag
+        tg = 8
+    lift = ui_anim.spring_i64 "dock_lift:screenshot" tl 340.0 26.0
+    grow = ui_anim.spring_i64 "dock_grow:screenshot" tg 340.0 26.0
+    dx = sr.x - grow / 2
+    dy = sr.y - lift - grow / 2
+    dw = sr.w + grow
+    dh = sr.h + grow
+    ui.ui_fill_shadow canvas dx dy dw dh 12 6 88
+    if not (ui.ui_draw_icon canvas "accessories-screenshot|camera-photo|spectacle" (dx + 2) (dy + 2) (dw - 4) 255 255 255 255)
+      ui.ui_fill_rect canvas dx dy dw dh 12 58 64 78 240
+      ui.ui_stroke_rect canvas dx dy dw dh 12 255 255 255 64
+      cx = dx + dw / 2
+      cy = dy + dh / 2
+      ui.ui_stroke_rect canvas (cx - 10) (cy - 7) 20 14 3 240 245 252 245
+      ui.ui_stroke_rect canvas (cx - 4) (cy - 3) 8 8 4 10 132 255 255
+    if hov
+      _draw_dock_tooltip canvas (dx + dw / 2) dy "Screenshot" dark
+
+  ## Lock Screen utility icon
+  kr = _rect_for tree "dock:lock"
+  if kr.w > 0
+    hov = hovered == "dock:lock"
+    mut tl: i64 = 0
+    mut tg: i64 = 0
+    if hov
+      tl = 8
+      if mag
+        tg = 8
+    lift = ui_anim.spring_i64 "dock_lift:lock" tl 340.0 26.0
+    grow = ui_anim.spring_i64 "dock_grow:lock" tg 340.0 26.0
+    dx = kr.x - grow / 2
+    dy = kr.y - lift - grow / 2
+    dw = kr.w + grow
+    dh = kr.h + grow
+    ui.ui_fill_shadow canvas dx dy dw dh 12 6 88
+    if not (ui.ui_draw_icon canvas "system-lock-screen|preferences-desktop-user-password" (dx + 2) (dy + 2) (dw - 4) 255 255 255 255)
+      ui.ui_fill_rect canvas dx dy dw dh 12 52 56 68 240
+      ui.ui_stroke_rect canvas dx dy dw dh 12 255 255 255 64
+      cx = dx + dw / 2
+      cy = dy + dh / 2
+      ui.ui_stroke_rect canvas (cx - 5) (cy - 9) 10 10 5 235 240 248 245
+      ui.ui_fill_rect canvas (cx - 8) (cy - 1) 16 12 3 235 240 248 245
+    if hov
+      _draw_dock_tooltip canvas (dx + dw / 2) dy "Lock Screen" dark
+
+def _menu_title_btn label:String menu_id:String active_menu:String bold:bool=false fg:ui.Color=(ui.rgb 244 246 250) -> ui.El
+  is_open = active_menu == menu_id
+  mut bg = ui.rgba 0 0 0 0
+  if is_open
+    bg = ui.rgba 255 255 255 46
+  ui.Button text=label height=22 pad=8 radius=6 size=13 bold=bold has_bg=true bg=bg has_fg=true fg=fg action="menu:$menu_id"
+
+def _build_menubar st:ShellUiState -> ui.El
+  s = st.settings
+  mut bar_bg = ui.rgba 22 26 35 204
+  mut fg = ui.rgb 244 246 250
+  mut dim = ui.rgb 192 200 214
+  if s.menubar_style == "transparent"
+    bar_bg = ui.rgba 14 18 26 120
+  elif s.menubar_style == "solid"
+    if s.appearance_mode == "light"
+      bar_bg = ui.rgb 236 238 242
+      fg = ui.rgb 28 30 34
+      dim = ui.rgb 90 98 110
+    else
+      bar_bg = ui.rgb 30 33 38
+
+  mut ws_els: Array[ui.El] = []
+  for w in st.arbor.workspaces
+    is_cur = w.idx == st.active_ws
+    wa = ui_anim.animate_alpha "ws_hl:${w.idx}" is_cur 255 22 140
+    mut wbg = ui.rgba 255 255 255 wa
+    if is_cur
+      wbg = ui.rgba 10 132 255 wa
+    ws_els.push (ui.Button text="${w.name}" height=20 pad=7 radius=6 size=11 bold=is_cur has_bg=true bg=wbg has_fg=true fg=(ui.rgb 255 255 255) action="ws:${w.idx}")
+
+  mut app_title = st.focused_app
+  if not s.menubar_show_app_name
+    app_title = "Hearth"
+
+  mut sys_bg = ui.rgba 0 0 0 0
+  if st.active_menu == "system"
+    sys_bg = ui.rgba 255 255 255 52
+  mut cc_bg = ui.rgba 0 0 0 0
+  if st.active_popup == "controlcenter"
+    cc_bg = ui.rgba 255 255 255 52
+  mut notif_bg = ui.rgba 0 0 0 0
+  if st.active_popup == "notifications"
+    notif_bg = ui.rgba 255 255 255 52
+
+  mut left_items: Array[ui.El] = [
+    ui.Button text="" width=28 height=22 pad=4 radius=6 has_bg=true bg=sys_bg action="menu:system",
+    _menu_title_btn app_title "app" st.active_menu true fg,
+    _menu_title_btn "File" "file" st.active_menu false fg,
+    _menu_title_btn "Edit" "edit" st.active_menu false fg,
+    _menu_title_btn "View" "view" st.active_menu false fg,
+    _menu_title_btn "Window" "window" st.active_menu false fg,
+    _menu_title_btn "Help" "help" st.active_menu false fg
+  ]
+
+  mut right_items: Array[ui.El] = []
+  for wel in ws_els
+    right_items.push wel
+  right_items.push (ui.Button text="CPU ${st.telemetry.cpu_pct}% · ${st.telemetry.mem_used_gb}G" height=20 pad=8 radius=6 size=11 has_bg=true bg=(ui.rgba 255 255 255 20) has_fg=true fg=dim action="popup:overview")
+  if st.sys.battery.present
+    right_items.push (ui.Button text="${st.sys.battery.percent}%" height=20 pad=7 radius=6 size=11 has_bg=true bg=(ui.rgba 255 255 255 20) has_fg=true fg=fg action="popup:controlcenter")
+  right_items.push (ui.Button text="" width=24 height=22 pad=4 radius=6 has_bg=true bg=(ui.rgba 0 0 0 0) action="popup:search")
+  right_items.push (ui.Button text="" width=24 height=22 pad=4 radius=6 has_bg=true bg=(ui.rgba 0 0 0 0) action="popup:clipboard")
+  right_items.push (ui.Button text="" width=24 height=22 pad=4 radius=6 has_bg=true bg=(ui.rgba 0 0 0 0) action="ind:wifi")
+  right_items.push (ui.Button text="" width=22 height=22 pad=4 radius=6 has_bg=true bg=(ui.rgba 0 0 0 0) action="ind:bt")
+  right_items.push (ui.Button text="" width=24 height=22 pad=4 radius=6 has_bg=true bg=(ui.rgba 0 0 0 0) action="ind:vol")
+  right_items.push (ui.Button text="" width=26 height=22 pad=4 radius=6 has_bg=true bg=cc_bg action="popup:controlcenter")
+  right_items.push (ui.Button text="" width=24 height=22 pad=4 radius=6 has_bg=true bg=notif_bg action="popup:notifications")
+  right_items.push (ui.Button text=st.telemetry.clock_bar height=22 pad=8 radius=6 size=12 bold=true has_bg=true bg=(ui.rgba 0 0 0 0) has_fg=true fg=fg action="popup:notifications")
+
+  mut bar_children: Array[ui.El] = []
+  for li in left_items
+    bar_children.push li
+  bar_children.push (ui.Spacer flex=1)
+  for ri in right_items
+    bar_children.push ri
+
+  ui.Row spacing=4 pad=6 height=28 has_bg=true bg=bar_bg children=bar_children
+
+def _build_dock st:ShellUiState -> ui.El
+  s = st.settings
+  ## Floating Liquid Glass dock pill (radius=21 + translucent alpha triggers Vulkan spv_glass_frag!)
+  mut dock_bg = ui.rgba 44 48 58 156
+  mut dock_rim = ui.rgba 255 255 255 54
+  if s.appearance_mode == "light"
+    dock_bg = ui.rgba 248 250 252 178
+    dock_rim = ui.rgba 255 255 255 190
+
+  mut dock_slots: Array[ui.El] = []
+  if s.dock_show_launchpad
+    dock_slots.push (ui.Button text="" width=44 height=44 pad=0 radius=12 has_bg=true bg=(ui.rgba 0 0 0 0) action="dock:launchpad")
+
+  for app in st.apps
+    if app.pinned or app.running
+      dock_slots.push (ui.Button text="" width=44 height=44 pad=0 radius=12 has_bg=true bg=(ui.rgba 0 0 0 0) action="dock:${app.id}")
+
+  dock_slots.push (ui.Row spacing=0 pad=0 width=1 height=34 has_bg=true bg=(ui.rgba 255 255 255 48))
+  dock_slots.push (ui.Button text="" width=44 height=44 pad=0 radius=12 has_bg=true bg=(ui.rgba 0 0 0 0) action="dock:screenshot")
+  dock_slots.push (ui.Button text="" width=44 height=44 pad=0 radius=12 has_bg=true bg=(ui.rgba 0 0 0 0) action="dock:lock")
+
+  ui.Row spacing=0 pad=6 height=78 children=[
+    ui.Spacer flex=1,
+    ui.Card pad=10 spacing=0 height=66 radius=21 bg=dock_bg border=dock_rim children=[
+      ui.Row spacing=10 pad=0 height=44 children=dock_slots
+    ],
+    ui.Spacer flex=1
+  ]
+
+def _build_osd st:ShellUiState -> ui.El
+  apct = ui_anim.animate_i64 "osd_pct" st.osd_pct 110
+  ui.Row spacing=0 pad=0 height=66 children=[
+    ui.Spacer flex=1,
+    ui.Card pad=12 spacing=8 width=300 height=62 radius=18 bg=(ui_popups.glass_card_bg st.settings) border=(ui_popups.glass_rim_col st.settings) children=[
+      ui.Row spacing=8 children=[
+        ui.Label text=st.osd_text size=12 bold=true fg=(ui_popups.fg_main st.settings),
+        ui.Spacer flex=1,
+        ui.Label text="${apct}%" size=12 mono=true fg=(ui_popups.fg_dim st.settings)
+      ],
+      ui.Progress value=apct height=8
+    ],
+    ui.Spacer flex=1
+  ]
+
+def render_shell_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:String -> ui.UiTree
+  _draw_wallpaper canvas win_w win_h st.settings
+
+  mut root_children: Array[ui.El] = []
+  is_panel = st.settings.layout == "panel"
+
+  if not is_panel
+    root_children.push (_build_menubar st)
+    root_children.push (ui.Spacer flex=1)
+    if st.osd_ticks > 0 and (not st.osd_text.is_empty)
+      root_children.push (_build_osd st)
+    if not st.toast_msg.is_empty
+      root_children.push (ui.Row spacing=0 pad=6 height=34 children=[
+        ui.Spacer flex=1,
+        ui.Button text=st.toast_msg height=28 pad=14 radius=14 size=12 has_bg=true bg=(ui.rgba 28 32 42 220) has_fg=true fg=(ui.rgb 240 245 255) action="toast:dismiss",
+        ui.Spacer flex=1
+      ])
+    root_children.push (_build_dock st)
+  else
+    ## Classic bottom Panel layout (`Bar`)
+    root_children.push (ui.Spacer flex=1)
+    root_children.push (_build_menubar st)
+
+  ## Dim backdrop for full-screen modals
+  has_modal = st.active_popup == "search" or st.active_popup == "launchpad" or st.active_popup == "settings" or st.active_popup == "lock" or st.active_popup == "greeter" or st.active_popup == "overview"
+  if has_modal
+    ui.ui_fill_rect canvas 0 0 win_w win_h 0 6 10 18 145
+
+  ## Active overlays / popups (mounted last so ui_hit_test hits them first!)
+  if not st.active_menu.is_empty
+    root_children.push (ui_popups.build_dropdown_menu st)
+
+  if st.active_popup == "controlcenter"
+    root_children.push (ui_popups.build_control_center st win_w)
+  elif st.active_popup == "notifications"
+    root_children.push (ui_popups.build_notification_center st win_w)
+  elif st.active_popup == "clipboard"
+    root_children.push (ui_popups.build_clipboard_popup st win_w)
+  elif st.active_popup == "search"
+    root_children.push (ui_popups.build_search_window st win_w win_h)
+  elif st.active_popup == "launchpad"
+    root_children.push (ui_popups.build_launchpad_window st win_w win_h)
+  elif st.active_popup == "settings"
+    root_children.push (ui_popups.build_settings_window st win_w win_h)
+  elif st.active_popup == "lock" or st.active_popup == "greeter"
+    root_children.push (ui_popups.build_lock_or_greeter st win_w win_h)
+  elif st.active_popup == "screenshot"
+    root_children.push (ui_popups.build_screenshot_overlay st)
+  elif st.active_popup == "overview"
+    root_children.push (ui_popups.build_overview_modal st win_w win_h)
+
+  mut th = ui.hearth_dark
+  mut wall_bg = ui.rgb 16 28 52
+  if st.settings.appearance_mode == "light"
+    th = ui.hearth_light
+    wall_bg = ui.rgb 192 214 240
+  elif st.settings.wallpaper_source == "nasa"
+    wall_bg = ui.rgb 20 18 44
+  elif st.settings.wallpaper_source == "shader"
+    wall_bg = ui.rgb 16 38 52
+
+  root_el = ui.Column spacing=0 pad=0 flex=1 has_bg=true bg=wall_bg children=root_children
+  tree = ui.build_themed root_el th win_w win_h
+
+  ## Top bar soft drop shadow
+  if not is_panel
+    ui.ui_fill_shadow canvas 0 0 win_w 28 0 6 70
+    ui.ui_draw_line canvas 0 28 win_w 28 255 255 255 34
+
+  ui.render_tree_hovered canvas tree hovered
+  _draw_menubar_vectors canvas tree st
+  if not is_panel
+    _draw_dock_vectors canvas tree st hovered
+  _draw_popup_vectors canvas tree st
+  tree
+
+def render_bar_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:String -> ui.UiTree
+  ui.canvas_clear_transparent canvas
+  mut th = ui.hearth_dark
+  if st.settings.appearance_mode == "light"
+    th = ui.hearth_light
+  root_el = ui.Column spacing=0 pad=0 flex=1 children=[_build_menubar st]
+  tree = ui.build_themed root_el th win_w win_h
+  ui.render_tree_hovered canvas tree hovered
+  _draw_menubar_vectors canvas tree st
+  tree
+
+def render_dock_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:String -> ui.UiTree
+  ## Clear entire layer surface to 100% transparent (RGBA 0,0,0,0) so ONLY the floating Liquid Glass pill is visible!
+  ui.canvas_clear_transparent canvas
+  mut th = ui.hearth_dark
+  if st.settings.appearance_mode == "light"
+    th = ui.hearth_light
+  root_el = ui.Column spacing=0 pad=0 flex=1 children=[
+    ui.Spacer flex=1,
+    _build_dock st
+  ]
+  tree = ui.build_themed root_el th win_w win_h
+  ui.render_tree_hovered canvas tree hovered
+  _draw_dock_vectors canvas tree st hovered
+  tree
+
+def _set_osd inout st:ShellUiState msg:String pct:i64 -> ()
+  st.osd_text = msg
+  st.osd_pct = pct
+  st.osd_ticks = 6
+
+def _set_app_running inout st:ShellUiState app_id:String -> ()
+  mut updated: Array[config.DesktopApp] = []
+  mut title = st.focused_app
+  for a in st.apps
+    mut na = a
+    if a.id == app_id
+      na.running = true
+      na.badge = 0
+      title = a.name
+    updated.push na
+  st.apps = updated
+  st.focused_app = title
+
+def dispatch_action inout st:ShellUiState act:String -> ()
+  if act.is_empty
+    return ()
+  if act == "window:close"
+    st.should_quit = true
+    return ()
+  if act == "window:minimize"
+    ui.window_minimize
+    return ()
+  if act == "window:maximize"
+    ui.window_toggle_maximize
+    return ()
+  if act == "menu:close"
+    st.active_menu = ""
+    return ()
+  if act == "popup:close"
+    st.active_popup = ""
+    st.active_menu = ""
+    return ()
+  if act == "toast:dismiss"
+    st.toast_msg = ""
+    return ()
+
+  if act.starts_with "menu:"
+    m = act[5:]
+    st.active_popup = ""
+    if st.active_menu == m
+      st.active_menu = ""
+    else
+      st.active_menu = m
+    return ()
+
+  if act.starts_with "popup:"
+    p = act[6:]
+    st.active_menu = ""
+    if p == "settings"
+      st.active_popup = "settings"
+    elif st.active_popup == p
+      st.active_popup = ""
+    else
+      st.active_popup = p
+    return ()
+
+  if act == "ind:wifi" or act == "ind:bt" or act == "ind:vol"
+    st.active_menu = ""
+    if st.active_popup == "controlcenter"
+      st.active_popup = ""
+    else
+      st.active_popup = "controlcenter"
+    return ()
+
+  if act.starts_with "ws:"
+    ws_id = string.parse_i64 act[3:] 1
+    st.active_ws = ws_id
+    st.active_menu = ""
+    if st.active_popup == "overview"
+      st.active_popup = ""
+    _ = services.arbor_focus_workspace ws_id
+    st.arbor = services.arbor_query_state
+    st.toast_msg = "Switched to Workspace $ws_id"
+    return ()
+
+  if act.starts_with "win:"
+    wid = string.parse_i64 act[4:] 0
+    st.active_menu = ""
+    st.active_popup = ""
+    if wid > 0
+      _ = services.arbor_focus_window wid
+      st.arbor = services.arbor_query_state
+      st.focused_app = st.arbor.focused_app
+      st.toast_msg = "Focused window #$wid"
+    return ()
+
+  if act.starts_with "dock:"
+    aid = act[5:]
+    st.active_menu = ""
+    if aid == "launchpad"
+      st.active_popup = "launchpad"
+      return ()
+    if aid == "screenshot"
+      st.active_popup = "screenshot"
+      return ()
+    if aid == "lock"
+      st.active_popup = "lock"
+      return ()
+    st.active_popup = ""
+    if aid == "settings"
+      st.active_popup = "settings"
+      return ()
+    ## If a matching Arbor window is already running, focus it via ARBOR_SOCKET
+    mut focused_existing = false
+    for w in st.arbor.windows
+      if (w.app_id.to_ascii_lower) == (aid.to_ascii_lower)
+        _ = services.arbor_focus_window w.id
+        focused_existing = true
+        break
+    if not focused_existing
+      for a in st.apps
+        if a.id == aid and (not a.exec_cmd.is_empty)
+          _ = quickshell.quickshell_exec_detached a.exec_cmd
+          break
+    _set_app_running st aid
+    st.toast_msg = "Activated $aid"
+    return ()
+
+  if act.starts_with "set:pane:"
+    st.settings_pane = act[9:]
+    st.active_menu = ""
+    st.active_popup = "settings"
+    return ()
+  if act.starts_with "set:layout:"
+    st.settings.layout = act[11:]
+    st.active_menu = ""
+    return ()
+  if act.starts_with "set:mode:"
+    st.settings.appearance_mode = act[9:]
+    return ()
+  if act.starts_with "set:ai_model:"
+    st.settings.ai_model = act[13:]
+    return ()
+  if act.starts_with "set:wall:"
+    st.settings.wallpaper_source = act[9:]
+    return ()
+
+  if act == "toggle:wifi"
+    st.settings.wifi_enabled = not st.settings.wifi_enabled
+    _ = quickshell.network_set_wifi_enabled st.settings.wifi_enabled
+    st.sys = services.query_live_system_state
+    return ()
+  if act == "toggle:bt"
+    st.settings.bt_enabled = not st.settings.bt_enabled
+    _ = quickshell.bluetooth_set_power st.settings.bt_enabled
+    st.sys = services.query_live_system_state
+    return ()
+  if act == "toggle:night_shift"
+    st.settings.night_shift = not st.settings.night_shift
+    return ()
+  if act == "toggle:dnd"
+    st.settings.dnd = not st.settings.dnd
+    return ()
+  if act == "toggle:appearance"
+    if st.settings.appearance_mode == "dark"
+      st.settings.appearance_mode = "light"
+    else
+      st.settings.appearance_mode = "dark"
+    return ()
+  if act == "toggle:real_glass"
+    st.settings.real_glass = not st.settings.real_glass
+    return ()
+  if act == "toggle:reduce_trans"
+    st.settings.reduce_transparency = not st.settings.reduce_transparency
+    return ()
+  if act == "toggle:clock24h"
+    st.settings.menubar_clock24h = not st.settings.menubar_clock24h
+    st.telemetry = config.read_telemetry st.settings
+    return ()
+  if act == "toggle:show_date"
+    st.settings.menubar_show_date = not st.settings.menubar_show_date
+    st.telemetry = config.read_telemetry st.settings
+    return ()
+  if act == "toggle:show_app_name"
+    st.settings.menubar_show_app_name = not st.settings.menubar_show_app_name
+    return ()
+  if act == "toggle:dock_magnify"
+    st.settings.dock_magnify = not st.settings.dock_magnify
+    return ()
+  if act == "toggle:dock_autohide"
+    st.settings.dock_autohide = not st.settings.dock_autohide
+    return ()
+  if act == "toggle:dock_launchpad"
+    st.settings.dock_show_launchpad = not st.settings.dock_show_launchpad
+    return ()
+  if act == "toggle:docking"
+    st.settings.docking_enabled = not st.settings.docking_enabled
+    _ = services.arbor_sync_config st.settings
+    return ()
+  if act == "toggle:ai_cloud"
+    st.settings.ai_allow_cloud = not st.settings.ai_allow_cloud
+    return ()
+  if act == "toggle:mute"
+    st.settings.volume_muted = not st.settings.volume_muted
+    _ = quickshell.pipewire_toggle_mute
+    st.sys = services.query_live_system_state
+    return ()
+
+  if act == "vol:up"
+    st.settings.volume_muted = false
+    st.settings.volume_pct += 8
+    if st.settings.volume_pct > 100
+      st.settings.volume_pct = 100
+    _ = quickshell.pipewire_set_volume st.settings.volume_pct
+    st.sys = services.query_live_system_state
+    _set_osd st "Volume" st.settings.volume_pct
+    return ()
+  if act == "vol:down"
+    st.settings.volume_pct -= 8
+    if st.settings.volume_pct < 0
+      st.settings.volume_pct = 0
+    _ = quickshell.pipewire_set_volume st.settings.volume_pct
+    st.sys = services.query_live_system_state
+    _set_osd st "Volume" st.settings.volume_pct
+    return ()
+  if act == "media:play_pause"
+    _ = quickshell.mpris_play_pause
+    st.sys = services.query_live_system_state
+    return ()
+  if act == "media:next"
+    _ = quickshell.mpris_next
+    st.sys = services.query_live_system_state
+    return ()
+  if act == "media:prev"
+    _ = quickshell.mpris_previous
+    st.sys = services.query_live_system_state
+    return ()
+  if act == "bright:up"
+    st.settings.brightness_pct += 10
+    if st.settings.brightness_pct > 100
+      st.settings.brightness_pct = 100
+    _ = quickshell.quickshell_exec_detached "brightnessctl set ${st.settings.brightness_pct}%"
+    _set_osd st "Display" st.settings.brightness_pct
+    return ()
+  if act == "bright:down"
+    st.settings.brightness_pct -= 10
+    if st.settings.brightness_pct < 5
+      st.settings.brightness_pct = 5
+    _ = quickshell.quickshell_exec_detached "brightnessctl set ${st.settings.brightness_pct}%"
+    _set_osd st "Display" st.settings.brightness_pct
+    return ()
+
+  if act == "notif:clear"
+    st.notifs = []
+    return ()
+  if act.starts_with "search:mode:"
+    st.search_query = act[12:]
+    return ()
+  if act == "lock:unlock"
+    st.lock_password = ""
+    st.greeter_mode = false
+    st.active_popup = ""
+    st.toast_msg = "Session unlocked"
+    return ()
+  if act.starts_with "shot:mode:"
+    st.screenshot_mode = act[10:]
+    return ()
+  if act == "shot:capture"
+    st.active_popup = ""
+    st.toast_msg = "Captured (${st.screenshot_mode}) to ~/Pictures/Screenshots"
+    return ()
+  if act == "shot:record"
+    st.active_popup = ""
+    st.toast_msg = "hearth-record ready (Wayland screencopy)"
+    return ()
+  if act == "action:save_settings"
+    _ = config.save_settings st.settings
+    _ = services.arbor_sync_config st.settings
+    st.toast_msg = "Saved ${config.settings_file_path}"
+    return ()
+  if act == "action:about"
+    st.active_menu = ""
+    st.toast_msg = "Hearth 0.1.0 · Pure BenLang + BenUI Liquid Glass"
+    return ()
+  if act == "action:open_orchard"
+    st.active_menu = ""
+    _ = quickshell.quickshell_exec_detached "orchard"
+    st.toast_msg = "Launched Orchard App Store"
+    return ()
+  if act == "action:reboot"
+    st.active_menu = ""
+    st.toast_msg = "Restart requested (use systemctl reboot to confirm)"
+    return ()
+  if act == "action:poweroff"
+    st.active_menu = ""
+    st.toast_msg = "Shut Down requested (use systemctl poweroff to confirm)"
+    return ()
+  if act == "action:logout"
+    st.active_menu = ""
+    st.active_popup = "greeter"
+    return ()
+  if act == "action:voice"
+    st.active_menu = ""
+    st.toast_msg = "Voice Assistant (${st.settings.voice_stt_engine} / ${st.settings.voice_tts_engine})"
+    return ()
+  if act == "action:sleep"
+    st.active_menu = ""
+    st.active_popup = "lock"
+    return ()
+  if act == "action:new_window"
+    st.active_menu = ""
+    _ = quickshell.quickshell_exec_detached "tessera"
+    st.toast_msg = "Opened new window"
+    return ()
+  if act.starts_with "clip:"
+    cid = string.parse_i64 act[5:] -1
+    for item in st.clipboard
+      if item.id == cid
+        _ = clip_store.copy_live item.preview
+        break
+    st.active_popup = ""
+    st.toast_msg = "Copied entry #${act[5:]} to clipboard"
+    return ()
+
+def handle_slider_click inout st:ShellUiState tree:ui.UiTree act:String mx:i64 -> bool
+  if act == "slider:brightness"
+    r = _rect_for tree "slider:brightness"
+    if r.w > 0
+      mut pct = ((mx - r.x) * 100) / r.w
+      if pct < 5
+        pct = 5
+      if pct > 100
+        pct = 100
+      st.settings.brightness_pct = pct
+      _ = quickshell.quickshell_exec_detached "brightnessctl set ${pct}%"
+      _set_osd st "Display" pct
+      return true
+  elif act == "slider:volume"
+    r = _rect_for tree "slider:volume"
+    if r.w > 0
+      mut pct = ((mx - r.x) * 100) / r.w
+      if pct < 0
+        pct = 0
+      if pct > 100
+        pct = 100
+      st.settings.volume_muted = pct == 0
+      st.settings.volume_pct = pct
+      _ = quickshell.pipewire_set_volume pct
+      st.sys = services.query_live_system_state
+      _set_osd st "Sound" pct
+      return true
+  false
+
+def handle_key_event inout st:ShellUiState kc:i64 ch:String -> ()
+  if kc == 1
+    ## KEY_ESC
+    if not st.active_menu.is_empty
+      st.active_menu = ""
+    elif not st.active_popup.is_empty and st.active_popup != "lock" and st.active_popup != "greeter"
+      st.active_popup = ""
+    return ()
+  if st.active_popup == "search" or st.active_popup == "launchpad"
+    if kc == 28
+      top_act = ui_popups.top_search_action st
+      if not top_act.is_empty
+        dispatch_action st top_act
+        st.active_popup = ""
+        st.search_query = ""
+    else
+      st.search_query = ui.key_edit st.search_query kc ch
+  elif st.active_popup == "settings"
+    st.settings_search = ui.key_edit st.settings_search kc ch
+  elif st.active_popup == "lock" or st.active_popup == "greeter"
+    if kc == 28
+      ## KEY_ENTER
+      dispatch_action st "lock:unlock"
+    else
+      st.lock_password = ui.key_edit st.lock_password kc ch

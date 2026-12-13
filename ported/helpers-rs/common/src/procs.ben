@@ -1,0 +1,48 @@
+## Auto-ported from procs.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import libc
+
+## This user's processes from /proc (CLAUDE.md: no pgrep/pkill/pidof).
+## (pid, command line with arguments joined by spaces) of this user's
+## processes, ours left out.
+# rs:procs.rs:5
+def list -> Array[Tuple[i64, String]]
+  mut uid = crate_passwd_uid
+  mut me = id
+  mut out = []
+  for ent in (read_dir "/proc").flatten.flatten
+    _opt0 = ent.file_name.to_str.and_then (fn (s) = s.parse.ok)
+    if _opt0.is_none
+      continue
+    mut pid = _opt0.unwrap
+    if (pid == me) or ((ent.metadata |> map (fn (m) = m.uid)).ok != Some uid)
+      continue
+    _opt1 = read "/proc/$pid/cmdline"
+    if _opt1.is_none
+      continue
+    mut cmd = _opt1.unwrap
+    mut cmd = (((cmd.split (fn (b) = b == 0)) |> filter (fn (s) = not s.is_empty)) |> map (fn (s) = (String_from_utf8_lossy s).into_owned)).join " "
+    if not cmd.is_empty
+      out.push [pid, cmd]
+  out
+
+## Processes whose executable name (comm, as `pgrep -x`) is `name`.
+# rs:procs.rs:22
+def by_name name:String -> Array[i64]
+  (list |> filter (fn (pid, _) = (read_to_string "/proc/$pid/comm").is_ok_and (fn (c) = c.trim_end == name))) |> map (fn (p, _) = p)
+
+## Processes whose command line matches `re` (`pgrep -f`).
+# rs:procs.rs:29
+def matching re:Regex -> Array[i64]
+  (list |> filter (fn (_, c) = re.is_match c)) |> map (fn (p, _) = p)
+
+## Sends `signal` to each pid.
+# rs:procs.rs:34
+def signal pids:Array[i64] signal:i64 -> i64
+  for p in pids
+    libc.kill p signal
+

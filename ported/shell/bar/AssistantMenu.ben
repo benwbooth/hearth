@@ -1,0 +1,154 @@
+## Auto-ported from AssistantMenu.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import Quickshell
+# qml_import ../widgets
+# qml_import ../services
+# qml_import ..
+# qml:AssistantMenu.qml:17 (Indicator)
+ui.Indicator
+  id = root
+  ipcName = "ai"
+  icon = Quickshell.shellDir + "/assets/ai.svg"
+  shown = Voice.cfg.menuBarButton != = false
+  active = popup.open or Voice.visible
+  tooltip = Voice.phase == = "listening" ? "Listening…" : "Assistant and AI models"
+  tooltipSub = Voice.shortcutText + " asks by voice" +(Ai.loaded.length ? "\n" + Ai.loaded.map(m => ` $ { m.name }
+  $:
+  ` = "")).join("\n") : "") onRightClicked : Settings.openRequested("ai") Connections { target : root.popup function onOpenChanged() { Ai.watch(root.popup.open); } }
+  assistantProvider: Any = Ai.provider(Ai.cfg.assistant.provider)
+  assistantLoaded: bool = Ai.isLoaded(Ai.cfg.assistant.provider, Ai.cfg.assistant.model)
+  # qml:AssistantMenu.qml:36
+  def askTyped text:Any -> Any
+    { text =(text or "").trim(); if(!text) return; root.popup.close(); Voice.ask(text); }
+  popupContent:
+    # qml:AssistantMenu.qml:43 (ColumnLayout)
+    ui.Column
+      spacing = 10
+      width = 470
+      # qml:AssistantMenu.qml:48 (RowLayout)
+      ui.Row
+        Layout.fillWidth = true
+        spacing = 10
+        # qml:AssistantMenu.qml:51 (MouseArea)
+        ui.MouseArea
+          id = orb
+          implicitWidth = 40
+          implicitHeight = 40
+          hoverEnabled = true
+          onClicked = { root.popup.close(); Voice.toggle(); }
+          # qml:AssistantMenu.qml:57 (Rectangle)
+          ui.Rect
+            anchors.fill = parent
+            radius = width / 2
+            color = orb.containsMouse ? Theme.accent : Theme.accentDim
+          # qml:AssistantMenu.qml:62 (Icon)
+          ui.Icon
+            anchors.centerIn = parent
+            implicitSize = 20
+            name = "audio-input-microphone-symbolic"
+            fallback = "audio-input-microphone"
+          # qml:AssistantMenu.qml:68 (Tooltip)
+          ui.Tooltip
+            anchorItem = orb
+            hovered = orb.containsMouse
+            text = "Ask by voice"
+            subtext = Voice.shortcutText
+        # qml:AssistantMenu.qml:70 (TextBox)
+        ui.TextBox
+          id = ask
+          Layout.fillWidth = true
+          placeholder = Voice.cfg.enabled ? "Ask anything, or click the microphone…" : "The assistant is off (Settings > Voice Assistant)"
+          enabled = Voice.cfg.enabled
+          onAccepted = { root.askTyped(text); text = ""; }
+      # qml:AssistantMenu.qml:79 (ColumnLayout)
+      ui.Column
+        visible = Voice.heard != = "" or Voice.reply != = ""
+        Layout.fillWidth = true
+        spacing = 2
+        # qml:AssistantMenu.qml:83 (Label)
+        ui.Label
+          Layout.fillWidth = true
+          text = Voice.heard ? "“" + Voice.heard + "”" : ""
+          visible = text != = ""
+          color = Theme.fgDim
+          wrapMode = Text.Wrap
+          elide = Text.ElideNone
+          maximumLineCount = 2
+        # qml:AssistantMenu.qml:92 (Label)
+        ui.Label
+          Layout.fillWidth = true
+          text = Voice.phase == = "thinking" ? Voice.thinkingText : Voice.reply
+          visible = text != = ""
+          color = Voice.replyError ? Theme.warn : Theme.fg
+          wrapMode = Text.Wrap
+          elide = Text.ElideNone
+          maximumLineCount = 4
+          textFormat = Text.PlainText
+      # qml:AssistantMenu.qml:104 (ApprovalCard)
+      ui.ApprovalCard
+        Layout.fillWidth = true
+      # qml:AssistantMenu.qml:105 (MenuSeparator)
+      ui.MenuSeparator
+        Layout.fillWidth = true
+      # qml:AssistantMenu.qml:108 (RowLayout)
+      ui.Row
+        Layout.fillWidth = true
+        spacing = 8
+        # qml:AssistantMenu.qml:111 (Label)
+        ui.Label
+          text = "Model"
+          color = Theme.fgSecondary
+        # qml:AssistantMenu.qml:112 (Dropdown)
+        ui.Dropdown
+          Layout.fillWidth = true
+          options = { const out =[]; for(const p of Ai.providers) { if(p.kind == = "cloud" and !Ai.cfg.allowCloud) continue; for(const m of p.installed or[]) out.push({ value : p.id + "|" + m.name, label : m.name + " · " + p.label +(m.params ? " · " + m.params : "") }); } return out; }
+          value = Ai.cfg.assistant.provider + "|" + Ai.cfg.assistant.model
+          placeholder = "No models installed"
+          onPicked = v => { const i = v.indexOf("|"); Settings.set("ai.assistant", { provider : v.slice(0, i), model : v.slice(i + 1) }); }
+        # qml:AssistantMenu.qml:132 (PushButton)
+        ui.PushButton
+          visible = !!root.assistantProvider and root.assistantProvider.kind == = "local" and !root.assistantLoaded and !root.assistantProvider.external
+          text = Ai.busy == = Ai.cfg.assistant.provider + "/" + Ai.cfg.assistant.model ? "Loading…" : "Load"
+          tooltip = "Load it into graphics memory now so the first answer is quick"
+          onClicked = Ai.load(Ai.cfg.assistant.provider, Ai.cfg.assistant.model)
+      # qml:AssistantMenu.qml:141 (GpuMeters)
+      ui.GpuMeters
+        Layout.fillWidth = true
+        gpu = Ai.mainGpu
+        loaded = Ai.loaded
+        apps = Ai.apps
+      # qml:AssistantMenu.qml:147 (AiModels)
+      ui.AiModels
+        Layout.fillWidth = true
+      # qml:AssistantMenu.qml:148 (Label)
+      ui.Label
+        visible = Ai.lastError != = ""
+        text = Ai.lastError
+        color = Theme.warn
+        wrapMode = Text.Wrap
+        Layout.fillWidth = true
+      # qml:AssistantMenu.qml:155 (RowLayout)
+      ui.Row
+        Layout.fillWidth = true
+        # qml:AssistantMenu.qml:157 (PushButton)
+        ui.PushButton
+          text = "Unload All"
+          visible = Ai.loaded.some(m => m.auto and !m.pinned)
+          tooltip = "Unload every model the AI servers have loaded (Ollama, llama.cpp, Magnitude, model services), except kept ones"
+          onClicked = Ai.unloadAll()
+        # qml:AssistantMenu.qml:163 (Item)
+        ui.Box
+          Layout.fillWidth = true
+        # qml:AssistantMenu.qml:164 (PushButton)
+        ui.PushButton
+          text = "Voice…"
+          tooltip = "Shortcut, language, spoken replies (Settings > Voice Assistant)"
+          onClicked = { root.popup.close(); Settings.openRequested("voice"); }
+        # qml:AssistantMenu.qml:169 (PushButton)
+        ui.PushButton
+          text = "AI Settings…"
+          tooltip = "Installed models, downloads, cloud AI, graphics memory per app"
+          onClicked = { root.popup.close(); Settings.openRequested("ai"); }

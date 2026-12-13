@@ -1,0 +1,146 @@
+## Auto-ported from SysStats.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml:SysStats.qml:10 (Singleton)
+ui.Singleton
+  id = root
+  updateRate: i64 = 1000
+  historyLength: i64 = 60
+  hiddenGpus: Any = ["1", "2", "3"]
+  hideIdleGpus: bool = true
+  gpuFiles: Any = gpuInst
+  mut gpus: Any = []
+  mut cpuTempPath: String = ""
+  mut netIfaces: Any = []
+  # qml:SysStats.qml:31 (Process)
+  ui.Process
+    id = discover
+    running = true
+    command = ["hearth-sys", "hw"]
+    stdout:
+      # qml:SysStats.qml:35 (StdioCollector)
+      ui.StdioCollector
+        onStreamFinished = { let h = { }; try { h = JSON.parse(text); } catch(e) { return; } const gpus = h.gpus or[], ifaces = h.net or[]; const cpu = h.cpuTemp or ""; gpus.sort((a, b) =>(b.display - a.display) or(b.vramTotal - a.vramTotal)); if(JSON.stringify(gpus) != = JSON.stringify(root.gpus)) root.gpus = gpus; root.cpuTempPath = cpu; if(JSON.stringify(ifaces) != = JSON.stringify(root.netIfaces)) root.netIfaces = ifaces; }
+  # qml:SysStats.qml:50 (Timer)
+  ui.Timer
+    interval = 30000
+    running = true
+    repeat = true
+    onTriggered = discover.running = true
+  SysFile:
+    # qml:SysStats.qml:56 (FileView)
+    ui.FileView
+      blockLoading = true
+      printErrors = false
+      # qml:SysStats.qml:59
+      def read -> Any
+        { reload(); return text(); }
+  # qml:SysStats.qml:61 (SysFile)
+  ui.SysFile
+    id = statFile
+    path = "/proc/stat"
+  # qml:SysStats.qml:62 (SysFile)
+  ui.SysFile
+    id = memFile
+    path = "/proc/meminfo"
+  # qml:SysStats.qml:63 (SysFile)
+  ui.SysFile
+    id = netFile
+    path = "/proc/net/dev"
+  # qml:SysStats.qml:64 (SysFile)
+  ui.SysFile
+    id = cpuTempFile
+    path = root.cpuTempPath
+  # qml:SysStats.qml:66 (Instantiator)
+  ui.Instantiator
+    id = gpuInst
+    model = root.gpus
+    onObjectAdded = (index, object) => root.restoreGpu(index, object)
+    delegate:
+      # qml:SysStats.qml:70 (QtObject)
+      ui.QtObject
+        mut modelData: Any = None
+        mut busy: SysFile = SysFile { path : modelData.dev + "/gpu_busy_percent" }
+        mut vram: SysFile = SysFile { path : modelData.dev + "/mem_info_vram_used" }
+        mut temp: SysFile = SysFile { path : modelData.temp }
+        mut usage: i64 = 0
+        mut vramUsed: i64 = 0
+        mut tempC: i64 = 0
+        mut hist: Any = []
+        mut vhist: Any = []
+  mut cpuUsage: i64 = 0
+  mut cpuTempC: i64 = 0
+  mut memPercent: i64 = 0
+  mut memUsed: i64 = 0
+  mut memTotal: i64 = 0
+  mut netDown: i64 = 0
+  mut netUp: i64 = 0
+  mut hCpu: Any = []
+  mut hMem: Any = []
+  mut diskPercent: i64 = 0
+  mut diskUsed: i64 = 0
+  mut diskSize: i64 = 0
+  mut hDisk: Any = []
+  mut diskVolumes: Any = []
+  mut peakNet: i64 = 1
+  mut tick: i64 = 0
+  mut lastCpu: Any = null
+  mut cpuCount: i64 = 0
+  mut lastNet: Any = null
+  # qml:SysStats.qml:108
+  def push a:Any v:Any -> Any
+    { const b = a.slice(a.length >= historyLength ? 1 : 0); b.push(Math.max(0, v or 0)); return b; }
+  # qml:SysStats.qml:110
+  def sample -> Any
+    { const stat = statFile.read(); if(!cpuCount) cpuCount =(stat.match(/ ^ cpu \ d + / gm) or[]).length; const cl = stat.split("\n", 1)[0].trim().split(/ \ s + /).slice(1).map(Number); if(cl.length >= 4) { const idle = cl[3] +(cl[4] or 0); const total = cl.reduce((s, x, i) => i < 8 ? s + x : s, 0); if(lastCpu and total > lastCpu.total) cpuUsage = Math.max(0, Math.min(100, 100 *(1 -(idle - lastCpu.idle) /(total - lastCpu.total)))); lastCpu = { idle : idle, total : total }; } const mi = { }; for(const line of memFile.read().split("\n")) { const m = line.match(/ ^(\ w +) : \ s +(\ d +) /); if(m) mi[m[1]] = Number(m[2]) * 1024; } if(mi.MemTotal) { memTotal = mi.MemTotal; memUsed = mi.MemTotal -(mi.MemAvailable != = undefined ? mi.MemAvailable : mi.MemFree); memPercent = 100 * memUsed / memTotal; } let rx = 0, tx = 0; for(const line of netFile.read().split("\n")) { const m = line.match(/ ^ \ s *([^ : \ s] +) : \ s *(.*) $ /); if(!m or netIfaces.indexOf(m[1]) < 0) continue; const f = m[2].trim().split(/ \ s + /).map(Number); rx += f[0]; tx += f[8]; } const now = Date.now(); if(lastNet and now > lastNet.t and rx >= lastNet.rx and tx >= lastNet.tx) { const dt =(now - lastNet.t) / 1000; netDown =(rx - lastNet.rx) / dt; netUp =(tx - lastNet.tx) / dt; } lastNet = { t : now, rx : rx, tx : tx }; cpuTempC = cpuTempPath ?(Number(cpuTempFile.read()) or 0) / 1000 : 0; hCpu = push(hCpu, cpuUsage / 100); hMem = push(hMem, memPercent / 100); if(diskSize > 0) hDisk = push(hDisk, diskPercent / 100); peakNet = Math.max(131072, netDown + netUp, peakNet * 0.98); for(let i = 0; i < gpuFiles.count; i + +) { const g = gpuFiles.objectAt(i); if(!g) continue; g.usage = Number(g.busy.read()) or 0; g.vramUsed = Number(g.vram.read()) or 0; g.tempC =(Number(g.temp.read()) or 0) / 1000; g.hist = push(g.hist, g.usage / 100); g.vhist = push(g.vhist, g.vramUsed / Math.max(1, g.modelData.vramTotal)); } tick + +; }
+  # qml:SysStats.qml:165 (Timer)
+  ui.Timer
+    interval = root.updateRate
+    running = true
+    repeat = true
+    triggeredOnStart = true
+    onTriggered = root.sample()
+  # qml:SysStats.qml:169 (Process)
+  ui.Process
+    id = diskProbe
+    command = ["hearth-sys", "df"]
+    stdout:
+      # qml:SysStats.qml:173 (StdioCollector)
+      ui.StdioCollector
+        onStreamFinished = { const seen = { }; const vols =[]; let rows =[]; try { rows = JSON.parse(text); } catch(e) { } for(const r of rows) { const used = Number(r.used), size = Number(r.size); const mount = r.target; const f =[r.source]; if(!(size > 0)) continue; if(mount == = "/") { root.diskUsed = used; root.diskSize = size; root.diskPercent = 100 * used / size; } const prev = seen[f[0]]; if(prev and prev.mount.length <= mount.length) continue; if(prev) vols.splice(vols.indexOf(prev), 1); const v = { mount : mount, used : used, size : size }; seen[f[0]] = v; vols.push(v); } vols.sort((a, b) =>(b.mount == = "/") -(a.mount == = "/") or a.mount.localeCompare(b.mount)); root.diskVolumes = vols; }
+  # qml:SysStats.qml:202 (Timer)
+  ui.Timer
+    interval = 10000
+    running = true
+    repeat = true
+    triggeredOnStart = true
+    onTriggered = if(!diskProbe.running) diskProbe.running = true
+  cachePath: String = (Quickshell.env("XDG_RUNTIME_DIR") or "/tmp") + "/hearth/sysstats.json"
+  # qml:SysStats.qml:213 (FileView)
+  ui.FileView
+    id = cacheFile
+    path = root.cachePath
+    blockLoading = true
+    printErrors = false
+    atomicWrites = true
+  # qml:SysStats.qml:220
+  def save -> Any
+    { const g =[]; for(let i = 0; i < gpuFiles.count; i + +) { const o = gpuFiles.objectAt(i); if(o) g.push({ usage : o.usage, vramUsed : o.vramUsed, tempC : o.tempC, hist : o.hist, vhist : o.vhist }); } cacheFile.setText(JSON.stringify({ t : Date.now(), gpus : gpus, cpuTempPath : cpuTempPath, netIfaces : netIfaces, cpuCount : cpuCount, cpuUsage : cpuUsage, cpuTempC : cpuTempC, memPercent : memPercent, memUsed : memUsed, memTotal : memTotal, netDown : netDown, netUp : netUp, peakNet : peakNet, hCpu : hCpu, hMem : hMem, diskPercent : diskPercent, diskUsed : diskUsed, diskSize : diskSize, diskVolumes : diskVolumes, hDisk : hDisk, gpu : g })); }
+  onTickChanged = if(tick > 2 and tick % 5 == = 0) save()
+  # qml:SysStats.qml:235
+  def restore -> Any
+    { let c = null; try { c = JSON.parse(cacheFile.text()); } catch(e) { return; } if(!c or !(Date.now() - c.t < 600000)) return; if(!gpus.length and c.gpus) gpus = c.gpus; if(!cpuTempPath) cpuTempPath = c.cpuTempPath or ""; if(!netIfaces.length and c.netIfaces) netIfaces = c.netIfaces; if(!cpuCount) cpuCount = c.cpuCount or 0; cpuUsage = c.cpuUsage or 0; cpuTempC = c.cpuTempC or 0; memPercent = c.memPercent or 0; memUsed = c.memUsed or 0; memTotal = c.memTotal or 0; netDown = c.netDown or 0; netUp = c.netUp or 0; peakNet = c.peakNet or 1; hCpu = c.hCpu or[]; hMem = c.hMem or[]; if(!diskSize) { diskPercent = c.diskPercent or 0; diskUsed = c.diskUsed or 0; diskSize = c.diskSize or 0; diskVolumes = c.diskVolumes or[]; hDisk = c.hDisk or[]; } cachedGpu = c.gpu or[]; for(let i = 0; i < gpuFiles.count; i + +) restoreGpu(i, gpuFiles.objectAt(i)); tick + +; }
+  mut cachedGpu: Any = []
+  # qml:SysStats.qml:259
+  def restoreGpu i:Any o:Any -> Any
+    { const v = cachedGpu[i]; if(!o or !v or o.hist.length) return; o.usage = v.usage or 0; o.vramUsed = v.vramUsed or 0; o.tempC = v.tempC or 0; o.hist = v.hist or[]; o.vhist = v.vhist or[]; tick + +; }
+  Component.onCompleted = restore()
+  # qml:SysStats.qml:270
+  def gpuIdle k:Any -> Any
+    { const g = gpuFiles.objectAt(k); if(!hideIdleGpus or !g or g.modelData.display) return false; if(g.hist.length < 20) return false; return Math.max(... g.hist) < 0.03 and g.vramUsed / Math.max(1, g.modelData.vramTotal) < 0.1; }
+  gpuIndexes: Any = { tick; const out =[]; for(let k = 0; k < gpus.length; k + +) if(hiddenGpus.indexOf(String(k)) < 0 and !gpuIdle(k)) out.push(k); return out; }
+  gpuTempC: i64 = { tick; const k = gpuIndexes.length ? gpuIndexes[0] :(gpus.length ? 0 : - 1); const g = k >= 0 ? gpuFiles.objectAt(k) : null; return g ? g.tempC : 0; }

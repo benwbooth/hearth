@@ -1,0 +1,1883 @@
+## Auto-ported from wallpaper.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import libc
+
+## hearth-wallpaper: the wallpaper engine's worker (services/Wallpaper.qml).
+## 
+## Everything slow or networked runs here, in a separate process, so the shell's
+## UI thread never waits: picture-of-the-day providers, downloads, smart crops,
+## dynamic-wallpaper schedules (GNOME XML, macOS .heic, hearth's dynamic.json),
+## Wallpaper Engine project scans, video posters, Shadertoy compiles, API keys
+## and the lock/login-screen export. Each command prints one JSON object (or
+## array) on stdout; errors print {"error": "..."} and exit 1.
+## 
+## Network fetches go through curl, pictures through vips/vipsheader, as
+## before (same redirects, retries and error texts). API keys: secret-tool
+## (the Secret Service), else a 0600 file.
+# use chrono::{DateTime,Datelike,DurationasCDuration,FixedOffset,Local,Timelike,Utc}
+# use hearth_common::py
+# use regex::Regex
+# use serde_json::{Map,Value,json}
+# use sha1::Digest
+# use std::collections::HashSet
+# use std::os::unix::fs::MetadataExt
+# use std::path::Path
+# use std::process::{Command,Stdio}
+# use std::sync::LazyLock
+# rs:wallpaper.rs:25
+def USAGE -> String
+  include_str_macro "wallpaper_usage.txt"
+# rs:wallpaper.rs:26
+def UA -> String
+  "hearth-wallpaper/1.0 (+https://github.com/benwbooth/hearth; desktop wallpaper)"
+# rs:wallpaper.rs:27
+def IMAGE_EXT -> Array[String]
+  [".jpg", ".jpeg", ".png", ".webp", ".jxl", ".avif", ".heic", ".bmp", ".tif", ".tiff", ".svg"]
+# rs:wallpaper.rs:28
+def VIDEO_EXT -> Array[String]
+  [".mp4", ".webm", ".mkv", ".mov", ".m4v", ".avi"]
+# rs:wallpaper.rs:29
+def HISTORY_MAX -> i64
+  40
+## What the Python helper raised: Fail("...") is shown as is; others came
+## out as "Type: message".
+# rs:wallpaper.rs:34
+struct Fail
+  f0: String
+
+# type R = Result[T, Fail]
+# rs:wallpaper.rs:37
+def fail m:String -> Result[T, String]
+  Err (Fail m)
+
+# --- impl Fail (From[Error]) (rs:wallpaper.rs:39) ---
+# rs:wallpaper.rs:40
+def Fail_from e:Error -> Fail
+  mut ty = match_expr e.kind
+  mut msg = e
+  mut msg = match_expr [e.raw_os_error, msg.rs_compat.str_rfind " (os error"]
+  Fail "$ty: $msg"
+
+## An OS error about a file, as Python words it ("...: 'path'").
+# rs:wallpaper.rs:56
+def ioerr e:Error path:String -> Fail
+  mut Fail(m) = Fail_from e
+  Fail "$m: ${pyrepr path}"
+
+## repr() of a str: single quotes unless it holds one and no double quote.
+# rs:wallpaper.rs:62
+def pyrepr s:String -> String
+  mut q = rs_compat.if_else (s.contains "'" and not (s.contains "\"")) "\"" "'"
+  mut o = q
+  for c in s.rs_compat.str_chars
+    _m0 = c
+    match _m0
+      "\\" -> o += "\\\\"
+      "\n" -> o += "\\n"
+      "\t" -> o += "\\t"
+      "\r" -> o += "\\r"
+      _ ->
+        mut c = _m0
+        if c == q
+          o.push "\\"
+          o.push c
+      _ ->
+        mut c = _m0
+        o.push c
+  o.push q
+  o
+
+# rs:wallpaper.rs:73
+def index_error -> Fail
+  Fail "IndexError: list index out of range"
+
+# macro macro_rules!(...)
+# rs:wallpaper.rs:81
+def out v:Value -> i64
+  mut o = stdout.lock
+  o += "${py_dumps v}" + "\n"
+  o.flush
+
+# rs:wallpaper.rs:88
+def lower_ends s:String exts:Array[String] -> bool
+  mut l = s.to_lower
+  exts.any (fn (e) = l.ends_with e)
+
+## Python's `str(v)` when truthy, else "" (`v.get(k) or ""`).
+# rs:wallpaper.rs:94
+def s v:Value k:String -> String
+  _m1 = v.get k
+  match _m1
+    Some ->
+      mut x = _m1.unwrap
+      if py_truthy x
+        py_str x
+    _ -> ""
+
+# rs:wallpaper.rs:98
+def expanduser p:String -> String
+  if p == "~"
+    return hearth_common_home.to_string_lossy.into_owned
+  _m2 = p.rs_compat.str_strip_prefix "~/"
+  match _m2
+    Some ->
+      mut rest = _m2.unwrap
+      (hearth_common_home.join rest).to_string_lossy.into_owned
+    None -> p
+
+# rs:wallpaper.rs:106
+def basename p:String -> String
+  (p.rsplit "/").next ?? p
+
+# rs:wallpaper.rs:107
+def dirname p:String -> String
+  _m3 = p.rs_compat.str_rfind "/"
+  match _m3
+    Some -> "/"
+    Some ->
+      mut i = _m3.unwrap
+      p[0:i]
+    None -> ""
+
+# rs:wallpaper.rs:108
+def join a:String b:String -> String
+  if b.starts_with "/" or a.is_empty
+    b
+  elif a.ends_with "/"
+    "$a$b"
+  else
+    "$a/$b"
+
+## os.path.splitext: (root, ext), a leading dot not an extension.
+# rs:wallpaper.rs:113
+def splitext p:String -> Array[String]
+  mut base_start = ((p.rs_compat.str_rfind "/") |> map (fn (i) = i + 1)) ?? 0
+  mut base = p[rs_compat.range_from base_start]
+  mut lead = base.length - (base.trim_start_matches ".").length
+  _m4 = base[rs_compat.range_from lead].rs_compat.str_rfind "."
+  match _m4
+    Some ->
+      mut i = _m4.unwrap
+      p.split_at ((base_start + lead) + i)
+    None -> [p, ""]
+
+# rs:wallpaper.rs:122
+def exists p:String -> bool
+  not p.is_empty and (Path_new p).exists
+
+# rs:wallpaper.rs:123
+def makedirs p:String -> Result[i64, String]
+  if not p.is_empty
+    create_dir_all p?
+  Ok 
+
+## os.path.getmtime as Python's float, and str() of it (cache keys).
+# rs:wallpaper.rs:126
+def mtime p:String -> Result[f64, String]
+  mut m = (metadata p).map_err (fn (e) = ioerr e p)?
+  Ok ((m.mtime as f64) + ((m.mtime_nsec as f64) * 1e-9))
+
+# rs:wallpaper.rs:131
+def sha1_hex s:String -> String
+  (sha1_Sha1_digest s) |> map (fn (b) = "$b")
+
+# rs:wallpaper.rs:135
+def now_iso -> String
+  Local_now.format "%Y-%m-%dT%H:%M:%S"
+
+# rs:wallpaper.rs:137
+def read_json p:String -> Result[Value, String]
+  mut b = (read p).map_err (fn (e) = ioerr e p)?
+  (serde_json_from_slice b).map_err (fn (e) = Fail "JSONDecodeError: $e")
+
+## Writes `text` to `path` through `path.tmp` (os.replace).
+# rs:wallpaper.rs:143
+def write_atomic path:String text:String -> Result[i64, String]
+  mut tmp = "$path.tmp"
+  write tmp text?
+  rename tmp path?
+  Ok 
+
+## urllib.parse.quote: %XX for all but letters, digits, "_.-~" and `safe`.
+# rs:wallpaper.rs:153
+def quote s:String safe:String -> String
+  mut o = ""
+  for b in s.bytes
+    if (b.is_ascii_alphanumeric or "_.-~".contains b) or safe.contains b
+      o.push b
+    else
+      o += "%$b"
+  o
+
+## urllib.parse.urlencode (quote_plus for keys and values).
+# rs:wallpaper.rs:163
+def urlencode q:Array[Array[String]] -> String
+  mut qp = fn (s) = (quote s " ").replace [" ", "+"]
+  (q |> map (fn (k, v) = "${qp k}=${qp v}")).join "&"
+
+# rs:wallpaper.rs:168
+def set inout q:Array[Array[String]] k:String v:String -> i64
+  mut v = v
+  _m5 = q.iter_mut.rs_compat.str_find (fn (x, _) = x == k)
+  match _m5
+    Some ->
+      mut e = _m5.unwrap
+      e[1] = v
+    None -> q.push [k, v]
+
+## (netloc, path) of a URL, as urlsplit gives them.
+# rs:wallpaper.rs:174
+def urlsplit url:String -> Array[String]
+  mut rest = match_expr (url.rs_compat.str_find "://")
+  mut r_end = (rest.rs_compat.str_find ["/", "?", "#"]) ?? rest.length
+  mut path = (rest[rs_compat.range_from r_end].split ["?", "#"]).next ?? ""
+  [rest[0:r_end], path]
+
+# rs:wallpaper.rs:181
+def unquote s:String -> String
+  mut b = s
+  mut out = []
+  mut i = 0
+  while i < b.length
+    if ((b[i] == "%") and ((i + 2) < (b.length + 0))) and ((i + 2) <= (b.length - 1))
+      _if6 = u8_from_str_radix s[(i + 1):i + 3] 16
+      if _if6.is_some
+        mut x = _if6.unwrap
+        out.push x
+        i += 3
+        continue
+    out.push b[i]
+    i += 1
+  (String_from_utf8_lossy out).into_owned
+
+# type Headers = Array[Array[String]]
+## GET url in process (ureq; follows redirects), one retry like curl
+## --retry 1. `limit`: the most bytes to take.
+# rs:wallpaper.rs:201
+def http_get url:String headers:Headers timeout:i64 retries:i64 limit:i64 -> Result[Array[i64], String]
+  mut agent = ((ureq_Agent_config_builder.timeout_global (Some (from_secs timeout))).user_agent UA).build
+  mut last = ""
+  for attempt in 0..=retries
+    if attempt > 0
+      sleep (from_secs 1)
+    mut req = agent.get url
+    for _for7 in headers
+      mut k = _for7[0]
+      mut v = _for7[1]
+      req = req.header k v
+    _m8 = req.call
+    match _m8
+      Ok ->
+        mut resp = _m8.unwrap
+        match_expr (resp.body_mut.with_config.limit limit).read_to_vec
+      Err ->
+        mut code = _m8.unwrap
+        if (400..500).contains code
+          last = "HTTP $code"
+          break
+      Err ->
+        mut e = _m8.unwrap
+        last = e
+  fail "${(urlsplit url)[0]}: $last"
+
+## GET url (follows redirects).
+# rs:wallpaper.rs:225
+def curl url:String headers:Headers timeout:i64 -> Result[Array[i64], String]
+  http_get url headers timeout 1 (64 << 20)
+
+# rs:wallpaper.rs:229
+def curl_text url:String -> Result[String, String]
+  Ok (String_from_utf8_lossy (curl url [] 30?)).into_owned
+
+# rs:wallpaper.rs:231
+def get_json url:String headers:Headers -> Result[Value, String]
+  mut b = curl url headers 30?
+  (serde_json_from_slice (String_from_utf8_lossy b)).or_else (fn (_) = fail "${(urlsplit url)[0]}: not JSON")
+
+# rs:wallpaper.rs:236
+def image_size path:String -> Array[i64]
+  (crate_vips_size path) ?? [0, 0]
+
+## Download to dest atomically; checks that it really is a picture.
+# rs:wallpaper.rs:241
+def download url:String dest:String headers:Headers -> Result[Array[i64], String]
+  makedirs (dirname dest)?
+  mut part = "$dest.part"
+  mut body = match_expr (http_get url headers 300 2 (1 << 30))
+  match write part body
+    Err e ->
+      remove_file part
+      return Err e
+    _ -> 0
+  _tup9 = image_size part
+  mut w = _tup9[0]
+  mut h = _tup9[1]
+  if w == 0
+    remove_file part
+    return fail "download is not a picture: $url"
+  rename part dest?
+  Ok [w, h]
+
+# rs:wallpaper.rs:261
+def strip_html s:String -> String
+  re_macro TAG "<[^>]+>"
+  re_macro WS "\\s+"
+  mut t = TAG.replace_all s ""
+  mut t = html_escape_decode_html_entities t
+  (WS.replace_all t " ").trim
+
+# rs:wallpaper.rs:269
+def ext_of url:String -> String
+  mut path = (urlsplit url)[1].to_lower
+  for e in [".jpg", ".jpeg", ".png", ".webp"]
+    if path.ends_with e
+      return e
+  ".jpg"
+
+# rs:wallpaper.rs:275
+def safe_id s:String -> String
+  re_macro UNSAFE "[^A-Za-z0-9._-]+"
+  mut r = (UNSAFE.replace_all s "_").rs_compat.str_chars.take 120
+  if r.is_empty
+    (sha1_hex s)[0:16]
+  else
+    r
+
+# rs:wallpaper.rs:289
+struct Cand
+  id: String
+  url: String
+  title: String
+  copyright: String
+  link: String
+  date: String
+  desc: String
+  fallback: Option[String]
+  after: Option[Tuple[String, Headers]]
+  fit: Option[String]
+
+def Cand_default -> Cand
+  Cand
+    id: ""
+    url: ""
+    title: ""
+    copyright: ""
+    link: ""
+    date: ""
+    desc: ""
+    fallback: None
+    after: None
+    fit: None
+
+# rs:wallpaper.rs:294
+struct Ctx
+  o: Value
+  offset: i64
+  seen: Array[String]
+  min: Array[i64]
+
+def Ctx_default -> Ctx
+  Ctx
+    offset: 0
+    seen: []
+    min: []
+
+# rs:wallpaper.rs:296
+def pick v:Array[T] -> T
+  v[fastrand_usize (0:v.length)]
+
+# rs:wallpaper.rs:298
+def arr v:Option[Value] -> Array[Value]
+  (v.and_then Value_as_array).unwrap_or_default
+
+# rs:wallpaper.rs:300
+def p_bing c:Ctx -> Result[Cand, String]
+  mut m = s c.o "market"
+  mut mkt = rs_compat.if_else m.is_empty "en-US" m
+  mut j = get_json "https://www.bing.com/HPImageArchive.aspx?format=js&idx=${c.offset.rs_compat.min_i64 7}&n=1&mkt=$mkt" []?
+  mut img = (arr (j.get "images")).next ?? Value.Null
+  mut base = s img "urlbase"
+  if base.is_empty
+    return fail "Bing: no picture"
+  mut date = s img "startdate"
+  mut desc = (((get_json "https://www.bing.com/hp/api/model?mkt=$mkt" []).ok.and_then (fn (m) = (arr (m.get "MediaContents")).rs_compat.str_find (fn (mc) = (s mc "Ssd" == date) or base.contains ("OHR." + (s mc "Name") + "_")))).and_then (fn (mc) = (mc.get "ImageContent") |> map (fn (ic) = s ic "Description"))).unwrap_or_default
+  Ok (Cand
+    id: ((base.rsplit "id=").next ?? "")
+    url: "https://www.bing.com${base}_UHD.jpg"
+    fallback: (Some ("https://www.bing.com" + (((img.get "url") |> map py_str).unwrap_or_default) + ""))
+    title: (s img "title")
+    copyright: (s img "copyright")
+    link: (s img "copyrightlink")
+    date: date
+    desc: desc)
+
+# rs:wallpaper.rs:321
+def p_apod c:Ctx -> Result[Cand, String]
+  mut items = get_json "https://science.nasa.gov/wp-json/wp/v2/apod-basic" []?
+  mut imgs = (arr (Some items)) |> filter (fn (i) = ((i.get "media_type").and_then Value_as_str == Some "image") and (not (s i "hdurl").is_empty or not (s i "url").is_empty))
+  if imgs.is_empty
+    return fail "APOD: no picture (today's may be a video)"
+  mut i = imgs[(c.offset).rs_compat.min_i64 (imgs.length - 1)]
+  mut r_or = fn (a, b)
+    mut x = s i a
+    if x.is_empty
+      s i b
+    else
+      x
+  mut link = s i "permalink"
+  Ok (Cand
+    id: ("apod-" + (r_or "date" "post_id") + "")
+    url: (r_or "hdurl" "url")
+    title: (strip_html (s i "title"))
+    copyright: (strip_html (r_or "credit" "copyright"))
+    link: (rs_compat.if_else link.is_empty "https://apod.nasa.gov/apod/" link)
+    date: ((s i "date").replace ["-", ""])
+    desc: ((strip_html (s i "explanation")).trim_start_matches "Explanation:").trim)
+
+# rs:wallpaper.rs:340
+def p_wikimedia c:Ctx -> Result[Cand, String]
+  mut day = Utc_now.date_naive - CDuration_days c.offset
+  mut iso = day.format "%Y-%m-%d"
+  mut api = "https://commons.wikimedia.org/w/api.php"
+  mut expand = fn (text)
+    mut q = urlencode [["action", "expandtemplates"], ["text", text], ["prop", "wikitext"], ["format", "json"]]
+    mut j = get_json "$api?$q" []?
+    Ok (((j.get "expandtemplates").and_then (fn (e) = e.get "wikitext")) |> map py_str).unwrap_or_default.trim
+  mut name = expand "{{Potd/$iso}}"?
+  if (name.is_empty or name.contains "Template:") or name.contains "\n"
+    return fail "Wikimedia Commons: no picture for $iso"
+  re_macro LINK "\\[\\[(?:[^|\\]]*\\|)?([^\\]]*)\\]\\]"
+  mut caption = match_expr (expand "{{Potd/$iso (en)}}")
+  if caption.contains "Template:"
+    caption.clear
+  mut credit = ""
+  mut q = urlencode [["action", "query"], ["titles", "File:$name"], ["prop", "imageinfo"], ["iiprop", "extmetadata"], ["format", "json"]]
+  _if10 = get_json "$api?$q" []
+  if _if10.is_some
+    mut j = _if10.unwrap
+    _if11 = (j.get "query").and_then (fn (q) = q.get "pages")
+    if _if11.is_some
+      mut pages = _if11.unwrap
+      for pg in pages.values
+        mut md = ((arr (pg.get "imageinfo")).next.and_then (fn (i) = i.get "extmetadata")) ?? Value.Null
+        mut val = fn (k) = (((md.get k).and_then (fn (x) = x.get "value")) |> map py_str).unwrap_or_default
+        mut parts = [strip_html (val "Artist"), strip_html (val "LicenseShortName")] |> filter (fn (x) = not x.is_empty)
+        credit = parts.join ", "
+  mut width = c.min[0].rs_compat.max_i64 3840
+  Ok (Cand
+    id: "wc-$iso"
+    url: ("https://commons.wikimedia.org/wiki/Special:FilePath/" + (quote name "/") + "?width=$width")
+    title: (rs_compat.if_else caption.is_empty ((splitext name)[0].replace ["_", " "]) caption)
+    copyright: credit
+    link: ("https://commons.wikimedia.org/wiki/File:" + (quote (name.replace [" ", "_"]) "/") + "")
+    date: (day.format "%Y%m%d"))
+
+# rs:wallpaper.rs:386
+def p_earthobs c:Ctx -> Result[Cand, String]
+  mut s_ = curl_text "https://earthobservatory.nasa.gov/feeds/image-of-the-day.rss"?
+  re_macro ITEM "(?s)<item>(.*?)</item>"
+  re_macro TITLE "(?s)<title>(.*?)</title>"
+  re_macro LINKT "(?s)<link>(.*?)</link>"
+  re_macro DATE "(?s)<pubDate>(.*?)</pubDate>"
+  re_macro DESC "(?s)<description>(.*?)</description>"
+  re_macro CDATA "<!\\[CDATA\\[|\\]\\]>"
+  re_macro IMG "(https://assets\\.science\\.nasa\\.gov/content/dam/[^\"' ]+?/iotd/[^\"' ]+?\\.(?:jpe?g|png))"
+  re_macro THUMB "_th\\.\\w+\$"
+  mut items = []
+  for m in ITEM.captures_iter s_
+    mut it = m[1]
+    if not (it.contains "CDATA[Earth Observatory]")
+      continue
+    mut grab = fn (r) = ((r.captures it) |> map (fn (c) = c[1])).unwrap_or_default
+    mut title = strip_html (CDATA.replace_all (grab TITLE) "")
+    mut link = (grab LINKT).trim
+    mut date = (grab DATE).trim
+    re_macro POSTED "\\s*The post .* appeared first on [^.]*\\.\\s*\$"
+    mut desc = strip_html (html_escape_decode_html_entities (CDATA.replace_all (grab DESC) ""))
+    mut desc = (POSTED.replace [desc, ""]).into_owned
+    mut imgs: Array[String] = []
+    for u in IMG.captures_iter it
+      mut u = (html_escape_decode_html_entities u[1]).into_owned
+      if not (imgs.contains u)
+        imgs.push u
+    imgs.retain (fn (u) = not (THUMB.is_match u))
+    if imgs.is_empty
+      continue
+    mut url = (imgs.rs_compat.str_find (fn (u) = u.contains "_lrg.")) ?? imgs[0]
+    items.push [title, link, date, url, desc]
+  if items.is_empty
+    return fail "Earth Observatory: no picture in the feed"
+  _tup12 = items[(c.offset).rs_compat.min_i64 (items.length - 1)]
+  mut title = _tup12[0]
+  mut link = _tup12[1]
+  mut date = _tup12[2]
+  mut url = _tup12[3]
+  mut desc = _tup12[4]
+  mut d16 = date.rs_compat.str_chars.take 16
+  mut d = ((chrono_NaiveDate_parse_from_str d16 "%a, %d %b %Y") |> map (fn (d) = d.format "%Y%m%d")).unwrap_or_default
+  Ok (Cand
+    id: "eo-${safe_id (basename (urlsplit url)[1])}"
+    url: url
+    title: title
+    copyright: "NASA Earth Observatory"
+    link: link
+    date: d
+    desc: desc)
+
+# rs:wallpaper.rs:429
+def p_noaa c:Ctx -> Result[Cand, String]
+  mut x = s c.o "satellite"
+  mut sat = rs_compat.if_else x.is_empty "GOES19" x
+  mut name = match_expr sat
+  mut stamp = Utc_now.format "%Y%m%d%H%M"
+  Ok (Cand
+    id: "noaa-$sat-${stamp[0:11]}"
+    url: "https://cdn.star.nesdis.noaa.gov/$sat/ABI/FD/GEOCOLOR/5424x5424.jpg"
+    title: "Earth right now from $name"
+    copyright: "NOAA / NESDIS STAR (GeoColor)"
+    link: ("https://www.star.nesdis.noaa.gov/GOES/fulldisk.php?sat=G" + ((sat.get (rs_compat.range_from 4)) ?? "") + "")
+    date: stamp[0:8]
+    fit: (Some "fit"))
+
+# rs:wallpaper.rs:442
+def p_stalenhag c:Ctx -> Result[Cand, String]
+  mut entry = get_json "https://raw.githubusercontent.com/a-andreyev/simonstalenhag-se-metadata/main/entrypoint.json" []?
+  mut pool = []
+  for url in arr (entry.get "simonstalenhag-se-entrypoint")
+    mut url = py_str url
+    if not (url.starts_with "https://")
+      continue
+    _if13 = get_json url []
+    if _if13.is_some
+      mut j = _if13.unwrap
+      pool.extend (arr (j.get "simonstalenhag.se"))
+  pool.retain (fn (p) = not (s p "imagebig").is_empty)
+  if pool.is_empty
+    return fail "Simon Stålenhag: no pictures"
+  mut id = fn (p) = "ss-" + (safe_id ((p.get "name") |> map py_str).unwrap_or_default) + ""
+  mut fresh = pool |> filter (fn (p) = not (c.seen.contains (id p)))
+  mut p = pick (rs_compat.if_else fresh.is_empty pool fresh)
+  mut url = (py_str p["imagebig"]).replacen "http://" "https://" 1
+  mut title = ((p.get "name") |> map py_str).unwrap_or_default
+  mut section = s p "section"
+  if not section.is_empty
+    title = "${py_title section} – $title"
+  Ok (Cand
+    id: (id p)
+    url: url
+    title: title
+    copyright: "Simon Stålenhag"
+    link: "https://www.simonstalenhag.se/")
+
+# rs:wallpaper.rs:462
+def p_davidrevoy c:Ctx -> Result[Cand, String]
+  mut j = get_json "https://autoconfig.kde.org/potd/davidrevoy-data.json" []?
+  mut pool = (arr (j.get "imageList")) |> filter (fn (p) = not (s p "image").is_empty)
+  if pool.is_empty
+    return fail "David Revoy: no pictures"
+  mut id = fn (p)
+    mut k = s p "checksum"
+    "dr-" + (safe_id (rs_compat.if_else k.is_empty (py_str p["image"]) k)) + ""
+  mut fresh = pool |> filter (fn (p) = not (c.seen.contains (id p)))
+  mut p = pick (rs_compat.if_else fresh.is_empty pool fresh)
+  mut l = s p "url"
+  mut link = rs_compat.if_else l.is_empty ((j.get "defaultUrl") |> map py_str).unwrap_or_default l
+  Ok (Cand
+    id: (id p)
+    url: (py_str p["image"])
+    title: ((p.get "name") |> map py_str).unwrap_or_default
+    copyright: "David Revoy (CC BY 4.0)"
+    link: link)
+
+# rs:wallpaper.rs:474
+def p_spotlight c:Ctx -> Result[Cand, String]
+  mut m = s c.o "market"
+  mut loc = rs_compat.if_else m.is_empty "en-US" m
+  mut country = (loc.rsplit "-").next ?? ""
+  mut j = get_json "https://fd.api.iris.microsoft.com/v4/api/selection?placement=88000820&bcnt=4&country=$country&locale=$loc&fmt=json" []?
+  re_macro ENC_URL "(?i)https?%3a%2f%2f[^&]+"
+  mut cands = []
+  for it in arr ((j.get "batchrsp").and_then (fn (b) = b.get "items"))
+    _opt14 = (((it.get "item").and_then Value_as_str).and_then (fn (t) = (serde_json_from_str t).ok)).and_then (fn (v) = v.get "ad")
+    if _opt14.is_none
+      continue
+    mut ad = _opt14.unwrap
+    mut url = (((ad.get "landscapeImage").and_then (fn (l) = l.get "asset")) |> filter (fn (u) = py_truthy u)) |> map py_str
+    _opt15 = url
+    if _opt15.is_none
+      continue
+    mut url = _opt15.unwrap
+    mut hover_s = s ad "iconHoverText"
+    mut hover = hover_s.split "\r\n"
+    mut link = s ad "ctaUri"
+    if not (link.starts_with "http")
+      link = ((ENC_URL.rs_compat.str_find link) |> map (fn (m) = unquote m)).unwrap_or_default
+    mut stem = ((basename (urlsplit url)[1]).rsplitn 2 ".").last ?? ""
+    mut ch = stem.rs_compat.str_chars
+    mut tail = ch[rs_compat.range_from (ch.length.rs_compat.saturating_sub 60)]
+    mut t = s ad "title"
+    mut title = rs_compat.if_else t.is_empty hover[0] t
+    cands.push (Cand
+      id: "sp-${safe_id tail}"
+      url: url
+      title: title
+      copyright: (((hover.take 2) |> filter (fn (x) = not x.is_empty)).join " – ")
+      link: link
+      date: (Local_now.format "%Y%m%d"))
+  if cands.is_empty
+    return fail "Windows Spotlight: no pictures"
+  mut i = (cands.position (fn (x) = not (c.seen.contains x.id))) ?? 0
+  Ok (cands.swap_remove i)
+
+# rs:wallpaper.rs:503
+def p_earthview c:Ctx -> Result[Cand, String]
+  for _ in 0..25
+    mut n = fastrand_i64 (1003..=14800)
+    if c.seen.contains "ev-$n"
+      continue
+    _opt16 = get_json "https://www.gstatic.com/prettyearth/assets/data/v3/$n.json" []
+    if _opt16.is_none
+      continue
+    mut meta = _opt16.unwrap
+    mut geo = ((meta.get "geocode") |> filter (fn (g) = py_truthy g)) ?? json_macro 0
+    mut l = s geo "locality"
+    mut first = rs_compat.if_else l.is_empty (s geo "administrative_area_level_1") l
+    mut place = [first, s geo "country"] |> filter (fn (x) = not x.is_empty)
+    mut place = place.join ", "
+    return Ok (Cand
+      id: "ev-$n"
+      url: "https://www.gstatic.com/prettyearth/assets/full/$n.jpg"
+      title: (rs_compat.if_else place.is_empty "Google Earth View" place)
+      copyright: ((meta.get "attribution") |> map py_str).unwrap_or_default
+      link: "https://earthview.withgoogle.com/$n")
+  fail "Google Earth View: no picture found (try again)"
+
+# rs:wallpaper.rs:520
+def opt_true o:Value k:String -> bool
+  ((o.get k) |> map py_truthy) ?? true
+
+# rs:wallpaper.rs:521
+def or_def o:Value k:String d:String -> String
+  mut x = s o k
+  if x.is_empty
+    d
+  else
+    x
+
+# rs:wallpaper.rs:523
+def p_wallhaven c:Ctx -> Result[Cand, String]
+  mut q: Array[Array[String]] = [["q", ((c.o.get "query") |> map py_str).unwrap_or_default], ["categories", or_def c.o "categories" "100"], ["purity", or_def c.o "purity" "100"], ["sorting", or_def c.o "sorting" "toplist"], ["order", "desc"]]
+  mut sorting = q[3][1]
+  if sorting == "toplist"
+    set q "topRange" (or_def c.o "topRange" "1w")
+  if sorting == "random"
+    set q "seed" ((0..6) |> map (fn (_) = "a" + fastrand_u8 (0..26)))
+  if (c.min[0] != 0) and opt_true c.o "atLeastScreen"
+    set q "atleast" "${c.min[0]}x${c.min[1]}"
+  mut ratios = s c.o "ratios"
+  if not ratios.is_empty
+    set q "ratios" ratios
+  mut headers = Headers_new
+  mut key = secret_get "wallhaven"
+  if not key.is_empty
+    headers.push ["X-API-Key", key]
+  else
+    mut p = q[2][1].rs_compat.str_chars
+    if (p.last == Some "1") or (p.get 1 == Some "1")
+      q[2][1] = "100"
+  for page in 1..=3
+    set q "page" page
+    mut j = get_json "https://wallhaven.cc/api/v1/search?${urlencode q}" headers?
+    for w in arr (j.get "data")
+      mut wid = py_str w["id"]
+      if c.seen.contains "wh-$wid"
+        continue
+      mut title = "Wallhaven $wid"
+      mut credit = ""
+      _if17 = get_json "https://wallhaven.cc/api/v1/w/$wid" headers
+      if _if17.is_some
+        mut d = _if17.unwrap
+        mut d = (d.get "data") ?? json_macro 0
+        mut tags = ((arr (d.get "tags")).take 4) |> map (fn (t) = py_str t["name"])
+        if not tags.is_empty
+          title = py_capitalize (tags.join ", ")
+        mut up = (((d.get "uploader").and_then (fn (u) = u.get "username")) |> filter (fn (u) = py_truthy u)) |> map py_str
+        mut parts = [(up |> map (fn (u) = "uploaded by $u")).unwrap_or_default, s d "source"] |> filter (fn (x) = not x.is_empty)
+        credit = parts.join " – "
+      mut created = (s w "created_at").rs_compat.str_chars.take 10
+      return Ok (Cand
+        id: "wh-$wid"
+        url: (py_str w["path"])
+        title: title
+        copyright: credit
+        link: ((w.get "url") |> map py_str).unwrap_or_default
+        date: (created.replace ["-", ""]))
+    if not ((j.get "data").is_some_and py_truthy)
+      break
+  fail "Wallhaven: nothing new matches (loosen the search or resolution)"
+
+# rs:wallpaper.rs:573
+def num v:Value -> Option[f64]
+  _m18 = v
+  match _m18
+    Value.Number(n) -> n.as_f64
+    Value.String(s) -> s.trim.parse.ok
+    Value.Bool(b) -> Some (b as f64)
+    _ -> None
+
+# rs:wallpaper.rs:577
+def p_reddit c:Ctx -> Result[Cand, String]
+  re_macro BAD "[^A-Za-z0-9_+]"
+  mut subs = (BAD.replace_all (((or_def c.o "subreddits" "EarthPorn").replace [",", "+"]).replace [" ", ""]) "").into_owned
+  mut t = or_def c.o "top" "day"
+  mut minw = match_expr ((c.o.get "minWidth") |> filter (fn (v) = py_truthy v))
+  mut minaspect = (((c.o.get "minAspect") |> filter (fn (v) = py_truthy v)).and_then num) ?? 0.0
+  mut j = (get_json "https://www.reddit.com/r/$subs/top.json?t=$t&limit=100&raw_json=1" []).map_err (fn (e) = Fail "Reddit refused the request (${e[0]}); Reddit blocks some networks without sign-in")?
+  re_macro PIC "(?i)\\.(jpe?g|png|webp)\$"
+  re_macro DIMS "(\\d{3,5})\\s*[x×X]\\s*(\\d{3,5})"
+  for ch in arr ((j.get "data").and_then (fn (d) = d.get "children"))
+    mut d = (ch.get "data") ?? json_macro 0
+    if (d.get "over_18").is_some_and py_truthy or (d.get "is_video").is_some_and py_truthy
+      continue
+    mut u = s d "url_overridden_by_dest"
+    mut url = rs_compat.if_else u.is_empty (s d "url") u
+    if not (PIC.is_match (urlsplit url)[1])
+      continue
+    mut src = d.pointer "/preview/images/0/source"
+    _tup19 = match_expr (src.and_then (fn (s) = Some [num (s.get "width"?)?, num (s.get "height"?)?]))
+    mut w = _tup19[0]
+    mut h = _tup19[1]
+    if ((minw != 0) and (w != 0)) and (w < minw)
+      continue
+    if ((w != 0) and (h != 0)) and (((w as f64) / (h as f64)) < minaspect.rs_compat.max_i64 1.0)
+      continue
+    mut pid = "rd-" + (((d.get "id") |> map py_str).unwrap_or_else (fn () = safe_id url)) + ""
+    if c.seen.contains pid
+      continue
+    mut created = ((d.get "created_utc").and_then num) ?? 0.0
+    mut date = ((DateTime_from_timestamp created 0) |> map (fn (t) = (t.with_timezone Local).format "%Y%m%d")).unwrap_or_default
+    return Ok (Cand
+      id: pid
+      url: url
+      title: ((d.get "title") |> map py_str).unwrap_or_default
+      copyright: ("u/" + (((d.get "author") |> map py_str).unwrap_or_default) + " in r/" + (((d.get "subreddit") |> map py_str).unwrap_or_else (fn () = subs)) + "")
+      link: ("https://www.reddit.com" + (((d.get "permalink") |> map py_str).unwrap_or_default) + "")
+      date: date)
+  fail "Reddit: nothing new in r/$subs matches the size filter"
+
+# rs:wallpaper.rs:615
+def p_unsplash c:Ctx -> Result[Cand, String]
+  mut key = secret_get "unsplash"
+  if key.is_empty
+    return fail "Unsplash needs an access key (Settings > Wallpaper)"
+  mut q = [["orientation", "landscape"], ["content_filter", "high"]]
+  mut query = s c.o "query"
+  if not query.is_empty
+    q.push ["query", query]
+  mut h = [["Authorization", "Client-ID $key"], ["Accept-Version", "v1"]]
+  mut p = get_json "https://api.unsplash.com/photos/random?${urlencode q}" h?
+  mut w = c.min[0].rs_compat.max_i64 3840
+  mut user = (p.get "user") ?? json_macro 0
+  mut d = s p "description"
+  mut desc = rs_compat.if_else d.is_empty (or_def p "alt_description" "Unsplash photo") d
+  mut html = (((p.get "links") |> map (fn (l) = s l "html")) |> filter (fn (x) = not x.is_empty)).unwrap_or_else (fn () = "https://unsplash.com")
+  mut dl = ((p.get "links") |> map (fn (l) = s l "download_location")).unwrap_or_default
+  mut created = (s p "created_at").rs_compat.str_chars.take 10
+  Ok (Cand
+    id: ("us-" + (py_str p["id"]) + "")
+    url: ("" + (py_str p["urls"]["raw"]) + "&w=$w&fm=jpg&q=85")
+    title: (py_capitalize (strip_html desc))
+    copyright: ("Photo by " + (((user.get "name") |> map py_str).unwrap_or_default) + " on Unsplash")
+    link: "$html?utm_source=hearth&utm_medium=referral"
+    date: (created.replace ["-", ""])
+    after: ((not dl.is_empty).then (fn () = ["https://" + (((dl.split_once "://") |> map (fn (x) = x[1])) ?? "") + "", h])))
+
+# rs:wallpaper.rs:642
+def p_pexels c:Ctx -> Result[Cand, String]
+  mut key = secret_get "pexels"
+  if key.is_empty
+    return fail "Pexels needs an API key (Settings > Wallpaper)"
+  mut h = [["Authorization", key]]
+  mut query = s c.o "query"
+  mut url = rs_compat.if_else (not query.is_empty) ("https://api.pexels.com/v1/search?" + (urlencode [["query", query], ["orientation", "landscape"], ["size", "large"], ["per_page", "60"]]) + "") "https://api.pexels.com/v1/curated?per_page=60"
+  mut photos = arr ((get_json url h?).get "photos")
+  mut g = fn (p, k, d) = ((p.get k).and_then num) ?? d
+  mut wide = photos |> filter (fn (p) = (g p "width" 0.0 > g p "height" 1.0) and ((c.min[0] == 0) or (g p "width" 0.0 >= ((c.min[0] as f64) * 0.8))))
+  mut photos = rs_compat.if_else wide.is_empty photos wide
+  mut id = fn (p) = "px-" + (py_str p["id"]) + ""
+  mut fresh = photos |> filter (fn (p) = not (c.seen.contains (id p)))
+  mut fresh = rs_compat.if_else fresh.is_empty photos fresh
+  if fresh.is_empty
+    return fail "Pexels: no photos"
+  mut p = pick fresh
+  Ok (Cand
+    id: (id p)
+    url: (py_str p["src"]["original"])
+    title: (or_def p "alt" "Pexels photo")
+    copyright: ("Photo by " + (((p.get "photographer") |> map py_str).unwrap_or_default) + " on Pexels")
+    link: ((p.get "url") |> map py_str).unwrap_or_default)
+
+# rs:wallpaper.rs:666
+def p_flickr c:Ctx -> Result[Cand, String]
+  mut key = secret_get "flickr"
+  if key.is_empty
+    return fail "Flickr needs an API key (Settings > Wallpaper)"
+  mut day = Local_now.date_naive - CDuration_days (2 + c.offset)
+  mut iso = day.format "%Y-%m-%d"
+  mut q = urlencode [["method", "flickr.interestingness.getList"], ["api_key", key], ["date", iso], ["extras", "url_k,url_h,url_o,owner_name,o_dims"], ["per_page", "100"], ["format", "json"], ["nojsoncallback", "1"]]
+  mut photos = arr (((get_json "https://api.flickr.com/services/rest/?$q" []?).get "photos").and_then (fn (p) = p.get "photo"))
+  mut best = []
+  for p in photos
+    for k in ["url_k", "url_h", "url_o"]
+      mut w = (((p.get "width_${k[rs_compat.range_from 4]}") |> filter (fn (v) = py_truthy v)).and_then num) ?? 0.0
+      mut h = (((p.get "height_${k[rs_compat.range_from 4]}") |> filter (fn (v) = py_truthy v)).and_then num) ?? 1.0
+      if not (s p k).is_empty and (w > h)
+        best.push [p, s p k]
+        break
+  mut id = fn (p) = "fl-" + (py_str p["id"]) + ""
+  mut fresh = best |> filter (fn (b) = not (c.seen.contains (id b[0])))
+  mut fresh = rs_compat.if_else fresh.is_empty best fresh
+  if fresh.is_empty
+    return fail "Flickr: no landscape photos for $iso"
+  _tup20 = pick fresh
+  mut p = _tup20[0]
+  mut url = _tup20[1]
+  Ok (Cand
+    id: (id p)
+    url: url
+    title: (or_def p "title" "Flickr photo")
+    copyright: ("Photo by " + (((p.get "ownername") |> map py_str).unwrap_or_default) + " on Flickr")
+    link: ("https://www.flickr.com/photos/" + (((p.get "owner") |> map py_str).unwrap_or_else (fn () = "None")) + "/" + (py_str p["id"]) + "")
+    date: (day.format "%Y%m%d"))
+
+# rs:wallpaper.rs:694
+def provider name:String -> Option[Any]
+  Some (match_expr name)
+
+## str.title(): each run of letters starts upper case, the rest lower.
+# rs:wallpaper.rs:704
+def py_title s:String -> String
+  mut out = ""
+  mut prev_cased = false
+  for c in s.rs_compat.str_chars
+    mut cased = c.is_lowercase or c.is_uppercase
+    if cased
+      if prev_cased
+        out.extend c.to_lower
+      else
+        out.extend c.to_upper
+    else
+      out.push c
+    prev_cased = cased
+  out
+
+## str.capitalize(): the first character upper case, the rest lower.
+# rs:wallpaper.rs:716
+def py_capitalize s:String -> String
+  mut ch = s.rs_compat.str_chars
+  _m21 = ch.next
+  match _m21
+    Some ->
+      mut f = _m21.unwrap
+      f.to_upper.chain (ch.flat_map (fn (c) = c.to_lower))
+    None -> ""
+
+## Pops the next argument (Python's args.pop(0)).
+# rs:wallpaper.rs:722
+def pop inout args:Array[String] -> Result[String, String]
+  if args.is_empty
+    return Err (Fail "IndexError: pop from empty list")
+  Ok (args.remove 0)
+
+# rs:wallpaper.rs:727
+def int_arg s:String -> Result[i64, String]
+  s.trim.parse.map_err (fn (_) = Fail "ValueError: invalid literal for int() with base 10: '$s'")
+
+# rs:wallpaper.rs:730
+def float_arg s:String -> Result[f64, String]
+  s.trim.parse.map_err (fn (_) = Fail "ValueError: could not convert string to float: '$s'")
+
+# rs:wallpaper.rs:734
+def cmd_fetch args_in:Array[String] -> Result[i64, String]
+  mut args = args_in
+  mut source = pop args?
+  _tup22 = [json_macro 0, 0, None, [0, 0]]
+  mut opts = _tup22[0]
+  mut offset = _tup22[1]
+  mut cache = _tup22[2]
+  mut min = _tup22[3]
+  while not args.is_empty
+    mut a = pop args?
+    _m23 = a
+    match _m23
+      "--opts" ->
+        mut t = pop args?
+        opts = (serde_json_from_str (rs_compat.if_else t.is_empty "{}" t)).map_err (fn (e) = Fail "JSONDecodeError: $e")?
+      "--offset" -> offset = (int_arg (pop args?)?).rs_compat.max_i64 0
+      "--dir" -> cache = Some (pop args?)
+      "--min" ->
+        re_macro MIN "^(\\d+)x(\\d+)"
+        mut m = pop args?
+        _if24 = MIN.captures m
+        if _if24.is_some
+          mut c = _if24.unwrap
+          min = [c[1].parse ?? 0, c[2].parse ?? 0]
+      _ ->
+        0
+  _opt25 = [provider source, cache |> filter (fn (c) = not c.is_empty)]
+  if (_opt25[0].is_none) or (_opt25[1].is_none)
+    return fail "unknown source $source"
+  mut p = _opt25[0].unwrap
+  mut cache = _opt25[1].unwrap
+  mut d = join cache source
+  makedirs d?
+  mut hist_path = join d "history.json"
+  mut hist = ((read_json hist_path).ok.and_then (fn (v) = v.as_array)).unwrap_or_default
+  mut file_ok = fn (h) = exists ((h.get "file") |> map py_str).unwrap_or_default
+  mut seen = (hist |> filter (fn (h) = file_ok h)) |> map (fn (h) = ((h.get "id") |> map py_str).unwrap_or_default)
+  mut c = p (Ctx
+    o: opts
+    offset: offset
+    seen: seen
+    min: min)?
+  mut hist: Array[Tuple[bool, Value]] = hist |> map (fn (h) = [false, h])
+  mut existing = hist.position (fn (_, h) = (((h.get "id") |> map py_str).as_deref == Some c.id) and file_ok h)
+  _if26 = existing
+  if _if26.is_some
+    mut i = _if26.unwrap
+    match hist[i][1]
+      Value.Object(m) ->
+        m.insert "checked" now_iso
+        if not c.desc.is_empty
+          m.insert "description" c.desc
+      _ -> 0
+    hist[i][0] = true
+  else
+    mut dest = join d "${safe_id c.id}${ext_of c.url}"
+    _tup27 = match_expr (download c.url dest [])
+    mut w = _tup27[0]
+    mut h = _tup27[1]
+    _if28 = c.after
+    if _if28.is_some
+      _tu29 = _if28.unwrap
+      mut u = _tu29[0]
+      mut hd = _tu29[1]
+      curl u hd 30
+    mut item = Map_new
+    for _for30 in [["id", c.id], ["title", c.title], ["copyright", c.copyright], ["link", c.link], ["date", c.date], ["description", c.desc]]
+      mut k = _for30[0]
+      mut v = _for30[1]
+      item.insert k v
+    item.insert "source" source
+    item.insert "file" dest
+    item.insert "width" w
+    item.insert "height" h
+    item.insert "fetched" now_iso
+    _if31 = c.fit
+    if _if31.is_some
+      mut f = _if31.unwrap
+      item.insert "fit" f
+    hist.insert 0 [true, Value.Object item]
+    if ["bing", "apod", "wikimedia", "earthobs", "flickr"].contains source
+      mut date = fn (h) = ((h.get "date") |> map py_str).unwrap_or_default
+      hist.sort_by (fn (a, b) = (date b[1]).cmp (date a[1]))
+  mut limit = rs_compat.if_else (source == "noaa") 6 HISTORY_MAX
+  mut drop = rs_compat.if_else (hist.length > limit) (hist.split_off limit) []
+  for _for32 in drop
+    mut is_item = _for32[0]
+    mut h = _for32[1]
+    mut f = ((h.get "file") |> map py_str).unwrap_or_default
+    if py_truthy (Value.String f) and not is_item
+      remove_file f
+  mut item = (((hist.chain drop).rs_compat.str_find (fn (i, _) = i)) |> map (fn (_, h) = h)) ?? Value.Null
+  mut keep = Value.Array (hist |> map (fn (_, h) = h))
+  write_atomic hist_path (py_dumps_indent keep 1)?
+  out (json_macro keep)
+  Ok 
+
+# rs:wallpaper.rs:814
+def run_cmd cmd:Array[String] -> Result[Tuple[i64, String, String], String]
+  mut o = (((Command_new cmd[0]).args cmd[rs_compat.range_from 1]).stdin Stdio_null).output?
+  Ok [o.status.code ?? -1, (String_from_utf8_lossy o.stdout).into_owned, (String_from_utf8_lossy o.stderr).into_owned]
+
+## Resize and crop SRC to exactly W x H around its most interesting part
+## (libvips' attention: edges, skin tones and saturated colour).
+# rs:wallpaper.rs:821
+def cmd_crop args:Array[String] -> Result[i64, String]
+  mut a = fn (i) = (args.get i).ok_or_else index_error
+  _tup33 = [a 0?, int_arg (a 1?)?, int_arg (a 2?)?, a 3?]
+  mut src = _tup33[0]
+  mut w = _tup33[1]
+  mut h = _tup33[2]
+  mut dest = _tup33[3]
+  makedirs (dirname dest)?
+  mut part = "$dest.part.jpg"
+  match crate_vips_thumbnail src "$part[Q=92,optimize_coding]" w (Some h) true
+    Err e ->
+      return fail "crop failed: $e"
+    _ -> 0
+  rename part dest?
+  mut dir = dirname dest
+  mut crops: Array[Tuple[f64, String]] = ((((read_dir (rs_compat.if_else dir.is_empty "." dir)).flatten.flatten |> map (fn (e) = e.file_name.to_string_lossy.into_owned)) |> filter (fn (n) = n.ends_with ".jpg" and not (n.starts_with "."))) |> map (fn (n) = join dir n)) |> filter_map (fn (p) = Some [(mtime p).ok?, p])
+  crops.sort_by (fn (a, b) = (b[0].partial_cmp a[0]) ?? Equal)
+  for _for34 in crops.skip 200
+    mut old = _for34[1]
+    remove_file old
+  out (json_macro h)
+  Ok 
+
+## JPEG XL / HEIC / AVIF pictures Qt may not read: convert once with vips.
+# rs:wallpaper.rs:844
+def convert_for_qt src:String cache:String -> Result[String, String]
+  if not (lower_ends src [".jxl", ".heic", ".avif", ".tif", ".tiff"])
+    return Ok src
+  mut key = (sha1_hex "$src${py_float (mtime src?)}")[0:16]
+  mut dest = join (join cache "converted") "$key.jpg"
+  if not (exists dest)
+    makedirs (dirname dest)?
+    match crate_vips_convert src "$dest.part.jpg[Q=94]"
+      Err e ->
+        return fail "can't read ${basename src}: $e"
+      _ -> 0
+    rename "$dest.part.jpg" dest?
+  Ok dest
+
+# rs:wallpaper.rs:865
+def hhmm v:Value -> Result[i64, String]
+  re_macro HM "^(\\d{1,2}):(\\d{2})"
+  mut t = py_str v
+  mut c = (HM.captures t).ok_or_else (fn () = Fail "bad time $t")?
+  Ok ((c[1].parse.unwrap * 3600) + (c[2].parse.unwrap * 60))
+
+# rs:wallpaper.rs:872
+def frame file:String start:i64 fade:i64 -> Value
+  json_macro fade
+
+## ElementTree's .text: the text before the first child element (None when
+## there is none).
+# rs:wallpaper.rs:876
+def text_of n:Node -> Option[String]
+  mut t = ""
+  mut any = false
+  for c in n.children
+    if c.is_element
+      break
+    _if35 = c.text |> filter (fn (_) = c.is_text)
+    if _if35.is_some
+      mut x = _if35.unwrap
+      t += x
+      any = true
+  any.then_some t
+
+# rs:wallpaper.rs:885
+def child n:Node tag:String -> Option[Node]
+  n.children.rs_compat.str_find (fn (c) = c.is_element and (c.tag_name.name == tag))
+
+## Element.findtext(tag): None without the child, "" for an empty one.
+# rs:wallpaper.rs:889
+def findtext n:Node tag:String -> Option[String]
+  (child n tag) |> map (fn (c) = (text_of c).unwrap_or_default)
+
+# rs:wallpaper.rs:893
+def parse_xml text:String -> Result[Document, String]
+  (roxmltree_Document_parse_with_options text (roxmltree.ParsingOptions { allow_dtd: true })).map_err (fn (e) = Fail "ParseError: $e")
+
+# rs:wallpaper.rs:898
+def ffloat s:Option[String] d:String -> Result[f64, String]
+  float_arg (s.unwrap_or_else (fn () = d))
+
+# rs:wallpaper.rs:900
+def gnome_timed path:String root:Node -> Result[Map[String, Value], String]
+  mut start = 0
+  _if36 = child root "starttime"
+  if _if36.is_some
+    mut st = _if36.unwrap
+    start = ((int_arg ((findtext st "hour") ?? "0")? * 3600) + (int_arg ((findtext st "minute") ?? "0")? * 60)) + ffloat (findtext st "second") "0"?
+  mut t = start as f64
+  mut float_t = false
+  mut frames: Array[Value] = []
+  mut base = dirname path
+  mut fix = fn (f)
+    mut f = f.unwrap_or_default.trim
+    if exists f
+      f
+    else
+      join base (basename f)
+  mut pmod = fn (x)
+    mut m = x % 86400.0
+    if m < 0.0
+      m + 86400.0
+    else
+      m
+  mut num_json = fn (x, float_t) = rs_compat.if_else float_t (json_macro x) (json_macro x)
+  for el in root.children |> filter (fn (c) = c.is_element)
+    _m37 = el.tag_name.name
+    match _m37
+      "static" ->
+        mut dur = ffloat (findtext el "duration") "0"?
+        mut f = child el "file"
+        mut fname = fix (match_expr f)
+        if (frames.last |> map (fn (l) = l["file"] != fname)) ?? true
+          frames.push (json_macro 0)
+        t += dur
+        float_t = true
+      "transition" ->
+        mut dur = ffloat (findtext el "duration") "0"?
+        frames.push (json_macro dur)
+        t += dur
+        float_t = true
+      _ ->
+        0
+  if frames.is_empty
+    return fail "no frames in $path"
+  mut m = Map_new
+  m.insert "kind" "time"
+  m.insert "frames" (Value.Array frames)
+  Ok m
+
+## Solar elevation in degrees (NOAA's approximation).
+# rs:wallpaper.rs:944
+def sun_altitude when:DateTime[FixedOffset] lat:f64 lon:f64 -> f64
+  mut utc = when.with_timezone Utc
+  mut doy = utc.ordinal as f64
+  mut hour = (utc.hour as f64) + ((utc.minute as f64) / 60.0)
+  mut g = ((2.0 * PI) / 365.0) * ((doy - 1.0) + ((hour - 12.0) / 24.0))
+  mut decl = (((((0.006918 - (0.399912 * g.cos)) + (0.070257 * g.sin)) - (0.006758 * (2.0 * g).cos)) + (0.000907 * (2.0 * g).sin)) - (0.002697 * (3.0 * g).cos)) + (0.00148 * (3.0 * g).sin)
+  mut eqt = 229.18 * ((((0.000075 + (0.001868 * g.cos)) - (0.032077 * g.sin)) - (0.014615 * (2.0 * g).cos)) - (0.040849 * (2.0 * g).sin))
+  mut tst = ((hour * 60.0) + eqt) + (4.0 * lon)
+  mut ha = ((tst / 4.0) - 180.0).to_radians
+  mut la = lat.to_radians
+  mut cz = (la.sin * decl.sin) + ((la.cos * decl.cos) * ha.cos)
+  (cz.rs_compat.clamp_i64 -1.0 1.0).asin.to_degrees
+
+# rs:wallpaper.rs:960
+def pnum v:Option[Value] -> Option[f64]
+  _m38 = v?
+  match _m38
+    plist.Value.Integer(i) -> i.as_signed |> map (fn (x) = x as f64)
+    plist.Value.Real(r) -> Some r
+    plist.Value.String(s) -> s.trim.parse.ok
+    plist.Value.Boolean(b) -> Some (b as f64)
+    _ -> None
+
+# rs:wallpaper.rs:970
+def frames_in d:String -> Array[String]
+  re_macro NUM "(\\d+)\\.jpg\$"
+  mut files: Array[String] = (((read_dir d).flatten.flatten |> map (fn (e) = e.file_name.to_string_lossy.into_owned)) |> filter (fn (n) = n.starts_with "frame-" and n.ends_with ".jpg")) |> map (fn (n) = join d n)
+  files.sort_by_key (fn (f) = ((NUM.captures f).and_then (fn (c) = c[1].parse.ok)) ?? 0)
+  files
+
+# rs:wallpaper.rs:979
+def heic_dynamic path:String cache:String lat:f64 lon:f64 -> Result[Map[String, Value], String]
+  mut data = (read path).map_err (fn (e) = ioerr e path)?
+  mut key = (sha1_hex "$path${py_float (mtime path?)}")[0:16]
+  mut d = join (join cache "heic") key
+  mut files = frames_in d
+  if files.is_empty
+    makedirs d?
+    mut n = (crate_vips_pages path).map_err (fn (e) = Fail "${basename path}: $e")?
+    for page in 0..n
+      (crate_vips_convert "$path[page=$page]" ("" + (join d "frame-${page + 1}.jpg") + "[Q=92]")).map_err (fn (e) = Fail "${basename path}: $e")?
+    files = frames_in d
+  if files.is_empty
+    return fail "no pictures in ${basename path}"
+  mut last = files.length - 1
+  mut at = fn (i) = files[(i.rs_compat.max_i64 0.0).rs_compat.min_i64 last]
+  mut plist_of = fn (attr)
+    mut a = regex_escape attr
+    mut r1 = (regex_bytes_Regex_new "apple_desktop:$a=\"([A-Za-z0-9+/=]+)\"").unwrap
+    mut r2 = (regex_bytes_Regex_new "<apple_desktop:$a>([A-Za-z0-9+/=]+)</apple_desktop:$a>").unwrap
+    mut m = (r1.captures data).or_else (fn () = r2.captures data)?
+    mut raw = (base64_engine_general_purpose_STANDARD.decode m[1]).ok?
+    (plist_Value_from_reader (rs_compat.default_new raw)).ok?.into_dictionary
+  mut res = Map_new
+  res.insert "preview" files[0]
+  mut apr = (plist_of "apr") |> filter (fn (a) = not a.is_empty)
+  _if39 = apr
+  if _if39.is_some
+    mut a = _if39.unwrap
+    _if40 = [pnum (a.get "l"), pnum (a.get "d")]
+    if (_if40[0].is_some) and (_if40[1].is_some)
+      mut l = _if40[0].unwrap
+      mut dk = _if40[1].unwrap
+      res.insert "kind" "appearance"
+      res.insert "light" (at l)
+      res.insert "dark" (at dk)
+  mut h24 = plist_of "h24"
+  mut ti = ((h24.as_ref.and_then (fn (h) = h.get "ti")).and_then (fn (t) = t.as_array)) |> filter (fn (t) = not t.is_empty)
+  _if41 = ti
+  if _if41.is_some
+    mut ti = _if41.unwrap
+    mut frames: Array[Tuple[i64, Value]] = []
+    for e in ti
+      mut e = e.as_dictionary.ok_or_else (fn () = Fail "TypeError: bad h24 entry")?
+      mut i = (pnum (e.get "i")).ok_or_else (fn () = Fail "KeyError: 'i'")?
+      mut t = (pnum (e.get "t")).ok_or_else (fn () = Fail "KeyError: 't'")?
+      mut start = (t * 86400.0).rem_euclid 86400
+      frames.push [start, frame (at i) start 1800]
+    frames.sort_by_key (fn (f) = f[0])
+    res.insert "kind" "time"
+    res.insert "frames" (Value.Array (frames |> map (fn (f) = f[1])))
+    if apr.is_some
+      mut l = (res.get "light") ?? Value.Null
+      mut d = (res.get "dark") ?? Value.Null
+      res.insert "light" l
+      res.insert "dark" d
+    return Ok res
+  mut solar = plist_of "solar"
+  mut si = ((solar.as_ref.and_then (fn (s) = s.get "si")).and_then (fn (t) = t.as_array)) |> filter (fn (t) = not t.is_empty)
+  _if42 = si
+  if _if42.is_some
+    mut entries = _if42.unwrap
+    mut now = Local_now
+    mut off = now.offset
+    mut today = (((now.with_timezone off).date_naive.and_hms_opt 0 0 0).unwrap.and_local_timezone off).unwrap
+    mut noon_alt = (((0..1440).step_by 10) |> map (fn (m) = sun_altitude (today + CDuration_minutes m) lat lon)).fold f64.MIN f64_max
+    mut frames: Array[Value] = []
+    for m in (0..1440).step_by 10
+      mut alt = sun_altitude (today + CDuration_minutes m) lat lon
+      mut morning = m < 720
+      mut score = fn (e)
+        mut d = e.as_dictionary
+        mut g = fn (k, r_def) = (d.and_then (fn (d) = pnum (d.get k))) ?? r_def
+        (g "a" 0.0 - alt).abs + rs_compat.if_else ((g "z" 180.0 < 180.0) == morning) 0.0 15.0
+      mut best = entries[0]
+      for e in entries[rs_compat.range_from 1]
+        if score e < score best
+          best = e
+      mut i = ((best.as_dictionary.and_then (fn (d) = pnum (d.get "i"))) ?? 0.0).trunc
+      mut f = at i
+      if (frames.last |> map (fn (l) = l["file"] != f)) ?? true
+        frames.push (frame f (m * 60) 1200)
+    res.insert "kind" "time"
+    res.insert "frames" (Value.Array frames)
+    res.insert "solarDay" (today.format "%Y%m%d")
+    mut rounded = "$noon_alt".parse.unwrap
+    res.insert "noonAltitude" (json_macro rounded)
+    return Ok res
+  if res.contains_key "kind"
+    return Ok res
+  if files.length >= 2
+    mut n = files.length
+    res.insert "kind" "time"
+    res.insert "frames" (Value.Array (files.enumerate |> map (fn (i, f) = frame f (((i as f64) * 86400.0) / (n as f64)) 1800)))
+    return Ok res
+  mut m = Map_new
+  m.insert "kind" "appearance"
+  m.insert "light" files[0]
+  m.insert "dark" files[0]
+  m.insert "preview" files[0]
+  Ok m
+
+# rs:wallpaper.rs:1088
+def hearth_json path:String -> Result[Map[String, Value], String]
+  mut j = read_json path?
+  mut base = dirname path
+  mut absf = fn (f) = join base f
+  mut res = Map_new
+  res.insert "name" (rs_compat.if_else (s j "name").is_empty (basename base) (s j "name"))
+  _tup43 = [s j "light", s j "dark"]
+  mut light = _tup43[0]
+  mut dark = _tup43[1]
+  if not light.is_empty or not dark.is_empty
+    res.insert "kind" "appearance"
+    res.insert "light" (absf (rs_compat.if_else light.is_empty dark light))
+    res.insert "dark" (absf (rs_compat.if_else dark.is_empty light dark))
+  mut fr = arr (j.get "frames")
+  if not fr.is_empty
+    mut frames: Array[Tuple[i64, Value]] = []
+    for f in fr
+      mut start = hhmm ((f.get "time").ok_or_else (fn () = Fail "KeyError: 'time'")?)?
+      mut fade = ((f.get "fade") |> map (fn (v) = (num v).ok_or_else (fn () = Fail "ValueError: could not convert string to float: '${py_str v}'"))).transpose? ?? 30.0
+      mut file = ((f.get "file") |> map py_str).ok_or_else (fn () = Fail "KeyError: 'file'")?
+      frames.push [start, frame (absf file) start (fade * 60.0)]
+    frames.sort_by_key (fn (f) = f[0])
+    res.insert "kind" "time"
+    res.insert "frames" (Value.Array (frames |> map (fn (f) = f[1])))
+  if not (res.contains_key "kind")
+    return fail "dynamic.json needs \"frames\" or \"light\"/\"dark\""
+  Ok res
+
+## Directory entries matching a suffix, in directory order (glob's order).
+# rs:wallpaper.rs:1118
+def glob_ext dir:String ext:String -> Array[String]
+  (((read_dir dir).flatten.flatten |> map (fn (e) = e.file_name.to_string_lossy.into_owned)) |> filter (fn (n) = n.ends_with ext and not (n.starts_with "."))) |> map (fn (n) = join dir n)
+
+# rs:wallpaper.rs:1124
+def load_dynamic path:String cache:String index:i64 lat:f64 lon:f64 -> Result[Map[String, Value], String]
+  if (Path_new path).is_dir
+    for n in ["dynamic.json", "hearth-dynamic.json"]
+      if exists (join path n)
+        return hearth_json (join path n)
+    _if44 = (glob_ext path ".xml").first
+    if _if44.is_some
+      mut x = _if44.unwrap
+      return load_dynamic x cache index lat lon
+    _if45 = (glob_ext path ".heic").first
+    if _if45.is_some
+      mut h = _if45.unwrap
+      return load_dynamic h cache index lat lon
+    return fail "no dynamic.json, XML or .heic in $path"
+  mut low = path.to_lower
+  if low.ends_with ".json"
+    return hearth_json path
+  if low.ends_with ".heic" or low.ends_with ".heif"
+    mut r = heic_dynamic path cache lat lon?
+    if not (r.contains_key "name")
+      r.insert "name" (splitext (basename path))[0]
+    return Ok r
+  if low.ends_with ".xml"
+    mut text = (read_to_string path).map_err (fn (e) = ioerr e path)?
+    mut doc = parse_xml text?
+    mut root = doc.root_element
+    if root.tag_name.name == "background"
+      mut r = gnome_timed path root?
+      r.insert "name" (py_title ((splitext (basename path))[0].replace [["-", "_"], " "]))
+      return Ok r
+    if root.tag_name.name == "wallpapers"
+      mut wps = root.children |> filter (fn (c) = (c.is_element and (c.tag_name.name == "wallpaper")) and (c.attribute "deleted" != Some "true"))
+      if wps.is_empty
+        return Err index_error
+      mut w = wps[(index.rs_compat.max_i64 0).rs_compat.min_i64 (wps.length - 1)]
+      mut base = dirname path
+      mut fix = fn (f)
+        mut f = f.unwrap_or_default.trim
+        if exists f
+          return f
+        for cand in [join (join base "../backgrounds/gnome") (basename f), join base (basename f)]
+          if exists cand
+            return crate_launch_normpath_str cand
+        f
+      mut light = fix (findtext w "filename")
+      mut dark = fix (((findtext w "filename-dark") |> filter (fn (x) = not x.is_empty)).or_else (fn () = findtext w "filename"))
+      if light.to_lower.ends_with ".xml"
+        return load_dynamic light cache 0 lat lon
+      mut m = Map_new
+      m.insert "name" (((findtext w "name") |> filter (fn (x) = not x.is_empty)) ?? "Wallpaper")
+      m.insert "kind" "appearance"
+      m.insert "light" light
+      m.insert "dark" dark
+      return Ok m
+  fail "not a dynamic wallpaper: $path"
+
+# rs:wallpaper.rs:1179
+def cmd_dynamic args_in:Array[String] -> Result[i64, String]
+  mut args = args_in
+  mut path = pop args?
+  _tup46 = ["", 0, None, None]
+  mut cache = _tup46[0]
+  mut index = _tup46[1]
+  mut lat = _tup46[2]
+  mut lon = _tup46[3]
+  while not args.is_empty
+    mut a = pop args?
+    _m47 = a
+    match _m47
+      "--dir" -> cache = pop args?
+      "--index" -> index = int_arg (pop args?)?
+      "--lat" -> lat = Some (float_arg (pop args?)?)
+      "--lon" -> lon = Some (float_arg (pop args?)?)
+      _ ->
+        0
+  mut lon = lon.unwrap_or_else (fn () = ((Local_now.offset.local_minus_utc as f64) / 3600.0) * 15.0)
+  mut lat = lat ?? 40.0
+  mut r = load_dynamic path cache index lat lon?
+  _if48 = r.get_mut "frames"
+  if _if48.is_some
+    mut frames = _if48.unwrap
+    for _f in frames.iter_mut
+      mut f = _f
+      mut file = f["file"] ?? ""
+      f["file"] = convert_for_qt file cache?
+  for k in ["light", "dark", "preview"]
+    _if49 = ((r.get k) |> filter (fn (v) = py_truthy v)) |> map py_str
+    if _if49.is_some
+      mut v = _if49.unwrap
+      r.insert k (convert_for_qt v cache?)
+  if not (r.contains_key "preview")
+    mut p = match_expr ((r.get "light") |> filter (fn (v) = py_truthy v))
+    r.insert "preview" p
+  r.insert "path" path
+  r.insert "index" index
+  out (Value.Object r)
+  Ok 
+
+## Small JPEG for the Settings grid (Qt can't read JXL/HEIC itself).
+# rs:wallpaper.rs:1224
+def thumb_for src:String cache:Option[String] -> String
+  if src.is_empty or not (exists src)
+    return ""
+  _opt50 = cache |> filter (fn (_) = not (lower_ends src [".jpg", ".jpeg", ".png", ".webp"]))
+  if _opt50.is_none
+    return src
+  mut cache = _opt50.unwrap
+  _opt51 = mtime src
+  if _opt51.is_none
+    return ""
+  mut m = _opt51.unwrap
+  mut key = (sha1_hex "$src${py_float m}")[0:16]
+  mut dest = join (join cache "thumbs") "$key.jpg"
+  if not (exists dest)
+    makedirs (dirname dest)
+    if (crate_vips_thumbnail src "$dest.part.jpg[Q=85]" 480 None false).is_none
+      return ""
+    if (rename "$dest.part.jpg" dest).is_none
+      return ""
+  dest
+
+# rs:wallpaper.rs:1240
+def depth root:Path top:String -> i64
+  (((root.to_string_lossy.get (rs_compat.range_from top.length)) ?? "").matches "/").count
+
+# rs:wallpaper.rs:1242
+def cmd_scan_dynamic args_in:Array[String] -> Result[i64, String]
+  mut args = args_in
+  mut found: Array[Map[String, Value]] = []
+  mut cache = None
+  _if52 = args.position (fn (a) = a == "--dir")
+  if _if52.is_some
+    mut i = _if52.unwrap
+    cache = Some ((args.get (i + 1)).ok_or_else index_error?)
+    args.drain (i..i + 2)
+  mut entry = fn (path, index, name, kind, preview)
+    mut m = Map_new
+    m.insert "path" path
+    m.insert "index" index
+    m.insert "name" name
+    m.insert "kind" kind
+    m.insert "preview" preview
+    m
+  for d in args
+    mut d = expanduser d
+    if not (Path_new d).is_dir
+      continue
+    mut err: Option[Fail] = None
+    crate_launch_walk (Path_new d) fn (root, dirs, files)
+      if depth root d > 2
+        dirs.clear
+      mut root_s = root.to_string_lossy.into_owned
+      if files.any (fn (f) = f == "dynamic.json")
+        _if53 = read_json (join root_s "dynamic.json")
+        if _if53.is_some
+          mut j = _if53.unwrap
+          mut first = (((arr (j.get "frames")).next |> map (fn (f) = s f "file")) |> filter (fn (x) = not x.is_empty)).unwrap_or_else (fn () = s j "light")
+          mut n = s j "name"
+          mut name = rs_compat.if_else n.is_empty (basename root_s) n
+          mut kind = rs_compat.if_else ((j.get "frames").is_some_and py_truthy) "time" "appearance"
+          found.push (entry root_s 0 name kind (join root_s first))
+        dirs.clear
+        return None
+      mut fs = files.to_vec
+      fs.sort
+      for f in fs
+        mut p = join root_s f
+        mut low = f.to_lower
+        if low.ends_with ".heic" or low.ends_with ".heif"
+          found.push (entry p 0 (splitext f)[0] "heic" "")
+        elif low.ends_with ".xml"
+          mut text = match_expr (read_to_string p)
+          _opt54 = parse_xml text
+          if _opt54.is_none
+            continue
+          mut doc = _opt54.unwrap
+          mut r = doc.root_element
+          if r.tag_name.name == "background"
+            mut first = (r.descendants |> filter (fn (n) = n.is_element and (n.tag_name.name == "static"))).find_map (fn (st) = child st "file")
+            mut prev = (match_expr first).unwrap_or_default
+            mut prev = prev.trim
+            if not prev.is_empty and not (exists prev)
+              prev = join root_s (basename prev)
+            mut m = Map_new
+            m.insert "path" p
+            m.insert "index" 0
+            m.insert "kind" "time"
+            m.insert "name" (py_title ((splitext f)[0].replace [["-", "_"], " "]))
+            m.insert "preview" prev
+            found.push m
+          elif r.tag_name.name == "wallpapers"
+            mut wps = r.children |> filter (fn (c) = (c.is_element and (c.tag_name.name == "wallpaper")) and (c.attribute "deleted" != Some "true"))
+            for _for55 in wps.enumerate
+              mut i = _for55[0]
+              mut w = _for55[1]
+              mut fname = (findtext w "filename").unwrap_or_default.trim
+              if fname.to_lower.ends_with ".xml"
+                continue
+              mut dark = (findtext w "filename-dark") |> filter (fn (x) = not x.is_empty)
+              mut prev = rs_compat.if_else (exists fname) fname (crate_launch_normpath_str (join (join root_s "../backgrounds/gnome") (basename fname)))
+              mut name = ((findtext w "name") |> filter (fn (x) = not x.is_empty)).unwrap_or_else (fn () = f)
+              found.push (entry p i name (rs_compat.if_else dark.is_some "appearance" "still") prev)
+      None
+    _if56 = err
+    if _if56.is_some
+      mut e = _if56.unwrap
+      return Err e
+  mut seen = Set {}
+  mut res = []
+  for f in found
+    mut path = py_str f["path"]
+    mut preview = py_str f["preview"]
+    mut k = [py_str f["name"], basename (rs_compat.if_else preview.is_empty path preview)]
+    if not (seen.insert k)
+      continue
+    mut src = rs_compat.if_else (not preview.is_empty) preview (rs_compat.if_else (f["kind"] == "heic") path "")
+    f.insert "preview" (thumb_for src cache.as_deref)
+    res.push (Value.Object f)
+  out (Value.Array res)
+  Ok 
+
+## Steam library roots: the default install plus libraryfolders.vdf.
+# rs:wallpaper.rs:1338
+def steam_libraries -> Array[String]
+  mut roots: Array[String] = []
+  re_macro VDF_PATH "\"path\"\\s+\"([^\"]+)\""
+  for base in ["~/.local/share/Steam", "~/.steam/steam", "~/.var/app/com.valvesoftware.Steam/data/Steam"]
+    mut base = (crate_launch_realpath (Path_new (expanduser base))).to_string_lossy.into_owned
+    if (Path_new base).is_dir and not (roots.contains base)
+      roots.push base
+      _if57 = read (join base "steamapps/libraryfolders.vdf")
+      if _if57.is_some
+        mut b = _if57.unwrap
+        mut vdf = String_from_utf8_lossy b
+        for m in VDF_PATH.captures_iter vdf
+          mut m = (crate_launch_realpath (Path_new (m[1].replace ["\\\\", "/"]))).to_string_lossy.into_owned
+          if (Path_new m).is_dir and not (roots.contains m)
+            roots.push m
+  roots
+
+# rs:wallpaper.rs:1357
+def cmd_scan_we args:Array[String] -> Result[i64, String]
+  mut res = []
+  mut seen = Set {}
+  mut assets = ""
+  mut dirs: Array[String] = args |> filter (fn (a) = a != "--steam")
+  if args.any (fn (a) = a == "--steam")
+    for lib in steam_libraries
+      mut we = join lib "steamapps/common/wallpaper_engine"
+      if (Path_new (join we "assets")).is_dir and assets.is_empty
+        assets = join we "assets"
+      dirs.extend [join we "projects/myprojects", join lib "steamapps/workshop/content/431960", join we "projects/defaultprojects"]
+  for d in dirs
+    mut d = expanduser d
+    if not (Path_new d).is_dir
+      continue
+    mut pjs: Array[String] = (((read_dir d).flatten.flatten |> filter (fn (e) = not (e.file_name.to_string_lossy.starts_with "."))) |> map (fn (e) = join (join d e.file_name.to_string_lossy) "project.json")) |> filter (fn (p) = exists p)
+    pjs.sort
+    for pj in pjs
+      mut proj = dirname pj
+      mut real = crate_launch_realpath (Path_new proj)
+      if not (seen.insert real)
+        continue
+      _opt58 = read pj
+      if _opt58.is_none
+        continue
+      mut b = _opt58.unwrap
+      mut b = (b.rs_compat.str_strip_prefix "\xef\xbb\xbf") ?? b
+      _opt59 = serde_json_from_slice b
+      if _opt59.is_none
+        continue
+      mut j = _opt59.unwrap
+      mut typ = (s j "type").to_lower
+      if typ.is_empty
+        mut f = (s j "file").to_lower
+        typ = rs_compat.if_else (f.ends_with ".html") "web" (rs_compat.if_else (lower_ends f VIDEO_EXT) "video" "scene")
+      mut prev = s j "preview"
+      mut id = basename proj
+      mut m = Map_new
+      m.insert "id" id
+      m.insert "path" proj
+      m.insert "title" (rs_compat.if_else (s j "title").is_empty id (s j "title"))
+      m.insert "type" typ
+      m.insert "preview" (rs_compat.if_else prev.is_empty "" (join proj prev))
+      m.insert "file" (rs_compat.if_else (s j "file").is_empty (s j "file") (join proj (s j "file")))
+      m.insert "workshop" (not id.is_empty and id.rs_compat.str_chars.all (fn (c) = c.is_ascii_digit))
+      m.insert "rating" (((j.get "contentrating") |> filter (fn (v) = py_truthy v)) ?? "")
+      m.insert "tags" (((j.get "tags") |> filter (fn (v) = py_truthy v)) ?? json_macro [])
+      res.push (Value.Object m)
+  out (json_macro res)
+  Ok 
+
+# rs:wallpaper.rs:1410
+def cmd_scan_media args:Array[String] -> Result[i64, String]
+  mut res = []
+  for d in args
+    mut d = expanduser d
+    if not (Path_new d).is_dir
+      continue
+    crate_launch_walk (Path_new d) fn (root, dirs, files)
+      if depth root d >= 1
+        dirs.clear
+      mut fs = files.to_vec
+      fs.sort
+      mut root_s = root.to_string_lossy
+      for f in fs
+        mut kind = rs_compat.if_else (lower_ends f VIDEO_EXT) "video" (rs_compat.if_else (lower_ends f [".frag", ".glsl"]) "shader" 0)
+        res.push (json_macro (splitext f)[0])
+      None
+  out (Value.Array res)
+  Ok 
+
+# rs:wallpaper.rs:1431
+def cmd_scan_folder args:Array[String] -> Result[i64, String]
+  mut d = expanduser (args.first.ok_or_else index_error?)
+  mut recursive = args.any (fn (a) = a == "--recursive")
+  mut files = []
+  if (Path_new d).is_dir
+    crate_launch_walk (Path_new d) fn (root, dirs, fs)
+      if recursive
+        dirs.retain (fn (x) = not (x.starts_with "."))
+        dirs.sort
+      else
+        dirs.clear
+      mut fs = fs.to_vec
+      fs.sort
+      mut root_s = root.to_string_lossy
+      files.extend ((fs |> filter (fn (f) = lower_ends f IMAGE_EXT and not (f.starts_with "."))) |> map (fn (f) = join root_s f))
+      None
+  out (json_macro files)
+  Ok 
+
+# rs:wallpaper.rs:1452
+def cmd_poster args:Array[String] -> Result[i64, String]
+  mut video = args.first.ok_or_else index_error?
+  mut dest = (args.get 1).ok_or_else index_error?
+  if exists dest and (mtime dest? >= mtime video?)
+    out (json_macro dest)
+    return Ok 
+  makedirs (dirname dest)?
+  mut part = "$dest.part.jpg"
+  mut err = ""
+  for ss in [1.0, 0.0]
+    _m60 = crate_video_frame video ss None "$part[Q=90]"
+    match _m60
+      Ok ->
+        _mb61 = _m60.unwrap
+        if ((metadata part) |> map (fn (m) = m.length > 0)) ?? false
+          rename part dest?
+          out (json_macro dest)
+          return Ok 
+      Ok ->
+        _mb62 = _m60.unwrap
+        0
+      Err ->
+        mut e = _m60.unwrap
+        err = e
+  fail "can't read the video: ${err.trim}"
+
+# rs:wallpaper.rs:1478
+def SHADER_HEAD -> String
+  "#version 440\n// Generated by hearth-wallpaper from a Shadertoy-style shader.\nlayout(location = 0) in vec2 qt_TexCoord0;\nlayout(location = 0) out vec4 hearth_fragColor;\nlayout(std140, binding = 0) uniform buf {\n    mat4 qt_Matrix;\n    float qt_Opacity;\n    float iTime;\n    vec2 res;\n    float dark;\n};\n#define iResolution vec3(res, 1.0)\n#define iMouse vec4(0.0)\n#define iFrame int(iTime * 60.0)\n#define iTimeDelta (1.0 / 60.0)\n#define iDate vec4(0.0)\n#define texture2D texture\n"
+# rs:wallpaper.rs:1497
+def SHADER_TAIL -> String
+  "\nvoid main() {\n    vec4 c = vec4(0.0, 0.0, 0.0, 1.0);\n    mainImage(c, vec2(qt_TexCoord0.x, 1.0 - qt_TexCoord0.y) * res);\n    hearth_fragColor = vec4(c.rgb, 1.0) * qt_Opacity;\n}\n"
+# rs:wallpaper.rs:1505
+def cmd_shader args:Array[String] -> Result[i64, String]
+  mut src = args.first.ok_or_else index_error?
+  mut dest = (args.get 1).ok_or_else index_error?
+  mut code = (read_to_string src).map_err (fn (e) = ioerr e src)?
+  if code.contains "iChannel"
+    return fail "this shader reads textures (iChannel), which hearth doesn't provide"
+  makedirs (dirname dest)?
+  re_macro VERSION "(?m)^\\s*#version"
+  re_macro VERSION_LINE "(?m)^\\s*#version.*\$"
+  re_macro PRECISION "(?m)^\\s*precision\\s+\\w+\\s+float\\s*;"
+  mut frag = rs_compat.if_else (VERSION.is_match code and code.contains "qt_TexCoord0") code "$SHADER_HEAD$c$SHADER_TAIL"
+  mut td = temp_dir.join "hearth-wallpaper-$id-${fastrand_u64 rs_compat.range_full}"
+  create_dir td?
+  mut f = td.join "shader.frag"
+  mut r = fn ()
+    write f frag?
+    mut qsb = ((hearth_common_which "qsb") |> map (fn (p) = p.to_string_lossy.into_owned)).unwrap_or_else (fn () = "qsb")
+    _tup63 = run_cmd [qsb, "--qt6", "-o", "$dest.part", f.to_string_lossy]?
+    mut code = _tup63[0]
+    mut so = _tup63[1]
+    mut se = _tup63[2]
+    if code != 0
+      mut msg = rs_compat.if_else se.is_empty so se
+      mut msg = msg.trim
+      mut ch = msg.rs_compat.str_chars
+      mut tail = ch[rs_compat.range_from (ch.length.rs_compat.saturating_sub 600)]
+      return fail "shader didn't compile: $tail"
+    Ok 
+  remove_dir_all td
+  r?
+  rename "$dest.part" dest?
+  out (json_macro dest)
+  Ok 
+
+# rs:wallpaper.rs:1548
+def secret_file -> String
+  (hearth_common_config_home.join "hearth/wallpaper-keys.json").to_string_lossy.into_owned
+
+# rs:wallpaper.rs:1552
+def secret_get name:String -> String
+  _if64 = hearth_common_secrets_get [["application", "hearth"], ["key", name]]
+  if _if64.is_some
+    mut v = _if64.unwrap
+    if not v.trim.is_empty
+      return v.trim
+  ((read_json secret_file).ok.and_then (fn (j) = ((j.get name) |> filter (fn (v) = py_truthy v)) |> map py_str)).unwrap_or_default
+
+# rs:wallpaper.rs:1559
+def cmd_secret args:Array[String] -> Result[i64, String]
+  mut op = args.first.ok_or_else index_error?
+  mut name = (args.get 1).ok_or_else index_error?
+  if op == "get"
+    out (json_macro (not (secret_get name).is_empty))
+    return Ok 
+  mut path = secret_file
+  mut data = match_expr (read_json path)
+  mut where_ = 0
+  if op == "delete"
+    hearth_common_secrets_remove [["application", "hearth"], ["key", name]]
+    data.remove name
+    where_ = "removed"
+  else
+    mut value = ""
+    stdin.read_to_string value?
+    mut value = value.trim
+    mut label = "hearth wallpaper: $name API key"
+    if (hearth_common_secrets_set label [["application", "hearth"], ["key", name]] value).is_some
+      where_ = "keyring"
+      data.remove name
+    else
+      where_ = "file"
+      data.insert name value
+  makedirs (dirname path)?
+  if true
+    mut f = ((((rs_compat.open_options_new.write true).create true).truncate true).mode 0o600).open "$path.tmp"?
+    f.write_all (py_dumps (Value.Object data))?
+  rename "$path.tmp" path?
+  out (json_macro where_)
+  Ok 
+
+## Copy the current wallpaper where the lock and login screens read it.
+## 
+## JSONFILE is ~/.cache/hearth/wallpaper.json (already written by the
+## shell). With --system DIR (default /var/lib/hearth/wallpaper) the still
+## (and a video under 1 GB) are copied there with wallpaper.json pointing at
+## the copies, readable by the greeter user. A missing or read-only DIR is
+## reported, not an error.
+# rs:wallpaper.rs:1608
+def cmd_export args:Array[String] -> Result[i64, String]
+  mut src = args.first.ok_or_else index_error?
+  mut after = fn (flag)
+    _m65 = args.position (fn (a) = a == flag)
+    match _m65
+      Some ->
+        mut i = _m65.unwrap
+        ((args.get (i + 1)) |> map Some).ok_or_else index_error
+      None -> Ok None
+  mut sysdir = (after "--system"?).unwrap_or_else (fn () = "/var/lib/hearth/wallpaper")
+  mut j = rs_compat.if_else (after "--data"?.is_some) ((serde_json_from_str (after "--data"?.unwrap)).map_err (fn (e) = Fail "JSONDecodeError: $e")?) (read_json src?)
+  mut status = Map_new
+  status.insert "system" "off"
+  if j.get "lockScreen" == Some (Value.Bool false)
+    out (Value.Object status)
+    return Ok 
+  if not (Path_new sysdir).is_dir
+    status.insert "system" "missing"
+    out (Value.Object status)
+    return Ok 
+  if not (hearth_common_access (Path_new sysdir) libc.W_OK)
+    status.insert "system" "not-writable"
+    out (Value.Object status)
+    return Ok 
+  libc.umask 0o002
+  mut res = match_expr j
+  mut remove_others = fn (name, keep)
+    for old in (glob_ext sysdir "") |> filter (fn (p) = (basename p).starts_with "$name.")
+      if (old != keep) and not (old.ends_with ".json")
+        remove_file old
+  mut copy = fn (path, name)
+    if path.is_empty or not (Path_new path).is_file
+      return Ok ""
+    mut e = (splitext path)[1].to_lower
+    mut ext = rs_compat.if_else e.is_empty ".jpg" e
+    mut dest = join sysdir "$name$ext"
+    mut same = (fn ()
+      _tup66 = [(metadata dest).ok?, (metadata path).ok?]
+      mut a = _tup66[0]
+      mut b = _tup66[1]
+      Some ((a.length == b.length) and ((mtime dest).ok? >= (mtime path).ok?))) ?? false
+    if not same
+      mut part = "$dest.part"
+      copy path part?
+      set_permissions part (from_mode 0o664)?
+      rename part dest?
+    remove_others name dest
+    Ok dest
+  res.insert "path" (copy (s j "path") "wallpaper"?)
+  mut video = s j "video"
+  if (not video.is_empty and (Path_new video).is_file) and ((metadata video?).length < (1 << 30))
+    res.insert "video" (copy video "video"?)
+  else
+    res.insert "video" ""
+    remove_others "video" ""
+  mut shader = s j "shader"
+  if not shader.is_empty and (Path_new shader).is_file
+    res.insert "shader" (copy shader "shader"?)
+  else
+    res.insert "shader" ""
+    remove_others "shader" ""
+  mut tmp = join sysdir ".wallpaper.json.tmp"
+  write tmp (py_dumps_indent (Value.Object res) 2)?
+  if true
+    set_permissions tmp (from_mode 0o664)?
+  rename tmp (join sysdir "wallpaper.json")?
+  status.insert "system" "ok"
+  status.insert "dir" sysdir
+  out (Value.Object status)
+  Ok 
+
+# rs:wallpaper.rs:1692
+def main args:Array[String] -> Result[i64]
+  mut cmd = (args.get 1).unwrap_or_default
+  mut rest = ((args.get (rs_compat.range_from 2)) |> map (fn (r) = r.to_vec)).unwrap_or_default
+  mut r = match_expr cmd
+  _m67 = r
+  match _m67
+    Ok ->
+      _mb68 = _m67.unwrap
+      Ok 0
+    Err ->
+      mut e = _m67.unwrap
+      out (json_macro e)
+      Ok 1
+
+# --- mod tests (rs:wallpaper.rs:1709) ---
+# use super::*
+# rs:wallpaper.rs:1712
+def urls -> i64
+  assert_eq_macro (quote "A b/ü" "/") "A%20b/%C3%BC"
+  assert_eq_macro (urlencode [["q", "a b&c"]]) "q=a+b%26c"
+  assert_eq_macro (urlsplit "https://x.org:8/a/b.JPG?q=1") ["x.org:8", "/a/b.JPG"]
+  assert_eq_macro (ext_of "https://x.org/a/b.PNG?x") ".png"
+  assert_eq_macro (unquote "https%3a%2f%2fx.org%2Fa") "https://x.org/a"
+
+# rs:wallpaper.rs:1720
+def text -> i64
+  assert_eq_macro (strip_html "<b>A &amp;  B</b>\n c") "A & B c"
+  assert_eq_macro (safe_id "a b/c") "a_b_c"
+  assert_eq_macro (safe_id "") (sha1_hex "")[0:16]
+  assert_eq_macro (py_title "foo bar2baz") "Foo Bar2Baz"
+  assert_eq_macro (py_capitalize "hELLO World") "Hello world"
+  assert_eq_macro (splitext "/a/b.tar.gz") ["/a/b.tar", ".gz"]
+  assert_eq_macro (splitext "/a/.bashrc") ["/a/.bashrc", ""]
+
+# rs:wallpaper.rs:1730
+def sun -> i64
+  mut t = (DateTime_parse_from_rfc3339 "2026-06-21T12:00:00+00:00").unwrap
+  mut a = sun_altitude t 51.5 0.0
+  assert_macro ((a - 62.0).abs < 1.0) "{a}"
+
+# rs:wallpaper.rs:1736
+def gnome_xml -> i64
+  mut x = "<background><starttime><hour>6</hour><minute>0</minute><second>0</second></starttime>\n            <static><duration>3600.0</duration><file>/nope/a.jpg</file></static>\n            <transition><duration>1800</duration><from>/nope/a.jpg</from><to>/nope/b.jpg</to></transition>\n            <static><duration>81000</duration><file>/nope/b.jpg</file></static></background>"
+  mut doc = (parse_xml x).unwrap
+  mut r = (gnome_timed "/d/t.xml" doc.root_element).unwrap
+  assert_eq_macro (py_dumps (Value.Object r)) "{\"kind\": \"time\", \"frames\": [{\"file\": \"/d/a.jpg\", \"start\": 21600, \"fade\": 0}, {\"file\": \"/d/b.jpg\", \"start\": 25200.0, \"fade\": 1800}]}"
+

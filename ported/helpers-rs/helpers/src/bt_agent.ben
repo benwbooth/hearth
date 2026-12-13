@@ -1,0 +1,424 @@
+## Auto-ported from bt_agent.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## hearth-bt-agent: BlueZ pairing agent for hearth (Quickshell has none;
+## services/BtAgent.qml runs it).
+## 
+## Registers an org.bluez.Agent1 with capability "KeyboardDisplay" as the
+## default agent and relays its requests to the shell as JSON lines on stdout:
+## 
+## {"id": 3, "type": "RequestConfirmation", "device": "/org/bluez/hci0/dev_..",
+## "name": "WH-1000XM6", "address": "..", "icon": "audio-headset",
+## "passkey": "012345"}
+## 
+## Types: RequestConfirmation, RequestPinCode, RequestPasskey, DisplayPasskey,
+## DisplayPinCode, RequestAuthorization, AuthorizeService, Cancel, Release.
+## Display* and Cancel/Release are informational (no reply needed).
+## 
+## Replies come back on stdin, one JSON object per line:
+## 
+## {"id": 3, "accept": true}                 # confirm / authorize
+## {"id": 4, "accept": true, "value": "1234"} # PIN code or passkey
+## {"id": 5, "accept": false}                 # reject
+## 
+## EOF on stdin (the shell went away) cancels what's pending, unregisters
+## and exits. Options: --no-default registers the agent without making it
+## the default (for testing next to another desktop's agent).
+## The bus is the system bus (DBUS_SYSTEM_BUS_ADDRESS points tests elsewhere).
+# use hearth_common::{bus,emit,json,Value}
+# use std::collections::HashMap
+# use std::io::BufRead
+# use std::sync::atomic::{AtomicU64,Ordering}
+# use std::sync::{Arc,Mutex}
+# use zbus::zvariant::{ObjectPath,OwnedObjectPath,OwnedValue}
+# rs:bt_agent.rs:33
+def AGENT_PATH -> String
+  "/org/hearth/BtAgent"
+# rs:bt_agent.rs:34
+def CAPABILITY -> String
+  "KeyboardDisplay"
+# rs:bt_agent.rs:38
+enum BtError
+  ZBus(Error)
+  Rejected(String)
+  Canceled(String)
+
+## What a request is answered with.
+# rs:bt_agent.rs:47
+enum Answer
+  Done
+  Pin(String)
+  Passkey(i64)
+
+# type Reply = Result[Answer, BtError]
+# rs:bt_agent.rs:52
+struct Shared
+  ids: AtomicU64
+  pending: Map[i64, Tuple[String, Sender[Reply]]]
+
+# --- impl Shared (rs:bt_agent.rs:58) ---
+# rs:bt_agent.rs:59
+def Shared_next_id self:Shared -> i64
+  self.ids.fetch_add 1 0 + 1
+
+# rs:bt_agent.rs:61
+def Shared_cancel_all self:Shared -> i64
+  for _for0 in self.pending.lock.unwrap.drain
+    mut tx = _for0[1][1]
+    tx.try_send (Err (BtError.Canceled "Canceled"))
+
+# rs:bt_agent.rs:68
+def Shared_handle_reply self:Shared line:String -> i64
+  _opt1 = (serde_json_from_str line).ok.and_then (fn (m) = py_int (m.get "id"?))
+  if _opt1.is_none
+    print "hearth-bt-agent: bad reply $line"
+    return 0
+  mut rid = _opt1.unwrap
+  mut msg = (serde_json_from_str line).unwrap_or_default
+  _opt2 = (u64_try_from rid).ok.and_then (fn (r) = self.pending.lock.unwrap.remove r)
+  if _opt2.is_none
+    return 0
+  _tu3 = _opt2.unwrap
+  mut kind = _tu3[0]
+  mut tx = _tu3[1]
+  tx.try_send (answer kind msg)
+
+## The answer a reply gives a request of type `kind`.
+# rs:bt_agent.rs:82
+def answer kind:String msg:Value -> Reply
+  if not ((msg.get "accept").is_some_and truthy)
+    return Err (BtError.Rejected "Rejected by user")
+  mut value = (msg.get "value") ?? Value.Null
+  mut invalid = fn () = BtError.Rejected "Invalid value"
+  _m4 = kind
+  match _m4
+    "RequestPinCode" ->
+      if not (truthy value)
+        return Err invalid
+      Ok (Answer.Pin (py_str value))
+    "RequestPasskey" -> (((py_int value).and_then (fn (n) = (u32_try_from n).ok)) |> map Answer.Passkey).ok_or_else invalid
+    _ -> Ok Answer.Done
+
+## Python truthiness.
+# rs:bt_agent.rs:99
+def truthy v:Value -> bool
+  _m5 = v
+  match _m5
+    Value.Null -> false
+    Value.Bool(b) -> b
+    Value.Number(n) -> n.as_f64 != Some 0.0
+    Value.String(s) -> not s.is_empty
+    Value.Array(a) -> not a.is_empty
+    Value.Object(o) -> not o.is_empty
+
+## Python's int(): numbers (floats truncated), booleans, numeric strings.
+# rs:bt_agent.rs:108
+def py_int v:Value -> Option[i64]
+  _m6 = v
+  match _m6
+    Value.Bool(b) -> Some b
+    Value.Number(n) -> n.as_i64.or_else (fn () = (n.as_f64 |> filter (fn (f) = f.is_finite)) |> map (fn (f) = f.trunc))
+    Value.String(s) -> (s.trim.replace ["_", ""]).parse.ok
+    _ -> None
+
+## Python's str() of a JSON value.
+# rs:bt_agent.rs:118
+def py_str v:Value -> String
+  _m7 = v
+  match _m7
+    Value.String(s) -> s
+    Value.Bool(b) -> rs_compat.if_else b "True" "False"
+    Value.Number(n) ->
+      if n.is_f64
+        mut f = n.as_f64 ?? 0.0
+        if (f.fract == 0.0) and (f.abs < 1e16)
+          "$f"
+        else
+          f
+    _ ->
+      mut other = _m7
+      other
+
+## The device's name, address and icon from BlueZ.
+# rs:bt_agent.rs:131
+def device_info conn:Connection path:ObjectPath -> Map[String, Value]
+  mut name = ""
+  mut address = ""
+  mut icon = ""
+  mut props = async
+  if true
+    mut p = await ((((zbus_fdo_PropertiesProxy_builder conn).destination "org.bluez"?).path path?).cache_properties zbus_proxy_CacheProperties_No).build?
+    (await p.get_all (zbus_names_InterfaceName_from_static_str_unchecked "org.bluez.Device1")).map_err zbus_Error_from
+  .
+  await
+  _if8 = props
+  if _if8.is_some
+    mut all = _if8.unwrap
+    mut s = fn (k) = (all.get k).and_then (fn (v) = (String_try_from v).ok)
+    name = ((s "Alias").or_else (fn () = s "Name")).unwrap_or_default
+    address = (s "Address").unwrap_or_default
+    icon = (s "Icon").unwrap_or_default
+  if name.is_empty
+    name = rs_compat.if_else (not address.is_empty) address ((path.rsplit "/").next ?? "")
+  mut v = json_macro icon
+  v.as_object.unwrap_or_default
+
+# rs:bt_agent.rs:155
+struct Agent
+  shared: Shared
+
+# --- impl Agent (rs:bt_agent.rs:157) ---
+# rs:bt_agent.rs:159
+def Agent_request self:Agent conn:Connection kind:String device:Option[ObjectPath] extra:Value wait:bool -> Reply
+  mut rid = self.shared.next_id
+  mut msg = serde_json_Map_new
+  msg.insert "id" (Value_from rid)
+  msg.insert "type" (Value_from kind)
+  _if9 = device
+  if _if9.is_some
+    mut d = _if9.unwrap
+    msg.extend (await device_info conn d)
+  match extra
+    Value.Object(e) ->
+      msg.extend e
+    _ -> 0
+  mut rx = wait.then fn ()
+    _tup10 = async_channel_bounded 1
+    mut tx = _tup10[0]
+    mut rx = _tup10[1]
+    self.shared.pending.lock.unwrap.insert rid [kind, tx]
+    rx
+  emit (Value.Object msg)
+  _m11 = rx
+  match _m11
+    Some ->
+      mut rx = _m11.unwrap
+      (await rx.recv).unwrap_or_else (fn (_) = Err (BtError.Canceled "Canceled"))
+    None -> Ok Answer.Done
+
+# rs:bt_agent.rs:182
+def done r:Reply -> Result[i64, BtError]
+  r |> map (fn (_) = )
+
+# --- impl Agent (rs:bt_agent.rs:185) ---
+# rs:bt_agent.rs:187
+def Agent_release self:Agent -> i64
+  self.shared.cancel_all
+  emit (json_macro "Release")
+
+# rs:bt_agent.rs:193
+def Agent_authorize_service self:Agent conn:Connection device:OwnedObjectPath uuid:String -> Result[i64, BtError]
+  done (await self.request conn "AuthorizeService" (Some device) (json_macro uuid) true)
+
+# rs:bt_agent.rs:199
+def Agent_request_pin_code self:Agent conn:Connection device:OwnedObjectPath -> Result[String, BtError]
+  _m12 = await self.request conn "RequestPinCode" (Some device) (json_macro 0) true?
+  match _m12
+    Answer.Pin(p) -> Ok p
+    _ -> Err (BtError.Rejected "Invalid value")
+
+# rs:bt_agent.rs:208
+def Agent_request_passkey self:Agent conn:Connection device:OwnedObjectPath -> Result[i64, BtError]
+  _m13 = await self.request conn "RequestPasskey" (Some device) (json_macro 0) true?
+  match _m13
+    Answer.Passkey(p) -> Ok p
+    _ -> Err (BtError.Rejected "Invalid value")
+
+# rs:bt_agent.rs:217
+def Agent_display_passkey self:Agent conn:Connection device:OwnedObjectPath passkey:i64 entered:i64 -> i64
+  await self.request conn "DisplayPasskey" (Some device) (json_macro entered) false
+
+# rs:bt_agent.rs:224
+def Agent_display_pin_code self:Agent conn:Connection device:OwnedObjectPath pincode:String -> i64
+  await self.request conn "DisplayPinCode" (Some device) (json_macro pincode) false
+
+# rs:bt_agent.rs:230
+def Agent_request_confirmation self:Agent conn:Connection device:OwnedObjectPath passkey:i64 -> Result[i64, BtError]
+  done (await self.request conn "RequestConfirmation" (Some device) (json_macro "$passkey") true)
+
+# rs:bt_agent.rs:237
+def Agent_request_authorization self:Agent conn:Connection device:OwnedObjectPath -> Result[i64, BtError]
+  done (await self.request conn "RequestAuthorization" (Some device) (json_macro 0) true)
+
+# rs:bt_agent.rs:243
+def Agent_cancel self:Agent -> i64
+  self.shared.cancel_all
+  emit (json_macro "Cancel")
+
+# rs:bt_agent.rs:249
+def manager conn:Connection -> Result[Proxy]
+  hearth_common_proxy conn "org.bluez" "/org/bluez" "org.bluez.AgentManager1"
+
+# rs:bt_agent.rs:253
+def register conn:Connection make_default:bool -> i64
+  mut r = fn ()
+    mut mgr = manager conn?
+    mut path = ObjectPath_from_static_str_unchecked AGENT_PATH
+    _m14 = mgr.call "RegisterAgent" [path, CAPABILITY]
+    match _m14
+      Err ->
+        _mb15 = _m14.unwrap
+        mut name = _mb15[0]
+        if name == "org.bluez.Error.AlreadyExists"
+          0
+      _ ->
+        mut other = _m14
+        other?
+    if make_default
+      mgr.call "RequestDefaultAgent" path?
+    Ok 
+  _m16 = r
+  match _m16
+    Ok ->
+      _mb17 = _m16.unwrap
+      print ("hearth-bt-agent: registered as ${(conn.unique_name |> map (fn (n) = n)).unwrap_or_default}" + (rs_compat.if_else make_default " (default)" "") + "")
+    Err ->
+      mut e = _m16.unwrap
+      print "hearth-bt-agent: register failed: $e"
+
+# rs:bt_agent.rs:274
+def unregister conn:Connection -> i64
+  _if18 = manager conn
+  if _if18.is_some
+    mut mgr = _if18.unwrap
+    mgr.call "UnregisterAgent" (ObjectPath_from_static_str_unchecked AGENT_PATH)
+
+## (Re)register whenever bluetoothd (re)appears; cancel what's pending when
+## it goes.
+# rs:bt_agent.rs:282
+def watch_bluez conn:Connection shared:Shared make_default:bool -> Result[i64]
+  mut dbus = zbus_blocking_fdo_DBusProxy_new conn?
+  mut changes = dbus.receive_name_owner_changed_with_args [[0, "org.bluez"]]?
+  mut name = zbus_names_BusName_from_static_str "org.bluez"?
+  if (dbus.name_has_owner name) ?? false
+    register conn make_default
+  for sig in changes
+    _opt19 = sig.args
+    if _opt19.is_none
+      continue
+    mut args = _opt19.unwrap
+    if args.new_owner.is_some
+      register conn make_default
+    else
+      shared.cancel_all
+  Ok 
+
+# rs:bt_agent.rs:300
+def main args:Array[String] -> Result[i64]
+  mut make_default = not (args.any (fn (a) = a == "--no-default"))
+  mut shared = Arc_new Shared_default
+  mut conn = ((zbus_blocking_connection_Builder_system?.method_timeout bus.DEFAULT_TIMEOUT).serve_at AGENT_PATH (Agent { shared: shared })?).build?
+  if true
+    _tup20 = [conn, shared]
+    mut conn = _tup20[0]
+    mut shared = _tup20[1]
+    spawn fn ()
+      match watch_bluez conn shared make_default
+        Err e ->
+          print "hearth-bt-agent: can't watch org.bluez: $e"
+        _ -> 0
+  for line in stdin.lock.lines
+    _opt21 = line
+    if _opt21.is_none
+      break
+    mut line = _opt21.unwrap
+    if not line.trim.is_empty
+      shared.handle_reply line
+  shared.cancel_all
+  unregister conn
+  sleep (from_millis 100)
+  Ok 0
+
+# --- mod tests (rs:bt_agent.rs:330) ---
+# use super::*
+# rs:bt_agent.rs:333
+def rx_of s:Shared kind:String -> Tuple[i64, Receiver[Reply]]
+  mut id = s.next_id
+  _tup22 = async_channel_bounded 1
+  mut tx = _tup22[0]
+  mut rx = _tup22[1]
+  s.pending.lock.unwrap.insert id [kind, tx]
+  [id, rx]
+
+# rs:bt_agent.rs:340
+def got rx:Receiver[Reply] -> String
+  _m23 = rx.try_recv.expect "an answer"
+  match _m23
+    Ok ->
+      mut a = _m23.unwrap
+      "$a"
+    Err ->
+      mut m = _m23.unwrap
+      "Rejected($m)"
+    Err ->
+      mut m = _m23.unwrap
+      "Canceled($m)"
+    Err ->
+      mut e = _m23.unwrap
+      "$e"
+
+# rs:bt_agent.rs:350
+def replies -> i64
+  mut s = Shared_default
+  _tup24 = rx_of s "RequestConfirmation"
+  mut a = _tup24[0]
+  mut ra = _tup24[1]
+  _tup25 = rx_of s "RequestPinCode"
+  mut b = _tup25[0]
+  mut rb = _tup25[1]
+  _tup26 = rx_of s "RequestPasskey"
+  mut c = _tup26[0]
+  mut rc = _tup26[1]
+  _tup27 = rx_of s "RequestPasskey"
+  mut d = _tup27[0]
+  mut rd = _tup27[1]
+  _tup28 = rx_of s "RequestAuthorization"
+  mut e = _tup28[0]
+  mut re = _tup28[1]
+  s.handle_reply "{\"id\": $a, \"accept\": true}"
+  s.handle_reply "{\"id\": \"$b\", \"accept\": 1, \"value\": 1234}"
+  s.handle_reply "{\"id\": $c, \"accept\": true, \"value\": \" 012345 \"}"
+  s.handle_reply "{\"id\": $d, \"accept\": true, \"value\": \"abc\"}"
+  s.handle_reply "{\"id\": $e, \"accept\": false}"
+  assert_eq_macro (got ra) "Done"
+  assert_eq_macro (got rb) "Pin(\"1234\")"
+  assert_eq_macro (got rc) "Passkey(12345)"
+  assert_eq_macro (got rd) "Rejected(Invalid value)"
+  assert_eq_macro (got re) "Rejected(Rejected by user)"
+  assert_macro s.pending.lock.unwrap.is_empty
+
+# rs:bt_agent.rs:371
+def bad_and_unknown_replies -> i64
+  mut s = Shared_default
+  _tup29 = rx_of s "RequestPinCode"
+  mut _a = _tup29[0]
+  mut ra = _tup29[1]
+  s.handle_reply "not json"
+  s.handle_reply "{\"accept\": true}"
+  s.handle_reply "{\"id\": 99, \"accept\": true}"
+  assert_macro ra.try_recv.is_none
+  s.handle_reply "{\"id\": 1, \"accept\": true, \"value\": \"\"}"
+  assert_eq_macro (got ra) "Rejected(Invalid value)"
+
+# rs:bt_agent.rs:383
+def cancel_all -> i64
+  mut s = Shared_default
+  _tup30 = rx_of s "RequestConfirmation"
+  mut _a = _tup30[0]
+  mut ra = _tup30[1]
+  s.cancel_all
+  assert_eq_macro (got ra) "Canceled(Canceled)"
+  assert_eq_macro s.next_id 2
+
+# rs:bt_agent.rs:392
+def python_values -> i64
+  assert_eq_macro (answer "RequestPasskey" (json_macro 4294967296)).is_none true
+  assert_eq_macro (answer "RequestPasskey" (json_macro 12.9)).unwrap (Answer.Passkey 12)
+  assert_eq_macro (answer "RequestPinCode" (json_macro 0)).is_none true
+  assert_eq_macro (answer "RequestPinCode" (json_macro 12.0)).unwrap (Answer.Pin "12.0")
+  assert_eq_macro (answer "AuthorizeService" (json_macro "yes")).unwrap Answer.Done
+

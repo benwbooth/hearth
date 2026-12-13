@@ -1,0 +1,294 @@
+## Auto-ported from Displays.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml:Displays.qml:20 (Singleton)
+ui.Singleton
+  id = root
+  mut live: Any = ({ }
+  mut parsed: Any = ({ }
+  saved: Any = { void Settings.data; return Settings.data.displays or null; }
+  names: Any = Object.keys(live).sort()
+  states: Any = { const out = { }; for(const n of root.names) out[n] = root.stateFor(n); return out; }
+  # qml:Displays.qml:35
+  def modeString m:Any -> Any
+    { return ` $ { m.width } x $ { m.height } @ $ {(m.refresh_rate / 1000).toFixed(3) } `; }
+  # qml:Displays.qml:36
+  def stateFor n:Any -> Any
+    { const o = root.live[n]; const s = root.saved and root.saved[n]; if(s) return Object.assign({ }, s); const p = root.parsed[n] or { }; const l = o.logical; const m = o.current_mode != = null and o.current_mode != = undefined ? o.modes[o.current_mode] :(o.modes.find(x => x.is_preferred) or o.modes[0]); return { on : !!l, mode : m ? modeString(m) : "", scale : l ? Math.round(l.scale * 1e6) / 1e6 : 1, x : l ? l.x : 0, y : l ? l.y : 0, transform : l ?({ Normal : "normal", "90" : "90", "180" : "180", "270" : "270" })[l.transform] or "normal" : "normal", vrr : o.vrr_enabled ?(p.vrr == = "always" ? "always" : "on-demand") :(p.vrr or "off"), hdr : !!p.hdr, sdrBrightness : p.sdrBrightness or 400, maxLuminance : p.maxLuminance or 800, colorProfile : p.colorProfile or "srgb" }; }
+  # qml:Displays.qml:57
+  def describe n:Any -> Any
+    { const o = root.live[n]; if(!o) return n; const mk =[o.make, o.model].filter(x => x and x != = "Unknown").join(" "); return mk ? ` $ { mk }($ { n }) ` : n; }
+  # qml:Displays.qml:64
+  def logicalSize st:Any -> Any
+    { const m =(st.mode or "").match(/ ^(\ d +) x(\ d +) /); let w = m ? + m[1] : 1920, h = m ? + m[2] : 1080; if(st.transform == = "90" or st.transform == = "270") { const t = w; w = h; h = t; } const sc = st.scale or 1; return { w : Math.round(w / sc), h : Math.round(h / sc) }; }
+  # qml:Displays.qml:72
+  def refresh -> Any
+    { Compositor.arborRequest("Outputs", r => { if(r.Ok and r.Ok.Outputs) root.live = r.Ok.Outputs; }); }
+  Component.onCompleted = if(Compositor.isArbor) refresh()
+  # qml:Displays.qml:76 (Timer)
+  ui.Timer
+    interval = 5000
+    repeat = true
+    running = Compositor.isArbor and !root.pending
+    onTriggered = root.refresh()
+  arborConfig: String = ArborConfig.mainConfig
+  # qml:Displays.qml:80 (FileView)
+  ui.FileView
+    path = Compositor.isArbor ? root.arborConfig : ""
+    blockLoading = false
+    printErrors = false
+    watchChanges = true
+    onFileChanged = reload()
+    onLoaded = root.parsed = root.parseOutputs(text())
+  # qml:Displays.qml:88
+  def parseOutputs text:Any -> Any
+    { const out = { }; const t = text.replace(/ \ / \ /[^ \ n] * / g, ""); const re = / ^ \ s * output \ s + "([^"] +) "\s*\{/gm;
+        let m;
+        while ((m = re.exec(t))) {
+            let i = re.lastIndex, depth = 1;
+            const start = i;
+            for (; i < t.length && depth > 0; i++) { if (t[i] === " { ") depth++; else if (t[i] === " } ") depth--; }
+            const body = t.slice(start, i - 1);
+            if (out[m[1]]) continue;          // the first block for an output wins
+            const p = {};
+            const hdr = body.match(/hdr\s*\{([^}]*)\}/);
+            if (hdr && !/\boff\b/.test(hdr[1])) {
+                p.hdr = true;
+                const sb = hdr[1].match(/sdr-brightness\s+([\d.]+)/);
+                const ml = hdr[1].match(/max-luminance\s+([\d.]+)/);
+                if (sb) p.sdrBrightness = +sb[1];
+                if (ml) p.maxLuminance = +ml[1];
+            }
+            const cp = body.match(/color-profile\s+"([^ "]+)" /); if(cp) p.colorProfile = cp[1]; const vrr = body.match(/ variable - refresh - rate([^ \ n;] *) /); if(vrr) p.vrr = / on - demand \ s *= \ s * true /.test(vrr[1]) ? "on-demand" : "always"; out[m[1]] = p; }
+# qml:Displays.qml:118 (function)
+ui.function
+# qml:Displays.qml:118 (kdlFor)
+ui.kdlFor
+# qml:Displays.qml:118 (()
+ui.(
+# qml:Displays.qml:118 (all)
+ui.all
+# qml:Displays.qml:118 ())
+ui.)
+  ):
+  $:
+  $:
+  $:
+  $:
+  $:
+  $:
+  ):
+  $:
+# qml:Displays.qml:137 (lines.push)
+ui.lines.push
+# qml:Displays.qml:137 (()
+ui.(
+# qml:Displays.qml:137 (})
+ui.}
+# qml:Displays.qml:137 ())
+ui.)
+# qml:Displays.qml:137 (;)
+ui.;
+# qml:Displays.qml:138 (})
+ui.}
+# qml:Displays.qml:139 (return)
+ui.return
+# qml:Displays.qml:139 (lines.join)
+ui.lines.join
+# qml:Displays.qml:139 (()
+ui.(
+# qml:Displays.qml:139 (\n)
+ui.\n
+# qml:Displays.qml:139 ())
+ui.)
+# qml:Displays.qml:139 (;)
+ui.;
+# qml:Displays.qml:140 (})
+ui.}
+# qml:Displays.qml:143 (function)
+ui.function
+# qml:Displays.qml:143 (send)
+ui.send
+# qml:Displays.qml:143 (()
+ui.(
+# qml:Displays.qml:143 (name)
+ui.name
+# qml:Displays.qml:143 (,)
+ui.,
+# qml:Displays.qml:143 (action)
+ui.action
+# qml:Displays.qml:143 ())
+ui.)
+  (:
+    Output = { output : name, action : action }
+  =>:
+# qml:Displays.qml:148 (function)
+ui.function
+# qml:Displays.qml:148 (sendState)
+ui.sendState
+# qml:Displays.qml:148 (()
+ui.(
+# qml:Displays.qml:148 (name)
+ui.name
+# qml:Displays.qml:148 (,)
+ui.,
+# qml:Displays.qml:148 (s)
+ui.s
+# qml:Displays.qml:148 (,)
+ui.,
+# qml:Displays.qml:148 (old)
+ui.old
+# qml:Displays.qml:148 ())
+ui.)
+  ):
+  ? = @([\ d.] +)) ? $ /); if(m and(!old or old.mode != = s.mode)) send(name, { Mode : { mode : { Specific : { width : + m[1], height : + m[2], refresh : m[3] ? + m[3] : null } } } }
+  ,:
+    Scale = { scale : { Specific : Number(s.scale) } }
+  ,:
+    Transform = { transform : s.transform == = "normal" ? "Normal" : s.transform }
+  ,:
+    Position = { position : { Specific : { x : Math.round(s.x), y : Math.round(s.y) } } }
+  ,:
+    Vrr = { vrr : { vrr : s.vrr != = "off", on_demand : s.vrr == = "on-demand" } }
+# qml:Displays.qml:162 (property)
+ui.property
+# qml:Displays.qml:162 (bool)
+ui.bool
+# qml:Displays.qml:162 (pending)
+ui.pending
+# qml:Displays.qml:162 (:)
+ui.:
+# qml:Displays.qml:162 (false)
+ui.false
+# qml:Displays.qml:163 (property)
+ui.property
+# qml:Displays.qml:163 (int)
+ui.int
+# qml:Displays.qml:163 (secondsLeft)
+ui.secondsLeft
+# qml:Displays.qml:163 (:)
+ui.:
+# qml:Displays.qml:163 (0)
+ui.0
+# qml:Displays.qml:164 (property)
+ui.property
+# qml:Displays.qml:164 (var)
+ui.var
+# qml:Displays.qml:164 (before)
+ui.before
+# qml:Displays.qml:164 (:)
+ui.:
+# qml:Displays.qml:164 (null)
+ui.null
+# qml:Displays.qml:165 (property)
+ui.property
+# qml:Displays.qml:165 (var)
+ui.var
+# qml:Displays.qml:165 (beforeStates)
+ui.beforeStates
+# qml:Displays.qml:165 (:)
+ui.:
+# qml:Displays.qml:165 (()
+ui.(
+# qml:Displays.qml:165 ())
+ui.)
+# qml:Displays.qml:166 (property)
+ui.property
+# qml:Displays.qml:166 (string)
+ui.string
+# qml:Displays.qml:166 (error)
+ui.error
+# qml:Displays.qml:166 (:)
+ui.:
+# qml:Displays.qml:166 ()
+ui.
+# qml:Displays.qml:167 (readonly)
+ui.readonly
+# qml:Displays.qml:167 (property)
+ui.property
+# qml:Displays.qml:167 (string)
+ui.string
+# qml:Displays.qml:167 (fileName)
+ui.fileName
+# qml:Displays.qml:167 (:)
+ui.:
+# qml:Displays.qml:167 (arbor-displays.kdl)
+ui.arbor-displays.kdl
+# qml:Displays.qml:169 (function)
+ui.function
+# qml:Displays.qml:169 (apply)
+ui.apply
+# qml:Displays.qml:169 (()
+ui.(
+# qml:Displays.qml:169 (next)
+ui.next
+# qml:Displays.qml:169 ())
+ui.)
+  (:
+  ) = null
+  =>:
+# qml:Displays.qml:183 ())
+ui.)
+# qml:Displays.qml:183 (;)
+ui.;
+# qml:Displays.qml:184 (})
+ui.}
+# qml:Displays.qml:185 (function)
+ui.function
+# qml:Displays.qml:185 (keep)
+ui.keep
+# qml:Displays.qml:185 (()
+ui.(
+# qml:Displays.qml:185 ())
+ui.)
+# qml:Displays.qml:189 (function)
+ui.function
+# qml:Displays.qml:189 (revert)
+ui.revert
+# qml:Displays.qml:189 (()
+ui.(
+# qml:Displays.qml:189 ())
+ui.)
+  ):
+  else:
+# qml:Displays.qml:204 (function)
+ui.function
+# qml:Displays.qml:204 (resetAll)
+ui.resetAll
+# qml:Displays.qml:204 (()
+ui.(
+# qml:Displays.qml:204 ())
+ui.)
+  ) = null
+# qml:Displays.qml:210 (Timer)
+ui.Timer
+  id = refreshSoon
+  interval = 1200
+  onTriggered = root.refresh()
+# qml:Displays.qml:211 (Timer)
+ui.Timer
+  id = countdown
+  interval = 1000
+  repeat = true
+  onTriggered = { root.secondsLeft - -; if(root.secondsLeft <= 0) root.revert(); }
+# qml:Displays.qml:221 (IpcHandler)
+ui.IpcHandler
+  target = "displays"
+  # qml:Displays.qml:223
+  def keep -> Any
+    : void { root.keep(); }
+  # qml:Displays.qml:224
+  def revert -> Any
+    : void { root.revert(); }
+  # qml:Displays.qml:225
+  def state -> Any
+    : string { return JSON.stringify(root.states, null, 2); }
+  # qml:Displays.qml:227
+  def apply json:Any ::Any string:Any -> Any
+    : string { const ch = JSON.parse(json); const next = { }; for(const n in ch) next[n] = Object.assign({ }, root.states[n], ch[n]); root.apply(next); return "ok"; }
+# qml:Displays.qml:235 (})
+ui.}

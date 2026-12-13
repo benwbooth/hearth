@@ -1,0 +1,182 @@
+## Auto-ported from Osd.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Effects
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml_import Quickshell . Wayland
+# qml_import Quickshell . Services . Pipewire
+# qml_import ../widgets
+# qml_import ../services
+# qml_import ..
+# qml:Osd.qml:17 (Scope)
+ui.Scope
+  id = root
+  mut icon: String = ""
+  mut value: i64 = 0
+  mut muted: bool = false
+  mut showing: bool = false
+  onShowingChanged = ShellState.osdShowing = showing
+  mut armed: bool = false
+  # qml:Osd.qml:28 (Timer)
+  ui.Timer
+    id = armTimer
+    interval = 1500
+    running = true
+    onTriggered = root.armed = true
+  sink: PwNode = Pipewire.defaultAudioSink
+  onSinkChanged = { root.armed = false; armTimer.restart(); }
+  # qml:Osd.qml:38 (PwObjectTracker)
+  ui.PwObjectTracker
+    objects = root.sink ?[root.sink] :[]
+  # qml:Osd.qml:42
+  def show icon:Any value:Any muted:Any title:Any -> Any
+    { root.title = title or ""; root.icon = icon; root.value = value; root.muted = muted; root.showing = true; if(!root.held) hideTimer.restart(); }
+  mut held: bool = false
+  onHeldChanged = if(held) hideTimer.stop()
+  # qml:Osd.qml:57
+  def setLevel v:Any -> Any
+    { v = Math.max(0, Math.min(1, v)); if(root.title == = "Display") { Brightness.setAll(Math.round(v * 100), true); } else if(root.sink and root.sink.audio) { root.sink.audio.muted = false; root.sink.audio.volume = Math.round(v * 100) / 100; } }
+  # qml:Osd.qml:66
+  def stepLevel n:Any -> Any
+    { if(root.title == = "Display") Brightness.step(5 * n, true); else root.setLevel(Math.round((root.value + 0.05 * n) * 20) / 20); }
+  # qml:Osd.qml:71
+  def showVolume -> Any
+    { if(!root.armed or !root.sink or !root.sink.audio) return; if(Date.now() < ShellState.osdQuietUntil) return; const a = root.sink.audio; const v = a.volume; const icon = a.muted or v <= 0 ? "audio-volume-muted" : v < 0.34 ? "audio-volume-low" : v < 0.67 ? "audio-volume-medium" : "audio-volume-high"; root.show(icon + "-symbolic", v, a.muted, "Sound"); }
+  # qml:Osd.qml:83 (Connections)
+  ui.Connections
+    target = root.sink ? root.sink.audio : null
+    # qml:Osd.qml:85
+    def onVolumeChanged -> Any
+      { root.showVolume(); }
+    # qml:Osd.qml:86
+    def onMutedChanged -> Any
+      { root.showVolume(); }
+  # qml:Osd.qml:89 (Connections)
+  ui.Connections
+    target = Brightness
+    # qml:Osd.qml:91
+    def onOsd percent:Any -> Any
+      { root.show((percent >= 50 ? "brightness-high" : "brightness-low") + "-symbolic", percent / 100, false, "Display"); }
+  # qml:Osd.qml:96 (Timer)
+  ui.Timer
+    id = hideTimer
+    interval = 1500
+    onTriggered = root.showing = false
+  # qml:Osd.qml:104 (IpcHandler)
+  ui.IpcHandler
+    target = "osd"
+    # qml:Osd.qml:106
+    def preview value:Any ::Any real:Any title:Any ::Any string:Any -> Any
+      : void { root.show(title == = "Display" ? "brightness-high-symbolic" : "audio-volume-medium-symbolic", value, false, title or "Sound"); }
+  mut title: String = ""
+  # qml:Osd.qml:118 (PanelWindow)
+  ui.PanelWindow
+    id = win
+    screen = Compositor.focusedScreen
+    anchors.top = true
+    anchors.right = true
+    margins.top = Math.round(6 * Theme.pt) - frame.shadowPad
+    margins.right = Math.round(8 * Theme.pt) - frame.shadowPad
+    exclusionMode = ExclusionMode.Normal
+    exclusiveZone = 0
+    WlrLayershell.layer = WlrLayer.Overlay
+    WlrLayershell.namespace = "hearth-osd"
+    WlrLayershell.keyboardFocus = WlrKeyboardFocus.None
+    color = "transparent"
+    implicitWidth = frame.width + 2 * frame.shadowPad
+    implicitHeight = frame.height + 2 * frame.shadowPad
+    visible = frame.opacity > 0
+    mask:
+      # qml:Osd.qml:136 (Region)
+      ui.Region
+        item = root.showing ? frame : null
+    # qml:Osd.qml:138 (GlassFrame)
+    ui.GlassFrame
+      id = frame
+      x = shadowPad
+      y = shadowPad
+      width = Math.round(300 * Theme.pt)
+      height = Math.round(62 * Theme.pt)
+      radius = Math.round(18 * Theme.pt)
+      opacity = root.showing ? 1 : 0 Behavior on
+      opacity:
+        duration = root.showing ? 120 : 260
+        type = Easing.OutCubic
+    transform:
+      # qml:Osd.qml:147 (Translate)
+      ui.Translate
+        x = 0.001
+        y = 0.001
+    # qml:Osd.qml:149 (Label)
+    ui.Label
+      x = Math.round(14 * Theme.pt)
+      y = Math.round(9 * Theme.pt)
+      text = root.title
+      font.pointSize = Theme.menuSmallFontSize
+      font.weight = Font.DemiBold
+    # qml:Osd.qml:156 (Label)
+    ui.Label
+      anchors.right = parent.right
+      anchors.rightMargin = Math.round(14 * Theme.pt)
+      y = Math.round(9 * Theme.pt)
+      text = root.muted ? "Muted" : Math.round(root.value * 100) + "%"
+      color = Theme.fgSecondary
+      font.pointSize = Theme.menuSmallFontSize
+    # qml:Osd.qml:166 (MouseArea)
+    ui.MouseArea
+      anchors.fill = parent
+      hoverEnabled = true
+      enabled = root.showing
+      onContainsMouseChanged = root.held = containsMouse or pressed
+      onPressedChanged = root.held = containsMouse or pressed
+      # qml:Osd.qml:172
+      def levelAt mx:Any -> Any
+        { return(mx - track.x) / track.width; }
+      onPressed = mouse => root.setLevel(levelAt(mouse.x))
+      onPositionChanged = mouse => { if(pressed) root.setLevel(levelAt(mouse.x)); }
+      # qml:Osd.qml:175 (WheelNotches)
+      ui.WheelNotches
+        id = osdNotches
+      onWheel = w => { const n = osdNotches.feed(w); if(n) root.stepLevel(n); }
+    # qml:Osd.qml:178 (Item)
+    ui.Box
+      id = track
+      x = Math.round(12 * Theme.pt)
+      width = parent.width - 2 * x
+      height = Math.round(22 * Theme.pt)
+      anchors.bottom = parent.bottom
+      anchors.bottomMargin = Math.round(10 * Theme.pt)
+      # qml:Osd.qml:185 (Rectangle)
+      ui.Rect
+        anchors.fill = parent
+        radius = height / 2
+        color = Theme.dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.08)
+      # qml:Osd.qml:190 (Rectangle)
+      ui.Rect
+        width = Math.max(height, parent.width *(root.muted ? 0 : Math.max(0, Math.min(1, root.value))))
+        height = parent.height
+        radius = height / 2
+        color = Theme.dark ? Qt.rgba(1, 1, 1, 0.92) : "#ffffff"
+        border.color = Theme.dark ? "transparent" : Qt.rgba(0, 0, 0, 0.06) Behavior on
+        width:
+          duration = 110
+          type = Easing.OutCubic
+    # qml:Osd.qml:198 (Icon)
+    ui.Icon
+      x = 5
+      anchors.verticalCenter = parent.verticalCenter
+      implicitSize = 14
+      name = root.icon
+      layer.enabled = true
+      layer.effect:
+        # qml:Osd.qml:205 (MultiEffect)
+        ui.MultiEffect
+          brightness = - 1
+          saturation = - 1
+      opacity = 0.55
+# qml:Osd.qml:210 (})
+ui.}
+# qml:Osd.qml:211 (})
+ui.}

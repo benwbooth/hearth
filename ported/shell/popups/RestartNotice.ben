@@ -1,0 +1,28 @@
+## Auto-ported from RestartNotice.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml:RestartNotice.qml:10 (Scope)
+ui.Scope
+  id = root
+  path: String = (Quickshell.env("XDG_RUNTIME_DIR") or "/run/user/1000") + "/hearth/restart-reason"
+  mut kind: String = ""
+  mut detail: String = ""
+  live: bool = Quickshell.env("HEARTH_SESSION_DRYRUN") != = "1"
+  # qml:RestartNotice.qml:20 (FileView)
+  ui.FileView
+    id = reason
+    path = root.live ? root.path : ""
+    printErrors = false
+    onLoaded = { const lines = text().split("\n"); root.kind =(lines[0] or "").trim(); root.detail = lines.slice(1).join(" ").trim(); if(root.kind) { remover.running = true; announce.restart(); } }
+  # qml:RestartNotice.qml:35 (Process)
+  ui.Process
+    id = remover
+    command = ["hearth-sys", "rm", root.path]
+  # qml:RestartNotice.qml:39 (Timer)
+  ui.Timer
+    id = announce
+    interval = 2500
+    onTriggered = { const v = Quickshell.env("HEARTH_VERSION") or ""; const update = root.kind == = "update"; const cmd =["hearth-sys", "notify"]; if(update) cmd.push("-e"); cmd.push("-a", "Hearth", "-i", update ? "system-software-update" : "dialog-warning", update ? "Hearth was updated" : "Hearth restarted after a crash", update ? "A new version of the desktop shell is running" +(v ? " (" + v + ")" : "") + "." :(root.detail or "It stopped unexpectedly and was started again.") + " Details: journalctl --user -u devloop-hearth"); Quickshell.execDetached(cmd); }

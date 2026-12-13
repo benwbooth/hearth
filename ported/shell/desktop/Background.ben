@@ -1,0 +1,130 @@
+## Auto-ported from Background.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml_import Quickshell . Wayland
+# qml_import ../services
+# qml_import ../widgets
+# qml_import ..
+# qml:Background.qml:16 (PanelWindow)
+ui.PanelWindow
+  id = win
+  mut modelData: Any = None
+  screen = modelData
+  output: String = modelData.name
+  view: Any = Wallpaper.views[output] or null
+  kind: String = view ? view.kind : "still"
+  paused: bool = { void Wallpaper.covered; void Wallpaper.pauseReason; return Wallpaper.paused(output); }
+  px: size = Qt.size(Math.round(width *(modelData.devicePixelRatio or 1)), Math.round(height *(modelData.devicePixelRatio or 1)))
+  WlrLayershell.layer = WlrLayer.Background
+  WlrLayershell.namespace = "hearth-wallpaper"
+  WlrLayershell.keyboardFocus = WlrKeyboardFocus.None
+  exclusionMode = ExclusionMode.Ignore
+  anchors:
+    top = true
+    bottom = true
+    left = true
+    right = true
+  color = "transparent"
+  visible = !(kind == = "we" and we.up)
+  mask:
+    # qml:Background.qml:40 (Region)
+    ui.Region
+      item = about.visible ? about : null
+  # qml:Background.qml:42 (WallpaperView)
+  ui.WallpaperView
+    anchors.fill = parent
+    view = win.view
+    px = win.px
+    paused = win.paused
+    posters = true
+  # qml:Background.qml:53 (MouseArea)
+  ui.MouseArea
+    id = about
+    meta: Any = Wallpaper.about(win.view)
+    visible = !!meta and win.kind == = "still"
+    anchors.right = parent.right
+    anchors.top = parent.top
+    anchors.rightMargin = Math.round(12 * Theme.pt)
+    anchors.topMargin = (Settings.mac ? Theme.menuBarHeight : 0) + Math.round(10 * Theme.pt)
+    width = aboutRow.implicitWidth + Math.round(20 * Theme.pt)
+    height = Math.round(26 * Theme.pt)
+    hoverEnabled = true
+    cursorShape = Qt.PointingHandCursor
+    onClicked = Wallpaper.openLink(meta.link)
+    transform:
+      # qml:Background.qml:66 (Translate)
+      ui.Translate
+        x = 0.001
+        y = 0.001
+    # qml:Background.qml:67 (Rectangle)
+    ui.Rect
+      anchors.fill = parent
+      radius = height / 2
+      color = Qt.rgba(0, 0, 0, about.containsMouse ? 0.55 : 0.35)
+      border.color = Qt.rgba(1, 1, 1, 0.18) Behavior on
+      color:
+        duration = 120
+  # qml:Background.qml:74 (Row)
+  ui.Row
+    id = aboutRow
+    anchors.centerIn = parent
+    spacing = Math.round(6 * Theme.pt)
+    # qml:Background.qml:78 (Label)
+    ui.Label
+      anchors.verticalCenter = parent.verticalCenter
+      text = "ⓘ"
+      color = "white"
+      font.pointSize = Theme.smallFontSize + 1
+    # qml:Background.qml:84 (Label)
+    ui.Label
+      anchors.verticalCenter = parent.verticalCenter
+      width = Math.min(implicitWidth, Math.round(360 * Theme.pt))
+      text = about.meta ? about.meta.title or "About this picture" : ""
+      color = "white"
+      font.pointSize = Theme.smallFontSize
+  # qml:Background.qml:92 (Tooltip)
+  ui.Tooltip
+    anchorItem = about
+    hovered = about.containsMouse
+    text = "Learn about this picture"
+    subtext = about.meta ?[about.meta.copyright, about.meta.source].filter(x => !!x).join(" · ") + "\nOpens in your browser" : ""
+# qml:Background.qml:101 (Item)
+ui.Box
+  id = we
+  mut up: bool = false
+  path: String = win.kind == = "we" and win.view ? win.view.wePath or "" : ""
+  command: Any = { if(!path) return[]; const c = Wallpaper.cfg; const a =["linux-wallpaperengine", "--screen-root", win.output, "--bg", path, "--fps", String(Math.max(1, Math.min(144, Number(c.fps) or 30))), "--scaling", win.view.fit == = "fit" ? "fit" : "fill", "--no-fullscreen-pause", "--disable-mouse"]; if(c.weAudio) a.push("--volume", String(Number(c.weVolume) or 15), "--noautomute"); else a.push("--silent"); if(Wallpaper.weAssets) a.push("--assets-dir", Wallpaper.weAssets); return a; }
+  onCommandChanged = { proc.running = false; up = false; if(command.length) restart.restart(); }
+  # qml:Background.qml:119 (Timer)
+  ui.Timer
+    id = restart
+    interval = 300
+    onTriggered = proc.running = we.command.length > 0
+  # qml:Background.qml:120 (Process)
+  ui.Process
+    id = proc
+    command = we.command
+    stderr:
+      # qml:Background.qml:123 (SplitParser)
+      ui.SplitParser
+        onRead = l => { if(/ error | fail / i.test(l)) console.warn("linux-wallpaperengine:", l); }
+    onStarted = upTimer.restart()
+    onExited = code => { we.up = false; if(we.command.length and code != = 0 and code != = 15 and code != = 143) { console.warn("hearth wallpaper: linux-wallpaperengine exited", code); retry.start(); } }
+  # qml:Background.qml:134 (Timer)
+  ui.Timer
+    id = upTimer
+    interval = 4000
+    onTriggered = we.up = proc.running
+  # qml:Background.qml:135 (Timer)
+  ui.Timer
+    id = retry
+    interval = 15000
+    onTriggered = if(we.command.length and !proc.running) proc.running = true
+  stop: bool = win.paused and proc.running
+  onStopChanged = if(proc.processId) Quickshell.execDetached(["hearth-sys", "kill", stop ? "-STOP" : "-CONT", String(proc.processId)])
+  Component.onDestruction = if(proc.running and proc.processId) Quickshell.execDetached(["hearth-sys", "kill", "-CONT", String(proc.processId)])
+# qml:Background.qml:141 (})
+ui.}

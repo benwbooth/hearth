@@ -1,0 +1,161 @@
+## Auto-ported from Printers.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml_import ../../widgets
+# qml_import ../../services
+# qml_import ../..
+# qml:Printers.qml:12 (Indicator)
+ui.Indicator
+  id = root
+  jobs: Any = printers.reduce((a, p) => a.concat(p.jobs),[])
+  stopped: Any = printers.filter(p => p.stopped)
+  icon = stopped.length > 0 ? "printer-error" : jobs.length > 0 ? "printer-printing" : "printer"
+  iconFallback = "printer"
+  shown = jobs.length > 0 or stopped.length > 0
+  tooltip = jobs.length > 0 ?(jobs.length == = 1 ? "1 print job" : jobs.length + " print jobs") : stopped.length > 0 ? stopped[0].name +
+   is stopped = "Printers"
+  tooltipSub = jobs.map(j =>(j.active ? "Printing: " : "Waiting: ") + j.file).join("\n")
+  mut printers: Any = []
+  mut lastJobs: Any = ({ }
+  mut error: String = ""
+  # qml:Printers.qml:29
+  def fmtSize s:Any -> Any
+    { let b = parseInt(s); if(isNaN(b)) return s or ""; const u =["B", "KiB", "MiB", "GiB"]; let i = 0; while(b >= 1024 and i < u.length - 1) { b /= 1024; i + +; } return(i == = 0 or b >= 100 ? Math.round(b) : b.toFixed(1)) + " " + u[i]; }
+  # qml:Printers.qml:39
+  def parse text:Any -> Any
+    { let data = { }; try { data = JSON.parse(text.trim().split("\n").pop() or "{}"); } catch(e) { return; } const ps =(data.printers or[]).map(p =>({ name : p.name, state : p.message or p.state, stopped : p.state == = "paused", isDefault : !!p.isDefault, jobs :(p.jobs or[]).map(j =>({ printer : p.name, rank : j.rank, active : j.active, owner : j.owner, id : j.id, file : j.file or "(untitled)", size : fmtSize(j.size) })) })); root.printers = ps; const now = { }; for(const p of ps) for(const j of p.jobs) now[j.id] = { printer : p.name, file : j.file }; const gone = Object.keys(root.lastJobs).filter(id => !now[id]); if(gone.length > 0) { completed.pending = gone.map(id => Object.assign({ id : id }, root.lastJobs[id])); completed.running = true; } root.lastJobs = now; }
+  # qml:Printers.qml:60
+  def notify summary:Any body:Any icon:Any transient:Any -> Any
+    { const cmd =["hearth-sys", "notify"]; if(transient) cmd.push("-e"); cmd.push("-a", "Printers", "-i", icon, summary, body); Quickshell.execDetached(cmd); }
+  # qml:Printers.qml:68 (Process)
+  ui.Process
+    id = poll
+    command = ["hearth-printers", "list"]
+    running = true
+    stdout:
+      # qml:Printers.qml:72 (StdioCollector)
+      ui.StdioCollector
+        onStreamFinished = root.parse(text)
+  # qml:Printers.qml:76 (Timer)
+  ui.Timer
+    interval = root.jobs.length > 0 or root.popup.open ? 2000 : 15000
+    running = true
+    repeat = true
+    onTriggered = if(!poll.running) poll.running = true
+  # qml:Printers.qml:84 (Process)
+  ui.Process
+    id = completed
+    mut pending: Any = []
+    command = ["hearth-printers", "completed"]
+    stdout:
+      # qml:Printers.qml:88 (StdioCollector)
+      ui.StdioCollector
+        onStreamFinished = { const done = text.split("\n").map(l => l.split(/ \ s + /)[0]); for(const j of completed.pending) { const ok = done.some(d => d == = j.printer + "-" + j.id); if(ok) root.notify("Printed", ` $ { j.file } on $ { j.printer } `, "printer", true); else root.notify("Print job ended", ` $ { j.file } on $ { j.printer } was cancelled or failed `, "printer-error"); } completed.pending =[]; }
+  # qml:Printers.qml:101 (Process)
+  ui.Process
+    id = action
+    stderr:
+      # qml:Printers.qml:103 (StdioCollector)
+      ui.StdioCollector
+        id = actionErr
+    onExited = code => { root.error = code == = 0 ? "" :(actionErr.text.trim() or "Failed (exit " + code + ")"); if(!poll.running) poll.running = true; }
+  # qml:Printers.qml:109
+  def run cmd:Any -> Any
+    { if(!action.running) { action.command = cmd; action.running = true; } }
+  popupContent:
+    # qml:Printers.qml:111 (ColumnLayout)
+    ui.Column
+      spacing = 10
+      # qml:Printers.qml:114 (Label)
+      ui.Label
+        text = "Printers"
+        font.weight = Font.DemiBold
+        Layout.minimumWidth = 380
+      # qml:Printers.qml:120 (Repeater)
+      ui.List
+        model = root.printers
+        delegate:
+          # qml:Printers.qml:122 (ColumnLayout)
+          ui.Column
+            id = pr
+            mut modelData: Any = None
+            Layout.fillWidth = true
+            spacing = 4
+            # qml:Printers.qml:128 (RowLayout)
+            ui.Row
+              Layout.fillWidth = true
+              spacing = 8
+              # qml:Printers.qml:131 (Icon)
+              ui.Icon
+                implicitSize = 32
+                name = pr.modelData.stopped ? "printer-error" : "printer"
+              # qml:Printers.qml:135 (ColumnLayout)
+              ui.Column
+                Layout.fillWidth = true
+                spacing = 0
+                # qml:Printers.qml:138 (Label)
+                ui.Label
+                  Layout.fillWidth = true
+                  text = pr.modelData.name.replace(/ _ / g, " ") +(pr.modelData.isDefault ? "  (default)" : "")
+                # qml:Printers.qml:142 (Label)
+                ui.Label
+                  Layout.fillWidth = true
+                  text = pr.modelData.stopped ? "Stopped" : pr.modelData.jobs.length > 0 ?(pr.modelData.jobs.length == = 1 ? "1 job" : pr.modelData.jobs.length + " jobs") : "Idle"
+                  color = pr.modelData.stopped ? Theme.warn : Theme.fgDim
+                  font.pointSize = Theme.smallFontSize
+              # qml:Printers.qml:151 (BarButton)
+              ui.BarButton
+                implicitHeight = 30
+                visible = pr.modelData.jobs.length > 1
+                icon = "edit-clear-all"
+                tooltip = "Cancel all jobs"
+                onClicked = root.run(["cancel", "-a", pr.modelData.name])
+            # qml:Printers.qml:160 (Repeater)
+            ui.List
+              model = pr.modelData.jobs
+              delegate:
+                # qml:Printers.qml:162 (RowLayout)
+                ui.Row
+                  id = job
+                  mut modelData: Any = None
+                  Layout.fillWidth = true
+                  Layout.leftMargin = 40
+                  spacing = 8
+                  # qml:Printers.qml:168 (ColumnLayout)
+                  ui.Column
+                    Layout.fillWidth = true
+                    spacing = 0
+                    # qml:Printers.qml:171 (Label)
+                    ui.Label
+                      Layout.fillWidth = true
+                      text = job.modelData.file
+                    # qml:Printers.qml:175 (Label)
+                    ui.Label
+                      Layout.fillWidth = true
+                      text = (job.modelData.active ? "Printing" : "Waiting") + " · " + job.modelData.size +(job.modelData.owner ? " · " + job.modelData.owner : "")
+                      color = job.modelData.active ? Theme.accent : Theme.fgDim
+                      font.pointSize = Theme.smallFontSize
+                  # qml:Printers.qml:183 (BarButton)
+                  ui.BarButton
+                    implicitHeight = 28
+                    icon = "process-stop"
+                    tooltip = "Cancel"
+                    onClicked = root.run(["cancel", job.modelData.printer + "-" + job.modelData.id])
+      # qml:Printers.qml:194 (Label)
+      ui.Label
+        visible = root.error != = ""
+        Layout.fillWidth = true
+        Layout.maximumWidth = 380
+        text = root.error
+        color = Theme.bad
+        wrapMode = Text.Wrap
+      # qml:Printers.qml:203 (MenuItem)
+      ui.MenuItem
+        Layout.fillWidth = true
+        text = "Printer settings…"
+        icon = "configure"
+        onTriggered = { Settings.openRequested("printers"); root.popup.close(); }

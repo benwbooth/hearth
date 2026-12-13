@@ -1,0 +1,80 @@
+## Auto-ported from ArborConfig.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml:ArborConfig.qml:17 (Singleton)
+ui.Singleton
+  id = root
+  dir: String = (Quickshell.env("XDG_CONFIG_HOME") or Quickshell.env("HOME") + "/.config") + "/hearth"
+  # qml:ArborConfig.qml:21
+  def path name:Any -> Any
+    { return root.dir + "/" + name; }
+  mut errors: Any = ({ }
+  # signal written(string name)
+  # qml:ArborConfig.qml:28
+  def plain out:Any -> Any
+    { const lines = out.split("\n").map(l => l.replace(/ \ x1b \[[0 - 9;] * m / g, "").trim()).filter(l => l and !/ \ b(WARN | INFO | DEBUG | TRACE) \ b /.test(l)); const msgs =[]; for(let l of lines) { l = l.replace(/ ^(Error | error) : \ s * /, "").replace(/ ^[│╭╰├─┬┴┼· : | > \ s \ d] *[─▶] + \ s * /, "").replace(/ ^ × \ s * /, "").trim(); if(!l or / ^[│╭╰├─┬┴┼· | \ s \ d :] + $ /.test(l)) continue; if(/ ^ error(loading config | parsing(KDL) ?) $ | failed to parse included config / i.test(l) or / ^ \[.* \] $ /.test(l)) continue; if(/ ^ \ d + \ s * │ /.test(l) or / ^ │ /.test(l)) continue; if(msgs.indexOf(l) < 0) msgs.push(l); } const text = msgs.slice(0, 3).join("; "); return text ? "arbor can't use these settings (nothing was changed): " + text : "arbor can't use these settings (nothing was changed)."; }
+  # qml:ArborConfig.qml:43
+  def setError name:Any e:Any -> Any
+    { const m = Object.assign({ }, root.errors); if(e) m[name] = e; else delete m[name]; root.errors = m; }
+  # qml:ArborConfig.qml:49 (Component)
+  ui.Component
+    id = writerComp
+    # qml:ArborConfig.qml:51 (Process)
+    ui.Process
+      id = w
+      mut name: String = None
+      mut cb: Any = null
+      mut out: String = ""
+      stdout:
+        # qml:ArborConfig.qml:56 (StdioCollector)
+        ui.StdioCollector
+          id = so
+      stderr:
+        # qml:ArborConfig.qml:57 (StdioCollector)
+        ui.StdioCollector
+          id = se
+      onExited = code => { const ok = code == = 0; const err = ok ? "" : root.plain(se.text + "\n" + so.text); root.setError(w.name, err); if(ok) root.written(w.name); if(w.cb) w.cb(ok, err); Qt.callLater(() => w.destroy()); }
+  configHome: String = Quickshell.env("XDG_CONFIG_HOME") or(Quickshell.env("HOME") + "/.config")
+  mut liveCopy: bool = true
+  mainConfig: String = configHome +(liveCopy ? "/hearth/arbor/config.kdl" : "/arbor/config.kdl")
+  # qml:ArborConfig.qml:76 (FileView)
+  ui.FileView
+    path = root.configHome + "/hearth/arbor/config.kdl"
+    printErrors = false
+    watchChanges = true
+    onFileChanged = reload()
+    onLoaded = root.liveCopy = true
+    onLoadFailed = root.liveCopy = false
+  # qml:ArborConfig.qml:85
+  def write name:Any text:Any cb:Any -> Any
+    { const p = writerComp.createObject(root, { name : name, cb : cb or null }); p.command =["hearth-sys", "arbor-config-write", root.path(name), text.replace(/ \ n + $ /, "")]; p.running = true; }
+  # qml:ArborConfig.qml:91
+  def remove name:Any cb:Any -> Any
+    { const p = writerComp.createObject(root, { name : name, cb : cb or null }); p.command =["hearth-sys", "rm", root.path(name)]; p.running = true; }
+  greeterFiles: Any = ["arbor-displays.kdl", "arbor-keyboard.kdl"]
+  greeterDir: String = Quickshell.env("HEARTH_GREETER_DIR") or "/var/lib/hearth/greeter"
+  mirrorForGreeter: bool = Quickshell.env("HEARTH_SESSION_DRYRUN") != = "1" and Quickshell.env("HEARTH_GREETER") != = "1"
+  # qml:ArborConfig.qml:106
+  def mirror name:Any removed:Any -> Any
+    { if(!root.mirrorForGreeter or root.greeterFiles.indexOf(name) < 0) return; const p = mirrorComp.createObject(root); p.command =["hearth-sys", "greeter-mirror", root.greeterDir, root.path(name), removed ? "removed" : ""]; p.running = true; }
+  # qml:ArborConfig.qml:112 (Component)
+  ui.Component
+    id = mirrorComp
+    # qml:ArborConfig.qml:114 (Process)
+    ui.Process
+      onExited = Qt.callLater(() => destroy())
+  onWritten = name => root.mirror(name, true)
+  Component.onCompleted = { for(const n of root.greeterFiles) root.mirror(n, false); }
+  # qml:ArborConfig.qml:120
+  def str s:Any -> Any
+    { return """ + String(s).replace(/ \ \ / g, "\\\\").replace(/ "/g, '\\" ') + """; }
+  # qml:ArborConfig.qml:122
+  def raw s:Any -> Any
+    { return 'r # "' + s + '" # '; }
+  # qml:ArborConfig.qml:123
+  def escapeRegex s:Any -> Any
+    { return String(s).replace(/[.* + ? ^ $ { }() |[\] \ \] / g, "\\$&"); }

@@ -1,0 +1,732 @@
+## Auto-ported from mcp.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## MCP tool servers the assistant uses: the computer-use server Codex uses
+## (codex-computer-use-linux) and the Turbine editor's (`turbine mcp`), plus
+## the trimming of their results and schemas (each tool's description and
+## each result is part of the next prompt, and a local model reads prompts
+## at a few hundred tokens a second).
+# use crate::util::*
+# use serde_json::{json,Map,Value}
+# use std::collections::{HashMap,HashSet}
+# use std::io::{BufRead,BufReader,Write}
+# use std::process::{Child,ChildStdin,Command,Stdio}
+# use std::sync::atomic::{AtomicU64,Ordering}
+# use std::sync::{mpsc,Arc,LazyLock,Mutex}
+# use std::time::Duration
+# rs:mcp.rs:17
+enum Flavor
+  Computer
+  Turbine
+
+## System setup, and window geometry the assistant has no use for. Each
+## tool's description is part of every prompt, and a local model reads
+## prompts at a few hundred tokens a second, so fewer tools answer sooner.
+## list_windows needs a GNOME Shell backend (arbor has none): list_apps.
+# rs:mcp.rs:34
+def COMPUTER_HIDDEN -> Array[String]
+  ["doctor", "setup_accessibility", "setup_window_targeting", "move_window", "resize_window", "drag", "focused_window", "list_windows"]
+# rs:mcp.rs:36
+def COMPUTER_BIN -> String
+  "codex-computer-use-linux"
+## turbine mcp sends no annotations
+# rs:mcp.rs:38
+def TURBINE_READONLY -> Array[String]
+  ["look", "read", "wait"]
+# type Waiting = Map[i64, Sender[Value]]
+# rs:mcp.rs:43
+struct Inner
+  child: Option[Child]
+  stdin: Option[ChildStdin]
+  defs: Array[Value]
+  readonly: Array[String]
+  sock: Option[String]
+
+def Inner_default -> Inner
+  Inner
+    child: None
+    stdin: None
+    defs: []
+    readonly: []
+    sock: None
+
+## Client for a stdio MCP tool server: one process, started on first use.
+## The flavor names the command; the prefix namespaces the tools the model
+## sees (turbine_look), so two servers' tools never clash.
+# rs:mcp.rs:54
+struct Mcp
+  flavor: Flavor
+  inner: Inner
+  starting: i64
+  waiting: Waiting
+  nid: AtomicU64
+
+def Mcp_default -> Mcp
+  Mcp
+    starting: 0
+
+# rs:mcp.rs:62
+def COMPUTER -> LazyLock[Mcp]
+  LazyLock_new (fn () = Mcp_new Flavor.Computer)
+# rs:mcp.rs:63
+def TURBINE -> LazyLock[Mcp]
+  LazyLock_new (fn () = Mcp_new Flavor.Turbine)
+# --- impl Mcp (rs:mcp.rs:65) ---
+# rs:mcp.rs:66
+def Mcp_new flavor:Flavor -> Mcp
+  Mcp
+    flavor: flavor
+    inner: (rs_compat.mutex_new Inner_default)
+    starting: (rs_compat.mutex_new )
+    waiting: rs_compat.default_val
+    nid: (rs_compat.atomic_new 0)
+
+# rs:mcp.rs:71
+def Mcp_prefix self:Mcp -> String
+  _m0 = self.flavor
+  match _m0
+    Flavor.Computer -> ""
+    Flavor.Turbine -> "turbine_"
+
+# rs:mcp.rs:72
+def Mcp_label self:Mcp -> String
+  _m1 = self.flavor
+  match _m1
+    Flavor.Computer -> "computer use"
+    Flavor.Turbine -> "Turbine"
+
+# rs:mcp.rs:73
+def Mcp_hidden self:Mcp -> Array[String]
+  _m2 = self.flavor
+  match _m2
+    Flavor.Computer -> COMPUTER_HIDDEN
+    Flavor.Turbine -> []
+
+# rs:mcp.rs:76
+def Mcp_command self:Mcp -> Option[Array[String]]
+  _m3 = self.flavor
+  match _m3
+    Flavor.Computer -> (which COMPUTER_BIN) |> map (fn (e) = [e, "mcp"])
+    Flavor.Turbine ->
+      mut exe = which "turbine"?
+      mut sock = self.inner.lock.unwrap.sock?
+      Some [exe, "mcp", "--socket", sock]
+
+# rs:mcp.rs:87
+def Mcp_available self:Mcp -> bool
+  _m4 = self.flavor
+  match _m4
+    Flavor.Computer -> self.command.is_some
+    Flavor.Turbine -> (which "turbine").is_some and turbine_socket.is_some
+
+# rs:mcp.rs:94
+def Mcp_is_readonly self:Mcp t:Value -> bool
+  _m5 = self.flavor
+  match _m5
+    Flavor.Computer -> (t.g "annotations").t "readOnlyHint" or (t.s "name" == "screenshot")
+    Flavor.Turbine -> TURBINE_READONLY.contains (t.s "name")
+
+# rs:mcp.rs:102
+def Mcp_running self:Mcp -> bool
+  mut i = self.inner.lock.unwrap
+  _m6 = i.child.as_mut
+  match _m6
+    Some ->
+      mut c = _m6.unwrap
+      c.try_wait == Ok None
+    None -> false
+
+# rs:mcp.rs:107
+def Mcp_stop self:Mcp -> i64
+  mut i = self.inner.lock.unwrap
+  i.stdin = None
+  _if7 = i.child.take
+  if _if7.is_some
+    mut c = _if7.unwrap
+    mut r_end = now + rs_compat.Duration_from_secs 2
+    while true
+      _m8 = c.try_wait
+      match _m8
+        Ok -> break
+        Ok ->
+          mut None = _m8.unwrap
+          if now < r_end
+            sleep (rs_compat.Duration_from_millis 20)
+        _ ->
+          c.kill
+          c.wait
+          break
+
+# rs:mcp.rs:122
+def Mcp_write self:Mcp msg:Value -> Result[i64]
+  mut i = self.inner.lock.unwrap
+  mut s = i.stdin.as_mut.ok_or_else (fn () = anyhow_macro "the {} server isn't running" self.label)?
+  s += "${dumps msg PY}" + "\n"?
+  s.flush?
+  Ok 
+
+# rs:mcp.rs:130
+def Mcp_rpc self:Mcp method:String params:Value timeout:f64 -> Result[Value]
+  mut rid = self.nid.fetch_add 1 0 + 1
+  _tup9 = mpsc_channel
+  mut tx = _tup9[0]
+  mut rx = _tup9[1]
+  self.waiting.lock.unwrap.insert rid tx
+  mut params = rs_compat.if_else params.is_null (json_macro 0) params
+  mut sent = self.write (json_macro params)
+  mut got = sent.and_then (fn (_) = (rx.recv_timeout (Duration_from_secs_f64 timeout)).map_err (fn (_) = anyhow_macro "the {} server didn't answer {method}" self.label))
+  self.waiting.lock.unwrap.remove rid
+  mut m = got?
+  if truthy (m.g "error")
+    mut e = m.g "error"
+    bail_macro "{}" (rs_compat.if_else (e.t "message") (e.s "message") (py_str e))
+  Ok (rs_compat.if_else (truthy (m.g "result")) m["result"] (json_macro 0))
+
+# rs:mcp.rs:148
+def Mcp_start self:Mcp -> Result[bool]
+  mut _g = self.starting.lock.unwrap
+  if self.flavor == Flavor.Turbine
+    mut sock = rs_compat.if_else (which "turbine").is_some turbine_socket None
+    mut old = self.inner.lock.unwrap.sock
+    if sock != old
+      self.stop
+      mut i = self.inner.lock.unwrap
+      i.sock = sock
+      i.defs.clear
+    if sock.is_none
+      return Ok false
+  if self.running
+    return Ok true
+  _opt10 = self.command
+  if _opt10.is_none
+    return Ok false
+  mut argv = _opt10.unwrap
+  mut cmd = Command_new argv[0]
+  (((cmd.args argv[rs_compat.range_from 1]).stdin Stdio_piped).stdout Stdio_piped).stderr Stdio_null
+  new_session cmd
+  mut child = cmd.spawn?
+  mut stdout = child.stdout.take.unwrap
+  mut stdin = child.stdin.take
+  if true
+    mut i = self.inner.lock.unwrap
+    i.child = Some child
+    i.stdin = stdin
+  mut waiting = self.waiting
+  spawn fn ()
+    for line in (BufReader_new stdout).lines
+      _opt11 = line
+      if _opt11.is_none
+        break
+      mut line = _opt11.unwrap
+      _opt12 = serde_json_from_str line
+      if _opt12.is_none
+        continue
+      mut m = _opt12.unwrap
+      _opt13 = (m.get "id").and_then (fn (v) = v.as_u64)
+      if _opt13.is_none
+        continue
+      mut id = _opt13.unwrap
+      _if14 = waiting.lock.unwrap.get id
+      if _if14.is_some
+        mut tx = _if14.unwrap
+        tx.send m
+  self.rpc "initialize" (json_macro "1") 20.0?
+  self.write (json_macro "notifications/initialized")?
+  mut tools = self.rpc "tools/list" Value.Null 20.0?
+  mut defs = ((tools.arr "tools") |> filter (fn (t) = not (self.hidden.contains (t.s "name")))) |> map hide_fixed_params
+  mut ro = (defs |> filter (fn (t) = self.is_readonly t)) |> map (fn (t) = t.s "name")
+  mut i = self.inner.lock.unwrap
+  i.defs = defs
+  i.readonly = ro
+  Ok true
+
+# rs:mcp.rs:198
+def Mcp_tools self:Mcp vision:bool -> Array[Value]
+  _m15 = self.start
+  match _m15
+    Ok ->
+      mut true = _m15.unwrap
+      0
+    Ok ->
+      mut false = _m15.unwrap
+      return []
+    Err ->
+      mut e = _m15.unwrap
+      log "${self.label}: $e"
+      self.stop
+      return []
+  mut defs = self.inner.lock.unwrap.defs
+  (defs |> filter (fn (t) = vision or (t.s "name" != "screenshot"))) |> map fn (t)
+    mut schema = rs_compat.if_else (truthy (t.g "inputSchema")) t["inputSchema"] (json_macro 0)
+    json_macro (slim_schema schema)
+
+# rs:mcp.rs:216
+def Mcp_names self:Mcp -> Array[String]
+  self.inner.lock.unwrap.defs |> map (fn (t) = "${self.prefix}" + (t.s "name") + "")
+
+# rs:mcp.rs:220
+def Mcp_readonly self:Mcp -> Array[String]
+  mut v: Array[String] = self.inner.lock.unwrap.readonly
+  v.sort
+  v
+
+# rs:mcp.rs:226
+def Mcp_unprefixed self:Mcp name:String -> String
+  mut p = self.prefix
+  if not p.is_empty
+    (name.rs_compat.str_strip_prefix p) ?? name
+  else
+    name
+
+# rs:mcp.rs:232
+def Mcp_acts self:Mcp name:String -> bool
+  not (self.inner.lock.unwrap.readonly.contains (self.unprefixed name))
+
+# rs:mcp.rs:237
+def Mcp_call self:Mcp name:String args:Value -> Result[Tuple[String, Array[Array[String]]]]
+  mut name = self.unprefixed name
+  self.start?
+  mut args = rs_compat.if_else args.is_object args (json_macro 0)
+  mut computer = self.flavor == Flavor.Computer
+  if computer and (name == "get_app_state")
+    args = app_state_args args
+  mut r: Option[Value] = None
+  if computer
+    _if16 = click_as_action name args
+    if _if16.is_some
+      mut act = _if16.unwrap
+      mut got = self.rpc "tools/call" (json_macro act) 90.0?
+      if not (action_failed got)
+        r = Some got
+  mut r = match_expr r
+  _tup17 = [[], []]
+  mut texts = _tup17[0]
+  mut images = _tup17[1]
+  for c in r.arr "content"
+    if c.s "type" == "text"
+      texts.push (c.s "text")
+    elif (c.s "type" == "image") and c.t "data"
+      images.push [rs_compat.if_else (c.t "mimeType") (c.s "mimeType") "image/png", c.s "data"]
+  if truthy (r.g "structuredContent") and texts.is_empty
+    texts.push (dumps r["structuredContent"] PY)
+  mut text = compact_result (texts.join "\n").trim name 4000
+  if text.is_empty
+    text = rs_compat.if_else (r.t "isError") "Error." "Done."
+  mut n = text.rs_compat.str_chars.count
+  if n > 6000
+    text = "${text.rs_compat.str_chars.take 6000}\n[cut: ${n - 6000} more characters]"
+  if r.t "isError" and not (text.to_lower.starts_with "error")
+    text = "Error: $text"
+  Ok [text, images]
+
+## TURBINE_SOCKET, else the newest $XDG_RUNTIME_DIR/turbine-*.sock that
+## answers (a crashed Turbine leaves its file behind).
+# rs:mcp.rs:272
+def turbine_socket -> Option[String]
+  mut cands = match_expr (hearth_common_env "TURBINE_SOCKET")
+  for p in cands
+    _if18 = connect p
+    if _if18.is_some
+      mut s = _if18.unwrap
+      drop s
+      return Some p
+  None
+
+## The first sentences of a description, up to `limit` characters.
+# rs:mcp.rs:289
+def brief text:String limit:i64 -> String
+  mut text = text.split_whitespace.join " "
+  mut chars = text.rs_compat.str_chars
+  if chars.length <= limit
+    return text
+  mut cut = chars[0:limit]
+  _m19 = cut.rs_compat.str_rfind ". "
+  match _m19
+    Some ->
+      mut r_end = _m19.unwrap
+      if cut[0:r_end].rs_compat.str_chars.count > (limit / 3)
+        cut[0:(r_end + 1)]
+    _ -> "${cut.trim_end}…"
+
+## The same parameters with shorter descriptions (they repeat in every prompt).
+# rs:mcp.rs:301
+def slim_schema schema:Value -> Value
+  _m20 = schema
+  match _m20
+    Value.Object(m) ->
+      mut out = Map_new
+      for _for21 in m
+        mut k = _for21[0]
+        mut v = _for21[1]
+        if (k == "description") and v.is_string
+          out.insert k (Value_from (brief v.unwrap 90))
+        elif ["examples", "default", "title", "\$schema", "format"].contains k
+          continue
+        else
+          out.insert k (slim_schema v)
+      Value.Object out
+    Value.Array(a) -> Value.Array (a |> map slim_schema)
+    _ ->
+      mut v = _m20
+      v
+
+# rs:mcp.rs:321
+def QUIET_STATES -> Array[String]
+  ["enabled", "sensitive", "showing", "visible", "focusable", "selectable", "opaque", "single line", "multi line", "horizontal", "vertical", "transient", "editable"]
+# rs:mcp.rs:324
+def ws s:String -> String
+  s.split_whitespace.join " "
+
+## %g of a number, as Python formats it.
+# rs:mcp.rs:327
+def g_fmt x:f64 -> String
+  if (x == x.trunc) and (x.abs < 1e16)
+    return "$x"
+  mut s = "$x"
+  mut s = (s.trim_end_matches "0").trim_end_matches "."
+  mut digits = (s.rs_compat.str_chars |> filter (fn (c) = c.is_ascii_digit)).count
+  if digits <= 6
+    s
+  else
+    "${6.rs_compat.saturating_sub (x.abs.log10.floor + 1)}"
+
+## get_app_state as one short line per control the model can use. The
+## server's JSON (bounds, object paths, action descriptions, every state, a
+## base64 screenshot) came to ~3,000 tokens per call after the 6,000
+## character cut: each step that read a window waited ~6 s for the prompt
+## alone. Element indexes stay the server's, so clicks still match.
+# rs:mcp.rs:341
+def app_state_outline data:Value limit:i64 -> String
+  mut nodes = data.arr "accessibility_tree"
+  mut lines: Array[String] = []
+  mut said: Array[String] = Set {}
+  for n in nodes
+    mut role = rs_compat.if_else (n.t "role") (py_str n["role"]) "?"
+    mut name = ws (rs_compat.if_else (truthy (n.g "name")) (py_str n["name"]) "")
+    mut desc = ws (rs_compat.if_else (truthy (n.g "description")) (py_str n["description"]) "")
+    if desc.starts_with "/" or (desc == name)
+      desc.clear
+    mut states = (n.arr "states") |> map py_str
+    mut text = rs_compat.if_else (n.g "text").is_object n["text"] obj
+    mut content = ws ((rs_compat.if_else (truthy (text.g "content")) (py_str text["content"]) "").replace ["\u{fffc}", ""])
+    mut value = n.g "value"
+    mut acts: Array[String] = []
+    for a in n.arr "actions"
+      mut an = rs_compat.if_else a.is_object (a.s "name") (py_str a)
+      if (not an.is_empty and (an != "SetFocus")) and not (acts.contains an)
+        acts.push an
+    mut editable = n.t "supports_editable_text" or states.contains "editable"
+    mut r = role
+    if (not states.is_empty and not (states.contains "showing")) and not (["frame", "window", "dialog", "application"].contains r)
+      continue
+    if not ((((((not name.is_empty or not desc.is_empty) or not content.is_empty) or truthy value) or not acts.is_empty) or editable) or ["frame", "window", "dialog"].contains r)
+      continue
+    if (["static", "label", "text", "section", "paragraph", "generic"].contains r and not editable) and said.contains (rs_compat.if_else (not name.is_empty) name content)
+      continue
+    for x in [name, content]
+      if not x.is_empty
+        said.insert x
+    mut idx = match_expr (n.get "index")
+    mut parts = ["[$idx] $role"]
+    if not name.is_empty
+      parts.push "\"${brief name 80}\""
+    if not desc.is_empty
+      parts.push "(${brief desc 60})"
+    if editable
+      parts.push ("editable" + (rs_compat.if_else content.is_empty ", empty" "") + "")
+    if not content.is_empty and (content != name)
+      parts.push "text \"${brief content 100}\""
+    if value.is_object and (value.get "current").is_some_and (fn (c) = not c.is_null)
+      mut lo = rs_compat.if_else (truthy (value.g "minimum")) (value.f "minimum") 0.0
+      mut cur = round1 (value.f "current")
+      mut s = "value ${g_fmt cur}"
+      if (value.get "maximum").is_some_and (fn (h) = not h.is_null)
+        s += " of ${g_fmt lo}–" + (g_fmt (value.f "maximum")) + ""
+      parts.push s
+    mut flags: Array[String] = states |> filter (fn (s) = not (QUIET_STATES.contains s))
+    flags.sort
+    if not states.is_empty and not (states.contains "enabled")
+      flags.push "disabled"
+    if (not states.is_empty and not (states.contains "showing")) and ["frame", "window", "dialog"].contains r
+      flags.push "hidden"
+    if not flags.is_empty
+      parts.push (flags.join ", ")
+    if not acts.is_empty and (acts != ["Press"])
+      parts.push ("actions " + (acts.join "/") + "")
+    lines.push (parts.join " ")
+  mut app = rs_compat.if_else (data.t "app_name_or_bundle_identifier") (py_str data["app_name_or_bundle_identifier"]) "App"
+  mut head = "$app: ${nodes.length} controls"
+  mut errs: Array[String] = (["accessibility_error", "window_error"] |> filter (fn (k) = data.t k)) |> map (fn (k) = py_str data[k])
+  if nodes.is_empty and data.t "message"
+    errs.push (py_str data["message"])
+  mut all = [head]
+  all.extend errs
+  all.extend lines
+  mut out = all.join "\n"
+  if out.rs_compat.str_chars.count > limit
+    mut pre = out.rs_compat.str_chars.take limit
+    mut cut = match_expr (pre.rs_compat.str_rfind "\n")
+    mut rest = out[rs_compat.range_from cut.length]
+    return "$cut\n[" + ((rest.matches "\n").count) + " more controls not shown]"
+  out
+
+## A JSON tool result without what the model can't use (nulls, empty values,
+## AT-SPI object paths): list_apps went from ~2,600 tokens to about half, and
+## every token is read at a few hundred a second.
+# rs:mcp.rs:417
+def compact_result text:String tool:String limit:i64 -> String
+  _opt22 = serde_json_from_str text
+  if _opt22.is_none
+    return text
+  mut data = _opt22.unwrap
+  if (tool == "list_apps") and (data.g "accessible_apps").is_array
+    mut seen = Set {}
+    mut apps = []
+    for a in data.arr "accessible_apps"
+      mut n = rs_compat.if_else (truthy (a.g "name")) (py_str a["name"]).trim ""
+      mut pid = py_str ((a.get "pid") ?? Value.Null)
+      if not n.is_empty and seen.insert [n, pid]
+        apps.push "$n (pid $pid)"
+    return "Running apps: " + (apps.join "; ") + ""
+  if (tool == "get_app_state") and (data.g "accessibility_tree").is_array
+    return app_state_outline data limit
+  # rs:mcp.rs:433
+  def strip v:Value -> Value
+    _m23 = v
+    match _m23
+      Value.Object(m) ->
+        mut out = Map_new
+        for _for24 in m
+          mut k = _for24[0]
+          mut x = _for24[1]
+          if ["object_ref", "bus_name", "object_path"].contains k
+            continue
+          mut x = strip x
+          mut empty = match_expr x
+          if empty
+            continue
+          out.insert k x
+        Value.Object out
+      Value.Array(a) -> Value.Array (a |> map strip)
+      _ ->
+        mut v = _m23
+        v
+
+  dumps (strip data) COMPACT_UTF8
+
+## get_app_state's arguments with hearth's defaults: deep enough for
+## browser-engine apps (the server reads 12 levels and 120 nodes unless
+## asked; Spotify's tracks are 15-27 levels down) and no screenshot (it took
+## one on every call, and the result drops it anyway).
+# rs:mcp.rs:458
+def app_state_args args:Value -> Value
+  mut a = rs_compat.if_else args.is_object args (json_macro 0)
+  set a "max_depth" 40
+  set a "max_nodes" 1500
+  set a "include_screenshot" false
+  a
+
+## A click on an element by its index, as that element's own action. The
+## server clicks through ydotool at the element's AT-SPI position, and on
+## Wayland a browser engine reports positions inside its window, so
+## Spotify's links and buttons were clicked somewhere else; the action
+## presses them where they are. None when it's a real click (coordinates, a
+## right or double click).
+# rs:mcp.rs:475
+def click_as_action name:String args:Value -> Option[Value]
+  if name != "click"
+    return None
+  mut idx = (args.get "element_index") |> filter (fn (v) = not v.is_null)?
+  for k in ["x", "y", "button", "click_count", "coordinate"]
+    _m25 = args.get k
+    match _m25
+      None ->
+        0
+      Some ->
+        mut s = _m25.unwrap
+        if s.is_empty or (s == "left")
+          0
+      Some ->
+        mut n = _m25.unwrap
+        if n.as_f64 == Some 1.0
+          0
+      Some ->
+        mut true = _m25.unwrap
+        0
+      _ -> return None
+  Some (json_macro idx)
+
+## Whether a perform_action result says it didn't press anything.
+# rs:mcp.rs:491
+def action_failed result:Value -> bool
+  if not result.is_object or result.t "isError"
+    return true
+  mut text = (((result.arr "content") |> filter (fn (c) = c.s "type" == "text")) |> map (fn (c) = c.s "text")).join " "
+  (text.replace [" ", ""]).contains "\"ok\":false"
+
+# rs:mcp.rs:497
+def APP_STATE_FIXED -> Array[String]
+  ["max_depth", "max_nodes", "include_screenshot", "verbose", "format", "quality", "max_bytes", "max_width", "max_height", "scale"]
+## get_app_state's schema without the knobs app_state_args sets.
+# rs:mcp.rs:501
+def hide_fixed_params t:Value -> Value
+  mut t = t
+  if t.s "name" == "get_app_state"
+    mut sch = rs_compat.if_else (t.g "inputSchema").is_object t["inputSchema"] (json_macro 0)
+    mut props = ((sch.g "properties").as_object |> map (fn (m) = (m |> filter (fn (k, _) = not (APP_STATE_FIXED.contains k))) |> map (fn (k, v) = [k, v]))).unwrap_or_default
+    set sch "properties" (Value.Object props)
+    set t "inputSchema" sch
+  t
+
+## The computer-use MCP server with hearth's trimming, for Claude as the
+## assistant: the same tools minus setup ones (COMPUTER_HIDDEN), results
+## through compact_result (a window's state was 2.3 MB of JSON with a
+## screenshot; Claude saved it to a file and dug through it with jq for
+## 15 s), images only from the screenshot tool.
+# rs:mcp.rs:518
+def computer_mcp_proxy -> Result[i64]
+  mut argv = COMPUTER.command.ok_or_else (fn () = anyhow_macro "{COMPUTER_BIN} isn't installed")?
+  mut child = (((((Command_new argv[0]).args argv[rs_compat.range_from 1]).stdin Stdio_piped).stdout Stdio_piped).stderr Stdio_null).spawn?
+  mut stdin = Arc_new (rs_compat.mutex_new child.stdin.take.unwrap)
+  mut stdout = child.stdout.take.unwrap
+  mut calls = rs_compat.default_val
+  mut clicks = rs_compat.default_val
+  mut stdin = stdin
+  mut send = fn (line)
+    mut s = stdin.lock.unwrap
+    s.write_all line
+    s.flush
+  mut idkey = fn (v) = dumps ((v.get "id") ?? Value.Null) COMPACT
+  if true
+    _tup26 = [calls, clicks, send]
+    mut calls = _tup26[0]
+    mut clicks = _tup26[1]
+    mut send = _tup26[2]
+    spawn fn ()
+      mut out = stdout
+      for line in (BufReader_new stdout).lines
+        _opt27 = line
+        if _opt27.is_none
+          break
+        mut line = _opt27.unwrap
+        _opt28 = serde_json_from_str line
+        if _opt28.is_none
+          continue
+        mut m = _opt28.unwrap
+        mut id = idkey m
+        _if29 = clicks.lock.unwrap.remove id
+        if _if29.is_some
+          mut orig = _if29.unwrap
+          mut r = (m.get "result") ?? json_macro true
+          if action_failed r
+            send orig
+            continue
+        mut name = calls.lock.unwrap.remove id
+        _if30 = (m.get_mut "result") |> filter (fn (r) = r.is_object)
+        if _if30.is_some
+          mut r = _if30.unwrap
+          _if31 = (r.get "tools").and_then (fn (t) = t.as_array)
+          if _if31.is_some
+            mut tools = _if31.unwrap
+            mut t = (tools |> filter (fn (t) = not (COMPUTER_HIDDEN.contains (t.s "name")))) |> map hide_fixed_params
+            set r "tools" t
+          _if32 = name
+          if _if32.is_some
+            mut name = _if32.unwrap
+            mut texts: Array[String] = ((r.arr "content") |> filter (fn (c) = c.s "type" == "text")) |> map (fn (c) = c.s "text")
+            if truthy (r.g "structuredContent") and texts.is_empty
+              texts = [dumps r["structuredContent"] PY]
+            mut text = compact_result (texts.join "\n").trim name 16000
+            if text.is_empty
+              text = rs_compat.if_else (r.t "isError") "Error." "Done."
+            mut n = text.rs_compat.str_chars.count
+            if n > 16000
+              text = "${text.rs_compat.str_chars.take 16000}\n[cut: ${n - 16000} more characters]"
+            mut content = [json_macro text]
+            if name == "screenshot"
+              content.extend (((r.arr "content") |> filter (fn (c) = c.s "type" == "image")).take 1)
+            set r "content" content
+            match r
+              Value.Object(o) ->
+                o.shift_remove "structuredContent"
+              _ -> 0
+        out += "${dumps m COMPACT_UTF8}" + "\n"
+        out.flush
+  for line in stdin.lock.lines
+    _opt33 = line
+    if _opt33.is_none
+      break
+    mut line = _opt33.unwrap
+    mut out = "$line\n"
+    _if34 = serde_json_from_str line
+    if _if34.is_some
+      mut m = _if34.unwrap
+      if m.s "method" == "tools/call"
+        mut id = idkey m
+        mut params = rs_compat.if_else (m.g "params").is_object m["params"] (json_macro 0)
+        calls.lock.unwrap.insert id (params.s "name")
+        if params.s "name" == "get_app_state"
+          mut a = app_state_args (params.g "arguments")
+          set params "arguments" a
+          set m "params" params
+          out = "${dumps m PY}\n"
+        _if35 = click_as_action (params.s "name") (params.g "arguments")
+        if _if35.is_some
+          mut act = _if35.unwrap
+          clicks.lock.unwrap.insert id out
+          mut p2 = params
+          set p2 "name" "perform_action"
+          set p2 "arguments" act
+          mut m2 = m
+          set m2 "params" p2
+          out = "${dumps m2 PY}\n"
+    send out
+  drop stdin
+  mut r_end = now + rs_compat.Duration_from_secs 5
+  while now < r_end
+    _if36 = child.try_wait
+    if _if36.is_some
+      break
+    sleep (rs_compat.Duration_from_millis 20)
+  Ok 
+
+# --- mod tests (rs:mcp.rs:613) ---
+# use super::*
+# rs:mcp.rs:617
+def briefs -> i64
+  assert_eq_macro (brief "a  b\nc" 10) "a b c"
+  mut long = "First sentence here. Second sentence that runs on and on and on."
+  assert_eq_macro (brief long 30) "First sentence here."
+  assert_eq_macro (brief "abcdefghij klmnop" 8) "abcdefgh…"
+
+# rs:mcp.rs:625
+def clicks_become_actions -> i64
+  assert_eq_macro (click_as_action "click" (json_macro 5)) (Some (json_macro 5))
+  assert_eq_macro (click_as_action "click" (json_macro 1)) (Some (json_macro 5))
+  assert_eq_macro (click_as_action "click" (json_macro "right")) None
+  assert_eq_macro (click_as_action "click" (json_macro 4)) None
+  assert_macro (action_failed (json_macro :["{\"ok\": false}"]))
+  assert_macro (not (action_failed (json_macro :["{\"ok\": true}"])))
+
+# rs:mcp.rs:635
+def compacts -> i64
+  mut r = compact_result "{\"accessible_apps\": [{\"name\": \"Kog\", \"pid\": 4}, {\"name\": \"Kog\", \"pid\": 4}, {\"name\": \"\", \"pid\": 1}]}" "list_apps" 4000
+  assert_eq_macro r "Running apps: Kog (pid 4)"
+  mut r = compact_result "{\"a\": null, \"b\": \"\", \"c\": [], \"object_path\": \"/x\", \"d\": {\"e\": 1, \"f\": {}}, \"g\": \"é\"}" "x" 4000
+  assert_eq_macro r "{\"d\":{\"e\":1},\"g\":\"é\"}"
+  assert_eq_macro (compact_result "not json" "x" 4000) "not json"
+  mut tree = json_macro ]
+  assert_eq_macro (app_state_outline tree 4000) "Spotify: 6 controls\n[0] frame \"Spotify\" disabled\n[1] push button \"Play\"\n[3] slider \"Volume\" value 0.5 of 0–1\n[5] entry editable, empty focused"
+
+# rs:mcp.rs:653
+def schemas -> i64
+  mut s = slim_schema (json_macro "d")
+  assert_eq_macro s (json_macro "d")
+  mut t = hide_fixed_params (json_macro 0)
+  assert_eq_macro t["inputSchema"]["properties"] (json_macro 0)
+

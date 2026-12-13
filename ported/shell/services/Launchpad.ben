@@ -1,0 +1,182 @@
+## Auto-ported from Launchpad.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml:Launchpad.qml:17 (Singleton)
+ui.Singleton
+  id = root
+  mut open: bool = false
+  mut screenName: String = ""
+  mut query: String = ""
+  mut dockHosts: Any = ({ }
+  # qml:Launchpad.qml:27
+  def show -> Any
+    { query = ""; screenName = Compositor.focusedOutput or ""; open = true; }
+  # qml:Launchpad.qml:28
+  def hide -> Any
+    { open = false; }
+  # qml:Launchpad.qml:29
+  def toggle -> Any
+    { if(open) hide(); else show(); }
+  sections: Any = [{ id : "games", title : "Games", cats :["Game"] }
+  ,:
+    id = "dev", title : "Development", cats :["Development", "IDE", "Debugger", "RevisionControl"]
+  ,:
+    id = "graphics", title : "Graphics & Photos", cats :["Graphics", "Photography", "Viewer"]
+  ,:
+    id = "media", title : "Music & Video", cats :["AudioVideo", "Audio", "Video", "Player", "Music"]
+  ,:
+    id = "office", title : "Office", cats :["Office", "WordProcessor", "Spreadsheet", "Presentation", "Calendar", "ContactManagement", "Finance"]
+  ,:
+    id = "internet", title : "Internet & Chat", cats :["Network", "WebBrowser", "Email", "Chat", "InstantMessaging", "IRCClient", "P2P", "FileTransfer"]
+  ,:
+    id = "learn", title : "Education & Science", cats :["Education", "Science", "Math", "Astronomy"]
+  ,:
+    id = "settings", title : "Settings", cats :["Settings", "DesktopSettings", "HardwareSettings"]
+  ,:
+    id = "system", title : "System", cats :["System", "Monitor", "TerminalEmulator", "PackageManager", "Emulator", "FileManager", "Security"]
+  ,:
+    id = "utilities", title : "Utilities", cats :["Utility", "Accessibility", "TextEditor", "Archiving", "Compression", "Core"]
+  ,:
+    id = "other", title : "Other", cats :[]
+  # qml:Launchpad.qml:45
+  def sectionOf entry:Any -> Any
+    { const cats = entry.categories or[]; for(const s of sections) if(s.cats.some(c => cats.indexOf(c) >= 0)) return s; return sections[sections.length - 1]; }
+  mut apps: Any = []
+  mut appsSig: String = ""
+  mut watchedEntries: Any = []
+  # qml:Launchpad.qml:61
+  def scheduleRebuild -> Any
+    { if(!appsTimer.running) appsTimer.start() }
+  # qml:Launchpad.qml:62
+  def watchEntries list:Any -> Any
+    { const w = watchedEntries if(w.length == = list.length and w.every((e, i) => e == = list[i])) return for(const e of w) { try { e.iconChanged.disconnect(scheduleRebuild) e.nameChanged.disconnect(scheduleRebuild) e.noDisplayChanged.disconnect(scheduleRebuild) e.categoriesChanged.disconnect(scheduleRebuild) } catch(err) { } } for(const e of list) { try { e.iconChanged.connect(scheduleRebuild) e.nameChanged.connect(scheduleRebuild) e.noDisplayChanged.connect(scheduleRebuild) e.categoriesChanged.connect(scheduleRebuild) } catch(err) { } } watchedEntries = list }
+  # qml:Launchpad.qml:88
+  def rebuildApps -> Any
+    { const seen = new Set(); const keep =[]; const sig =[]; for(const e of DesktopEntries.applications.values) { if(e.noDisplay or seen.has(e.id) or !e.name) continue; seen.add(e.id); keep.push(e); sig.push(e.id + "\u0001" + e.name + "\u0001" +(e.icon or "") + "\u0001" +(e.categories or[]).join(";")); } const s = sig.sort().join("\u0002"); watchEntries(keep); if(s == = appsSig) { const byId = { }; for(const e of keep) byId[e.id] = e; for(const a of apps) if(byId[a.key]) a.entry = byId[a.key]; return; } appsSig = s; const out = keep.map(e =>({ key : e.id, entry : e, name : e.name, icon : e.icon or "application-x-executable", section : sectionOf(e).id })); apps = out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity : "base" })); }
+  # qml:Launchpad.qml:113 (Connections)
+  ui.Connections
+    target = DesktopEntries.applications
+    # qml:Launchpad.qml:115
+    def onValuesChanged -> Any
+      { scheduleRebuild() }
+  # qml:Launchpad.qml:117 (Timer)
+  ui.Timer
+    id = appsTimer
+    interval = 300
+    onTriggered = root.rebuildApps()
+  Component.onCompleted = rebuildApps()
+  # qml:Launchpad.qml:121
+  def toggleSection id:Any -> Any
+    { const shut =(Settings.launchpad.collapsed or[]).slice(); const i = shut.indexOf(id); if(i >= 0) shut.splice(i, 1); else shut.push(id); Settings.set("launchpad.collapsed", shut); }
+  # qml:Launchpad.qml:127
+  def sectionTitle id:Any -> Any
+    { const s = sections.find(x => x.id == = id); return s ? s.title : ""; }
+  sort: String = { const s = Settings.launchpad.sort; if(["kind", "name", "used", "custom"].indexOf(s) >= 0) return s; return Settings.launchpad.group == = "name" ? "name" : "kind"; }
+  sortModes: Any = [{ value : "kind", label : "By Kind", note : "Sections such as Internet & Chat, Games and Development, from each app's category." }
+  ,:
+    value = "name", label : "By Name", note : "Every app, A to Z."
+  ,:
+    value = "used", label : "Most Used", note : "The apps you open most often first (from Search and the Launchpad)."
+  ,:
+    value = "custom", label : "Custom", note : "Your own groups and order: drag apps around, right-click a group's title to rename, add or delete groups."
+  # qml:Launchpad.qml:144
+  def setSort v:Any -> Any
+    { Settings.set("launchpad.sort", v); }
+  custom: Any = { const c = Settings.launchpad.custom; return c and Array.isArray(c.groups) ? c : { groups :[] }; }
+  # qml:Launchpad.qml:152
+  def saveCustom c:Any -> Any
+    { Settings.set("launchpad.custom", c); }
+  # qml:Launchpad.qml:153
+  def cloneCustom -> Any
+    { return JSON.parse(JSON.stringify(custom)); }
+  unsortedId: String = "__new"
+  # qml:Launchpad.qml:158
+  def ensureCustom -> Any
+    { if(sort == = "custom" and custom.groups.length) return cloneCustom(); let c; if(custom.groups.length) c = cloneCustom(); else if(sort == = "kind" or sort == = "custom") c = { groups : sections.map(s =>({ id : s.id, title : s.title, parent : "", apps : apps.filter(a => a.section == = s.id).map(a => a.key) })).filter(g => g.apps.length) }; else c = { groups :[{ id : "apps", title : "Apps", parent : "", apps : plainOrder().map(a => a.key) }] }; saveCustom(c); setSort("custom"); return c; }
+  # qml:Launchpad.qml:170
+  def plainOrder -> Any
+    { if(sort != = "used") return apps; return apps.slice().sort((x, y) =>(Search.usage["app:" + y.key] or 0) -(Search.usage["app:" + x.key] or 0) or x.name.localeCompare(y.name, undefined, { sensitivity : "base" })); }
+  # qml:Launchpad.qml:179
+  def moveApp key:Any gid:Any index:Any shown:Any -> Any
+    { const c = ensureCustom(); for(const g of c.groups) g.apps = g.apps.filter(k => k != = key); const g = c.groups.find(x => x.id == = gid) or(gid == = "" ? c.groups[0] : null); if(g) { const before = index < shown.length ? shown[index] : null; let at = before ? g.apps.indexOf(before) : - 1; if(at < 0) { const last = shown.length ? g.apps.indexOf(shown[shown.length - 1]) : - 1; at = last >= 0 ? last + 1 : g.apps.length; } g.apps.splice(at, 0, key); } saveCustom(c); }
+  # qml:Launchpad.qml:195
+  def newId -> Any
+    { return "g" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+  # qml:Launchpad.qml:198
+  def addGroup title:Any parent:Any afterId:Any -> Any
+    { const c = ensureCustom(); const id = newId(); const g = { id : id, title : title or "New Group", parent : parent or "", apps :[] }; let at = c.groups.length; if(afterId) { const i = c.groups.findIndex(x => x.id == = afterId); if(i >= 0) { at = i + 1; while(at < c.groups.length and isUnder(c, c.groups[at].id, afterId)) at + +; } } else if(parent) { const i = c.groups.findIndex(x => x.id == = parent); if(i >= 0) { at = i + 1; while(at < c.groups.length and isUnder(c, c.groups[at].id, parent)) at + +; } } c.groups.splice(at, 0, g); saveCustom(c); return id; }
+  # qml:Launchpad.qml:215
+  def isUnder c:Any id:Any ancestor:Any -> Any
+    { let g = c.groups.find(x => x.id == = id); while(g and g.parent) { if(g.parent == = ancestor) return true; g = c.groups.find(x => x.id == = g.parent); } return false; }
+  # qml:Launchpad.qml:220
+  def renameGroup id:Any title:Any -> Any
+    { const c = ensureCustom(); const g = c.groups.find(x => x.id == = id); if(!g or !title.trim()) return; g.title = title.trim(); saveCustom(c); }
+  # qml:Launchpad.qml:229
+  def deleteGroup id:Any -> Any
+    { const c = ensureCustom(); const g = c.groups.find(x => x.id == = id); if(!g) return; const parent = c.groups.find(x => x.id == = g.parent); if(parent) parent.apps = parent.apps.concat(g.apps.filter(k => parent.apps.indexOf(k) < 0)); for(const x of c.groups) if(x.parent == = id) x.parent = g.parent; c.groups = c.groups.filter(x => x.id != = id); saveCustom(c); }
+  # qml:Launchpad.qml:241
+  def moveGroup id:Any dir:Any -> Any
+    { const c = ensureCustom(); const g = c.groups.find(x => x.id == = id); if(!g) return; const span =(gid) => { const i = c.groups.findIndex(x => x.id == = gid); let j = i + 1; while(j < c.groups.length and isUnder(c, c.groups[j].id, gid)) j + +; return[i, j]; }; const sibs = c.groups.filter(x => x.parent == = g.parent).map(x => x.id); const k = sibs.indexOf(id), other = sibs[k + dir]; if(other == = undefined) return; const[a0, a1] = span(id); const moving = c.groups.splice(a0, a1 - a0); const[b0, b1] = span(other); c.groups.splice(dir < 0 ? b0 : b1, 0, ... moving); saveCustom(c); }
+  # qml:Launchpad.qml:260
+  def resetCustom -> Any
+    { Settings.set("launchpad.custom", null); }
+  # qml:Launchpad.qml:261
+  def groupTitle id:Any -> Any
+    { const g = custom.groups.find(x => x.id == = id); return g ? g.title : id == = unsortedId ? "New Apps" : sectionTitle(id); }
+  groups: Any = { const q = query.trim().toLowerCase(); if(q) { const hits =[]; for(const a of apps) { const e = a.entry or { }; let s = Search.score(a.name, q); if(!s) s = Math.max(Search.score(e.genericName or "", q) * 0.7,(e.keywords or[]).some(k => k.toLowerCase().startsWith(q)) ? 45 : 0, Search.score(a.key.replace(/ \.desktop $ /, "").split(".").pop(), q) * 0.8); if(s > 0) hits.push({ a : a, s : s + Search.boost("app:" + a.key) }); } hits.sort((x, y) => y.s - x.s); return[{ id : "", title : "", depth : 0, collapsed : false, items : hits.map(h => h.a), custom : false }]; } const shut = Settings.launchpad.collapsed or[]; if(sort == = "name" or sort == = "used") { void Search.usage; return[{ id : "", title : "", depth : 0, collapsed : false, items : plainOrder(), custom : false }]; } if(sort == = "custom" and custom.groups.length) { const byKey = { }; for(const a of apps) byKey[a.key] = a; const placed = new Set(); const out =[]; const depthOf = g => { let d = 0, p = g.parent; while(p) { const pg = custom.groups.find(x => x.id == = p); if(!pg) break; d + +; p = pg.parent; } return d; }; const hiddenBy = g => { let p = g.parent; while(p) { if(shut.indexOf(p) >= 0) return true; const pg = custom.groups.find(x => x.id == = p); p = pg ? pg.parent : ""; } return false; }; for(const g of custom.groups) { const items =(g.apps or[]).map(k => byKey[k]).filter(a => a and !placed.has(a.key)); for(const a of items) placed.add(a.key); if(hiddenBy(g)) continue; out.push({ id : g.id, title : g.title, depth : depthOf(g), collapsed : shut.indexOf(g.id) >= 0, items : items, custom : true }); } const rest = apps.filter(a => !placed.has(a.key)); if(rest.length) out.push({ id : unsortedId, title : "New Apps", depth : 0, collapsed : shut.indexOf(unsortedId) >= 0, items : rest, custom : true, unsorted : true }); return out; } return sections.map(s =>({ id : s.id, title : s.title, depth : 0, collapsed : shut.indexOf(s.id) >= 0, items : apps.filter(a => a.section == = s.id), custom : false })).filter(g => g.items.length > 0); }
+  # qml:Launchpad.qml:310
+  def launch a:Any -> Any
+    { if(!a or !a.entry) return; Launch.app(a.entry); Search.used("app:" + a.entry.id); hide(); }
+  # qml:Launchpad.qml:319
+  def showInFiles id:Any -> Any
+    { const p = showProc.createObject(root, { command :["hearth-sys", "desktop-file", id] }); p.running = true; }
+  # qml:Launchpad.qml:323 (Component)
+  ui.Component
+    id = showProc
+    # qml:Launchpad.qml:325 (Process)
+    ui.Process
+      stdout:
+        # qml:Launchpad.qml:326 (StdioCollector)
+        ui.StdioCollector
+          onStreamFinished = { let f = null; try { f = JSON.parse(text); } catch(e) { } if(f and f.real) Quickshell.execDetached(["hearth-sys", "call", "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems", "ass", "1", "file://" + f.real, ""]); }
+      onExited = Qt.callLater(() => destroy())
+  # qml:Launchpad.qml:338 (IpcHandler)
+  ui.IpcHandler
+    target = "launchpad"
+    # qml:Launchpad.qml:340
+    def toggle -> Any
+      : void { root.toggle(); }
+    # qml:Launchpad.qml:341
+    def open -> Any
+      : void { root.show(); }
+    # qml:Launchpad.qml:342
+    def close -> Any
+      : void { root.hide(); }
+    # qml:Launchpad.qml:343
+    def search text:Any ::Any string:Any -> Any
+      : void { if(!root.open) root.show(); root.query = text; }
+    # qml:Launchpad.qml:344
+    def toggleSection id:Any ::Any string:Any -> Any
+      : void { root.toggleSection(id); }
+    # qml:Launchpad.qml:345
+    def setSort mode:Any ::Any string:Any -> Any
+      : void { root.setSort(mode); }
+    # qml:Launchpad.qml:346
+    def addGroup title:Any ::Any string:Any parent:Any ::Any string:Any -> Any
+      : string { return root.addGroup(title, parent, ""); }
+    # qml:Launchpad.qml:347
+    def renameGroup id:Any ::Any string:Any title:Any ::Any string:Any -> Any
+      : void { root.renameGroup(id, title); }
+    # qml:Launchpad.qml:348
+    def deleteGroup id:Any ::Any string:Any -> Any
+      : void { root.deleteGroup(id); }
+    # qml:Launchpad.qml:349
+    def moveGroup id:Any ::Any string:Any dir:Any ::Any int:Any -> Any
+      : void { root.moveGroup(id, dir); }
+    # qml:Launchpad.qml:350
+    def state -> Any
+      : string { return JSON.stringify({ open : root.open, sort : root.sort, apps : root.apps.length, groups : root.groups.map(g => "  ".repeat(g.depth) + g.id + "=" + g.title + ":" + g.items.length) }); }

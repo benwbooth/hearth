@@ -1,0 +1,320 @@
+## Auto-ported from KeyboardPane.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Layouts
+# qml_import ../../widgets
+# qml_import ../../services
+# qml_import ../..
+# qml:KeyboardPane.qml:8 (ColumnLayout)
+ui.Column
+  id = pane
+  spacing = 14
+  # qml:KeyboardPane.qml:12 (Label)
+  ui.Label
+    visible = !Compositor.isArbor
+    Layout.fillWidth = true
+    text = "These settings work under the arbor compositor."
+    color = Theme.warn
+  # qml:KeyboardPane.qml:19 (Label)
+  ui.Label
+    text = "Layouts"
+    font.weight = Font.DemiBold
+  # qml:KeyboardPane.qml:20 (Label)
+  ui.Label
+    Layout.fillWidth = true
+    text = "Which letters your keys type. With more than one, switch between them with the key below (the first one is used at startup)."
+    color = Theme.fgDim
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:KeyboardPane.qml:27 (SettingsGroup)
+  ui.SettingsGroup
+    # qml:KeyboardPane.qml:28 (Repeater)
+    ui.List
+      model = Keyboard.layouts
+      # qml:KeyboardPane.qml:30 (SettingsRow)
+      ui.SettingsRow
+        id = lr
+        mut modelData: Any = None
+        mut index: i64 = None
+        label = Keyboard.describe(modelData)
+        note = (modelData.variant ? ` $ { modelData.layout }
+        $:
+        ` = modelData.layout) +(index == = 0 ?
+         · used at startup = "") tip : "Keyboard layout " +(index + 1) + ". Use the arrows to change the order, × to remove it." Row { spacing : 6 PushButton { text : "↑"; implicitWidth : 34; enabled : lr.index > 0; tooltip : "Move up"; onClicked : Keyboard.moveLayout(lr.index, - 1) } PushButton { text : "↓"; implicitWidth : 34; enabled : lr.index < Keyboard.layouts.length - 1; tooltip : "Move down"; onClicked : Keyboard.moveLayout(lr.index, 1) } PushButton { text : "×"; implicitWidth : 34; enabled : Keyboard.layouts.length > 1; tooltip : "Remove this layout"; onClicked : Keyboard.removeLayout(lr.index) } }
+    # qml:KeyboardPane.qml:46 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:KeyboardPane.qml:47 (SettingsRow)
+    ui.SettingsRow
+      label = "Add a layout"
+      note = "Pick a language or keyboard style; type to search."
+      # qml:KeyboardPane.qml:50 (Dropdown)
+      ui.Dropdown
+        implicitWidth = 260
+        placeholder = "Add…"
+        options = Keyboard.choices
+        searchable = true
+        listWidth = 380
+        onPicked = v => Keyboard.addLayout(v)
+    # qml:KeyboardPane.qml:59 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:KeyboardPane.qml:60 (SettingsRow)
+    ui.SettingsRow
+      label = "Switch layouts with"
+      note = Keyboard.layouts.length > 1 ? "Press these keys together to go to the next layout." : "Add a second layout to use this."
+      enabled = Keyboard.layouts.length > 1
+      # qml:KeyboardPane.qml:64 (Dropdown)
+      ui.Dropdown
+        implicitWidth = 200
+        options = [{ value : "grp:win_space_toggle", label : "Super+Space" }
+        ,:
+          value = "grp:alt_shift_toggle", label : "Alt+Shift"
+        ,:
+          value = "grp:ctrl_shift_toggle", label : "Ctrl+Shift"
+        ,:
+          value = "grp:shifts_toggle", label : "Both Shift keys"
+        ,:
+          value = "grp:menu_toggle", label : "Menu key"
+        ,:
+          value = "", label : "No shortcut"
+        value = Keyboard.cfg.switchKey
+        onPicked = v => Keyboard.set("switchKey", v)
+  # qml:KeyboardPane.qml:81 (Label)
+  ui.Label
+    text = "Input Sources"
+    font.weight = Font.DemiBold
+  # qml:KeyboardPane.qml:82 (Label)
+  ui.Label
+    Layout.fillWidth = true
+    text = "Input methods type languages that have more characters than keys: Chinese (Pinyin, Wubi, Cangjie…), " + "Japanese (Mozc), Korean (Hangul). Type the sounds or parts of a word, then pick the characters from the " + "small window by the text (Space takes the first, a number picks one). Switch sources with " + "Ctrl+Space or the Input menu in the menu bar."
+    color = Theme.fgDim
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:KeyboardPane.qml:92 (Label)
+  ui.Label
+    visible = !InputMethods.installed
+    Layout.fillWidth = true
+    text = "Input methods aren't installed. Add `imports = [ hearth.nixosModules.inputMethod ];` and " + "`hearth.inputMethod.enable = true;` to your NixOS configuration and rebuild; then they can be set up here."
+    color = Theme.warn
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:KeyboardPane.qml:101 (SettingsGroup)
+  ui.SettingsGroup
+    visible = InputMethods.installed
+    # qml:KeyboardPane.qml:103 (SettingsRow)
+    ui.SettingsRow
+      label = "Use input methods"
+      note = InputMethods.off ? "Off: keys type only the keyboard layout." : InputMethods.running ?
+      On. Ctrl+Space switches to the last source and back. = "Starting…"
+      tip = "Runs fcitx5, which turns what you type into characters of the chosen language."
+      # qml:KeyboardPane.qml:109 (Toggle)
+      ui.Toggle
+        checked = !InputMethods.off
+        onToggled = c => InputMethods.setEnabled(c)
+    # qml:KeyboardPane.qml:114 (Repeater)
+    ui.List
+      model = InputMethods.running ? InputMethods.methods :[]
+      delegate:
+        # qml:KeyboardPane.qml:116 (Column)
+        ui.Column
+          id = mr
+          mut modelData: Any = None
+          mut index: i64 = None
+          im: Any = InputMethods.info(modelData)
+          width = parent ? parent.width : 0
+          # qml:KeyboardPane.qml:122 (SettingsDivider)
+          ui.SettingsDivider
+          # qml:KeyboardPane.qml:123 (SettingsRow)
+          ui.SettingsRow
+            label = mr.im.title
+            note = InputMethods.langName(mr.im.lang) +(mr.im.label ? " · shown as " + mr.im.label : "")
+            tip = "An input method in the Input menu. Use the arrows to change the order, × to remove it."
+            # qml:KeyboardPane.qml:127 (Row)
+            ui.Row
+              spacing = 6
+              # qml:KeyboardPane.qml:129 (PushButton)
+              ui.PushButton
+                text = "↑"
+                implicitWidth = 34
+                enabled = mr.index > 0
+                tooltip = "Move up"
+                onClicked = InputMethods.moveMethod(mr.index, - 1)
+              # qml:KeyboardPane.qml:130 (PushButton)
+              ui.PushButton
+                text = "↓"
+                implicitWidth = 34
+                enabled = mr.index < InputMethods.methods.length - 1
+                tooltip = "Move down"
+                onClicked = InputMethods.moveMethod(mr.index, 1)
+              # qml:KeyboardPane.qml:131 (PushButton)
+              ui.PushButton
+                text = "×"
+                implicitWidth = 34
+                tooltip = "Remove this input method"
+                onClicked = InputMethods.removeMethod(mr.modelData)
+    # qml:KeyboardPane.qml:136 (SettingsDivider)
+    ui.SettingsDivider
+      visible = InputMethods.running
+    # qml:KeyboardPane.qml:137 (SettingsRow)
+    ui.SettingsRow
+      visible = InputMethods.running
+      label = "Add an input method"
+      note = "Pick a language's input method; type to search (\"pinyin\", \"japanese\", \"korean\")."
+      # qml:KeyboardPane.qml:141 (Dropdown)
+      ui.Dropdown
+        implicitWidth = 260
+        placeholder = "Add…"
+        searchable = true
+        listWidth = 420
+        options = InputMethods.choices.filter(a => InputMethods.methods.indexOf(a.name) < 0).map(a =>({ value : a.name, label : a.title +(a.nativeName and a.nativeName != = a.title ? " " + a.nativeName : ""), note : InputMethods.langName(a.lang) }
+        onPicked = v => InputMethods.addMethod(v)
+    # qml:KeyboardPane.qml:154 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:KeyboardPane.qml:155 (SettingsRow)
+    ui.SettingsRow
+      label = "Switch to the last source and back"
+      note = "Press once to go to the input source you used before; keep holding Ctrl and press Space again to step through all of them. Apps lose this shortcut while input methods are on."
+      # qml:KeyboardPane.qml:158 (Dropdown)
+      ui.Dropdown
+        implicitWidth = 220
+        options = [{ value : "Control+space", label : "Ctrl+Space (like a Mac)" }
+        ,:
+          value = "Control+Shift+space", label : "Ctrl+Shift+Space"
+        ,:
+          value = "Alt+Shift_L", label : "Alt+Shift"
+        ,:
+          value = "Shift_L", label : "Left Shift alone"
+        ,:
+          value = "", label : "No shortcut"
+        value = InputMethods.cfg.switchKey
+        onPicked = v => InputMethods.set("switchKey", v)
+    # qml:KeyboardPane.qml:171 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:KeyboardPane.qml:172 (SettingsRow)
+    ui.SettingsRow
+      label = "Go to the next source"
+      note = "Steps through every source in the Input menu's order."
+      # qml:KeyboardPane.qml:175 (Dropdown)
+      ui.Dropdown
+        implicitWidth = 220
+        options = [{ value : "Control+Alt+space", label : "Ctrl+Alt+Space (like a Mac)" }
+        ,:
+          value = "Control+Shift+space", label : "Ctrl+Shift+Space"
+        ,:
+          value = "", label : "No shortcut"
+        value = InputMethods.cfg.nextKey
+        onPicked = v => InputMethods.set("nextKey", v)
+    # qml:KeyboardPane.qml:186 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:KeyboardPane.qml:187 (SettingsRow)
+    ui.SettingsRow
+      label = "Each window keeps its own source"
+      note = "On: a window goes back to the source you last used in it. Off: one source for every window, as on a Mac."
+      # qml:KeyboardPane.qml:190 (Toggle)
+      ui.Toggle
+        checked = !!InputMethods.cfg.perWindow
+        onToggled = c => InputMethods.set("perWindow", c)
+    # qml:KeyboardPane.qml:195 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:KeyboardPane.qml:196 (SettingsRow)
+    ui.SettingsRow
+      label = "Show the source's name when it changes"
+      note = "A small label by the text says which source you switched to."
+      # qml:KeyboardPane.qml:199 (Toggle)
+      ui.Toggle
+        checked = !!InputMethods.cfg.showName
+        onToggled = c => InputMethods.set("showName", c)
+    # qml:KeyboardPane.qml:204 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:KeyboardPane.qml:205 (SettingsRow)
+    ui.SettingsRow
+      label = "Candidates in a column"
+      note = "List the characters to choose from top to bottom instead of in a row."
+      # qml:KeyboardPane.qml:208 (Toggle)
+      ui.Toggle
+        checked = !!InputMethods.cfg.vertical
+        onToggled = c => InputMethods.set("vertical", c)
+    # qml:KeyboardPane.qml:213 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:KeyboardPane.qml:214 (SettingsRow)
+    ui.SettingsRow
+      label = "Try an input method here"
+      note = "Pick one in the Input menu (or press Ctrl+Space), then type: “nihao” in Pinyin, “nihongo” in Mozc."
+      # qml:KeyboardPane.qml:217 (TextBox)
+      ui.TextBox
+        implicitWidth = 300
+        placeholder = "Type here"
+  # qml:KeyboardPane.qml:221 (Label)
+  ui.Label
+    text = "Typing"
+    font.weight = Font.DemiBold
+  # qml:KeyboardPane.qml:222 (SettingsGroup)
+  ui.SettingsGroup
+    # qml:KeyboardPane.qml:223 (SettingsRow)
+    ui.SettingsRow
+      label = "Delay until repeat"
+      note = "How long to hold a key before it starts repeating."
+      # qml:KeyboardPane.qml:226 (ValueSlider)
+      ui.ValueSlider
+        implicitWidth = 300
+        from = 150
+        to = 1000
+        step = 25
+        suffix = " ms"
+        value = Keyboard.cfg.repeatDelay
+        onMoved = v => Keyboard.set("repeatDelay", v)
+    # qml:KeyboardPane.qml:233 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:KeyboardPane.qml:234 (SettingsRow)
+    ui.SettingsRow
+      label = "Key repeat rate"
+      note = "How fast a held key repeats, in characters per second."
+      # qml:KeyboardPane.qml:237 (ValueSlider)
+      ui.ValueSlider
+        implicitWidth = 300
+        from = 5
+        to = 60
+        step = 1
+        suffix = " /s"
+        value = Keyboard.cfg.repeatRate
+        onMoved = v => Keyboard.set("repeatRate", v)
+    # qml:KeyboardPane.qml:244 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:KeyboardPane.qml:245 (SettingsRow)
+    ui.SettingsRow
+      label = "Try it here"
+      note = "Hold a key to test the repeat settings."
+      # qml:KeyboardPane.qml:248 (TextBox)
+      ui.TextBox
+        implicitWidth = 300
+        placeholder = "Type here"
+    # qml:KeyboardPane.qml:250 (SettingsDivider)
+    ui.SettingsDivider
+    # qml:KeyboardPane.qml:251 (SettingsRow)
+    ui.SettingsRow
+      label = "Num Lock on at startup"
+      note = "The number pad types numbers (not arrows) right after you log in."
+      # qml:KeyboardPane.qml:254 (Toggle)
+      ui.Toggle
+        checked = !!Keyboard.cfg.numlock
+        onToggled = c => Keyboard.set("numlock", c)
+  # qml:KeyboardPane.qml:261 (Label)
+  ui.Label
+    visible = Keyboard.error != = ""
+    Layout.fillWidth = true
+    text = Keyboard.error
+    color = Theme.bad
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+  # qml:KeyboardPane.qml:269 (RowLayout)
+  ui.Row
+    Layout.fillWidth = true
+    # qml:KeyboardPane.qml:271 (Item)
+    ui.Box
+      Layout.fillWidth = true
+    # qml:KeyboardPane.qml:272 (PushButton)
+    ui.PushButton
+      text = "Use the Defaults"
+      enabled = Keyboard.customized
+      tooltip = "Forget the keyboard settings made here and use the ones from arbor's config."
+      onClicked = Keyboard.reset()

@@ -1,0 +1,50 @@
+## Auto-ported from Power.qml via ben-port (QML -> BenUI).
+import ui
+
+# pragma Singleton
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import Quickshell . Io
+# qml:Power.qml:15 (Singleton)
+ui.Singleton
+  id = root
+  p: Any = Settings.power
+  active: bool = Compositor.isArbor and Settings.loaded
+  command: Any = ["hearth-idle", JSON.stringify({ lock : Number(p.lock) or 0, displayOff : Number(p.displayOff) or 0, sleep : Number(p.sleep) or 0, lockOnSleep : !!p.lockOnSleep }
+  idleArgs: Any = command.slice(1)
+  onCommandChanged = restart.restart()
+  onActiveChanged = restart.restart()
+  # qml:Power.qml:31 (Timer)
+  ui.Timer
+    id = restart
+    interval = 400
+    onTriggered = { idle.running = false; if(root.active) idle.running = true; }
+  # qml:Power.qml:39 (Process)
+  ui.Process
+    id = idle
+    command = root.command
+    stderr:
+      # qml:Power.qml:42 (SplitParser)
+      ui.SplitParser
+        onRead = l => console.warn("hearth-idle:", l)
+    onExited = code => { if(root.active and code != = 0 and code != = 143 and code != = 15) retry.start(); }
+  # qml:Power.qml:45 (Timer)
+  ui.Timer
+    id = retry
+    interval = 5000
+    onTriggered = if(root.active and !idle.running) idle.running = true
+  # qml:Power.qml:47
+  def powerButton -> Any
+    { switch(p.powerButton) { case "sleep" : Session.run("suspend"); break; case "lock" : Session.run("lock"); break; case "poweroff" : Session.request("poweroff"); break; case "displayoff" : Compositor.arborAction("PowerOffMonitors", { }); break; case "nothing" : break; default : Session.menu(); break; } }
+  # qml:Power.qml:58 (IpcHandler)
+  ui.IpcHandler
+    target = "power"
+    # qml:Power.qml:60
+    def button -> Any
+      : void { root.powerButton(); }
+    # qml:Power.qml:61
+    def running -> Any
+      : bool { return idle.running; }
+    # qml:Power.qml:62
+    def idleCommand -> Any
+      : string { return JSON.stringify(root.idleArgs); }

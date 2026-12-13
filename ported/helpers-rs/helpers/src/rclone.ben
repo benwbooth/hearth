@@ -1,0 +1,671 @@
+## Auto-ported from rclone.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import libc
+import text
+
+## hearth-rclone: cloud drives for Settings > Accounts > Cloud Drives.
+## 
+## Every kind of drive rclone knows (Google Drive, OneDrive, S3, SFTP... about
+## 70 backends) is set up through rclone's own config, so all apps that use
+## rclone (grove, mounts, backups) see the same drives. Prints one JSON line.
+## 
+## hearth-rclone providers          -> {"ok", "providers": [{name, prefix, title,
+## description, preset, popular, rank}]}
+## (S3's sub-providers are entries of their
+## own with preset {"provider": "..."})
+## hearth-rclone options TYPE       -> {"ok", "options": [...]} rclone's questions
+## for that backend (secrets never filled in)
+## hearth-rclone drives             -> {"ok", "drives": [{name, type, summary}]}
+## (no secrets: tokens, keys and passwords
+## are left out)
+## hearth-rclone get NAME           -> {"ok", "type", "values": {...}, "secrets": [...]}
+## its settings; passwords, keys and tokens
+## are only named in "secrets", never shown
+## hearth-rclone delete NAME
+## hearth-rclone rename OLD NEW
+## hearth-rclone test NAME          -> {"ok", "summary"} (rclone about / lsd, 25 s)
+## hearth-rclone cancel             stop a step that's waiting (a browser
+## sign-in the user gave up on)
+## hearth-rclone step               reads one JSON line on stdin:
+## {name, type, params: {option: value}, passwords: [option...],
+## state, result, password: bool, started: bool}
+## With "update": true the first call changes an existing drive's
+## settings instead (`rclone config update NAME k=v...`).
+## The first call (no state, started false) creates the drive from the
+## form's answers (`rclone config create NAME TYPE k=v... --non-interactive`;
+## password options obscured first); later calls answer the backend's own
+## questions (`config update NAME --continue --state S --result R`).
+## -> {"state", "option", "error"} for the next question, {"done": true},
+## or {"error"} (nothing changed when it fails on the first call).
+## 
+## RCLONE_CONFIG picks the config file as for rclone itself (tests point it at
+## a scratch file). On failure {"ok": false, "error": "<plain-language reason>"}.
+# use hearth_common::proc::{self,Ran}
+# use hearth_common::py::{straspystr,truthy}
+# use hearth_common::{Value,emit,json}
+# use regex::Regex
+# use serde_json::Map
+# use std::path::PathBuf
+# use std::process::{Command,Stdio}
+# use std::sync::LazyLock
+# use std::time::Duration
+# rs:rclone.rs:50
+def POPULAR -> Array[String]
+  ["drive", "onedrive", "dropbox", "iclouddrive", "protondrive", "box", "pcloud", "mega", "s3:AWS", "s3:Cloudflare", "b2", "s3:Wasabi", "sftp", "webdav", "smb", "ftp", "google photos", "koofr", "yandex", "seafile", "jottacloud", "s3:DigitalOcean", "s3:Minio", "internetarchive", "crypt"]
+# rs:rclone.rs:58
+def SUMMARY_KEYS -> Array[String]
+  ["provider", "host", "user", "username", "url", "endpoint", "region", "remote", "upstreams", "account", "vendor", "apple_id", "email", "drive_type", "scope"]
+# rs:rclone.rs:61
+def SECRET -> LazyLock[Regex]
+  LazyLock_new (fn () = (Regex_new "(?i)pass|secret|token|key|cookie|credential|sas_url|connection_string|otp").unwrap)
+# rs:rclone.rs:64
+def pidfile -> Path
+  mut run = (hearth_common_env "XDG_RUNTIME_DIR").unwrap_or_else (fn () = "/tmp")
+  (Path run).join "hearth-rclone-${libc.getuid}.pid"
+
+# rs:rclone.rs:69
+def out pairs:Array[Tuple[String, Value]] -> i64
+  mut m = Map_new
+  for _for0 in pairs
+    mut k = _for0[0]
+    mut v = _for0[1]
+    m.insert k v
+  emit (Value.Object m)
+
+# rs:rclone.rs:75
+def fail msg:String -> i64
+  out [["ok", false], ["error", msg]]
+  exit 1
+
+# rs:rclone.rs:80
+def have_rclone -> i64
+  if (hearth_common_which "rclone").is_none
+    fail "Cloud drives need rclone, which isn't installed."
+
+## `rclone ARGS`: (code, stdout, stderr), or None when it took too long.
+# rs:rclone.rs:87
+def try_run args:Array[String] timeout:i64 stdin:Option[String] -> Option[Tuple[i64, String, String]]
+  mut cmd = ["rclone"]
+  cmd.extend_from_slice args
+  _m1 = proc_run cmd (rs_compat.Duration_from_secs timeout) (stdin |> map str_as_bytes)
+  match _m1
+    Ran.TimedOut -> None
+    _ ->
+      mut r = _m1
+      Some (r.triple "rclone")
+
+# rs:rclone.rs:96
+def run args:Array[String] timeout:i64 stdin:Option[String] -> Tuple[i64, String, String]
+  (try_run args timeout stdin).unwrap_or_else (fn () = fail "rclone didn't answer in time.")
+
+# rs:rclone.rs:100
+def last_error stderr:String fallback:String -> String
+  mut lines = (hearth_common_py_splitlines stderr) |> filter (fn (l) = not l.trim.is_empty and not (l.contains "NOTICE"))
+  _opt2 = lines.last
+  if _opt2.is_none
+    return fallback
+  mut line = _opt2.unwrap
+  # rs:rclone.rs:104
+  RES = LazyLock_new (fn () = [(Regex_new "^\\d{4}/\\d\\d/\\d\\d \\d\\d:\\d\\d:\\d\\d (ERROR|CRITICAL|Failed to \\w+)\\s*:?\\s*").unwrap, (Regex_new "^(Error|Failed to \\w+):\\s*").unwrap, (Regex_new "^Failed to create file system for \"[^\"]*\":\\s*").unwrap, (Regex_new "^NewFs:\\s*").unwrap])
+  mut line = line.trim
+  for r in RES
+    line = (r.replace [line, ""]).into_owned
+  line.rs_compat.str_chars.take 400
+
+# rs:rclone.rs:116
+def all_providers -> Array[Value]
+  _tup3 = run ["config", "providers"] 60 None
+  mut code = _tup3[0]
+  mut so = _tup3[1]
+  if code != 0
+    fail "rclone couldn't list the kinds of drives."
+  _m4 = serde_json_from_str so
+  match _m4
+    Ok ->
+      mut a = _m4.unwrap
+      a
+    _ -> fail "rclone couldn't list the kinds of drives."
+
+# rs:rclone.rs:125
+def short_desc d:String -> String
+  # rs:rclone.rs:126
+  RE = LazyLock_new (fn () = (Regex_new "^(.*?)(\\s+including\\b|\\s*\\(|,)").unwrap)
+  _m5 = RE.captures d
+  match _m5
+    Some ->
+      mut c = _m5.unwrap
+      if c[1].rs_compat.str_chars.count > 2
+        c[1]
+    _ -> d
+
+# rs:rclone.rs:133
+def s v:Option[Value] -> String
+  (v.and_then Value_as_str) ?? ""
+
+## The list the wizard picks from: every backend, S3's providers as their
+## own entries, popular ones first.
+# rs:rclone.rs:139
+def providers_json all:Array[Value] -> Array[Value]
+  mut res: Array[Map[String, Value]] = []
+  for p in all
+    if ((p.get "Hide") |> map truthy) ?? false
+      continue
+    mut name = p["Name"]
+    mut desc = s (p.get "Description")
+    mut m = Map_new
+    m.insert "name" name
+    m.insert "prefix" ((p.get "Prefix") ?? name)
+    m.insert "title" (short_desc desc)
+    m.insert "description" p["Description"]
+    m.insert "preset" (json_macro 0)
+    res.push m
+    if name == "s3"
+      mut opts = ((p.get "Options").and_then Value_as_array).unwrap_or_default
+      _if6 = opts.rs_compat.str_find (fn (o) = o["Name"] == "provider")
+      if _if6.is_some
+        mut o = _if6.unwrap
+        mut examples = ((o.get "Examples").and_then Value_as_array).unwrap_or_default
+        for e in examples
+          mut v = s (e.get "Value")
+          mut title = rs_compat.if_else (v == "Other") "Other S3-compatible storage" ((((((e.get "Help") |> filter (fn (h) = truthy h)).and_then Value_as_str) ?? v).split "\n").next ?? "")
+          mut m = Map_new
+          m.insert "name" "s3"
+          m.insert "prefix" "s3"
+          m.insert "title" title
+          m.insert "description" "S3 storage: $title"
+          m.insert "preset" (json_macro e["Value"])
+          m.insert "key" "s3:$v"
+          res.push m
+  for _r in res.iter_mut
+    mut r = _r
+    mut key = match_expr (r.get "key")
+    mut rank = (key.and_then (fn (k) = POPULAR.position (fn (p) = p == k))) ?? 999
+    r.insert "key" key
+    r.insert "rank" rank
+    r.insert "popular" (rank < 999)
+  res.sort_by_key (fn (r) = [r["rank"].as_u64 ?? 999, (s (r.get "title")).to_lower])
+  res |> map Value.Object
+
+# rs:rclone.rs:185
+def cmd_providers -> i64
+  have_rclone
+  out [["ok", true], ["providers", Value.Array (providers_json all_providers)]]
+
+## rclone's questions for one backend (the ones its configurator shows).
+# rs:rclone.rs:191
+def options_json p:Value -> Array[Value]
+  # rs:rclone.rs:192
+  KEYS = ["Name", "Help", "Provider", "DefaultStr", "Examples", "Required", "IsPassword", "Advanced", "Exclusive", "Type", "Sensitive"]
+  mut opts = ((p.get "Options").and_then Value_as_array).unwrap_or_default
+  (opts |> filter (fn (o) = (((o.get "Hide").and_then Value_as_i64) ?? 0 & 2) == 0)) |> map (fn (o) = Value.Object (KEYS |> map (fn (k) = [k, (o.get k) ?? Value.Null])))
+
+# rs:rclone.rs:202
+def cmd_options typ:String -> i64
+  have_rclone
+  for p in all_providers
+    if (p["Name"] == typ) or ((p.get "Prefix").and_then Value_as_str == Some typ)
+      out [["ok", true], ["type", p["Name"]], ["options", Value.Array (options_json p)]]
+      return 0
+  fail "rclone doesn't know a drive of kind “$typ”."
+
+# rs:rclone.rs:213
+def dump -> Map[String, Value]
+  _tup7 = run ["config", "dump"] 60 None
+  mut code = _tup7[0]
+  mut so = _tup7[1]
+  mut se = _tup7[2]
+  if code != 0
+    fail ("Couldn't read rclone's drives: " + (last_error se "rclone stopped") + "")
+  _m8 = serde_json_from_str (rs_compat.if_else so.is_empty "{}" so)
+  match _m8
+    Ok ->
+      mut m = _m8.unwrap
+      m
+    _ -> Map_new
+
+# rs:rclone.rs:222
+def drives_json conf:Map[String, Value] -> Array[Value]
+  mut names: Array[Tuple[String, Value]] = conf
+  names.sort_by_key (fn (n, _) = n.to_lower)
+  names |> map fn (name, c)
+    mut bits = SUMMARY_KEYS |> filter_map (fn (k) = ((c.get k) |> filter (fn (v) = truthy v and not (SECRET.is_match k))) |> map pystr)
+    json_macro (c.get "token").is_some
+
+# rs:rclone.rs:235
+def cmd_drives -> i64
+  have_rclone
+  out [["ok", true], ["drives", Value.Array (drives_json dump)]]
+
+## A drive's settings without its secrets: (values, names of the secrets).
+# rs:rclone.rs:241
+def split_secrets conf:Map[String, Value] -> Tuple[Map[String, Value], Array[Value]]
+  # rs:rclone.rs:242
+  NOT_SECRET = ["key_file", "key_use_agent", "pubkey_file", "service_account_file", "box_config_file"]
+  _tup9 = [Map_new, []]
+  mut values = _tup9[0]
+  mut secrets = _tup9[1]
+  for _for10 in conf
+    mut k = _for10[0]
+    mut v = _for10[1]
+    if k == "type"
+      continue
+    if SECRET.is_match k and not (NOT_SECRET.contains k)
+      secrets.push (Value_from k)
+    else
+      values.insert k v
+  [values, secrets]
+
+# rs:rclone.rs:252
+def cmd_get name:String -> i64
+  have_rclone
+  mut d = dump
+  _opt11 = d.get name
+  if _opt11.is_none
+    fail "There's no drive called “$name”."
+  _tup12 = split_secrets conf
+  mut values = _tup12[0]
+  mut secrets = _tup12[1]
+  out [["ok", true], ["type", (conf.get "type") ?? ""], ["values", Value.Object values], ["secrets", Value.Array secrets]]
+
+# rs:rclone.rs:261
+def valid_name name:String -> bool
+  ((not name.is_empty and not (name.contains [":", "/", "\\"])) and not (name.starts_with "-")) and (name == name.trim)
+
+# rs:rclone.rs:265
+def cmd_delete name:String -> i64
+  have_rclone
+  _tup13 = run ["config", "delete", name] 60 None
+  mut code = _tup13[0]
+  mut se = _tup13[2]
+  if code != 0
+    fail ("Couldn't remove “$name”: " + (last_error se "rclone stopped") + "")
+  out [["ok", true]]
+
+## An rclone config file read as Python's configparser (RawConfigParser,
+## strict=False) reads it: [(section, [(key, value)])], DEFAULT apart.
+# type Ini = Array[Tuple[String, Array[Array[String]]]]
+# rs:rclone.rs:276
+def parse_ini text:String -> Option[Tuple[Array[Array[String]], Ini]]
+  # rs:rclone.rs:277
+  HEADER = LazyLock_new (fn () = (Regex_new "^\\[(.+)\\]").unwrap)
+  mut secs: Array[Tuple[String, Array[Tuple[String, Array[String]]]]] = [["DEFAULT", []]]
+  mut cur: Option[i64] = None
+  mut opt: Option[i64] = None
+  mut indent_level = 9223372036854775807
+  for raw in text.split "\n"
+    mut stripped = raw.trim
+    mut comment = stripped.starts_with "#" or stripped.starts_with ";"
+    mut clean = rs_compat.if_else comment "" stripped
+    if clean.is_empty
+      _if14 = [comment, cur, opt]
+      if (_if14[1].is_some) and (_if14[2].is_some)
+        mut false = _if14[0]
+        mut c = _if14[1].unwrap
+        mut o = _if14[2].unwrap
+        secs[c][1][o][1].push ""
+      continue
+    mut cur_indent = raw.length - raw.trim_start.length
+    _if15 = [cur, opt]
+    if (_if15[0].is_some) and (_if15[1].is_some)
+      mut c = _if15[0].unwrap
+      mut o = _if15[1].unwrap
+      if cur_indent > indent_level
+        secs[c][1][o][1].push clean
+        continue
+    indent_level = cur_indent
+    _if16 = HEADER.captures clean
+    if _if16.is_some
+      mut h = _if16.unwrap
+      mut name = h[1]
+      cur = Some (match_expr (secs.position (fn (n, _) = n == name)))
+      opt = None
+      continue
+    mut c = cur?
+    mut at = clean.rs_compat.str_find ["=", ":"]?
+    mut key = clean[0:at].trim_end
+    if key.is_empty
+      return None
+    mut value = clean[rs_compat.range_from (at + 1)].trim
+    mut list = secs[c][1]
+    opt = Some (match_expr (list.position (fn (k, _) = k == key)))
+  mut join = fn (l) = l |> map (fn (k, v) = [k, (v.join "\n").trim_end])
+  mut it = secs
+  mut defaults = join it.next.unwrap[1]
+  Some [defaults, it |> map (fn (n, l) = [n, join l])]
+
+## The config with section `old` named `new` (rclone writes the file the
+## same way: no comments kept), or None when `old` isn't there.
+# rs:rclone.rs:330
+def renamed_ini text:String old:String new:String -> Result[Option[String], i64]
+  _tup17 = (parse_ini text).ok_or ?
+  mut defaults = _tup17[0]
+  mut sections = _tup17[1]
+  if not (sections.any (fn (n, _) = n == old))
+    return Ok None
+  mut lines = []
+  for _for18 in sections
+    mut sec = _for18[0]
+    mut items = _for18[1]
+    lines.push "[${rs_compat.if_else (sec == old) new sec}]"
+    mut merged = defaults
+    for _for19 in items
+      mut k = _for19[0]
+      mut v = _for19[1]
+      _m20 = merged.iter_mut.rs_compat.str_find (fn (dk, _) = dk == k)
+      match _m20
+        Some ->
+          mut e = _m20.unwrap
+          e[1] = v
+        None -> merged.push [k, v]
+    for _for21 in merged
+      mut k = _for21[0]
+      mut v = _for21[1]
+      lines.push "$k = $v"
+    lines.push ""
+  Ok (Some (lines.join "\n"))
+
+# rs:rclone.rs:347
+def cmd_rename old:String new:String -> i64
+  have_rclone
+  mut new = new.trim
+  if not (valid_name new)
+    fail "Give the drive a name without “:”, “/” or “\\”."
+  if dump.contains_key new
+    fail "There's already a drive called “$new”."
+  _tup22 = run ["config", "file"] 60 None
+  mut code = _tup22[0]
+  mut so = _tup22[1]
+  mut path = rs_compat.if_else (code == 0) ((hearth_common_py_splitlines so.trim).last ?? "") ""
+  _opt23 = hearth_common_py_read_text path
+  if _opt23.is_none
+    fail "Couldn't read rclone's config file."
+  mut text = _opt23.unwrap
+  if text.starts_with "# Encrypted rclone configuration"
+    fail "rclone's config file is encrypted; rename the drive with `rclone config`."
+  mut out_text = match_expr (renamed_ini text old new)
+  mut tmp = "$path.hearth-tmp"
+  mut written = ((write tmp out_text).and_then (fn (_) = set_permissions tmp (from_mode 0o600))).and_then (fn (_) = rename tmp path)
+  match written
+    Err e ->
+      fail "Couldn't write rclone's config file: $e"
+    _ -> 0
+  out [["ok", true], ["name", new]]
+
+## A byte count as people read it ("1.5 GB"), decimal units.
+# rs:rclone.rs:376
+def human n:f64 -> String
+  mut n = n
+  for unit in ["bytes", "KB", "MB", "GB", "TB", "PB"]
+    if (n.abs < 1000.0) or (unit == "PB")
+      return rs_compat.if_else (unit == "bytes") "${n.trunc} $unit" "$n $unit"
+    n /= 1000.0
+  unreachable_macro
+
+# rs:rclone.rs:387
+def human_v v:Value -> String
+  human (v.as_f64 ?? 0.0)
+
+# rs:rclone.rs:391
+def about_summary a:Value -> String
+  mut used = (a.get "used") |> filter (fn (u) = not u.is_null)
+  _m24 = [used, (a.get "total") |> filter (fn (t) = truthy t)]
+  match _m24
+    _ ->
+      mut u = _m24[0].unwrap
+      mut t = _m24[1].unwrap
+      if (_m24[0].is_some) and (_m24[1].is_some)
+        "Works. ${human_v u} used of ${human_v t}."
+    _ ->
+      mut u = _m24[0].unwrap
+      if (_m24[0].is_some) and (_m24[1].is_none)
+        "Works. ${human_v u} used."
+    _ -> "Works."
+
+# rs:rclone.rs:400
+def cmd_test name:String -> i64
+  have_rclone
+  mut remote = "$name:"
+  mut timeout = fn () = fail "It didn't answer within 25 seconds."
+  _tup25 = (try_run ["about", remote, "--json"] 25 None).unwrap_or_else timeout
+  mut code = _tup25[0]
+  mut so = _tup25[1]
+  if code == 0
+    mut a = (serde_json_from_str (rs_compat.if_else so.is_empty "{}" so)) ?? json_macro 0
+    out [["ok", true], ["summary", about_summary a]]
+    return 0
+  _tup26 = (try_run ["lsf", remote, "--max-depth", "1", "--dirs-only"] 25 None).unwrap_or_else timeout
+  mut code = _tup26[0]
+  mut so = _tup26[1]
+  mut se = _tup26[2]
+  if code == 0
+    mut n = ((hearth_common_py_splitlines so) |> filter (fn (l) = not l.trim.is_empty)).count
+    out [["ok", true], ["summary", "Works. $n folder" + (rs_compat.if_else (n == 1) "" "s") + " at the top."]]
+    return 0
+  fail ("It didn't answer: " + (last_error se "rclone stopped") + "")
+
+# rs:rclone.rs:419
+def cmd_cancel -> i64
+  _if27 = read_to_string pidfile
+  if _if27.is_some
+    mut t = _if27.unwrap
+    _if28 = t.trim.parse
+    if _if28.is_some
+      mut pid = _if28.unwrap
+      libc.kill pid libc.SIGTERM
+  out [["ok", true]]
+
+# rs:rclone.rs:428
+def obscure pw:String -> String
+  _tup29 = run ["obscure", "-"] 20 (Some pw)
+  mut code = _tup29[0]
+  mut so = _tup29[1]
+  if code != 0
+    fail "rclone couldn't prepare the password."
+  so.trim
+
+## Runs a config step; rclone waits here for browser sign-ins (`cancel`
+## stops it through the pid file).
+# rs:rclone.rs:436
+def rclone_json args:Array[String] -> Value
+  mut child = (((((Command_new "rclone").args args).stdin Stdio_null).stdout Stdio_piped).stderr Stdio_piped).spawn
+  _opt30 = child
+  if _opt30.is_none
+    fail "Cloud drives need rclone, which isn't installed."
+  mut child = _opt30.unwrap
+  write pidfile child.id
+  mut res = child.wait_with_output
+  remove_file pidfile
+  _opt31 = res
+  if _opt31.is_none
+    fail "Stopped."
+  mut o = _opt31.unwrap
+  if o.status.code.is_none
+    fail "Stopped."
+  mut so = String_from_utf8_lossy o.stdout
+  _m32 = serde_json_from_str so.trim
+  match _m32
+    Ok ->
+      mut v = _m32.unwrap
+      v
+    Err ->
+      if o.status.success
+        json_macro ""
+    Err -> fail (last_error (String_from_utf8_lossy o.stderr) "rclone stopped")
+
+## The rclone arguments for one wizard step (obscuring passwords on the
+## way), or Err(()) when an update changes nothing.
+# rs:rclone.rs:455
+def step_args v:Value name:String inout obscure:Any inout exists:Any -> Result[Array[String], i64]
+  mut typ = (((v.get "type") |> filter (fn (t) = truthy t)) |> map pystr).unwrap_or_default
+  mut state = (((v.get "state") |> filter (fn (t) = truthy t)) |> map pystr).unwrap_or_default
+  mut result = match_expr (v.get "result")
+  mut secret = (((v.get "passwords").and_then Value_as_array) |> map (fn (a) = a |> map pystr)).unwrap_or_default
+  mut params = (((v.get "params").and_then Value_as_object) |> map (fn (m) = m |> map (fn (k, x) = [k, pystr x]))).unwrap_or_default
+  mut flag = fn (k) = ((v.get k) |> map truthy) ?? false
+  mut args = 0
+  if flag "update" and state.is_empty
+    if not exists
+      fail "There's no drive called “$name”."
+    args = ["config", "update", name]
+    for _for33 in params
+      mut k = _for33[0]
+      mut val = _for33[1]
+      mut val = rs_compat.if_else (secret.contains k and not val.is_empty) (obscure val) val
+      args.push "$k=$val"
+    if args.length == 3
+      return Err 
+    args.extend ["--non-interactive", "--no-obscure"]
+  elif state.is_empty and not (flag "started")
+    if exists
+      fail "There's already a drive called “$name”. Pick another name."
+    args = ["config", "create", name, typ]
+    for _for34 in params
+      mut k = _for34[0]
+      mut val = _for34[1]
+      if val.is_empty
+        continue
+      mut val = rs_compat.if_else (secret.contains k) (obscure val) val
+      args.push "$k=$val"
+    args.extend ["--non-interactive", "--no-obscure"]
+  else
+    if flag "password" and not result.is_empty
+      result = obscure result
+    args = ["config", "update", name, "--continue", "--state", state, "--result", result, "--non-interactive", "--no-obscure"] |> map (fn (s) = s)
+  Ok args
+
+# rs:rclone.rs:492
+def cmd_step -> i64
+  have_rclone
+  mut line = ""
+  stdin.read_line line
+  mut v = match_expr (serde_json_from_str (rs_compat.if_else line.is_empty "{}" line))
+  mut name = (((v.get "name") |> filter (fn (n) = truthy n)) |> map pystr).unwrap_or_default.trim
+  if not (valid_name name)
+    fail "Give the drive a name without “:”, “/” or “\\”."
+  mut args = match_expr (step_args v name (fn (p) = obscure p) (fn () = dump.contains_key name))
+  mut r = rclone_json args
+  mut err = ((r.get "Error") |> filter (fn (e) = truthy e)) ?? ""
+  _m35 = (r.get "State") |> filter (fn (s) = truthy s)
+  match _m35
+    None -> out [["ok", true], ["done", true], ["name", name], ["error", err]]
+    Some ->
+      mut nxt = _m35.unwrap
+      out [["ok", true], ["state", nxt], ["option", (r.get "Option") ?? Value.Null], ["error", err]]
+
+# rs:rclone.rs:518
+def main args:Array[String] -> Result[i64]
+  mut a = (args.skip 1) |> map String_as_str
+  if a.is_empty
+    fail "usage: hearth-rclone providers|options|drives|delete|rename|test|cancel|step"
+  _m36 = [a[0], a.length]
+  match _m36
+    _ ->
+      if (_m36[0] == "providers")
+        cmd_providers
+    _ ->
+      if (_m36[0] == "options") and (_m36[1] == 2)
+        cmd_options a[1]
+    _ ->
+      if (_m36[0] == "drives")
+        cmd_drives
+    _ ->
+      if (_m36[0] == "get") and (_m36[1] == 2)
+        cmd_get a[1]
+    _ ->
+      if (_m36[0] == "delete") and (_m36[1] == 2)
+        cmd_delete a[1]
+    _ ->
+      if (_m36[0] == "rename") and (_m36[1] == 3)
+        cmd_rename a[1] a[2]
+    _ ->
+      if (_m36[0] == "test") and (_m36[1] == 2)
+        cmd_test a[1]
+    _ ->
+      if (_m36[0] == "cancel")
+        cmd_cancel
+    _ ->
+      if (_m36[0] == "step")
+        cmd_step
+    _ -> fail "unknown command"
+  Ok 0
+
+# --- mod tests (rs:rclone.rs:537) ---
+# use super::*
+# rs:rclone.rs:541
+def errors_in_plain_words -> i64
+  assert_eq_macro (last_error "2026/01/01 12:00:00 NOTICE: x\n2026/01/01 12:00:00 ERROR : Failed to create file system for \"g:\": didn't find section in config file\n" "x") "didn't find section in config file"
+  assert_eq_macro (last_error "Error: bad thing\n\n" "x") "bad thing"
+  assert_eq_macro (last_error "NOTICE only\n" "fallback") "fallback"
+  assert_eq_macro (last_error "NewFs: nope" "x") "nope"
+
+# rs:rclone.rs:550
+def descriptions -> i64
+  assert_eq_macro (short_desc "Amazon S3 Compliant Storage Providers including AWS, Alibaba") "Amazon S3 Compliant Storage Providers"
+  assert_eq_macro (short_desc "Google Drive") "Google Drive"
+  assert_eq_macro (short_desc "FTP (File Transfer Protocol)") "FTP"
+  assert_eq_macro (short_desc "ab, c") "ab, c"
+
+# rs:rclone.rs:558
+def providers_list -> i64
+  mut all = json_macro ([:[]], :[]], :[]], :[]]])
+  mut p = providers_json all.as_array.unwrap
+  mut keys = p |> map (fn (r) = r["key"].unwrap)
+  assert_eq_macro keys ["drive", "s3:AWS", "s3", "s3:Ceph", "s3:Other", "zzz"]
+  assert_eq_macro (serde_json_to_string p[1]).unwrap "{\"name\":\"s3\",\"prefix\":\"s3\",\"title\":\"Amazon Web Services (AWS) S3\",\\n            \"description\":\"S3 storage: Amazon Web Services (AWS) S3\",\"preset\":{\"provider\":\"AWS\"},\"key\":\"s3:AWS\",\"rank\":8,\"popular\":true}"
+  assert_eq_macro p[0].as_object.unwrap.keys ["name", "prefix", "title", "description", "preset", "key", "rank", "popular"]
+
+# rs:rclone.rs:575
+def options_hidden -> i64
+  mut p = json_macro ]
+  mut o = options_json p
+  assert_eq_macro o.length 2
+  assert_eq_macro o[0]["Name"] "b"
+  assert_eq_macro o[0]["Examples"] Value.Null
+  assert_eq_macro o[0].as_object.unwrap.length 11
+
+# rs:rclone.rs:585
+def drives_without_secrets -> i64
+  mut conf = (serde_json_from_value (json_macro ,)).unwrap
+  mut d = drives_json conf
+  assert_eq_macro d[0] (json_macro true)
+  assert_eq_macro d[1] (json_macro false)
+  _tup37 = split_secrets conf["work"].as_object.unwrap
+  mut values = _tup37[0]
+  mut secrets = _tup37[1]
+  assert_eq_macro (Value.Object values) (json_macro "~/.ssh/id")
+  assert_eq_macro secrets [json_macro "pass"]
+
+# rs:rclone.rs:599
+def rename_section -> i64
+  mut text = "# comment\n[a]\ntype = drive\ntoken = {\"x\": 1}\n\n[b]\ntype=sftp\nhost: h\n  continued\n[a]\nscope = drive\n"
+  assert_eq_macro (renamed_ini text "a" "c").unwrap.unwrap "[c]\ntype = drive\ntoken = {\"x\": 1}\nscope = drive\n\n[b]\ntype = sftp\nhost = h\ncontinued\n"
+  assert_eq_macro (renamed_ini text "zz" "c").unwrap None
+  assert_macro (renamed_ini "no section\n" "a" "b").is_none
+  mut d = "[DEFAULT]\nx = 1\n[a]\ny = 2\nx = 3\n"
+  assert_eq_macro (renamed_ini d "a" "b").unwrap.unwrap "[b]\nx = 3\ny = 2\n"
+
+# rs:rclone.rs:610
+def sizes -> i64
+  assert_eq_macro (about_summary (json_macro 2000000000)) "Works. 512 bytes used of 2.0 GB."
+  assert_eq_macro (about_summary (json_macro 1550000)) "Works. 1.6 MB used."
+  assert_eq_macro (about_summary (json_macro 5)) "Works."
+  assert_eq_macro (about_summary (json_macro 0)) "Works. 0 bytes used."
+  assert_eq_macro (human 5e18) "5000.0 PB"
+
+# rs:rclone.rs:619
+def steps -> i64
+  mut obs = fn (p) = "OBS($p)"
+  mut v = json_macro :["client_secret"]
+  assert_eq_macro (step_args v "g" obs (fn () = false)).unwrap ["config", "create", "g", "drive", "scope=drive", "client_secret=OBS(s3cret)", "--non-interactive", "--no-obscure"]
+  mut v = json_macro true
+  assert_eq_macro (step_args v "g" obs (fn () = true)).unwrap ["config", "update", "g", "--continue", "--state", "*oauth", "--result", "OBS(5)", "--non-interactive", "--no-obscure"]
+  mut v = json_macro :["pass"]
+  assert_eq_macro (step_args v "g" obs (fn () = true)).unwrap ["config", "update", "g", "pass=", "x=True", "--non-interactive", "--no-obscure"]
+  mut v = json_macro 0
+  assert_macro (step_args v "g" obs (fn () = true)).is_none
+  assert_macro (((valid_name "my drive" and not (valid_name " x")) and not (valid_name "a:b")) and not (valid_name "-x"))
+

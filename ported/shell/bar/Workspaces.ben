@@ -1,0 +1,109 @@
+## Auto-ported from Workspaces.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import Quickshell
+# qml_import ../widgets
+# qml_import ../services
+# qml_import ..
+# qml:Workspaces.qml:12 (Row)
+ui.Row
+  id = root
+  mut screen: Any = None
+  mut menuBarItem: bool = false
+  spacing = menuBarItem ? Math.round(3 * Theme.pt) : 4
+  monW: i64 = screen ? screen.width : 1920
+  monH: i64 = screen ? screen.height : 1080
+  itemH: i64 = menuBarItem ? Theme.menuBarHeight : Theme.barHeight
+  mut boxScale: i64 = 1
+  boxH: i64 = Math.round((menuBarItem ? Theme.menuBarHeight - Math.round(6 * Theme.pt) : Theme.barHeight - 12) * boxScale)
+  mut fg: String = Theme.barFg
+  # qml:Workspaces.qml:27
+  def tint a:Any -> Any
+    { return Qt.rgba(fg.r, fg.g, fg.b, a); }
+  boxW: i64 = Math.round(boxH * monW / monH)
+  workspaces: Any = Compositor.workspacesOn(screen ? screen.name : "")
+  # qml:Workspaces.qml:32 (WheelHandler)
+  ui.WheelHandler
+    acceptedDevices = PointerDevice.Mouse | PointerDevice.TouchPad
+    onWheel = event => Compositor.focusWorkspaceRelative(event.angleDelta.y < 0 ? 1 : - 1)
+  # qml:Workspaces.qml:37 (Repeater)
+  ui.List
+    model = root.workspaces
+    delegate:
+      # qml:Workspaces.qml:39 (MouseArea)
+      ui.MouseArea
+        id = ws
+        mut modelData: Any = None
+        width = root.boxW
+        height = root.itemH
+        hoverEnabled = true
+        onClicked = Compositor.focusWorkspace(modelData.id)
+        # qml:Workspaces.qml:47 (DropArea)
+        ui.DropArea
+          anchors.fill = parent
+          keys = ["hearth-window"]
+          onDropped = drop => Compositor.moveWindowToWorkspace(drop.source.address, ws.modelData.id)
+        # qml:Workspaces.qml:53 (Rectangle)
+        ui.Rect
+          id = frame
+          anchors.centerIn = parent
+          width = root.boxW
+          height = root.boxH
+          radius = 3
+          color = root.menuBarItem ? root.tint(ws.modelData.active ? 0.22 : ws.containsMouse ? 0.14 : 0.06) : ws.modelData.active ?
+          Theme.accentDim = ws.containsMouse ? Theme.bgRaised : Theme.bgAlt
+          border.color = root.menuBarItem ? root.tint(ws.modelData.active ? 0.95 : 0.45) : ws.modelData.active ?
+          Theme.accent = Theme.border
+          border.width = root.menuBarItem and ws.modelData.active ? 1.5 : 1
+          clip = true
+          # qml:Workspaces.qml:68 (Repeater)
+          ui.List
+            model:
+              # qml:Workspaces.qml:69 (ScriptModel)
+              ui.ScriptModel
+                values = Compositor.windowsOn(ws.modelData.id)
+                objectProp = "id"
+            delegate:
+              # qml:Workspaces.qml:73 (Rectangle)
+              ui.Rect
+                id = win
+                mut modelData: Any = None
+                ipc: Any = modelData
+                address: String = modelData.id
+                sx: i64 = frame.width / root.monW
+                sy: i64 = frame.height / root.monH
+                ox: i64 = 0
+                oy: i64 = 0
+                visible = !!ipc.at
+                x = ipc.at ?(ipc.at[0] - ox) * sx : 0
+                y = ipc.at ?(ipc.at[1] - oy) * sy : 0
+                width = ipc.size ? Math.max(4, ipc.size[0] * sx) : 0
+                height = ipc.size ? Math.max(4, ipc.size[1] * sy) : 0
+                radius = 2
+                color = root.menuBarItem ? root.tint(modelData.focused ? 0.5 : 0.28) : modelData.focused ? Qt.rgba(1, 1, 1, 0.35) : Qt.rgba(1, 1, 1, 0.16)
+                border.color = root.menuBarItem ? root.tint(0.6) : Qt.rgba(1, 1, 1, 0.4)
+                border.width = 1
+                Drag.active = dragArea.drag.active
+                Drag.keys = ["hearth-window"]
+                Drag.source = win Drag.
+                hotSpot.x = width / 2 Drag.
+                hotSpot.y = height / 2
+                # qml:Workspaces.qml:100 (Icon)
+                ui.Icon
+                  anchors.centerIn = parent
+                  implicitSize = Math.min(parent.width, parent.height) - 4
+                  visible = implicitSize >= 8
+                  name = { const e = DesktopEntries.heuristicLookup(win.ipc.appId or ""); return e ? e.icon :(win.ipc.appId or ""); }
+                # qml:Workspaces.qml:110 (MouseArea)
+                ui.MouseArea
+                  id = dragArea
+                  anchors.fill = parent
+                  drag.target = win
+                  onReleased = { win.Drag.drop(); win.x = Qt.binding(() => win.ipc.at ?(win.ipc.at[0] - win.ox) * win.sx : 0); win.y = Qt.binding(() => win.ipc.at ?(win.ipc.at[1] - win.oy) * win.sy : 0); }
+                  onClicked = Compositor.focusWindow(win.address)
+        # qml:Workspaces.qml:126 (Tooltip)
+        ui.Tooltip
+          anchorItem = ws
+          text = ` Workspace $ { ws.modelData.name }
+           = " (empty)") subtext : Compositor.windowsOn(ws.modelData.id).map(t => t.title).join("\n") or "Click to go there, or drag a window's box here to move it" hovered : ws.containsMouse

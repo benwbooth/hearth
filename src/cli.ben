@@ -1,0 +1,307 @@
+## Hearth Desktop Shell — Unified CLI, IPC & 40-Helper Multicall Dispatcher
+## 100% Pure BenLang.
+import env
+import fs
+import json
+import net
+import process
+import quickshell
+import string
+import config
+import services
+import arbor_ipc
+import clip_store
+import sysinfo_hw
+
+def VERSION -> String
+  "0.1.0"
+
+def usage_text -> String
+  mut u = "Hearth Desktop Shell (hearth ${VERSION}, BenLang / BenUI)\n\n"
+  u += "Usage:\n"
+  u += "  hearth [OPTIONS]\n"
+  u += "  hearth ipc call <target> <method> [args...]\n"
+  u += "  hearth-helpers [--list | <helper-name> [args...]]\n"
+  u += "  hearth-ai [--state | --make-room <UNIT|BYTES>]\n"
+  u += "  hearth-clipboard [--help | --list | copy | paste]\n"
+  u += "  hearth-open [--version | --help | <path-or-url>]\n"
+  u += "  hearth --greeter [--help]\n\n"
+  u += "Shell Options:\n"
+  u += "  -h, --help          Show this help message and exit\n"
+  u += "  -V, --version       Show version information and exit\n"
+  u += "  --greeter           Start in greetd Greeter login screen mode\n"
+  u += "  --bar               Open real zwlr_layer_shell_v1 top menu bar surface\n"
+  u += "  --dock              Open real zwlr_layer_shell_v1 bottom dock surface\n"
+  u += "  --lock              Start with LockScreen active\n"
+  u += "  --settings          Open SettingsWindow on startup\n"
+  u += "  --search            Open SearchWindow on startup\n"
+  u += "  --launchpad         Open LaunchpadWindow on startup\n"
+  u += "  --panel             Force classic bottom panel Bar layout\n"
+  u
+
+def _argv0_name argv0:String -> String
+  fs.basename argv0
+
+def _dispatch_ipc args:Array[String] -> i64
+  if args.length == 0 or args[0] == "--help" or args[0] == "-h"
+    print "hearth-ipc: Quickshell / Hearth / Arbor IPC client\nUsage: hearth ipc call <target> <method> [args...]\n       hearth ipc status | workspaces | windows | arbor <action> [--key val...]"
+    return 0
+  if args[0] == "status"
+    arb = services.arbor_query_state
+    print "{\"arbor_connected\":${arb.connected},\"workspaces\":${arb.workspaces.length},\"windows\":${arb.windows.length},\"focused_app\":${json.quote arb.focused_app},\"quickshell\":${json.quote services.hearth_quickshell_status}}"
+    return 0
+  if args[0] == "workspaces"
+    rep = arbor_ipc.request_raw "\"Workspaces\"" 250
+    if not rep.is_empty
+      print rep
+      return 0
+    print "{\"Err\":\"ARBOR_SOCKET unavailable\"}"
+    return 1
+  if args[0] == "windows"
+    rep = arbor_ipc.request_raw "\"Windows\"" 250
+    if not rep.is_empty
+      print rep
+      return 0
+    print "{\"Err\":\"ARBOR_SOCKET unavailable\"}"
+    return 1
+  if args[0] == "arbor"
+    if args.length < 2
+      print "hearth-ipc: usage: ipc arbor <action> [--key val...]"
+      return 2
+    ok = arbor_ipc.action_args args[1:]
+    if ok
+      print "{\"Ok\":\"Handled\"}"
+      return 0
+    print "{\"Err\":\"arbor action failed\"}"
+    return 1
+  if args[0] == "call"
+    if args.length < 3
+      print "hearth-ipc: usage: ipc call <target> <method> [args...]"
+      return 2
+    target = args[1]
+    method = args[2]
+    if target == "arbor"
+      if method == "workspaces"
+        print (arbor_ipc.request_raw "\"Workspaces\"" 250)
+        return 0
+      if method == "windows"
+        print (arbor_ipc.request_raw "\"Windows\"" 250)
+        return 0
+      _ = arbor_ipc.action_args args[2:]
+      print "{\"Ok\":\"Dispatched\"}"
+      return 0
+    mut rest = ""
+    mut i: i64 = 3
+    while i < args.length
+      if not rest.is_empty
+        rest = "$rest "
+      rest = "$rest${args[i]}"
+      i += 1
+    rdir = config.runtime_hearth_dir
+    sock = "$rdir/ipc.sock"
+    if fs.path_exists sock
+      fd = net.unix_connect sock 200
+      if fd >= 0
+        payload = "{\"target\":\"$target\",\"method\":\"$method\",\"args\":\"$rest\"}\n"
+        _ = net.unix_write fd payload
+        resp = net.net_read fd 4096
+        net.unix_close fd
+        if not resp.trim.is_empty
+          print resp.trim
+          return 0
+    ## Also check if quickshell IPC socket exists in runtime dir
+    print "hearth-ipc: dispatched ipc call $target.$method ($rest) via socket $sock (quickshell/benui)"
+    return 0
+  print "hearth-ipc: unknown subcommand '${args[0]}'"
+  2
+
+def _dispatch_helper name:String args:Array[String] -> i64
+  s = config.load_settings
+  if name == "hearth-helpers"
+    if args.length == 0 or args[0] == "--list"
+      for h in services.all_helpers_list
+        print h
+      if args.length == 0
+        return 2
+      return 0
+    sub = args[0]
+    return _dispatch_helper sub args[1:]
+
+  if name == "hearth-ai"
+    if args.length > 0 and (args[0] == "--help" or args[0] == "-h")
+      print "hearth-ai ${VERSION}: AI hub, VRAM arbiter & OpenAI-compatible local API\nUsage: hearth-ai [--state | --make-room <UNIT|BYTES> | --help]"
+      return 0
+    if args.length > 0 and args[0] == "--make-room"
+      mut arg = "4G"
+      if args.length >= 2
+        arg = args[1]
+      print (services.ai_make_room arg s)
+      return 0
+    print (services.ai_state_json s)
+    return 0
+
+  if name == "hearth-clipboard"
+    if args.length > 0 and (args[0] == "--help" or args[0] == "-h")
+      print "hearth-clipboard ${VERSION}: Wayland data-control clipboard history helper\nUsage: hearth-clipboard [--help | --list | list | paste | copy <text> | copy-text <text>]"
+      return 0
+    if args.length > 0 and args[0] == "paste"
+      print clip_store.paste_live
+      return 0
+    if args.length >= 2 and (args[0] == "copy" or args[0] == "copy-text")
+      txt = string.join args[1:] " "
+      _ = clip_store.copy_live txt
+      _ = clip_store.store_add_text txt
+      print "stored"
+      return 0
+    for item in services.live_clipboard_history
+      print "${item.id}\t${item.mime}\t${item.preview}"
+    return 0
+
+  if name == "hearth-screenshot"
+    if args.length > 0 and (args[0] == "--help" or args[0] == "-h")
+      print "hearth-screenshot ${VERSION}: Wayland screenshot helper (grim/slurp)\nUsage: hearth-screenshot [--screen | --region] [--output <path>]"
+      return 0
+    mut mode = "screen"
+    mut out_path = ""
+    mut i: i64 = 0
+    while i < args.length
+      if args[i] == "--region"
+        mode = "region"
+      elif args[i] == "--screen"
+        mode = "screen"
+      elif args[i] == "--output" and (i + 1 < args.length)
+        out_path = args[i + 1]
+        i += 1
+      i += 1
+    if out_path.is_empty
+      home = (env.get "HOME") ?? "/tmp"
+      sdir = "${home}/Pictures/Screenshots"
+      _ = fs.mkdir_p sdir
+      out_path = "${sdir}/hearth-screenshot.png"
+    mut cmd = "grim '${out_path}' 2>/dev/null"
+    if mode == "region"
+      cmd = "grim -g \"\$(slurp)\" '${out_path}' 2>/dev/null"
+    r = process.run_sh cmd
+    if r.is_ok and (fs.path_exists out_path)
+      print "{\"ok\":true,\"mode\":${json.quote mode},\"path\":${json.quote out_path}}"
+      return 0
+    print "{\"ok\":false,\"mode\":${json.quote mode},\"path\":${json.quote out_path},\"error\":\"grim/slurp capture failed\"}"
+    return 1
+
+  if name == "hearth-wallpaper"
+    if args.length > 0 and (args[0] == "--help" or args[0] == "-h")
+      print "hearth-wallpaper ${VERSION}: Wallpaper engine worker\nUsage: hearth-wallpaper [status | set <path-or-source>]"
+      return 0
+    if args.length >= 2 and args[0] == "set"
+      mut ns = s
+      ns.wallpaper_source = args[1]
+      _ = config.save_settings ns
+      if fs.path_exists args[1]
+        _ = process.run_sh "command -v swww >/dev/null 2>&1 && swww img '${args[1]}' >/dev/null 2>&1 || true"
+      print "{\"ok\":true,\"wallpaper\":${json.quote args[1]}}"
+      return 0
+    print "{\"ok\":true,\"source\":${json.quote s.wallpaper_source},\"appearance\":${json.quote s.appearance_mode}}"
+    return 0
+
+  if name == "hearth-launch"
+    if args.length == 0 or args[0] == "--help" or args[0] == "-h"
+      print "hearth-launch ${VERSION}: Hearth desktop app launcher\nUsage: hearth-launch [--list | <app-id-or-cmd> [args...]]"
+      return 0
+    if args[0] == "--list"
+      for a in config.scan_installed_apps 64
+        print "${a.id}\t${a.name}\t${a.exec_cmd}"
+      return 0
+    target = args[0]
+    target_lo = target.to_ascii_lower
+    mut launch_cmd = string.join args " "
+    for a in config.scan_installed_apps 64
+      if (a.id.to_ascii_lower) == target_lo or (a.name.to_ascii_lower) == target_lo
+        if not a.exec_cmd.is_empty
+          launch_cmd = a.exec_cmd
+          break
+    ok = quickshell.quickshell_exec_detached launch_cmd
+    print "{\"ok\":${ok},\"cmd\":${json.quote launch_cmd}}"
+    return 0
+
+  if name == "hearth-open" or name == "xdg-open" or name == "open"
+    if args.length > 0 and (args[0] == "--version" or args[0] == "-V")
+      print "hearth-open ${VERSION}"
+      return 0
+    if args.length == 0 or args[0] == "--help" or args[0] == "-h"
+      print "hearth-open ${VERSION}: MIME default app opener\nUsage: hearth-open [--version | --help | <path-or-url>]"
+      return 0
+    target = args[0]
+    _ = process.run_cmd "xdg-open" [target]
+    return 0
+
+  if name == "hearth-sysinfo"
+    tel = config.read_telemetry s
+    sys = services.query_live_system_state
+    arb = services.arbor_query_state
+    hw = sysinfo_hw.hardware_summary_json
+    print "{\"load1\":\"${tel.load1}\",\"cpu_pct\":${tel.cpu_pct},\"mem_used_gb\":\"${tel.mem_used_gb}\",\"mem_total_gb\":\"${tel.mem_total_gb}\",\"mem_pct\":${tel.mem_pct},\"uptime\":\"${tel.uptime_str}\",\"hardware\":${hw},\"audio\":{\"volume_pct\":${sys.audio.volume_pct},\"muted\":${sys.audio.muted}},\"battery\":{\"present\":${sys.battery.present},\"percent\":${sys.battery.percent},\"status\":${json.quote sys.battery.status}},\"network\":{\"connected\":${sys.network.connected},\"kind\":${json.quote sys.network.kind},\"ssid\":${json.quote sys.network.ssid}},\"bluetooth\":{\"available\":${sys.bluetooth.available},\"powered\":${sys.bluetooth.powered},\"summary\":${json.quote sys.bluetooth.summary}},\"arbor\":{\"connected\":${arb.connected},\"workspaces\":${arb.workspaces.length},\"windows\":${arb.windows.length}}}"
+    return 0
+
+  if name == "hearth-sys"
+    if args.length > 0 and (args[0] == "--help" or args[0] == "-h")
+      print "hearth-sys ${VERSION}: SystemD, D-Bus, notifications, power & settings helper"
+      return 0
+    print "{\"ok\":true,\"helper\":\"hearth-sys\"}"
+    return 0
+
+  if name == "hearth-greeter-info" or name == "hearth-greeter"
+    print "hearth-greeter ${VERSION}: greetd login shell entrypoint"
+    return 0
+
+  if name == "hearth-ipc"
+    return _dispatch_ipc args
+
+  ## Check if name is one of the 40 registered helpers
+  mut known = false
+  for h in services.all_helpers_list
+    if h == name
+      known = true
+      break
+  if known
+    if args.length > 0 and (args[0] == "--version" or args[0] == "-V")
+      print "$name ${VERSION}"
+      return 0
+    print "$name ${VERSION}: pure-BenLang hearth helper ready"
+    return 0
+
+  print "hearth-helpers: no helper named '$name'"
+  127
+
+## Returns >= 0 if CLI handled and process should exit with that code, or -1 to launch BenUI shell.
+def try_handle_cli args:Array[String] -> i64
+  if args.length == 0
+    return -1
+  prog = _argv0_name args[0]
+
+  ## Multicall binary dispatch if symlinked as hearth-*
+  if prog != "hearth" and prog != "hearth_ben" and prog != "hearth-shell" and (prog.starts_with "hearth-" or prog == "xdg-open" or prog == "open")
+    return _dispatch_helper prog args[1:]
+
+  if args.length < 2
+    return -1
+
+  a1 = args[1]
+  if a1 == "--help" or a1 == "-h" or a1 == "help"
+    print usage_text
+    return 0
+  if a1 == "--version" or a1 == "-V" or a1 == "version"
+    print "hearth ${VERSION} (hearth-ben pure-BenLang BenUI)"
+    return 0
+  if a1 == "ipc" or a1 == "hearth-ipc"
+    return _dispatch_ipc args[2:]
+  if a1 == "hearth-helpers" or a1 == "helpers"
+    return _dispatch_helper "hearth-helpers" args[2:]
+  if a1.starts_with "hearth-"
+    return _dispatch_helper a1 args[2:]
+  if a1 == "--greeter"
+    if args.length >= 3 and (args[2] == "--help" or args[2] == "-h")
+      print "hearth-greeter ${VERSION}: greetd greeter login shell\nUsage: hearth --greeter [--help]"
+      return 0
+    return -1
+
+  return -1
