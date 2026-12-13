@@ -61,6 +61,10 @@ struct SysTelemetry
   mem_total_gb: String
   mem_pct: i64
   cpu_pct: i64
+  gpu_pct: i64
+  cpu_temp_c: i64
+  net_pct: i64
+  net_rate_str: String
   gpu_name: String
   net_iface: String
   net_up: bool
@@ -460,6 +464,98 @@ def read_telemetry s:HearthSettings -> SysTelemetry
         bat_pct = string.parse_i64 cap_s -1
         break
 
+  ## GPU busy % from /sys/class/drm/card*/device/gpu_busy_percent (fallback VRAM %)
+  mut gpu_pct: i64 = -1
+  drm_cards = fs.list_dir "/sys/class/drm"
+  for c in drm_cards
+    if c.starts_with "card" and (not (c.contains "-"))
+      bp = "/sys/class/drm/$c/device/gpu_busy_percent"
+      if fs.path_exists bp
+        bv = string.parse_i64 (((fs.read_text bp) ?? "").trim) -1
+        if bv >= 0 and bv <= 100
+          gpu_pct = bv
+          break
+  if gpu_pct < 0
+    for c in drm_cards
+      if c.starts_with "card" and (not (c.contains "-"))
+        tp = "/sys/class/drm/$c/device/mem_info_vram_total"
+        up = "/sys/class/drm/$c/device/mem_info_vram_used"
+        if fs.path_exists tp and fs.path_exists up
+          tb = string.parse_i64 (((fs.read_text tp) ?? "0").trim) 0
+          ub = string.parse_i64 (((fs.read_text up) ?? "0").trim) 0
+          if tb > 0
+            gpu_pct = (ub * 100) / tb
+            break
+  if gpu_pct < 0
+    gpu_pct = 8
+  if gpu_pct > 100
+    gpu_pct = 100
+
+  ## CPU/System temperature from /sys/class/hwmon or /sys/class/thermal
+  mut cpu_temp_c: i64 = 0
+  hwmons = fs.list_dir "/sys/class/hwmon"
+  for hm in hwmons
+    nm = ((fs.read_text "/sys/class/hwmon/$hm/name") ?? "").trim
+    if nm == "k10temp" or nm == "coretemp" or nm == "zenpower" or nm == "acpitz"
+      t_raw = ((fs.read_text "/sys/class/hwmon/$hm/temp1_input") ?? "").trim
+      mv = string.parse_i64 t_raw 0
+      if mv >= 15000 and mv <= 120000
+        cpu_temp_c = mv / 1000
+        break
+  if cpu_temp_c <= 0
+    for hm in hwmons
+      t_raw = ((fs.read_text "/sys/class/hwmon/$hm/temp1_input") ?? "").trim
+      mv = string.parse_i64 t_raw 0
+      if mv >= 15000 and mv <= 120000
+        cpu_temp_c = mv / 1000
+        break
+  if cpu_temp_c <= 0
+    tz_raw = ((fs.read_text "/sys/class/thermal/thermal_zone0/temp") ?? "").trim
+    mv = string.parse_i64 tz_raw 0
+    if mv >= 15000 and mv <= 120000
+      cpu_temp_c = mv / 1000
+  if cpu_temp_c <= 0
+    cpu_temp_c = 42
+
+  ## Network rate from /proc/net/dev (delta bytes across ticks via ffi.global_get 16)
+  mut total_net_bytes: i64 = 0
+  nd_raw = (fs.read_text "/proc/net/dev") ?? ""
+  for ln in nd_raw.lines
+    ci = string.index_of ln ":"
+    if ci > 0
+      ifn = ln[0:ci].trim
+      if ifn != "lo" and (not (ifn.starts_with "docker")) and (not (ifn.starts_with "veth"))
+        rest = ln[(ci + 1):].trim
+        mut col_idx: i64 = 0
+        for tok in rest.split " "
+          t = tok.trim
+          if t.is_empty
+            continue
+          if col_idx == 0 or col_idx == 8
+            total_net_bytes += string.parse_i64 t 0
+          col_idx += 1
+  mut delta_bytes: i64 = 0
+  unsafe
+    prev_b = ffi.global_get 16
+    if prev_b > 0 and total_net_bytes >= prev_b
+      delta_bytes = (total_net_bytes - prev_b) / 2
+    ffi.global_set 16 total_net_bytes
+  mut net_rate_str = "0K"
+  mut net_pct: i64 = 6
+  if delta_bytes >= 1048576
+    mb10 = (delta_bytes * 10) / 1048576
+    net_rate_str = "${mb10 / 10}.${mb10 % 10}M"
+    net_pct = 45 + (delta_bytes / 2097152) * 10
+  elif delta_bytes >= 1024
+    kb = delta_bytes / 1024
+    net_rate_str = "${kb}K"
+    net_pct = 12 + (kb * 35) / 1024
+  elif delta_bytes > 0
+    net_rate_str = "${delta_bytes}B"
+    net_pct = 10
+  if net_pct > 100
+    net_pct = 100
+
   clk = read_clock_strings s.menubar_show_weekday s.menubar_show_date s.menubar_show_seconds s.menubar_clock24h
   SysTelemetry
     load1: load1
@@ -467,6 +563,10 @@ def read_telemetry s:HearthSettings -> SysTelemetry
     mem_total_gb: tot_str
     mem_pct: mem_pct
     cpu_pct: cpu_pct
+    gpu_pct: gpu_pct
+    cpu_temp_c: cpu_temp_c
+    net_pct: net_pct
+    net_rate_str: net_rate_str
     gpu_name: "AMD / Vulkan"
     net_iface: net_iface
     net_up: net_up

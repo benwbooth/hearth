@@ -2,6 +2,9 @@
 ## 100% Pure BenLang.
 import ui
 import ui_anim
+import ui_canvas
+import ffi
+import fs
 import process
 import quickshell
 import string
@@ -67,24 +70,255 @@ def _rect_for tree:ui.UiTree act:String -> ui.Rect
       return n.rect
   Rect { x: 0, y: 0, w: 0, h: 0 }
 
+def _exe_dir -> String
+  mut out = ""
+  unsafe
+    h = ffi.dlopen ""
+    fn_rl = ffi.dlsym h "readlink"
+    if fn_rl != 0
+      buf = ffi.alloc 512
+      if buf != 0
+        ffi.memset buf 0 512
+        n = ffi.call3 fn_rl (ffi.cstr "/proc/self/exe") buf 511
+        if n > 0
+          out = ffi.read_cstr buf
+        ffi.free buf
+  if out.is_empty
+    return ""
+  mut last_slash: i64 = -1
+  mut i: i64 = 0
+  while i < out.length
+    if (str_byte_at out i) == 47
+      last_slash = i
+    i += 1
+  if last_slash > 0
+    return out[0:last_slash]
+  ""
+
+def _resolve_logo_svg light_bar:bool -> String
+  mut fname = "benos.svg"
+  if light_bar
+    fname = "benos-dark.svg"
+  c1 = "assets/${fname}"
+  if fs.path_exists c1
+    return c1
+  ed = _exe_dir
+  if not ed.is_empty
+    c2 = "${ed}/../assets/${fname}"
+    if fs.path_exists c2
+      return c2
+    c3 = "${ed}/assets/${fname}"
+    if fs.path_exists c3
+      return c3
+  ""
+
+def _draw_hearth_logo canvas:i64 x:i64 y:i64 sz:i64 light_bar:bool fg_r:i64 fg_g:i64 fg_b:i64 -> ()
+  mut gslot: i64 = 14
+  if light_bar
+    gslot = 15
+  mut buf: i64 = 0
+  unsafe
+    buf = ffi.global_get gslot
+    if buf == 0
+      path = _resolve_logo_svg light_bar
+      if not path.is_empty
+        svg = ui_canvas.load_svg
+        rb = svg.rasterize_file path sz
+        if rb != 0
+          buf = rb
+          ffi.global_set gslot rb
+        else
+          ffi.global_set gslot -1
+      else
+        ffi.global_set gslot -1
+  if buf > 0
+    unsafe
+      mut py: i64 = 0
+      while py < sz
+        mut px: i64 = 0
+        while px < sz
+          sp = ffi.read_u32 buf ((py * sz + px) * 4)
+          sa = (sp / 16777216) % 256
+          if sa > 8
+            mut run_len: i64 = 1
+            while (px + run_len) < sz
+              sp2 = ffi.read_u32 buf ((py * sz + px + run_len) * 4)
+              sa2 = (sp2 / 16777216) % 256
+              if sa2 != sa
+                break
+              run_len += 1
+            ui.ui_fill_rect canvas (x + px) (y + py) run_len 1 0 fg_r fg_g fg_b sa
+            px += run_len
+          else
+            px += 1
+        py += 1
+    return ()
+  ## Fallback crisp fireplace glyph if librsvg or SVG file is unavailable
+  ui.ui_fill_rect canvas (x + 1) (y + 2) (sz - 2) 2 1 fg_r fg_g fg_b 245
+  ui.ui_fill_rect canvas (x + 2) (y + 5) 3 (sz - 6) 1 fg_r fg_g fg_b 245
+  ui.ui_fill_rect canvas (x + sz - 5) (y + 5) 3 (sz - 6) 1 fg_r fg_g fg_b 245
+  ui.ui_fill_rect canvas (x + 2) (y + 5) (sz - 4) 3 1 fg_r fg_g fg_b 245
+  ui.ui_fill_rect canvas (x + sz / 2 - 2) (y + 9) 4 5 2 fg_r fg_g fg_b 245
+
+def _draw_workspace_pager canvas:i64 tree:ui.UiTree st:ShellUiState fg_r:i64 fg_g:i64 fg_b:i64 -> ()
+  mut mon_w: i64 = 1280
+  mut mon_h: i64 = 720
+  for win in st.arbor.windows
+    if (win.x + win.w) > mon_w
+      mon_w = 1920
+      mon_h = 1080
+    if (win.y + win.h) > mon_h
+      mon_w = 1920
+      mon_h = 1080
+
+  for w in st.arbor.workspaces
+    wr = _rect_for tree "ws:${w.idx}"
+    if wr.w <= 0
+      continue
+    box_w: i64 = 32
+    box_h: i64 = 18
+    bx = wr.x + (wr.w - box_w) / 2
+    by = wr.y + (wr.h - box_h) / 2
+    is_cur = w.idx == st.active_ws
+    if is_cur
+      ui.ui_fill_rect canvas bx by box_w box_h 3 fg_r fg_g fg_b 56
+      ui.ui_stroke_rect_w canvas bx by box_w box_h 3 2 fg_r fg_g fg_b 242
+    else
+      ui.ui_fill_rect canvas bx by box_w box_h 3 fg_r fg_g fg_b 15
+      ui.ui_stroke_rect canvas bx by box_w box_h 3 fg_r fg_g fg_b 115
+
+    ## Gather non-minimized windows on this workspace
+    mut ws_wins: Array[services.ArborWindow] = []
+    for win in st.arbor.windows
+      if (not win.minimized) and (win.workspace == w.id or win.workspace == w.idx)
+        ws_wins.push win
+
+    inner_x = bx + 2
+    inner_y = by + 2
+    inner_w = box_w - 4
+    inner_h = box_h - 4
+    mut wi: i64 = 0
+    wcnt = ws_wins.length
+    for win in ws_wins
+      mut mx: i64 = inner_x
+      mut my: i64 = inner_y
+      mut mw: i64 = inner_w
+      mut mh: i64 = inner_h
+      if win.w > 0 and win.h > 0
+        mx = inner_x + (win.x * inner_w) / mon_w
+        my = inner_y + (win.y * inner_h) / mon_h
+        mw = (win.w * inner_w) / mon_w
+        mh = (win.h * inner_h) / mon_h
+      else
+        ## Auto-tile neatly inside miniature workspace when compositor omits geometry
+        slot_w = inner_w / wcnt
+        mx = inner_x + wi * slot_w
+        my = inner_y + 1
+        mw = slot_w - 1
+        mh = inner_h - 2
+      if mw < 4
+        mw = 4
+      if mh < 4
+        mh = 4
+      if mx < inner_x
+        mx = inner_x
+      if my < inner_y
+        my = inner_y
+      if (mx + mw) > (inner_x + inner_w)
+        mw = (inner_x + inner_w) - mx
+      if (my + mh) > (inner_y + inner_h)
+        mh = (inner_y + inner_h) - my
+      if mw >= 3 and mh >= 3
+        mut fa: i64 = 72
+        if win.focused
+          fa = 132
+        ui.ui_fill_rect canvas mx my mw mh 1 fg_r fg_g fg_b fa
+        ui.ui_stroke_rect canvas mx my mw mh 1 fg_r fg_g fg_b 155
+      wi += 1
+
+def _draw_treetop_well canvas:i64 r:ui.Rect hist:Array[i64] text:String fg_r:i64 fg_g:i64 fg_b:i64 tr:i64 tg:i64 tb:i64 -> ()
+  if r.w <= 0 or r.h <= 0
+    return ()
+  ## Translucent rounded well (SysMonitor.qml blend style)
+  ui.ui_fill_rect canvas r.x r.y r.w r.h 5 fg_r fg_g fg_b 20
+  ui.ui_stroke_rect canvas r.x r.y r.w r.h 5 fg_r fg_g fg_b 28
+
+  ## Live filled history sparkline inside the well
+  n = hist.length
+  if n >= 2
+    gx = r.x + 2
+    gy = r.y + 3
+    gw = r.w - 4
+    gh = r.h - 5
+    base_y = gy + gh
+    mut i: i64 = 0
+    while i < (n - 1)
+      mut v0 = hist[i]
+      mut v1 = hist[i + 1]
+      if v0 < 0
+        v0 = 0
+      if v0 > 100
+        v0 = 100
+      if v1 < 0
+        v1 = 0
+      if v1 > 100
+        v1 = 100
+      x0 = gx + (i * gw) / (n - 1)
+      x1 = gx + ((i + 1) * gw) / (n - 1)
+      y0 = base_y - (v0 * gh) / 100
+      y1 = base_y - (v1 * gh) / 100
+      mut seg_w = x1 - x0
+      if seg_w < 1
+        seg_w = 1
+      mut avg_y = (y0 + y1) / 2
+      fh = base_y - avg_y
+      if fh > 0
+        ui.ui_fill_rect canvas x0 avg_y seg_w fh 0 tr tg tb 74
+      ui.ui_draw_line canvas x0 y0 x1 y1 tr tg tb 225
+      i += 1
+
+  ## Crisp small label + live value centered in well
+  tw = ui.ui_measure_text_bold text 9
+  tx = r.x + (r.w - tw) / 2
+  ty = r.y + (r.h - 10) / 2
+  ui.ui_draw_text canvas tx ty text 9 true fg_r fg_g fg_b 245
+
 def _draw_menubar_vectors canvas:i64 tree:ui.UiTree st:ShellUiState -> ()
   mut fg_r: i64 = 242
   mut fg_g: i64 = 245
   mut fg_b: i64 = 252
-  if st.settings.appearance_mode == "light" and st.settings.menubar_style != "transparent"
+  is_light_bar = st.settings.appearance_mode == "light" and st.settings.menubar_style != "transparent"
+  if is_light_bar
     fg_r = 28
     fg_g = 30
     fg_b = 34
 
-  ## System / Hearth logo glyph
+  ## Real Hearth Fireplace SVG logo (size=16px, centered in 32px System Menu button)
   lr = _rect_for tree "menu:system"
   if lr.w > 0
-    cx = lr.x + lr.w / 2
-    cy = lr.y + lr.h / 2
-    ui.ui_fill_rect canvas (cx - 6) (cy - 6) 5 5 2 10 132 255 245
-    ui.ui_fill_rect canvas (cx + 1) (cy - 6) 5 5 2 94 92 230 245
-    ui.ui_fill_rect canvas (cx - 6) (cy + 1) 5 5 2 48 209 88 245
-    ui.ui_fill_rect canvas (cx + 1) (cy + 1) 5 5 2 100 210 255 245
+    _draw_hearth_logo canvas (lr.x + (lr.w - 16) / 2) (lr.y + (lr.h - 16) / 2) 16 is_light_bar fg_r fg_g fg_b
+
+  ## Miniature Desktop Pager (Workspaces.qml — NO numbers!)
+  _draw_workspace_pager canvas tree st fg_r fg_g fg_b
+
+  ## Treetop KStats live history graph wells (SysMonitor.qml)
+  t = st.telemetry
+  _draw_treetop_well canvas (_rect_for tree "app:treetop:cpu") st.h_cpu "CPU ${t.cpu_pct}%" fg_r fg_g fg_b 67 201 107
+  _draw_treetop_well canvas (_rect_for tree "app:treetop:mem") st.h_mem "MEM ${t.mem_pct}%" fg_r fg_g fg_b 214 178 62
+  _draw_treetop_well canvas (_rect_for tree "app:treetop:gpu") st.h_gpu "GPU ${t.gpu_pct}%" fg_r fg_g fg_b 192 111 216
+  _draw_treetop_well canvas (_rect_for tree "app:treetop:net") st.h_net "NET ${t.net_rate_str}" fg_r fg_g fg_b 79 143 224
+  mut tmp_r: i64 = 224
+  mut tmp_g: i64 = 137
+  mut tmp_b: i64 = 79
+  if t.cpu_temp_c >= 80
+    tmp_r = 224
+    tmp_g = 90
+    tmp_b = 79
+  elif t.cpu_temp_c < 60
+    tmp_r = fg_r
+    tmp_g = fg_g
+    tmp_b = fg_b
+  _draw_treetop_well canvas (_rect_for tree "app:treetop:temp") st.h_temp "${t.cpu_temp_c}°" fg_r fg_g fg_b tmp_r tmp_g tmp_b
 
   ## Search icon (Breeze SVG with crisp vector fallback)
   sr = _rect_for tree "popup:search"
@@ -269,14 +503,14 @@ def _draw_dock_app_art canvas:i64 app:config.DesktopApp r:ui.Rect hovered:bool m
   lift = ui_anim.spring_i64 "dock_lift:${app.id}" target_lift 340.0 26.0
   grow = ui_anim.spring_i64 "dock_grow:${app.id}" target_grow 340.0 26.0
   dx = r.x - grow / 2
-  dy = r.y - lift - grow / 2
+  dy = r.y - 3 - lift - grow / 2
   dw = r.w + grow
   dh = r.h + grow
   cx = dx + dw / 2
   cy = dy + dh / 2
 
   ## Soft icon drop shadow
-  ui.ui_fill_shadow canvas dx dy dw dh 12 6 88
+  ui.ui_fill_shadow canvas dx (dy + 1) dw dh 12 4 46
 
   ## Try real full-color SVG app icon first; fall back to crisp macOS squircle + vector glyph
   spec = _dock_icon_spec app
@@ -329,7 +563,7 @@ def _draw_dock_app_art canvas:i64 app:config.DesktopApp r:ui.Rect hovered:bool m
       tw = ui.ui_measure_text_bold ch 18
       ui.ui_draw_text canvas (cx - tw / 2) (cy - 9) ch 18 true 255 255 255 250
 
-  ## Running dot indicator below icon
+  ## Running dot indicator below icon (cleanly inside dock lower padding)
   if app.running
     mut dot_r: i64 = 235
     mut dot_g: i64 = 242
@@ -338,7 +572,7 @@ def _draw_dock_app_art canvas:i64 app:config.DesktopApp r:ui.Rect hovered:bool m
       dot_r = 40
       dot_g = 44
       dot_b = 52
-    ui.ui_fill_rect canvas (r.x + r.w / 2 - 2) (r.y + r.h + 4) 4 4 2 dot_r dot_g dot_b 235
+    ui.ui_fill_rect canvas (r.x + r.w / 2 - 2) (r.y + r.h - 1) 4 3 1 dot_r dot_g dot_b 235
 
   ## Unread badge pill at top-right
   if app.badge > 0
@@ -358,6 +592,17 @@ def _draw_dock_vectors canvas:i64 tree:ui.UiTree st:ShellUiState hovered:String 
   dark = st.settings.appearance_mode != "light"
   mag = st.settings.dock_magnify
 
+  ## Crisp 1px specular glass rim + subtle top sheen on the single floating capsule
+  dr = _rect_for tree "dock:frame"
+  if dr.w > 40
+    mut rim_a: i64 = 68
+    mut sheen_a: i64 = 28
+    if not dark
+      rim_a = 200
+      sheen_a = 90
+    ui.ui_stroke_rect canvas dr.x dr.y dr.w dr.h 20 255 255 255 rim_a
+    ui.ui_draw_line canvas (dr.x + 22) (dr.y + 1) (dr.x + dr.w - 22) (dr.y + 1) 255 255 255 sheen_a
+
   ## Launchpad 3x3 colorful grid icon
   lpr = _rect_for tree "dock:launchpad"
   if lpr.w > 0
@@ -371,10 +616,10 @@ def _draw_dock_vectors canvas:i64 tree:ui.UiTree st:ShellUiState hovered:String 
     lift = ui_anim.spring_i64 "dock_lift:launchpad" tl 340.0 26.0
     grow = ui_anim.spring_i64 "dock_grow:launchpad" tg 340.0 26.0
     dx = lpr.x - grow / 2
-    dy = lpr.y - lift - grow / 2
+    dy = lpr.y - 3 - lift - grow / 2
     dw = lpr.w + grow
     dh = lpr.h + grow
-    ui.ui_fill_shadow canvas dx dy dw dh 12 6 88
+    ui.ui_fill_shadow canvas dx (dy + 1) dw dh 12 4 46
     ui.ui_fill_rect canvas dx dy dw dh 12 46 52 66 245
     ui.ui_stroke_rect canvas dx dy dw dh 12 255 255 255 68
     gx0 = dx + (dw - 24) / 2
@@ -410,10 +655,10 @@ def _draw_dock_vectors canvas:i64 tree:ui.UiTree st:ShellUiState hovered:String 
     lift = ui_anim.spring_i64 "dock_lift:screenshot" tl 340.0 26.0
     grow = ui_anim.spring_i64 "dock_grow:screenshot" tg 340.0 26.0
     dx = sr.x - grow / 2
-    dy = sr.y - lift - grow / 2
+    dy = sr.y - 3 - lift - grow / 2
     dw = sr.w + grow
     dh = sr.h + grow
-    ui.ui_fill_shadow canvas dx dy dw dh 12 6 88
+    ui.ui_fill_shadow canvas dx (dy + 1) dw dh 12 4 46
     if not (ui.ui_draw_icon canvas "accessories-screenshot|camera-photo|spectacle" (dx + 2) (dy + 2) (dw - 4) 255 255 255 255)
       ui.ui_fill_rect canvas dx dy dw dh 12 58 64 78 240
       ui.ui_stroke_rect canvas dx dy dw dh 12 255 255 255 64
@@ -437,10 +682,10 @@ def _draw_dock_vectors canvas:i64 tree:ui.UiTree st:ShellUiState hovered:String 
     lift = ui_anim.spring_i64 "dock_lift:lock" tl 340.0 26.0
     grow = ui_anim.spring_i64 "dock_grow:lock" tg 340.0 26.0
     dx = kr.x - grow / 2
-    dy = kr.y - lift - grow / 2
+    dy = kr.y - 3 - lift - grow / 2
     dw = kr.w + grow
     dh = kr.h + grow
-    ui.ui_fill_shadow canvas dx dy dw dh 12 6 88
+    ui.ui_fill_shadow canvas dx (dy + 1) dw dh 12 4 46
     if not (ui.ui_draw_icon canvas "system-lock-screen|preferences-desktop-user-password" (dx + 2) (dy + 2) (dw - 4) 255 255 255 255)
       ui.ui_fill_rect canvas dx dy dw dh 12 52 56 68 240
       ui.ui_stroke_rect canvas dx dy dw dh 12 255 255 255 64
@@ -473,14 +718,10 @@ def _build_menubar st:ShellUiState -> ui.El
     else
       bar_bg = ui.rgb 30 33 38
 
+  ## Miniature Desktop Pager hit-targets (Workspaces.qml — drawn as mini-desktops in _draw_menubar_vectors, NO numbers!)
   mut ws_els: Array[ui.El] = []
   for w in st.arbor.workspaces
-    is_cur = w.idx == st.active_ws
-    wa = ui_anim.animate_alpha "ws_hl:${w.idx}" is_cur 255 22 140
-    mut wbg = ui.rgba 255 255 255 wa
-    if is_cur
-      wbg = ui.rgba 10 132 255 wa
-    ws_els.push (ui.Button text="${w.name}" height=20 pad=7 radius=6 size=11 bold=is_cur has_bg=true bg=wbg has_fg=true fg=(ui.rgb 255 255 255) action="ws:${w.idx}")
+    ws_els.push (ui.Button text="" width=32 height=20 pad=0 radius=3 has_bg=true bg=(ui.rgba 0 0 0 0) action="ws:${w.idx}")
 
   mut app_title = st.focused_app
   if not s.menubar_show_app_name
@@ -497,7 +738,7 @@ def _build_menubar st:ShellUiState -> ui.El
     notif_bg = ui.rgba 255 255 255 52
 
   mut left_items: Array[ui.El] = [
-    ui.Button text="" width=28 height=22 pad=4 radius=6 has_bg=true bg=sys_bg action="menu:system",
+    ui.Button text="" width=32 height=22 pad=4 radius=6 has_bg=true bg=sys_bg action="menu:system",
     _menu_title_btn app_title "app" st.active_menu true fg,
     _menu_title_btn "File" "file" st.active_menu false fg,
     _menu_title_btn "Edit" "edit" st.active_menu false fg,
@@ -509,7 +750,12 @@ def _build_menubar st:ShellUiState -> ui.El
   mut right_items: Array[ui.El] = []
   for wel in ws_els
     right_items.push wel
-  right_items.push (ui.Button text="CPU ${st.telemetry.cpu_pct}% · ${st.telemetry.mem_used_gb}G" height=20 pad=8 radius=6 size=11 has_bg=true bg=(ui.rgba 255 255 255 20) has_fg=true fg=dim action="popup:overview")
+  ## Treetop KStats live history graph wells (SysMonitor.qml) — clicking launches/focuses treetop
+  right_items.push (ui.Button text="" width=56 height=22 pad=0 radius=5 has_bg=true bg=(ui.rgba 0 0 0 0) action="app:treetop:cpu")
+  right_items.push (ui.Button text="" width=56 height=22 pad=0 radius=5 has_bg=true bg=(ui.rgba 0 0 0 0) action="app:treetop:mem")
+  right_items.push (ui.Button text="" width=54 height=22 pad=0 radius=5 has_bg=true bg=(ui.rgba 0 0 0 0) action="app:treetop:gpu")
+  right_items.push (ui.Button text="" width=52 height=22 pad=0 radius=5 has_bg=true bg=(ui.rgba 0 0 0 0) action="app:treetop:net")
+  right_items.push (ui.Button text="" width=42 height=22 pad=0 radius=5 has_bg=true bg=(ui.rgba 0 0 0 0) action="app:treetop:temp")
   if st.sys.battery.present
     right_items.push (ui.Button text="${st.sys.battery.percent}%" height=20 pad=7 radius=6 size=11 has_bg=true bg=(ui.rgba 255 255 255 20) has_fg=true fg=fg action="popup:controlcenter")
   right_items.push (ui.Button text="" width=24 height=22 pad=4 radius=6 has_bg=true bg=(ui.rgba 0 0 0 0) action="popup:search")
@@ -532,12 +778,12 @@ def _build_menubar st:ShellUiState -> ui.El
 
 def _build_dock st:ShellUiState -> ui.El
   s = st.settings
-  ## Floating Liquid Glass dock pill (radius=21 + translucent alpha triggers Vulkan spv_glass_frag!)
-  mut dock_bg = ui.rgba 44 48 58 156
-  mut dock_rim = ui.rgba 255 255 255 54
+  ## Single sleek floating Liquid Glass capsule (radius=20, tight 6px padding, crisp 1px specular rim, 100% transparent outside!)
+  mut dock_bg = ui.rgba 36 40 50 150
+  mut dock_rim = ui.rgba 255 255 255 74
   if s.appearance_mode == "light"
-    dock_bg = ui.rgba 248 250 252 178
-    dock_rim = ui.rgba 255 255 255 190
+    dock_bg = ui.rgba 248 250 254 182
+    dock_rim = ui.rgba 255 255 255 210
 
   mut dock_slots: Array[ui.El] = []
   if s.dock_show_launchpad
@@ -551,11 +797,9 @@ def _build_dock st:ShellUiState -> ui.El
   dock_slots.push (ui.Button text="" width=44 height=44 pad=0 radius=12 has_bg=true bg=(ui.rgba 0 0 0 0) action="dock:screenshot")
   dock_slots.push (ui.Button text="" width=44 height=44 pad=0 radius=12 has_bg=true bg=(ui.rgba 0 0 0 0) action="dock:lock")
 
-  ui.Row spacing=0 pad=6 height=78 children=[
+  ui.Row spacing=0 pad=6 height=74 children=[
     ui.Spacer flex=1,
-    ui.Card pad=10 spacing=0 height=66 radius=21 bg=dock_bg border=dock_rim children=[
-      ui.Row spacing=10 pad=0 height=44 children=dock_slots
-    ],
+    ui.Row spacing=8 pad=6 height=60 radius=20 has_bg=true bg=dock_bg action="dock:frame" children=dock_slots,
     ui.Spacer flex=1
   ]
 
@@ -638,10 +882,13 @@ def render_shell_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:St
   root_el = ui.Column spacing=0 pad=0 flex=1 has_bg=true bg=wall_bg children=root_children
   tree = ui.build_themed root_el th win_w win_h
 
-  ## Top bar soft drop shadow
+  ## Top bar soft drop shadow + dock soft transparent drop shadow
   if not is_panel
     ui.ui_fill_shadow canvas 0 0 win_w 28 0 6 70
     ui.ui_draw_line canvas 0 28 win_w 28 255 255 255 34
+    dr = _rect_for tree "dock:frame"
+    if dr.w > 0
+      ui.ui_fill_shadow canvas dr.x (dr.y + 2) dr.w dr.h 20 8 56
 
   ui.render_tree_hovered canvas tree hovered
   _draw_menubar_vectors canvas tree st
@@ -672,6 +919,9 @@ def render_dock_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovere
     _build_dock st
   ]
   tree = ui.build_themed root_el th win_w win_h
+  dr = _rect_for tree "dock:frame"
+  if dr.w > 0
+    ui.ui_fill_shadow canvas dr.x (dr.y + 2) dr.w dr.h 20 8 56
   ui.render_tree_hovered canvas tree hovered
   _draw_dock_vectors canvas tree st hovered
   tree
@@ -767,8 +1017,25 @@ def dispatch_action inout st:ShellUiState act:String -> ()
       st.toast_msg = "Focused window #$wid"
     return ()
 
+  if act.starts_with "app:treetop"
+    st.active_menu = ""
+    st.active_popup = ""
+    mut focused_tt = false
+    for w in st.arbor.windows
+      if (w.app_id.to_ascii_lower) == "treetop"
+        _ = services.arbor_focus_window w.id
+        focused_tt = true
+        break
+    if not focused_tt
+      _ = quickshell.quickshell_exec_detached "treetop"
+    _set_app_running st "treetop"
+    st.toast_msg = "Activated Treetop"
+    return ()
+
   if act.starts_with "dock:"
     aid = act[5:]
+    if aid == "frame"
+      return ()
     st.active_menu = ""
     if aid == "launchpad"
       st.active_popup = "launchpad"

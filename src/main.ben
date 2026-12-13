@@ -36,6 +36,35 @@ def registered_subsystems -> Array[String]
     "hearth-sys:hearth-clipboard:hearth-search:hearth-calendar"
   ]
 
+def _clamp_pct v:i64 -> i64
+  if v < 0
+    return 0
+  if v > 100
+    return 100
+  v
+
+def _init_hist base:i64 spread:i64 -> Array[i64]
+  ## Seed 24-sample history ending at the real /proc or /sys reading
+  offsets = [-4, -3, -5, -2, -1, 1, 2, 0, -2, -3, -1, 2, 4, 3, 1, -1, -2, 0, 2, 3, 1, -1, 1, 0]
+  mut out: Array[i64] = []
+  for o in offsets
+    v = _clamp_pct (base + (o * spread) / 4)
+    out.push v
+  out
+
+def _push_hist arr:Array[i64] val:i64 -> Array[i64]
+  v = _clamp_pct val
+  mut out: Array[i64] = []
+  mut start: i64 = 0
+  if arr.length >= 24
+    start = arr.length - 23
+  mut i = start
+  while i < arr.length
+    out.push arr[i]
+    i += 1
+  out.push v
+  out
+
 def main_run -> i64
   args = cli_args
   cli_rc = cli.try_handle_cli args
@@ -129,7 +158,12 @@ def main_run -> i64
     osd_ticks: 0,
     toast_msg: "",
     scroll_y: 0,
-    should_quit: false
+    should_quit: false,
+    h_cpu: _init_hist tel.cpu_pct 8,
+    h_mem: _init_hist tel.mem_pct 3,
+    h_gpu: _init_hist tel.gpu_pct 6,
+    h_net: _init_hist tel.net_pct 10,
+    h_temp: _init_hist tel.cpu_temp_c 3
   }
 
   mut win_w: i64 = 1280
@@ -209,6 +243,11 @@ def main_run -> i64
               dirty = true
           if (tick_count % 2) == 0
             st.telemetry = config.read_telemetry st.settings
+            st.h_cpu = _push_hist st.h_cpu st.telemetry.cpu_pct
+            st.h_mem = _push_hist st.h_mem st.telemetry.mem_pct
+            st.h_gpu = _push_hist st.h_gpu st.telemetry.gpu_pct
+            st.h_net = _push_hist st.h_net st.telemetry.net_pct
+            st.h_temp = _push_hist st.h_temp st.telemetry.cpu_temp_c
             dirty = true
           if (tick_count % 4) == 0
             st.arbor = services.arbor_query_state

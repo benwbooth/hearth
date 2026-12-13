@@ -20,6 +20,10 @@ struct ArborWindow
   focused: bool
   minimized: bool
   floating: bool
+  x: i64 = 0
+  y: i64 = 0
+  w: i64 = 0
+  h: i64 = 0
 
 struct ArborWorkspace
   id: i64
@@ -77,6 +81,26 @@ def arbor_focus_workspace idx:i64 -> bool
 def arbor_focus_window win_id:i64 -> bool
   arbor_ipc.action "FocusWindow" "{\"id\":${win_id}}"
 
+def _parse_json_num_i64 tok:String -> i64
+  t = tok.trim
+  if t.is_empty
+    return 0
+  dot = string.index_of t "."
+  if dot >= 0
+    return string.parse_i64 t[0:dot] 0
+  string.parse_i64 t 0
+
+def _parse_json_pair raw:String -> Array[i64]
+  mut s = raw.trim
+  if s.starts_with "["
+    s = s[1:]
+  if s.ends_with "]"
+    s = s[0:(s.length - 1)]
+  parts = s.split ","
+  if parts.length >= 2
+    return [_parse_json_num_i64 parts[0], _parse_json_num_i64 parts[1]]
+  [0, 0]
+
 def arbor_query_state -> ArborState
   sock = arbor_socket_path
   mut ws: Array[ArborWorkspace] = []
@@ -112,11 +136,27 @@ def arbor_query_state -> ArborState
       foc = (j.get "is_focused").as_bool ?? false
       mini = (j.get "is_minimized").as_bool ?? false
       flt = (j.get "is_floating").as_bool ?? false
-      wins.push (ArborWindow { id: id, title: title, app_id: app_id, workspace: ws_id, focused: foc, minimized: mini, floating: flt })
+      mut wx = (j.get "x").as_i64 ?? 0
+      mut wy = (j.get "y").as_i64 ?? 0
+      mut ww = (j.get "width").as_i64 ?? ((j.get "w").as_i64 ?? 0)
+      mut wh = (j.get "height").as_i64 ?? ((j.get "h").as_i64 ?? 0)
+      lay = j.get "layout"
+      if lay.found
+        pos_j = lay.get "tile_pos_in_workspace_view"
+        if pos_j.found and pos_j.raw.contains ","
+          pp = _parse_json_pair pos_j.raw
+          wx = pp[0]
+          wy = pp[1]
+        sz_j = lay.get "tile_size"
+        if sz_j.found and sz_j.raw.contains ","
+          sp = _parse_json_pair sz_j.raw
+          ww = sp[0]
+          wh = sp[1]
+      wins.push (ArborWindow { id: id, title: title, app_id: app_id, workspace: ws_id, focused: foc, minimized: mini, floating: flt, x: wx, y: wy, w: ww, h: wh })
       if foc
-        if not app_id.is_empty
+        if (not app_id.is_empty) and app_id != "null"
           focused_app = app_id
-        elif not title.is_empty
+        elif (not title.is_empty) and title != "null"
           focused_app = title
 
   ## Compute per-workspace window counts
@@ -138,9 +178,9 @@ def arbor_query_state -> ArborState
       ArborWorkspace { id: 3, idx: 3, name: "3", focused: false, window_count: 0 }
     ]
     wins = [
-      ArborWindow { id: 101, title: "Home — Grove", app_id: "grove", workspace: 1, focused: true, minimized: false, floating: false },
-      ArborWindow { id: 102, title: "ben@benos:~/src", app_id: "tessera", workspace: 1, focused: false, minimized: false, floating: false },
-      ArborWindow { id: 103, title: "System Monitor — Treetop", app_id: "treetop", workspace: 2, focused: false, minimized: false, floating: false }
+      ArborWindow { id: 101, title: "Home — Grove", app_id: "grove", workspace: 1, focused: true, minimized: false, floating: false, x: 48, y: 48, w: 600, h: 560 },
+      ArborWindow { id: 102, title: "ben@benos:~/src", app_id: "tessera", workspace: 1, focused: false, minimized: false, floating: false, x: 676, y: 96, w: 540, h: 480 },
+      ArborWindow { id: 103, title: "System Monitor — Treetop", app_id: "treetop", workspace: 2, focused: false, minimized: false, floating: false, x: 140, y: 72, w: 960, h: 520 }
     ]
 
   ArborState
