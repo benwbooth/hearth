@@ -174,13 +174,22 @@ def main_run -> i64
   if surface_mode == "bar"
     win_w = 1280
     win_h = 28
-    ## layer=2 (top), anchor=13 (top|left|right), exclusive_zone=28
+    ## layer=2 (top), anchor=13 (top|left|right), exclusive_zone=28; width=0 lets compositor configure exact monitor width
     opened = ui.layer_window_open "hearth-menubar" 0 28 2 13 28
   elif surface_mode == "dock"
-    win_w = 800
+    mut dock_slots: i64 = 2
+    if st.settings.dock_show_launchpad
+      dock_slots += 1
+    for app in st.apps
+      if app.pinned or app.running
+        dock_slots += 1
+    mut dock_w: i64 = dock_slots * 52 + 100
+    if dock_w < 800
+      dock_w = 800
+    win_w = dock_w
     win_h = 112
     ## layer=2 (top), anchor=2 (bottom), exclusive_zone=74 (extra headroom for hover tooltips & spring lift)
-    opened = ui.layer_window_open "hearth-dock" 800 112 2 2 74
+    opened = ui.layer_window_open "hearth-dock" dock_w 112 2 2 74
   else
     opened = ui.window_open "Hearth Desktop Shell"
 
@@ -194,6 +203,13 @@ def main_run -> i64
     elif init_w >= 640 and init_h >= 400
       win_w = init_w
       win_h = init_h
+    if is_shot
+      env_w = string.parse_i64 ((env.get "HEARTH_WIDTH") ?? "") 0
+      env_h = string.parse_i64 ((env.get "HEARTH_HEIGHT") ?? "") 0
+      if env_w >= 200
+        win_w = env_w
+      if env_h >= 20
+        win_h = env_h
 
     canvas = ui.canvas_new win_w win_h
     mut dirty = true

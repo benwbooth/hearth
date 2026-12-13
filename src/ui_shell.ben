@@ -160,16 +160,24 @@ def _draw_hearth_logo canvas:i64 x:i64 y:i64 sz:i64 light_bar:bool fg_r:i64 fg_g
   ui.ui_fill_rect canvas (x + 2) (y + 5) (sz - 4) 3 1 fg_r fg_g fg_b 245
   ui.ui_fill_rect canvas (x + sz / 2 - 2) (y + 9) 4 5 2 fg_r fg_g fg_b 245
 
-def _draw_workspace_pager canvas:i64 tree:ui.UiTree st:ShellUiState fg_r:i64 fg_g:i64 fg_b:i64 -> ()
-  mut mon_w: i64 = 1280
-  mut mon_h: i64 = 720
+def _draw_workspace_pager canvas:i64 tree:ui.UiTree st:ShellUiState win_w:i64 fg_r:i64 fg_g:i64 fg_b:i64 -> ()
+  mut mon_w: i64 = win_w
+  if mon_w < 1280
+    mon_w = 1280
+  mut mon_h: i64 = (mon_w * 9) / 16
+  if mon_w == 3440
+    mon_h = 1440
+  elif mon_w == 5120
+    mon_h = 2160
+  elif mon_w == 2560
+    mon_h = 1440
+  elif mon_w == 1280
+    mon_h = 800
   for win in st.arbor.windows
     if (win.x + win.w) > mon_w
-      mon_w = 1920
-      mon_h = 1080
+      mon_w = win.x + win.w
     if (win.y + win.h) > mon_h
-      mon_w = 1920
-      mon_h = 1080
+      mon_h = win.y + win.h
 
   for w in st.arbor.workspaces
     wr = _rect_for tree "ws:${w.idx}"
@@ -283,7 +291,7 @@ def _draw_treetop_well canvas:i64 r:ui.Rect hist:Array[i64] text:String fg_r:i64
   ty = r.y + (r.h - 10) / 2
   ui.ui_draw_text canvas tx ty text 9 true fg_r fg_g fg_b 245
 
-def _draw_menubar_vectors canvas:i64 tree:ui.UiTree st:ShellUiState -> ()
+def _draw_menubar_vectors canvas:i64 tree:ui.UiTree st:ShellUiState win_w:i64 -> ()
   mut fg_r: i64 = 242
   mut fg_g: i64 = 245
   mut fg_b: i64 = 252
@@ -299,7 +307,7 @@ def _draw_menubar_vectors canvas:i64 tree:ui.UiTree st:ShellUiState -> ()
     _draw_hearth_logo canvas (lr.x + (lr.w - 16) / 2) (lr.y + (lr.h - 16) / 2) 16 is_light_bar fg_r fg_g fg_b
 
   ## Miniature Desktop Pager (Workspaces.qml — NO numbers!)
-  _draw_workspace_pager canvas tree st fg_r fg_g fg_b
+  _draw_workspace_pager canvas tree st win_w fg_r fg_g fg_b
 
   ## Treetop KStats live history graph wells (SysMonitor.qml)
   t = st.telemetry
@@ -891,7 +899,7 @@ def render_shell_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:St
       ui.ui_fill_shadow canvas dr.x (dr.y + 2) dr.w dr.h 20 8 56
 
   ui.render_tree_hovered canvas tree hovered
-  _draw_menubar_vectors canvas tree st
+  _draw_menubar_vectors canvas tree st win_w
   if not is_panel
     _draw_dock_vectors canvas tree st hovered
   _draw_popup_vectors canvas tree st
@@ -905,7 +913,7 @@ def render_bar_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered
   root_el = ui.Column spacing=0 pad=0 flex=1 children=[_build_menubar st]
   tree = ui.build_themed root_el th win_w win_h
   ui.render_tree_hovered canvas tree hovered
-  _draw_menubar_vectors canvas tree st
+  _draw_menubar_vectors canvas tree st win_w
   tree
 
 def render_dock_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:String -> ui.UiTree
