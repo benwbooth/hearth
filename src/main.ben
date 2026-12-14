@@ -165,11 +165,28 @@ def main_run -> i64
 
   tel = config.read_telemetry settings
   arb = services.arbor_query_state
-  sys = services.query_live_system_state
-  services.sync_live_system_into_settings settings sys
-  apps = config.scan_installed_apps 32
-  notifs = services.live_notifications
-  clip = services.live_clipboard_history
+  mut sys = LiveSystemState {
+    audio: QsAudioState { volume_pct: 60, muted: false },
+    battery: QsBatteryState { present: false, percent: 100, charging: false, status: "Full" },
+    network: QsNetworkState { connected: true, kind: "wifi", ssid: "Wi-Fi", strength: 80 },
+    bluetooth: QsBluetoothState { available: false, powered: false, connected_devices: 0, summary: "Off" },
+    mpris_player: "",
+    mpris_status: "Stopped",
+    mpris_title: "Nothing Playing",
+    mpris_artist: ""
+  }
+  if surface_mode != "popup" or popup_kind == "controlcenter" or popup_kind == "settings"
+    sys = services.query_live_system_state
+    services.sync_live_system_into_settings settings sys
+  mut apps = config.default_dock_apps
+  if surface_mode == "shell" or surface_mode == "dock" or popup_kind == "search" or popup_kind == "launchpad"
+    apps = config.scan_installed_apps 32
+  mut notifs = services.default_notifications
+  if surface_mode == "shell" or popup_kind == "notifications"
+    notifs = services.live_notifications
+  mut clip = services.default_clipboard_history
+  if surface_mode == "shell" or popup_kind == "clipboard"
+    clip = services.live_clipboard_history
   _ = registered_subsystems
 
   mut init_ws: i64 = 1
@@ -271,21 +288,10 @@ def main_run -> i64
         win_h = env_h
 
     canvas = ui.canvas_new win_w win_h
-    ## Ensure HiDPI buffer scale from Wayland fractional_scale / wl_output is applied immediately
-    if not is_shot
-      init_sc = ui.window_scale
-      if init_sc > 1
-        ui.canvas_resize canvas win_w win_h
     mut dirty = true
     mut hovered = (env.get "HEARTH_HOVER_ACTION") ?? ""
     mut tick_count: i64 = 0
-    mut tree = ui_shell.render_shell_frame canvas st win_w win_h hovered
-    if surface_mode == "bar"
-      tree = ui_shell.render_bar_only_frame canvas st win_w win_h hovered
-    elif surface_mode == "dock"
-      tree = ui_shell.render_dock_only_frame canvas st win_w win_h hovered
-    elif surface_mode == "popup"
-      tree = ui_shell.render_popup_only_frame canvas st win_w win_h hovered
+    mut tree = ui.build_themed (ui.Label text="") ui.hearth_dark 1 1
 
     while not st.should_quit
       if dirty

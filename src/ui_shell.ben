@@ -4,6 +4,7 @@ import env
 import ui
 import ui_anim
 import ui_canvas
+import wayland
 import ffi
 import fs
 import process
@@ -113,7 +114,10 @@ def _launch_detached cmd:String -> bool
   quickshell.quickshell_exec_detached full
 
 def _spawn_popup_surface kind:String -> ()
-  if kind.is_empty or _is_dry_run
+  if kind.is_empty or (not ((env.get "BENUI_SCREENSHOT") ?? "").is_empty)
+    return ()
+  ## Only spawn a live Wayland overlay popup when we actually have an open Wayland surface
+  if (wayland.sget (wayland.wl_state) 16) == 0
     return ()
   rdir = config.runtime_hearth_dir
   _ = fs.mkdir_p rdir
