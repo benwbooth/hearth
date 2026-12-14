@@ -168,13 +168,18 @@ def load_settings -> HearthSettings
   if env_lay == "panel" or env_lay == "mac"
     s.layout = env_lay
 
-  if raw.contains "\"light\""
-    if ((root.get "mode").as_str ?? "") == "light"
-      s.appearance_mode = "light"
+  app_j = root.get "appearance"
+  mut mode_str = (app_j.get "mode").as_str ?? ""
+  if mode_str.is_empty
+    mode_str = (root.get "mode").as_str ?? ""
+  if mode_str == "light" or mode_str == "dark"
+    s.appearance_mode = mode_str
   if raw.contains "\"reduceTransparency\": true" or raw.contains "\"reduceTransparency\":true"
     s.reduce_transparency = true
   if raw.contains "\"realGlass\": false" or raw.contains "\"realGlass\":false"
     s.real_glass = false
+  if raw.contains "\"magnify\": false" or raw.contains "\"magnify\":false"
+    s.dock_magnify = false
   if raw.contains "\"autohide\": true" or raw.contains "\"autohide\":true"
     s.dock_autohide = true
   if raw.contains "\"dnd\": true" or raw.contains "\"dnd\":true"
@@ -187,9 +192,12 @@ def load_settings -> HearthSettings
     s.dock_position = "left"
   elif raw.contains "\"position\": \"right\""
     s.dock_position = "right"
-  if raw.contains "\"allowCloud\": true"
+  if raw.contains "\"allowCloud\": true" or raw.contains "\"allowCloud\":true"
     s.ai_allow_cloud = true
-  m = (root.get "model").as_str ?? ""
+  ai_j = root.get "ai"
+  mut m = (ai_j.get "model").as_str ?? ""
+  if m.is_empty
+    m = (root.get "model").as_str ?? ""
   if not m.is_empty
     s.ai_model = m
   s
@@ -584,6 +592,7 @@ def default_dock_apps -> Array[DesktopApp]
     DesktopApp { id: "graft", name: "Graft", exec_cmd: "graft", icon_name: "graft_app", category: "Utilities", pinned: true, running: false, badge: 0, color_r: 46, color_g: 160, color_b: 67 },
     DesktopApp { id: "cairn", name: "Cairn", exec_cmd: "cairn", icon_name: "drive-harddisk", category: "System", pinned: true, running: false, badge: 0, color_r: 230, color_g: 126, color_b: 34 },
     DesktopApp { id: "orchard", name: "Orchard", exec_cmd: "orchard", icon_name: "applications-development", category: "Development", pinned: true, running: false, badge: 0, color_r: 155, color_g: 89, color_b: 182 },
+    DesktopApp { id: "latch", name: "Latch", exec_cmd: "latch", icon_name: "dialog-password", category: "Utilities", pinned: true, running: false, badge: 0, color_r: 68, color_g: 138, color_b: 255 },
     DesktopApp { id: "trellis", name: "Trellis", exec_cmd: "trellis", icon_name: "view-list-tree", category: "Office", pinned: true, running: false, badge: 0, color_r: 26, color_g: 188, color_b: 156 },
     DesktopApp { id: "almanac", name: "Almanac", exec_cmd: "almanac", icon_name: "office-calendar", category: "Office", pinned: true, running: false, badge: 1, color_r: 231, color_g: 76, color_b: 60 },
     DesktopApp { id: "treetop", name: "Treetop", exec_cmd: "treetop", icon_name: "utilities-system-monitor", category: "System", pinned: false, running: true, badge: 0, color_r: 39, color_g: 174, color_b: 96 },
@@ -653,6 +662,7 @@ def scan_installed_apps max_count:i64=36 -> Array[DesktopApp]
   home = (env.get "HOME") ?? "/tmp"
   dirs = [
     "$home/.local/share/applications",
+    "/ben/profiles/system/sw/share/applications",
     "/run/current-system/sw/share/applications",
     "/usr/share/applications"
   ]

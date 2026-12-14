@@ -8,10 +8,12 @@
 ## - hearth-ai (Arbiter, ai-api.json), Voice (hearth-voice, hearth-kokoro, siri.frag),
 ##   Portal (hearth-portal, KeyringPrompter, PolkitDialog), System Helpers (hearth-sys, hearth-clipboard, hearth-search, hearth-calendar)
 import env
+import ffi
 import fs
 import string
 import ui
 import ui_anim
+import wayland
 import config
 import services
 import cli
@@ -65,6 +67,40 @@ def _push_hist arr:Array[i64] val:i64 -> Array[i64]
   out.push v
   out
 
+def _my_pid -> i64
+  mut pid: i64 = 0
+  unsafe
+    h = ffi.dlopen ""
+    fn_gp = ffi.dlsym h "getpid"
+    if fn_gp != 0
+      pid = ffi.call0 fn_gp
+  pid
+
+def _register_popup_pid kind:String -> i64
+  pid = _my_pid
+  if pid <= 0
+    return 0
+  rdir = config.runtime_hearth_dir
+  _ = fs.mkdir_p rdir
+  _ = fs.write_text "${rdir}/popup.pid" "${pid}"
+  _ = fs.write_text "${rdir}/popup.kind" kind
+  pid
+
+def _cleanup_popup_pid my_pid:i64 -> ()
+  if my_pid <= 0
+    return ()
+  rdir = config.runtime_hearth_dir
+  pid_path = "${rdir}/popup.pid"
+  kind_path = "${rdir}/popup.kind"
+  if fs.path_exists pid_path
+    cur = string.parse_i64 (((fs.read_text pid_path) ?? "").trim) 0
+    if cur == my_pid
+      _ = fs.remove_file pid_path
+      _ = fs.remove_file kind_path
+
+def _is_menu_kind k:String -> bool
+  k == "system" or k == "app" or k == "file" or k == "edit" or k == "view" or k == "window" or k == "help"
+
 def main_run -> i64
   args = cli_args
   cli_rc = cli.try_handle_cli args
@@ -74,6 +110,7 @@ def main_run -> i64
   mut settings = config.load_settings
   mut initial_popup = ""
   mut initial_menu = ""
+  mut popup_kind = ""
   mut greeter = false
   mut surface_mode = "shell"
 
@@ -87,6 +124,14 @@ def main_run -> i64
       surface_mode = "bar"
     elif a == "--dock"
       surface_mode = "dock"
+    elif a == "--popup" and (i + 1 < args.length)
+      surface_mode = "popup"
+      popup_kind = args[i + 1]
+      if _is_menu_kind popup_kind
+        initial_menu = popup_kind
+      else
+        initial_popup = popup_kind
+      i += 1
     elif a == "--lock"
       initial_popup = "lock"
     elif a == "--settings"
@@ -159,6 +204,7 @@ def main_run -> i64
     toast_msg: "",
     scroll_y: 0,
     should_quit: false,
+    surface_mode: surface_mode,
     h_cpu: _init_hist tel.cpu_pct 8,
     h_mem: _init_hist tel.mem_pct 3,
     h_gpu: _init_hist tel.gpu_pct 6,
@@ -169,6 +215,7 @@ def main_run -> i64
   mut win_w: i64 = 1280
   mut win_h: i64 = 720
   mut opened = false
+  mut my_popup_pid: i64 = 0
   is_shot = not ((env.get "BENUI_SCREENSHOT") ?? "").is_empty
 
   if surface_mode == "bar"
@@ -190,13 +237,25 @@ def main_run -> i64
     win_h = 112
     ## layer=2 (top), anchor=2 (bottom), exclusive_zone=74 (extra headroom for hover tooltips & spring lift)
     opened = ui.layer_window_open "hearth-dock" dock_w 112 2 2 74
+  elif surface_mode == "popup"
+    if not is_shot
+      my_popup_pid = _register_popup_pid popup_kind
+    ## layer=3 (overlay), anchor=15 (top|bottom|left|right), exclusive_zone=-1 (non-intrusive overlay)
+    opened = ui.layer_window_open "hearth-popup" 0 0 3 15 -1
+    if opened and (not is_shot)
+      wp = wayland.wl_state
+      wls = wayland.sget wp 72
+      wsurf = wayland.sget wp 16
+      if wls != 0 and wsurf != 0
+        _ = wayland.send_words wp (wayland.encode_layer_set_keyboard_interactivity wls 1)
+        _ = wayland.send_words wp (wayland.encode_surface_commit wsurf)
   else
     opened = ui.window_open "Hearth Desktop Shell"
 
   if opened
     init_w = ui.window_width
     init_h = ui.window_height
-    if surface_mode == "bar" or surface_mode == "dock"
+    if surface_mode == "bar" or surface_mode == "dock" or surface_mode == "popup"
       if init_w >= 200 and init_h >= 20
         win_w = init_w
         win_h = init_h
@@ -212,6 +271,11 @@ def main_run -> i64
         win_h = env_h
 
     canvas = ui.canvas_new win_w win_h
+    ## Ensure HiDPI buffer scale from Wayland fractional_scale / wl_output is applied immediately
+    if not is_shot
+      init_sc = ui.window_scale
+      if init_sc > 1
+        ui.canvas_resize canvas win_w win_h
     mut dirty = true
     mut hovered = (env.get "HEARTH_HOVER_ACTION") ?? ""
     mut tick_count: i64 = 0
@@ -220,6 +284,8 @@ def main_run -> i64
       tree = ui_shell.render_bar_only_frame canvas st win_w win_h hovered
     elif surface_mode == "dock"
       tree = ui_shell.render_dock_only_frame canvas st win_w win_h hovered
+    elif surface_mode == "popup"
+      tree = ui_shell.render_popup_only_frame canvas st win_w win_h hovered
 
     while not st.should_quit
       if dirty
@@ -228,6 +294,8 @@ def main_run -> i64
           tree = ui_shell.render_bar_only_frame canvas st win_w win_h hovered
         elif surface_mode == "dock"
           tree = ui_shell.render_dock_only_frame canvas st win_w win_h hovered
+        elif surface_mode == "popup"
+          tree = ui_shell.render_popup_only_frame canvas st win_w win_h hovered
         else
           tree = ui_shell.render_shell_frame canvas st win_w win_h hovered
         _ = ui.window_present canvas
@@ -268,6 +336,14 @@ def main_run -> i64
           if (tick_count % 4) == 0
             st.arbor = services.arbor_query_state
             st.sys = services.query_live_system_state
+            if surface_mode == "bar" or surface_mode == "dock"
+              reloaded = config.load_settings
+              st.settings.appearance_mode = reloaded.appearance_mode
+              st.settings.dnd = reloaded.dnd
+              st.settings.dock_magnify = reloaded.dock_magnify
+              st.settings.dock_autohide = reloaded.dock_autohide
+              st.settings.menubar_style = reloaded.menubar_style
+              st.settings.reduce_transparency = reloaded.reduce_transparency
             services.sync_live_system_into_settings st.settings st.sys
             st.focused_app = st.arbor.focused_app
             for w in st.arbor.workspaces
@@ -281,7 +357,15 @@ def main_run -> i64
           ui_anim.press_trigger act
           if not (ui_shell.handle_slider_click st tree act ui.mouse_x)
             ui_shell.dispatch_action st act
+          if surface_mode == "popup" and st.active_menu.is_empty and st.active_popup.is_empty
+            st.should_quit = true
           dirty = true
+        elif surface_mode == "popup"
+          if st.active_popup != "lock" and st.active_popup != "greeter"
+            st.active_menu = ""
+            st.active_popup = ""
+            st.should_quit = true
+            dirty = true
         elif (not st.active_menu.is_empty) or (not st.active_popup.is_empty and st.active_popup != "lock" and st.active_popup != "greeter")
           st.active_menu = ""
           if st.active_popup == "controlcenter" or st.active_popup == "notifications" or st.active_popup == "clipboard"
@@ -291,7 +375,7 @@ def main_run -> i64
         nw = ui.window_width
         nh = ui.window_height
         mut ok_sz = (nw >= 640 and nh >= 400)
-        if surface_mode == "bar" or surface_mode == "dock"
+        if surface_mode == "bar" or surface_mode == "dock" or surface_mode == "popup"
           ok_sz = (nw >= 200 and nh >= 20)
         if ok_sz
           win_w = nw
@@ -305,6 +389,8 @@ def main_run -> i64
         dirty = true
       elif ev == 4
         ui_shell.handle_key_event st ui.key_code ui.key_char
+        if surface_mode == "popup" and st.active_menu.is_empty and st.active_popup.is_empty
+          st.should_quit = true
         dirty = true
       elif ev == 5
         nhov = ui.hit_test tree ui.mouse_x ui.mouse_y
@@ -316,6 +402,8 @@ def main_run -> i64
           dirty = true
   else
     print "hearth-ben: headless mode (no Wayland display). Run with --help for CLI options."
+  if surface_mode == "popup"
+    _cleanup_popup_pid my_popup_pid
   0
 
 exit main_run

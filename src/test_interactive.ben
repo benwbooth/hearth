@@ -1,0 +1,257 @@
+## Interactive Verification Suite for `hearth_ben` (--bar, --dock, --popup)
+## Tests real UiTree layout, ui.hit_test, click/key dispatch, slider interaction,
+## and headless PPM rendering for --bar, --dock, --popup system/controlcenter/search.
+import env
+import fs
+import process
+import quickshell
+import string
+import ui
+import config
+import services
+import ui_popups
+import ui_shell
+
+def _center_of tree:ui.UiTree act:String -> Array[i64]
+  for n in tree.nodes
+    if n.action == act and n.rect.w > 0 and n.rect.h > 0
+      return [n.rect.x + n.rect.w / 2, n.rect.y + n.rect.h / 2, n.rect.w, n.rect.h]
+  [-1, -1, 0, 0]
+
+def _make_state mode:String menu:String popup:String -> ShellUiState
+  mut s = config.default_hearth_settings
+  tel = config.read_telemetry s
+  arb = services.arbor_query_state
+  sys = LiveSystemState {
+    audio: QsAudioState { volume_pct: 60, muted: false },
+    battery: QsBatteryState { present: true, percent: 88, charging: false, status: "Discharging" },
+    network: QsNetworkState { connected: true, kind: "wifi", ssid: "BenOS-5G", strength: 90 },
+    bluetooth: QsBluetoothState { available: true, powered: true, connected_devices: 1, summary: "1 connected" },
+    mpris_player: "Spotify",
+    mpris_status: "Playing",
+    mpris_title: "Aurora",
+    mpris_artist: "BenOS"
+  }
+  ShellUiState {
+    settings: s,
+    telemetry: tel,
+    arbor: arb,
+    sys: sys,
+    apps: config.default_dock_apps,
+    notifs: services.default_notifications,
+    clipboard: services.default_clipboard_history,
+    active_menu: menu,
+    active_popup: popup,
+    settings_pane: "appearance",
+    settings_search: "",
+    search_query: "",
+    lock_password: "",
+    lock_error: "",
+    greeter_mode: false,
+    screenshot_mode: "region",
+    screenshot_delay: 0,
+    active_ws: 1,
+    focused_app: "Hearth",
+    osd_text: "",
+    osd_pct: 0,
+    osd_ticks: 0,
+    toast_msg: "",
+    scroll_y: 0,
+    should_quit: false,
+    surface_mode: mode,
+    h_cpu: [20, 25, 30, 28, 35],
+    h_mem: [40, 42, 41, 43, 44],
+    h_gpu: [10, 15, 12, 18, 20],
+    h_net: [5, 8, 12, 6, 9],
+    h_temp: [48, 49, 50, 51, 50]
+  }
+
+def _check_ppm path:String min_bytes:i64 -> bool
+  if not (fs.path_exists path)
+    return false
+  sz = fs_file_size path
+  sz >= min_bytes
+
+def main_run -> i64
+  mut passed: i64 = 0
+  mut failed: i64 = 0
+  c_bar = ui.canvas_new 1920 28
+  c_dock = ui.canvas_new 900 112
+  c_pop = ui.canvas_new 1920 1080
+
+  ## 1. --bar hit-tests: Hearth logo, File/Edit/View/Window/Help, Workspace pager, Treetop wells, Search, CC, Notifications
+  mut st_bar = _make_state "bar" "" ""
+  t_bar = ui_shell.render_bar_only_frame c_bar st_bar 1920 28 ""
+  bar_targets = [
+    "menu:system", "menu:app", "menu:file", "menu:edit", "menu:view", "menu:window", "menu:help",
+    "ws:1", "ws:2", "app:treetop:cpu", "app:treetop:mem", "app:treetop:gpu", "app:treetop:net", "app:treetop:temp",
+    "popup:search", "popup:clipboard", "ind:wifi", "ind:bt", "ind:vol", "popup:controlcenter", "popup:notifications"
+  ]
+  mut bar_ok = true
+  for act in bar_targets
+    pt = _center_of t_bar act
+    if pt[0] < 0
+      print "[FAIL] bar missing rect for $act"
+      bar_ok = false
+    else
+      hit = ui.hit_test t_bar pt[0] pt[1]
+      if hit != act
+        print "[FAIL] bar hit_test($act) at (${pt[0]},${pt[1]}) got '$hit'"
+        bar_ok = false
+  if bar_ok
+    print "[PASS] bar/all_21_hit_targets"
+    passed += 1
+  else
+    failed += 1
+
+  ## 2. --bar workspace switch + Treetop click
+  ui_shell.dispatch_action st_bar "ws:2"
+  ui_shell.dispatch_action st_bar "app:treetop:cpu"
+  if st_bar.active_ws == 2 and st_bar.toast_msg.contains "Treetop"
+    print "[PASS] bar/workspace_pager_and_treetop"
+    passed += 1
+  else
+    print "[FAIL] bar/workspace_pager_and_treetop: ws=${st_bar.active_ws} toast=${st_bar.toast_msg}"
+    failed += 1
+
+  ## 3. --dock hit-tests & click dispatch (launchpad, apps, screenshot, lock)
+  mut st_dock = _make_state "dock" "" ""
+  t_dock = ui_shell.render_dock_only_frame c_dock st_dock 900 112 "dock:tessera"
+  dock_targets = ["dock:launchpad", "dock:grove", "dock:tessera", "dock:sheaf", "dock:orchard", "dock:latch", "dock:almanac", "dock:screenshot", "dock:lock"]
+  mut dock_ok = true
+  for act in dock_targets
+    pt = _center_of t_dock act
+    if pt[0] < 0
+      print "[FAIL] dock missing rect for $act"
+      dock_ok = false
+    else
+      hit = ui.hit_test t_dock pt[0] pt[1]
+      if hit != act
+        print "[FAIL] dock hit_test($act) got '$hit'"
+        dock_ok = false
+  ui_shell.dispatch_action st_dock "dock:orchard"
+  if dock_ok and st_dock.toast_msg.contains "orchard"
+    print "[PASS] dock/icons_hover_and_launch"
+    passed += 1
+  else
+    print "[FAIL] dock/icons_hover_and_launch"
+    failed += 1
+
+  ## 4. --popup system: click items, transition to About, dismiss on click-outside
+  mut st_sys = _make_state "popup" "system" ""
+  t_sys = ui_shell.render_popup_only_frame c_pop st_sys 1920 1080 ""
+  sys_items = ["action:about", "popup:settings", "action:open_orchard", "popup:search", "action:sleep", "action:reboot", "action:poweroff", "popup:lock", "action:logout"]
+  mut sys_ok = true
+  for act in sys_items
+    pt = _center_of t_sys act
+    if pt[0] < 0 or (ui.hit_test t_sys pt[0] pt[1]) != act
+      print "[FAIL] popup/system missing or unclickable: $act"
+      sys_ok = false
+  ## Click outside (far right) must hit menu:close and quit popup
+  outside_hit = ui.hit_test t_sys 1800 500
+  if outside_hit != "menu:close"
+    print "[FAIL] popup/system outside hit expected 'menu:close', got '$outside_hit'"
+    sys_ok = false
+  ui_shell.dispatch_action st_sys "action:about"
+  if st_sys.active_popup != "about"
+    print "[FAIL] popup/system action:about expected active_popup='about', got '${st_sys.active_popup}'"
+    sys_ok = false
+  ui_shell.dispatch_action st_sys "popup:close"
+  if not st_sys.should_quit
+    print "[FAIL] popup/system popup:close did not set should_quit"
+    sys_ok = false
+  if sys_ok
+    print "[PASS] popup/system_menu_items_and_dismiss"
+    passed += 1
+  else
+    failed += 1
+
+  ## 5. --popup controlcenter: Wi-Fi, Bluetooth, Dark Mode toggles + Volume/Brightness sliders + stays open!
+  mut st_cc = _make_state "popup" "controlcenter" "controlcenter"
+  st_cc.active_menu = ""
+  t_cc = ui_shell.render_popup_only_frame c_pop st_cc 1920 1080 ""
+  cc_targets = ["toggle:wifi", "toggle:bt", "toggle:night_shift", "toggle:dnd", "toggle:appearance", "slider:brightness", "slider:volume", "media:play_pause"]
+  mut cc_ok = true
+  for act in cc_targets
+    pt = _center_of t_cc act
+    if pt[0] < 0
+      print "[FAIL] popup/controlcenter missing rect for $act"
+      cc_ok = false
+  orig_wifi = st_cc.settings.wifi_enabled
+  orig_mode = st_cc.settings.appearance_mode
+  ui_shell.dispatch_action st_cc "toggle:wifi"
+  ui_shell.dispatch_action st_cc "toggle:appearance"
+  vs = _center_of t_cc "slider:volume"
+  _ = ui_shell.handle_slider_click st_cc t_cc "slider:volume" vs[0]
+  if st_cc.settings.wifi_enabled == orig_wifi or st_cc.settings.appearance_mode == orig_mode
+    print "[FAIL] popup/controlcenter toggles did not update state"
+    cc_ok = false
+  if st_cc.should_quit or st_cc.active_popup != "controlcenter"
+    print "[FAIL] popup/controlcenter closed unexpectedly on toggle"
+    cc_ok = false
+  if st_cc.settings.volume_pct < 40 or st_cc.settings.volume_pct > 60
+    print "[FAIL] popup/controlcenter volume slider midpoint expected ~50, got ${st_cc.settings.volume_pct}"
+    cc_ok = false
+  if cc_ok
+    print "[PASS] popup/controlcenter_toggles_and_sliders"
+    passed += 1
+  else
+    failed += 1
+
+  ## 6. --popup search: fuzzy search + Enter to launch + Esc to close
+  mut st_srch = _make_state "popup" "" "search"
+  _ = ui_shell.render_popup_only_frame c_pop st_srch 1920 1080 ""
+  st_srch.search_query = "orch"
+  top_act = ui_popups.top_search_action st_srch
+  ui_shell.handle_key_event st_srch 28 ""
+  if top_act == "dock:orchard" and st_srch.should_quit
+    print "[PASS] popup/search_fuzzy_enter_launch"
+    passed += 1
+  else
+    print "[FAIL] popup/search_fuzzy_enter_launch: top='$top_act' quit=${st_srch.should_quit}"
+    failed += 1
+
+  mut st_esc = _make_state "popup" "" "notifications"
+  ui_shell.handle_key_event st_esc 1 ""
+  if st_esc.should_quit
+    print "[PASS] popup/escape_dismisses_overlay"
+    passed += 1
+  else
+    print "[FAIL] popup/escape_dismisses_overlay"
+    failed += 1
+
+  ## 7. Real binary headless PPM verification for --bar, --dock, --popup system/controlcenter/search
+  bin = "./out/hearth_ben"
+  shots = [
+    "bar:--bar:1920:28",
+    "dock:--dock:900:112",
+    "pop_sys:--popup system:1280:720",
+    "pop_cc:--popup controlcenter:1280:720",
+    "pop_srch:--popup search:1280:720"
+  ]
+  mut shots_ok = true
+  for spec in shots
+    parts = spec.split ":"
+    tag = parts[0]
+    flags = parts[1]
+    sw = parts[2]
+    sh = parts[3]
+    out_p = "/tmp/hearth_inter_${tag}.ppm"
+    _ = fs.remove_file out_p
+    r = process.run_sh "HEARTH_DRY_RUN=1 BENUI_SCREENSHOT='${out_p}' HEARTH_WIDTH=${sw} HEARTH_HEIGHT=${sh} timeout 10s '${bin}' ${flags} >/dev/null 2>&1"
+    if (not r.is_ok) or (not (_check_ppm out_p 10000))
+      print "[FAIL] binary render failed for ${tag} (${flags})"
+      shots_ok = false
+    _ = fs.remove_file out_p
+  if shots_ok
+    print "[PASS] binary/headless_render_bar_dock_and_popups"
+    passed += 1
+  else
+    failed += 1
+
+  print "=== Interactive Summary: passed=${passed} failed=${failed} ==="
+  if failed > 0
+    return 1
+  0
+
+exit main_run

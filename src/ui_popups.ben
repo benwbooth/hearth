@@ -33,6 +33,7 @@ struct ShellUiState
   toast_msg: String = ""
   scroll_y: i64 = 0
   should_quit: bool = false
+  surface_mode: String = "shell"
   h_cpu: Array[i64] = []
   h_mem: Array[i64] = []
   h_gpu: Array[i64] = []
@@ -147,8 +148,8 @@ def build_dropdown_menu st:ShellUiState -> ui.El
       _menu_item s "Settings…" "popup:settings" false "Ctrl+,",
       _menu_item s "Overview & Windows" "popup:overview" false "Super+Tab",
       _glass_menu_separator s,
-      _menu_item s "Hide ${st.focused_app}" "menu:close" false "Ctrl+H",
-      _menu_item s "Quit ${st.focused_app}" "menu:close" false "Ctrl+Q"
+      _menu_item s "Hide ${st.focused_app}" "action:hide_app" false "Ctrl+H",
+      _menu_item s "Quit ${st.focused_app}" "action:quit_app" false "Ctrl+Q"
     ]
   elif st.active_menu == "file"
     mx = 104
@@ -208,7 +209,7 @@ def build_dropdown_menu st:ShellUiState -> ui.El
 
   my = ui_anim.animate_i64 "menu_y" 32 140
   ui.Popup x=mx y=my width=mw dismiss_action="menu:close" children=[
-    ui.Card pad=5 spacing=0 width=mw radius=14 bg=(glass_menu_bg s) border=(glass_rim_col s) children=items
+    ui.Card pad=5 spacing=0 width=mw radius=14 bg=(glass_menu_bg s) border=(glass_rim_col s) action="popup:noop" children=items
   ]
 
 def _cc_toggle_row icon:String title:String detail:String on:bool act:String fg:ui.Color dim:ui.Color acc:ui.Color off_bg:ui.Color show_more:bool=true -> ui.El
@@ -287,7 +288,7 @@ def build_control_center st:ShellUiState win_w:i64 -> ui.El
   py = ui_anim.animate_i64 "cc_y" 34 140
 
   ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
-    ui.Card pad=11 spacing=10 width=pw radius=20 bg=card_bg border=rim children=[
+    ui.Card pad=11 spacing=10 width=pw radius=20 bg=card_bg border=rim action="popup:noop" children=[
       ## Top 2x2 module grid (exact ControlCenter.qml layout)
       ui.Row spacing=10 children=[
         ## Connectivity tall module (Wi-Fi, Bluetooth, Night Shift)
@@ -431,7 +432,7 @@ def build_notification_center st:ShellUiState win_w:i64 -> ui.El
     ])
 
   ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
-    ui.Card pad=12 spacing=10 width=pw radius=20 bg=card_bg border=rim children=[
+    ui.Card pad=12 spacing=10 width=pw radius=20 bg=card_bg border=rim action="popup:noop" children=[
       ui.Row spacing=8 children=[
         ui.Label text="Notifications" size=13 bold=true flex=1 fg=fg,
         ui.Switch label="DND" checked=s.dnd width=76 action="toggle:dnd",
@@ -452,7 +453,7 @@ def build_clipboard_popup st:ShellUiState win_w:i64 -> ui.El
   for item in st.clipboard
     rows.push (ui.Button text="${item.preview}  (${item.age})" height=30 pad=10 radius=8 size=12 has_bg=true bg=(glass_inner_bg s) has_fg=true fg=fg action="clip:${item.id}")
   ui.Popup x=px y=34 width=pw dismiss_action="popup:close" children=[
-    ui.Card pad=12 spacing=8 width=pw radius=16 bg=(glass_card_bg s) border=(glass_rim_col s) children=[
+    ui.Card pad=12 spacing=8 width=pw radius=16 bg=(glass_card_bg s) border=(glass_rim_col s) action="popup:noop" children=[
       ui.Row spacing=8 children=[
         ui.Label text="Clipboard History (hearth-clipboard)" size=13 bold=true fg=fg,
         ui.Spacer flex=1,
@@ -607,7 +608,7 @@ def build_search_window st:ShellUiState win_w:i64 win_h:i64 -> ui.El
   py = (win_h - 440) / 2 - 12
 
   ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
-    ui.Card pad=16 spacing=12 width=pw height=440 radius=18 bg=(glass_card_bg s) border=rim children=[
+    ui.Card pad=16 spacing=12 width=pw height=440 radius=18 bg=(glass_card_bg s) border=rim action="popup:noop" children=[
       ui.Row spacing=10 children=[
         ui.Icon name="edit-find-symbolic|search|edit-find" width=22 height=22 fg=(accent_col),
         ui.TextField text=st.search_query placeholder="Search apps, settings, clip , win , =calc, or Ask hearth…" focused=true width=556 action="focus:search",
@@ -656,7 +657,7 @@ def build_launchpad_window st:ShellUiState win_w:i64 win_h:i64 -> ui.El
   px = (win_w - pw) / 2
   py = (win_h - 560) / 2
   ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
-    ui.Card pad=20 spacing=14 width=pw height=560 radius=22 bg=(glass_card_bg s) border=rim children=[
+    ui.Card pad=20 spacing=14 width=pw height=560 radius=22 bg=(glass_card_bg s) border=rim action="popup:noop" children=[
       ui.Row spacing=10 children=[
         ui.Label text="Launchpad" size=18 bold=true fg=fg,
         ui.Spacer flex=1,
@@ -828,7 +829,7 @@ def build_settings_window st:ShellUiState win_w:i64 win_h:i64 -> ui.El
   py: i64 = 56
 
   ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
-    ui.Card pad=0 spacing=0 width=pw height=540 radius=18 bg=(glass_card_bg s) border=rim children=[
+    ui.Card pad=0 spacing=0 width=pw height=540 radius=18 bg=(glass_card_bg s) border=rim action="popup:noop" children=[
       ui.Row spacing=0 flex=1 children=[
         ## Left Sidebar
         ui.Column spacing=8 pad=14 width=236 bg=(ui.rgba 20 22 28 190) has_bg=true children=[
@@ -900,13 +901,17 @@ def build_lock_or_greeter st:ShellUiState win_w:i64 win_h:i64 -> ui.El
     ]
   ]
 
-def build_screenshot_overlay st:ShellUiState -> ui.El
+def build_screenshot_overlay st:ShellUiState win_w:i64=1280 -> ui.El
   s = st.settings
   fg = fg_main s
   sub_bg = glass_inner_bg s
   rim = glass_rim_col s
-  ui.Popup x=310 y=46 width=660 dismiss_action="popup:close" children=[
-    ui.Card pad=12 spacing=10 width=660 radius=18 bg=(glass_card_bg s) border=rim children=[
+  pw: i64 = 660
+  mut px = (win_w - pw) / 2
+  if px < 12
+    px = 12
+  ui.Popup x=px y=46 width=pw dismiss_action="popup:close" children=[
+    ui.Card pad=12 spacing=10 width=pw radius=18 bg=(glass_card_bg s) border=rim action="popup:noop" children=[
       ui.Row spacing=8 children=[
         ui.Label text="ScreenshotEditor" size=13 bold=true fg=fg,
         ui.Button text="Region" width=72 height=28 pad=10 radius=14 size=12 primary=(st.screenshot_mode == "region") action="shot:mode:region",
@@ -946,7 +951,7 @@ def build_overview_modal st:ShellUiState win_w:i64 win_h:i64 -> ui.El
   px = (win_w - pw) / 2
   py = (win_h - 380) / 2
   ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
-    ui.Card pad=20 spacing=14 width=pw height=380 radius=20 bg=(glass_card_bg s) border=rim children=[
+    ui.Card pad=20 spacing=14 width=pw height=380 radius=20 bg=(glass_card_bg s) border=rim action="popup:noop" children=[
       ui.Row spacing=10 children=[
         ui.Label text="Overview & Switcher (Arbor Workspaces)" size=16 bold=true fg=fg,
         ui.Spacer flex=1,
@@ -956,5 +961,50 @@ def build_overview_modal st:ShellUiState win_w:i64 win_h:i64 -> ui.El
       ui.MeterBar spec="${st.telemetry.cpu_pct}:10,132,255;${st.telemetry.mem_pct}:48,209,88|CPU ${st.telemetry.cpu_pct}% · RAM ${st.telemetry.mem_pct}%" height=18,
       ui.Sparkline series="12,18,22,19,28,24,31,26,22,${st.telemetry.cpu_pct}" height=40 max_val=100,
       ui.Flow spacing=12 pad=2 children=win_cards
+    ]
+  ]
+
+def build_about_modal st:ShellUiState win_w:i64 win_h:i64 -> ui.El
+  s = st.settings
+  fg = fg_main s
+  dim = fg_dim s
+  rim = glass_rim_col s
+  sub_bg = glass_inner_bg s
+  pw: i64 = 420
+  px = (win_w - pw) / 2
+  py = (win_h - 320) / 2
+  ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
+    ui.Card pad=22 spacing=12 width=pw radius=20 bg=(glass_card_bg s) border=rim action="popup:noop" children=[
+      ui.Label text="Hearth Desktop Shell" size=18 bold=true align=1 fg=fg,
+      ui.Label text="BenOS · Pure BenLang + BenUI Liquid Glass" size=12 align=1 fg=dim,
+      ui.Divider,
+      ui.Card pad=12 spacing=6 radius=14 bg=sub_bg border=rim children=[
+        ui.Row spacing=8 children=[
+          ui.Label text="Version" size=12 bold=true fg=fg,
+          ui.Spacer flex=1,
+          ui.Label text="0.1.0 (hearth-ben)" size=12 mono=true fg=dim
+        ],
+        ui.Row spacing=8 children=[
+          ui.Label text="Memory" size=12 bold=true fg=fg,
+          ui.Spacer flex=1,
+          ui.Label text="${st.telemetry.mem_used_gb} / ${st.telemetry.mem_total_gb} GiB (${st.telemetry.mem_pct}%)" size=12 mono=true fg=dim
+        ],
+        ui.Row spacing=8 children=[
+          ui.Label text="GPU" size=12 bold=true fg=fg,
+          ui.Spacer flex=1,
+          ui.Label text=st.telemetry.gpu_name size=12 mono=true fg=dim
+        ],
+        ui.Row spacing=8 children=[
+          ui.Label text="Uptime" size=12 bold=true fg=fg,
+          ui.Spacer flex=1,
+          ui.Label text=st.telemetry.uptime_str size=12 mono=true fg=dim
+        ]
+      ],
+      ui.Row spacing=10 children=[
+        ui.Spacer flex=1,
+        ui.Button text="System Settings…" height=28 pad=12 radius=14 size=12 has_bg=true bg=sub_bg has_fg=true fg=fg action="popup:settings",
+        ui.Button text="Done" width=76 height=28 pad=12 radius=14 size=12 primary=true action="popup:close",
+        ui.Spacer flex=1
+      ]
     ]
   ]

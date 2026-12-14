@@ -1,5 +1,6 @@
 ## Hearth Desktop Shell — BenUI Renderer, Liquid Glass MenuBar, Magnifying Dock & Interactive Dispatcher
 ## 100% Pure BenLang.
+import env
 import ui
 import ui_anim
 import ui_canvas
@@ -70,7 +71,7 @@ def _rect_for tree:ui.UiTree act:String -> ui.Rect
       return n.rect
   Rect { x: 0, y: 0, w: 0, h: 0 }
 
-def _exe_dir -> String
+def _exe_path -> String
   mut out = ""
   unsafe
     h = ffi.dlopen ""
@@ -83,6 +84,10 @@ def _exe_dir -> String
         if n > 0
           out = ffi.read_cstr buf
         ffi.free buf
+  out
+
+def _exe_dir -> String
+  out = _exe_path
   if out.is_empty
     return ""
   mut last_slash: i64 = -1
@@ -94,6 +99,44 @@ def _exe_dir -> String
   if last_slash > 0
     return out[0:last_slash]
   ""
+
+def _is_dry_run -> bool
+  (not ((env.get "HEARTH_DRY_RUN") ?? "").is_empty) or (not ((env.get "BENUI_SCREENSHOT") ?? "").is_empty)
+
+def _launch_detached cmd:String -> bool
+  if cmd.trim.is_empty
+    return false
+  if _is_dry_run
+    return true
+  home = (env.get "HOME") ?? "/tmp"
+  full = "PATH=\"/ben/profiles/system/sw/bin:/run/current-system/sw/bin:${home}/.local/bin:\$PATH\"; ${cmd}"
+  quickshell.quickshell_exec_detached full
+
+def _spawn_popup_surface kind:String -> ()
+  if kind.is_empty or _is_dry_run
+    return ()
+  rdir = config.runtime_hearth_dir
+  _ = fs.mkdir_p rdir
+  pid_path = "${rdir}/popup.pid"
+  kind_path = "${rdir}/popup.kind"
+  mut same_alive = false
+  if fs.path_exists pid_path
+    old_pid_s = ((fs.read_text pid_path) ?? "").trim
+    old_kind = ((fs.read_text kind_path) ?? "").trim
+    old_pid = string.parse_i64 old_pid_s 0
+    if old_pid > 1
+      if fs.path_exists "/proc/${old_pid}"
+        _ = process.run_sh "kill ${old_pid} 2>/dev/null || true"
+        if old_kind == kind
+          same_alive = true
+    _ = fs.remove_file pid_path
+    _ = fs.remove_file kind_path
+  if same_alive
+    return ()
+  mut exe = _exe_path
+  if exe.is_empty
+    exe = "hearth_ben"
+  _ = quickshell.quickshell_exec_detached "'${exe}' --popup '${kind}'"
 
 def _resolve_logo_svg light_bar:bool -> String
   mut fname = "benos.svg"
@@ -483,6 +526,8 @@ def _dock_icon_spec app:config.DesktopApp -> String
     spec = "preferences-system|configure"
   elif app.id == "orchard"
     spec = "system-software-install|plasmadiscover"
+  elif app.id == "latch"
+    spec = "dialog-password|security-high|preferences-desktop-user-password"
   elif not app.icon_name.is_empty
     spec = app.icon_name
   spec
@@ -873,9 +918,11 @@ def render_shell_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:St
   elif st.active_popup == "lock" or st.active_popup == "greeter"
     root_children.push (ui_popups.build_lock_or_greeter st win_w win_h)
   elif st.active_popup == "screenshot"
-    root_children.push (ui_popups.build_screenshot_overlay st)
+    root_children.push (ui_popups.build_screenshot_overlay st win_w)
   elif st.active_popup == "overview"
     root_children.push (ui_popups.build_overview_modal st win_w win_h)
+  elif st.active_popup == "about"
+    root_children.push (ui_popups.build_about_modal st win_w win_h)
 
   mut th = ui.hearth_dark
   mut wall_bg = ui.rgb 16 28 52
@@ -934,6 +981,48 @@ def render_dock_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovere
   _draw_dock_vectors canvas tree st hovered
   tree
 
+def render_popup_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:String -> ui.UiTree
+  ## Transparent zwlr_layer_surface_v1 Overlay (layer=3) for floating menus, Control Center, Notification Center, Spotlight, etc.
+  ui.canvas_clear_transparent canvas
+  mut th = ui.hearth_dark
+  if st.settings.appearance_mode == "light"
+    th = ui.hearth_light
+
+  has_modal = st.active_popup == "search" or st.active_popup == "launchpad" or st.active_popup == "settings" or st.active_popup == "lock" or st.active_popup == "greeter" or st.active_popup == "overview" or st.active_popup == "about"
+  if has_modal
+    ui.ui_fill_rect canvas 0 0 win_w win_h 0 6 10 18 145
+
+  mut root_children: Array[ui.El] = []
+  if not st.active_menu.is_empty
+    root_children.push (ui_popups.build_dropdown_menu st)
+
+  if st.active_popup == "controlcenter"
+    root_children.push (ui_popups.build_control_center st win_w)
+  elif st.active_popup == "notifications"
+    root_children.push (ui_popups.build_notification_center st win_w)
+  elif st.active_popup == "clipboard"
+    root_children.push (ui_popups.build_clipboard_popup st win_w)
+  elif st.active_popup == "search"
+    root_children.push (ui_popups.build_search_window st win_w win_h)
+  elif st.active_popup == "launchpad"
+    root_children.push (ui_popups.build_launchpad_window st win_w win_h)
+  elif st.active_popup == "settings"
+    root_children.push (ui_popups.build_settings_window st win_w win_h)
+  elif st.active_popup == "lock" or st.active_popup == "greeter"
+    root_children.push (ui_popups.build_lock_or_greeter st win_w win_h)
+  elif st.active_popup == "screenshot"
+    root_children.push (ui_popups.build_screenshot_overlay st win_w)
+  elif st.active_popup == "overview"
+    root_children.push (ui_popups.build_overview_modal st win_w win_h)
+  elif st.active_popup == "about"
+    root_children.push (ui_popups.build_about_modal st win_w win_h)
+
+  root_el = ui.Column spacing=0 pad=0 flex=1 children=root_children
+  tree = ui.build_themed root_el th win_w win_h
+  ui.render_tree_hovered canvas tree hovered
+  _draw_popup_vectors canvas tree st
+  tree
+
 def _set_osd inout st:ShellUiState msg:String pct:i64 -> ()
   st.osd_text = msg
   st.osd_pct = pct
@@ -953,7 +1042,7 @@ def _set_app_running inout st:ShellUiState app_id:String -> ()
   st.focused_app = title
 
 def dispatch_action inout st:ShellUiState act:String -> ()
-  if act.is_empty
+  if act.is_empty or act == "popup:noop"
     return ()
   if act == "window:close"
     st.should_quit = true
@@ -966,17 +1055,26 @@ def dispatch_action inout st:ShellUiState act:String -> ()
     return ()
   if act == "menu:close"
     st.active_menu = ""
+    if st.surface_mode == "popup" and st.active_popup.is_empty
+      st.should_quit = true
     return ()
   if act == "popup:close"
     st.active_popup = ""
     st.active_menu = ""
+    if st.surface_mode == "popup"
+      st.should_quit = true
     return ()
   if act == "toast:dismiss"
     st.toast_msg = ""
     return ()
 
+  is_layer_bar_or_dock = st.surface_mode == "bar" or st.surface_mode == "dock"
+
   if act.starts_with "menu:"
     m = act[5:]
+    if is_layer_bar_or_dock
+      _spawn_popup_surface m
+      return ()
     st.active_popup = ""
     if st.active_menu == m
       st.active_menu = ""
@@ -986,16 +1084,24 @@ def dispatch_action inout st:ShellUiState act:String -> ()
 
   if act.starts_with "popup:"
     p = act[6:]
+    if is_layer_bar_or_dock
+      _spawn_popup_surface p
+      return ()
     st.active_menu = ""
     if p == "settings"
       st.active_popup = "settings"
     elif st.active_popup == p
       st.active_popup = ""
+      if st.surface_mode == "popup"
+        st.should_quit = true
     else
       st.active_popup = p
     return ()
 
   if act == "ind:wifi" or act == "ind:bt" or act == "ind:vol"
+    if is_layer_bar_or_dock
+      _spawn_popup_surface "controlcenter"
+      return ()
     st.active_menu = ""
     if st.active_popup == "controlcenter"
       st.active_popup = ""
@@ -1029,13 +1135,15 @@ def dispatch_action inout st:ShellUiState act:String -> ()
     st.active_menu = ""
     st.active_popup = ""
     mut focused_tt = false
-    for w in st.arbor.windows
-      if (w.app_id.to_ascii_lower) == "treetop"
-        _ = services.arbor_focus_window w.id
-        focused_tt = true
-        break
+    if st.arbor.connected
+      for w in st.arbor.windows
+        wid_lo = w.app_id.to_ascii_lower
+        if wid_lo == "treetop" or (wid_lo.ends_with ".treetop") or (wid_lo.starts_with "treetop_")
+          if services.arbor_focus_window w.id
+            focused_tt = true
+            break
     if not focused_tt
-      _ = quickshell.quickshell_exec_detached "treetop"
+      _ = _launch_detached "treetop"
     _set_app_running st "treetop"
     st.toast_msg = "Activated Treetop"
     return ()
@@ -1046,30 +1154,49 @@ def dispatch_action inout st:ShellUiState act:String -> ()
       return ()
     st.active_menu = ""
     if aid == "launchpad"
+      if is_layer_bar_or_dock
+        _spawn_popup_surface "launchpad"
+        return ()
       st.active_popup = "launchpad"
       return ()
     if aid == "screenshot"
+      if is_layer_bar_or_dock
+        _spawn_popup_surface "screenshot"
+        return ()
       st.active_popup = "screenshot"
       return ()
     if aid == "lock"
+      if is_layer_bar_or_dock
+        _spawn_popup_surface "lock"
+        return ()
       st.active_popup = "lock"
       return ()
     st.active_popup = ""
     if aid == "settings"
+      if is_layer_bar_or_dock
+        _spawn_popup_surface "settings"
+        return ()
       st.active_popup = "settings"
       return ()
-    ## If a matching Arbor window is already running, focus it via ARBOR_SOCKET
+    ## If a matching Arbor window is already running on a live compositor, focus it via ARBOR_SOCKET
     mut focused_existing = false
-    for w in st.arbor.windows
-      if (w.app_id.to_ascii_lower) == (aid.to_ascii_lower)
-        _ = services.arbor_focus_window w.id
-        focused_existing = true
-        break
+    if st.arbor.connected
+      aid_lo = aid.to_ascii_lower
+      for w in st.arbor.windows
+        wid_lo = w.app_id.to_ascii_lower
+        if wid_lo == aid_lo or (wid_lo.ends_with ".${aid_lo}") or (wid_lo.starts_with "${aid_lo}_")
+          if services.arbor_focus_window w.id
+            focused_existing = true
+            break
     if not focused_existing
+      mut launch_cmd = ""
       for a in st.apps
         if a.id == aid and (not a.exec_cmd.is_empty)
-          _ = quickshell.quickshell_exec_detached a.exec_cmd
+          launch_cmd = a.exec_cmd
           break
+      if launch_cmd.is_empty
+        launch_cmd = aid
+      _ = _launch_detached launch_cmd
     _set_app_running st aid
     st.toast_msg = "Activated $aid"
     return ()
@@ -1082,44 +1209,70 @@ def dispatch_action inout st:ShellUiState act:String -> ()
   if act.starts_with "set:layout:"
     st.settings.layout = act[11:]
     st.active_menu = ""
+    if not _is_dry_run
+      _ = config.save_settings st.settings
     return ()
   if act.starts_with "set:mode:"
     st.settings.appearance_mode = act[9:]
+    if not _is_dry_run
+      _ = config.save_settings st.settings
     return ()
   if act.starts_with "set:ai_model:"
     st.settings.ai_model = act[13:]
+    if not _is_dry_run
+      _ = config.save_settings st.settings
     return ()
   if act.starts_with "set:wall:"
     st.settings.wallpaper_source = act[9:]
+    if not _is_dry_run
+      _ = config.save_settings st.settings
     return ()
 
   if act == "toggle:wifi"
     st.settings.wifi_enabled = not st.settings.wifi_enabled
-    _ = quickshell.network_set_wifi_enabled st.settings.wifi_enabled
-    st.sys = services.query_live_system_state
+    if not _is_dry_run
+      _ = quickshell.network_set_wifi_enabled st.settings.wifi_enabled
+      st.sys = services.query_live_system_state
     return ()
   if act == "toggle:bt"
     st.settings.bt_enabled = not st.settings.bt_enabled
-    _ = quickshell.bluetooth_set_power st.settings.bt_enabled
-    st.sys = services.query_live_system_state
+    if not _is_dry_run
+      _ = quickshell.bluetooth_set_power st.settings.bt_enabled
+      st.sys = services.query_live_system_state
     return ()
   if act == "toggle:night_shift"
     st.settings.night_shift = not st.settings.night_shift
+    if not st.active_menu.is_empty
+      st.active_menu = ""
+    if not _is_dry_run
+      _ = config.save_settings st.settings
     return ()
   if act == "toggle:dnd"
     st.settings.dnd = not st.settings.dnd
+    if not st.active_menu.is_empty
+      st.active_menu = ""
+    if not _is_dry_run
+      _ = config.save_settings st.settings
     return ()
   if act == "toggle:appearance"
     if st.settings.appearance_mode == "dark"
       st.settings.appearance_mode = "light"
     else
       st.settings.appearance_mode = "dark"
+    if not st.active_menu.is_empty
+      st.active_menu = ""
+    if not _is_dry_run
+      _ = config.save_settings st.settings
     return ()
   if act == "toggle:real_glass"
     st.settings.real_glass = not st.settings.real_glass
+    if not _is_dry_run
+      _ = config.save_settings st.settings
     return ()
   if act == "toggle:reduce_trans"
     st.settings.reduce_transparency = not st.settings.reduce_transparency
+    if not _is_dry_run
+      _ = config.save_settings st.settings
     return ()
   if act == "toggle:clock24h"
     st.settings.menubar_clock24h = not st.settings.menubar_clock24h
@@ -1134,24 +1287,41 @@ def dispatch_action inout st:ShellUiState act:String -> ()
     return ()
   if act == "toggle:dock_magnify"
     st.settings.dock_magnify = not st.settings.dock_magnify
+    if not st.active_menu.is_empty
+      st.active_menu = ""
+    if not _is_dry_run
+      _ = config.save_settings st.settings
     return ()
   if act == "toggle:dock_autohide"
     st.settings.dock_autohide = not st.settings.dock_autohide
+    if not st.active_menu.is_empty
+      st.active_menu = ""
+    if not _is_dry_run
+      _ = config.save_settings st.settings
     return ()
   if act == "toggle:dock_launchpad"
     st.settings.dock_show_launchpad = not st.settings.dock_show_launchpad
+    if not _is_dry_run
+      _ = config.save_settings st.settings
     return ()
   if act == "toggle:docking"
     st.settings.docking_enabled = not st.settings.docking_enabled
-    _ = services.arbor_sync_config st.settings
+    if not st.active_menu.is_empty
+      st.active_menu = ""
+    if not _is_dry_run
+      _ = config.save_settings st.settings
+      _ = services.arbor_sync_config st.settings
     return ()
   if act == "toggle:ai_cloud"
     st.settings.ai_allow_cloud = not st.settings.ai_allow_cloud
+    if not _is_dry_run
+      _ = config.save_settings st.settings
     return ()
   if act == "toggle:mute"
     st.settings.volume_muted = not st.settings.volume_muted
-    _ = quickshell.pipewire_toggle_mute
-    st.sys = services.query_live_system_state
+    if not _is_dry_run
+      _ = quickshell.pipewire_toggle_mute
+      st.sys = services.query_live_system_state
     return ()
 
   if act == "vol:up"
@@ -1215,10 +1385,19 @@ def dispatch_action inout st:ShellUiState act:String -> ()
     return ()
   if act == "shot:capture"
     st.active_popup = ""
+    home = (env.get "HOME") ?? "/tmp"
+    sdir = "${home}/Pictures/Screenshots"
+    _ = fs.mkdir_p sdir
+    out_p = "${sdir}/hearth-screenshot.png"
+    if st.screenshot_mode == "region"
+      _ = _launch_detached "grim -g \"\$(slurp)\" '${out_p}'"
+    else
+      _ = _launch_detached "grim '${out_p}'"
     st.toast_msg = "Captured (${st.screenshot_mode}) to ~/Pictures/Screenshots"
     return ()
   if act == "shot:record"
     st.active_popup = ""
+    _ = _launch_detached "hearth-record"
     st.toast_msg = "hearth-record ready (Wayland screencopy)"
     return ()
   if act == "action:save_settings"
@@ -1228,36 +1407,61 @@ def dispatch_action inout st:ShellUiState act:String -> ()
     return ()
   if act == "action:about"
     st.active_menu = ""
+    st.active_popup = "about"
     st.toast_msg = "Hearth 0.1.0 · Pure BenLang + BenUI Liquid Glass"
     return ()
   if act == "action:open_orchard"
     st.active_menu = ""
-    _ = quickshell.quickshell_exec_detached "orchard"
+    st.active_popup = ""
+    _ = _launch_detached "orchard"
     st.toast_msg = "Launched Orchard App Store"
     return ()
   if act == "action:reboot"
     st.active_menu = ""
-    st.toast_msg = "Restart requested (use systemctl reboot to confirm)"
+    st.active_popup = ""
+    _ = _launch_detached "systemctl reboot"
+    st.toast_msg = "Restarting system…"
     return ()
   if act == "action:poweroff"
     st.active_menu = ""
-    st.toast_msg = "Shut Down requested (use systemctl poweroff to confirm)"
+    st.active_popup = ""
+    _ = _launch_detached "systemctl poweroff"
+    st.toast_msg = "Shutting down system…"
     return ()
   if act == "action:logout"
     st.active_menu = ""
-    st.active_popup = "greeter"
+    if st.surface_mode == "popup"
+      st.active_popup = ""
+      _ = _launch_detached "loginctl terminate-session \"\${XDG_SESSION_ID:-}\" || true"
+    else
+      st.active_popup = "greeter"
+    return ()
+  if act == "action:hide_app"
+    st.active_menu = ""
+    st.active_popup = ""
+    return ()
+  if act == "action:quit_app"
+    st.active_menu = ""
+    st.active_popup = ""
+    if st.arbor.connected and (not _is_dry_run)
+      _ = services.arbor_dispatch_action "CloseWindow" "{}"
     return ()
   if act == "action:voice"
     st.active_menu = ""
+    st.active_popup = ""
+    _ = _launch_detached "hearth-voice"
     st.toast_msg = "Voice Assistant (${st.settings.voice_stt_engine} / ${st.settings.voice_tts_engine})"
     return ()
   if act == "action:sleep"
     st.active_menu = ""
-    st.active_popup = "lock"
+    st.active_popup = ""
+    _ = _launch_detached "systemctl suspend"
+    st.toast_msg = "Suspending system…"
     return ()
   if act == "action:new_window"
     st.active_menu = ""
-    _ = quickshell.quickshell_exec_detached "tessera"
+    st.active_popup = ""
+    _ = _launch_detached "tessera"
     st.toast_msg = "Opened new window"
     return ()
   if act.starts_with "clip:"
@@ -1280,7 +1484,7 @@ def handle_slider_click inout st:ShellUiState tree:ui.UiTree act:String mx:i64 -
       if pct > 100
         pct = 100
       st.settings.brightness_pct = pct
-      _ = quickshell.quickshell_exec_detached "brightnessctl set ${pct}%"
+      _ = _launch_detached "brightnessctl set ${pct}%"
       _set_osd st "Display" pct
       return true
   elif act == "slider:volume"
@@ -1293,8 +1497,9 @@ def handle_slider_click inout st:ShellUiState tree:ui.UiTree act:String mx:i64 -
         pct = 100
       st.settings.volume_muted = pct == 0
       st.settings.volume_pct = pct
-      _ = quickshell.pipewire_set_volume pct
-      st.sys = services.query_live_system_state
+      if not _is_dry_run
+        _ = quickshell.pipewire_set_volume pct
+        st.sys = services.query_live_system_state
       _set_osd st "Sound" pct
       return true
   false
@@ -1306,14 +1511,19 @@ def handle_key_event inout st:ShellUiState kc:i64 ch:String -> ()
       st.active_menu = ""
     elif not st.active_popup.is_empty and st.active_popup != "lock" and st.active_popup != "greeter"
       st.active_popup = ""
+    if st.surface_mode == "popup" and st.active_menu.is_empty and st.active_popup.is_empty
+      st.should_quit = true
     return ()
   if st.active_popup == "search" or st.active_popup == "launchpad"
     if kc == 28
       top_act = ui_popups.top_search_action st
       if not top_act.is_empty
         dispatch_action st top_act
-        st.active_popup = ""
+        if st.active_popup == "search" or st.active_popup == "launchpad"
+          st.active_popup = ""
         st.search_query = ""
+        if st.surface_mode == "popup" and st.active_menu.is_empty and st.active_popup.is_empty
+          st.should_quit = true
     else
       st.search_query = ui.key_edit st.search_query kc ch
   elif st.active_popup == "settings"
