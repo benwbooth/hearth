@@ -19,6 +19,7 @@ import services
 import cli
 import ui_popups
 import ui_shell
+import dock_engine
 
 def registered_subsystems -> Array[String]
   [
@@ -180,7 +181,7 @@ def main_run -> i64
     services.sync_live_system_into_settings settings sys
   mut apps = config.default_dock_apps
   if surface_mode == "shell" or surface_mode == "dock" or popup_kind == "search" or popup_kind == "launchpad"
-    apps = config.scan_installed_apps 32
+    apps = config.scan_installed_apps 512
   mut notifs = services.default_notifications
   if surface_mode == "shell" or popup_kind == "notifications"
     notifs = services.live_notifications
@@ -226,8 +227,20 @@ def main_run -> i64
     h_mem: _init_hist tel.mem_pct 3,
     h_gpu: _init_hist tel.gpu_pct 6,
     h_net: _init_hist tel.net_pct 10,
-    h_temp: _init_hist tel.cpu_temp_c 3
+    h_temp: _init_hist tel.cpu_temp_c 3,
+    dock_ptr_inside: false,
+    dock_ptr_x: -1,
+    dock_ptr_y: -1,
+    dock_last_ptr_x: 0.0,
+    dock_shown: (not settings.dock_autohide),
+    dock_pending_show_ms: 0,
+    dock_pending_hide_ms: 0,
+    dock_last_in_x: -1,
+    dock_last_in_y: -1,
+    dock_last_in_w: -1,
+    dock_last_in_h: -1
   }
+  dock_engine.sync_running_apps st
 
   mut win_w: i64 = 1280
   mut win_h: i64 = 720
@@ -241,19 +254,13 @@ def main_run -> i64
     ## layer=2 (top), anchor=13 (top|left|right), exclusive_zone=28; width=0 lets compositor configure exact monitor width
     opened = ui.layer_window_open "hearth-menubar" 0 28 2 13 28
   elif surface_mode == "dock"
-    mut dock_slots: i64 = 2
-    if st.settings.dock_show_launchpad
-      dock_slots += 1
-    for app in st.apps
-      if app.pinned or app.running
-        dock_slots += 1
-    mut dock_w: i64 = dock_slots * 52 + 100
-    if dock_w < 800
-      dock_w = 800
-    win_w = dock_w
-    win_h = 112
-    ## layer=2 (top), anchor=2 (bottom), exclusive_zone=74 (extra headroom for hover tooltips & spring lift)
-    opened = ui.layer_window_open "hearth-dock" dock_w 112 2 2 74
+    win_w = 1920
+    win_h = dock_engine.dock_window_height st.settings
+    mut ex_zone: i64 = 0
+    if not st.settings.dock_autohide
+      ex_zone = 4 + st.settings.dock_size + (st.settings.dock_size + 1) / 3
+    ## layer=2 (top), anchor=14 (bottom|left|right), width=0 lets compositor configure exact monitor width
+    opened = ui.layer_window_open "hearth-dock" 0 win_h 2 14 ex_zone
   elif surface_mode == "popup"
     if not is_shot
       my_popup_pid = _register_popup_pid popup_kind
@@ -286,12 +293,24 @@ def main_run -> i64
         win_w = env_w
       if env_h >= 20
         win_h = env_h
+      if ((env.get "HEARTH_DOCK_HIDDEN") ?? "") != "1"
+        st.dock_shown = true
+      hx_s = (env.get "HEARTH_DOCK_HOVER_X") ?? ""
+      if not hx_s.is_empty
+        hx = string.parse_i64 hx_s -1
+        hy = string.parse_i64 ((env.get "HEARTH_DOCK_HOVER_Y") ?? "") (win_h - 32)
+        if hx >= 0
+          st.dock_ptr_inside = true
+          st.dock_ptr_x = hx
+          st.dock_ptr_y = hy
+          st.dock_last_ptr_x = (trunc_i32 hx) as f64
 
     canvas = ui.canvas_new win_w win_h
     mut dirty = true
     mut hovered = (env.get "HEARTH_HOVER_ACTION") ?? ""
     mut tick_count: i64 = 0
     mut tree = ui.build_themed (ui.Label text="") ui.hearth_dark 1 1
+    mut dock_layout = dock_engine.compute_dock_layout st win_w win_h
 
     while not st.should_quit
       if dirty
@@ -299,7 +318,7 @@ def main_run -> i64
         if surface_mode == "bar"
           tree = ui_shell.render_bar_only_frame canvas st win_w win_h hovered
         elif surface_mode == "dock"
-          tree = ui_shell.render_dock_only_frame canvas st win_w win_h hovered
+          dock_layout = ui_shell.render_dock_only_frame canvas st win_w win_h hovered
         elif surface_mode == "popup"
           tree = ui_shell.render_popup_only_frame canvas st win_w win_h hovered
         else
@@ -317,11 +336,11 @@ def main_run -> i64
       else
         ev = ui.window_wait_event_timeout wait_ms
 
-      if ev < 0
-        if ev == -1
-          st.should_quit = true
-        elif anim_ms >= 0
-          ## Animation frame tick (60fps spring/ease settle)
+      if ev == -1
+        st.should_quit = true
+      elif ev <= 0
+        if anim_ms >= 0
+          ## 60fps animation frame or autohide timer tick
           dirty = true
         else
           ## Periodic refresh every 1s for clock & /proc telemetry + OSD fade
@@ -331,7 +350,7 @@ def main_run -> i64
             if st.osd_ticks == 0
               st.osd_text = ""
               dirty = true
-          if (tick_count % 2) == 0
+          if surface_mode != "dock" and (tick_count % 2) == 0
             st.telemetry = config.read_telemetry st.settings
             st.h_cpu = _push_hist st.h_cpu st.telemetry.cpu_pct
             st.h_mem = _push_hist st.h_mem st.telemetry.mem_pct
@@ -341,16 +360,33 @@ def main_run -> i64
             dirty = true
           if (tick_count % 4) == 0
             st.arbor = services.arbor_query_state
-            st.sys = services.query_live_system_state
+            if surface_mode == "dock"
+              dock_engine.sync_running_apps st
+            else
+              st.sys = services.query_live_system_state
+              services.sync_live_system_into_settings st.settings st.sys
             if surface_mode == "bar" or surface_mode == "dock"
               reloaded = config.load_settings
+              old_ah = st.settings.dock_autohide
               st.settings.appearance_mode = reloaded.appearance_mode
               st.settings.dnd = reloaded.dnd
+              st.settings.dock_size = reloaded.dock_size
               st.settings.dock_magnify = reloaded.dock_magnify
+              st.settings.dock_magnify_size = reloaded.dock_magnify_size
               st.settings.dock_autohide = reloaded.dock_autohide
+              st.settings.dock_autohide_delay = reloaded.dock_autohide_delay
+              st.settings.dock_show_delay = reloaded.dock_show_delay
+              st.settings.dock_animation_ms = reloaded.dock_animation_ms
+              st.settings.dock_show_recents = reloaded.dock_show_recents
+              st.settings.dock_show_launchpad = reloaded.dock_show_launchpad
               st.settings.menubar_style = reloaded.menubar_style
               st.settings.reduce_transparency = reloaded.reduce_transparency
-            services.sync_live_system_into_settings st.settings st.sys
+              if surface_mode == "dock" and old_ah != st.settings.dock_autohide
+                mut ez: i64 = 0
+                if not st.settings.dock_autohide
+                  ez = 4 + st.settings.dock_size + (st.settings.dock_size + 1) / 3
+                  st.dock_shown = true
+                ui.layer_set_exclusive_zone ez
             st.focused_app = st.arbor.focused_app
             for w in st.arbor.workspaces
               if w.focused
@@ -358,7 +394,14 @@ def main_run -> i64
                 break
             dirty = true
       elif ev == 1
-        act = ui.hit_test tree ui.mouse_x ui.mouse_y
+        mut act = ""
+        if surface_mode == "dock"
+          act = dock_engine.dock_hit_test dock_layout ui.mouse_x ui.mouse_y win_h
+        else
+          act = ui.hit_test tree ui.mouse_x ui.mouse_y
+          if act.is_empty and surface_mode == "shell"
+            dl = dock_engine.compute_dock_layout st win_w win_h
+            act = dock_engine.dock_hit_test dl ui.mouse_x ui.mouse_y win_h
         if not act.is_empty
           ui_anim.press_trigger act
           if not (ui_shell.handle_slider_click st tree act ui.mouse_x)
@@ -399,13 +442,23 @@ def main_run -> i64
           st.should_quit = true
         dirty = true
       elif ev == 5
-        nhov = ui.hit_test tree ui.mouse_x ui.mouse_y
-        if ui.mouse_down and (nhov == "slider:brightness" or nhov == "slider:volume")
-          if ui_shell.handle_slider_click st tree nhov ui.mouse_x
-            dirty = true
-        if nhov != hovered
+        st.dock_ptr_inside = ui.pointer_inside
+        st.dock_ptr_x = ui.mouse_x
+        st.dock_ptr_y = ui.mouse_y
+        if st.dock_ptr_inside and ui.mouse_x >= 0
+          st.dock_last_ptr_x = (trunc_i32 ui.mouse_x) as f64
+        if surface_mode == "dock"
+          nhov = dock_engine.dock_hit_test dock_layout ui.mouse_x ui.mouse_y win_h
           hovered = nhov
           dirty = true
+        else
+          nhov = ui.hit_test tree ui.mouse_x ui.mouse_y
+          if ui.mouse_down and (nhov == "slider:brightness" or nhov == "slider:volume")
+            if ui_shell.handle_slider_click st tree nhov ui.mouse_x
+              dirty = true
+          if nhov != hovered
+            hovered = nhov
+            dirty = true
   else
     print "hearth-ben: headless mode (no Wayland display). Run with --help for CLI options."
   if surface_mode == "popup"

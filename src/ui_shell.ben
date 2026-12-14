@@ -14,6 +14,7 @@ import config
 import services
 import clip_store
 import ui_popups
+import dock_engine
 
 def _draw_wallpaper canvas:i64 win_w:i64 win_h:i64 s:config.HearthSettings -> ()
   ## Deep Hearth Tahoe / Aurora wallpaper gradient (non-uniform, rich depth for liquid glass)
@@ -160,46 +161,10 @@ def _resolve_logo_svg light_bar:bool -> String
   ""
 
 def _draw_hearth_logo canvas:i64 x:i64 y:i64 sz:i64 light_bar:bool fg_r:i64 fg_g:i64 fg_b:i64 -> ()
-  mut gslot: i64 = 14
-  if light_bar
-    gslot = 15
-  mut buf: i64 = 0
-  unsafe
-    buf = ffi.global_get gslot
-    if buf == 0
-      path = _resolve_logo_svg light_bar
-      if not path.is_empty
-        svg = ui_canvas.load_svg
-        rb = svg.rasterize_file path sz
-        if rb != 0
-          buf = rb
-          ffi.global_set gslot rb
-        else
-          ffi.global_set gslot -1
-      else
-        ffi.global_set gslot -1
-  if buf > 0
-    unsafe
-      mut py: i64 = 0
-      while py < sz
-        mut px: i64 = 0
-        while px < sz
-          sp = ffi.read_u32 buf ((py * sz + px) * 4)
-          sa = (sp / 16777216) % 256
-          if sa > 8
-            mut run_len: i64 = 1
-            while (px + run_len) < sz
-              sp2 = ffi.read_u32 buf ((py * sz + px + run_len) * 4)
-              sa2 = (sp2 / 16777216) % 256
-              if sa2 != sa
-                break
-              run_len += 1
-            ui.ui_fill_rect canvas (x + px) (y + py) run_len 1 0 fg_r fg_g fg_b sa
-            px += run_len
-          else
-            px += 1
-        py += 1
-    return ()
+  path = _resolve_logo_svg light_bar
+  if not path.is_empty
+    if ui.ui_draw_icon canvas path x y sz fg_r fg_g fg_b 255
+      return ()
   ## Fallback crisp fireplace glyph if librsvg or SVG file is unavailable
   ui.ui_fill_rect canvas (x + 1) (y + 2) (sz - 2) 2 1 fg_r fg_g fg_b 245
   ui.ui_fill_rect canvas (x + 2) (y + 5) 3 (sz - 6) 1 fg_r fg_g fg_b 245
@@ -892,7 +857,7 @@ def render_shell_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:St
         ui.Button text=st.toast_msg height=28 pad=14 radius=14 size=12 has_bg=true bg=(ui.rgba 28 32 42 220) has_fg=true fg=(ui.rgb 240 245 255) action="toast:dismiss",
         ui.Spacer flex=1
       ])
-    root_children.push (_build_dock st)
+    root_children.push (ui.Row spacing=0 pad=0 height=76 children=[])
   else
     ## Classic bottom Panel layout (`Bar`)
     root_children.push (ui.Spacer flex=1)
@@ -941,18 +906,16 @@ def render_shell_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:St
   root_el = ui.Column spacing=0 pad=0 flex=1 has_bg=true bg=wall_bg children=root_children
   tree = ui.build_themed root_el th win_w win_h
 
-  ## Top bar soft drop shadow + dock soft transparent drop shadow
+  ## Top bar soft drop shadow
   if not is_panel
     ui.ui_fill_shadow canvas 0 0 win_w 28 0 6 70
     ui.ui_draw_line canvas 0 28 win_w 28 255 255 255 34
-    dr = _rect_for tree "dock:frame"
-    if dr.w > 0
-      ui.ui_fill_shadow canvas dr.x (dr.y + 2) dr.w dr.h 20 8 56
 
   ui.render_tree_hovered canvas tree hovered
   _draw_menubar_vectors canvas tree st win_w
   if not is_panel
-    _draw_dock_vectors canvas tree st hovered
+    dlay = dock_engine.compute_dock_layout st win_w win_h
+    dock_engine.render_dock_layout canvas st dlay win_w win_h
   _draw_popup_vectors canvas tree st
   tree
 
@@ -967,23 +930,14 @@ def render_bar_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered
   _draw_menubar_vectors canvas tree st win_w
   tree
 
-def render_dock_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:String -> ui.UiTree
+def render_dock_only_frame canvas:i64 inout st:ShellUiState win_w:i64 win_h:i64 hovered:String -> dock_engine.DockLayout
   ## Clear entire layer surface to 100% transparent (RGBA 0,0,0,0) so ONLY the floating Liquid Glass pill is visible!
   ui.canvas_clear_transparent canvas
-  mut th = ui.hearth_dark
-  if st.settings.appearance_mode == "light"
-    th = ui.hearth_light
-  root_el = ui.Column spacing=0 pad=0 flex=1 children=[
-    ui.Spacer flex=1,
-    _build_dock st
-  ]
-  tree = ui.build_themed root_el th win_w win_h
-  dr = _rect_for tree "dock:frame"
-  if dr.w > 0
-    ui.ui_fill_shadow canvas dr.x (dr.y + 2) dr.w dr.h 20 8 56
-  ui.render_tree_hovered canvas tree hovered
-  _draw_dock_vectors canvas tree st hovered
-  tree
+  mut lay = dock_engine.compute_dock_layout st win_w win_h
+  if dock_engine.dock_update_autohide st lay
+    lay = dock_engine.compute_dock_layout st win_w win_h
+  dock_engine.render_dock_layout canvas st lay win_w win_h
+  lay
 
 def render_popup_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:String -> ui.UiTree
   ## Transparent zwlr_layer_surface_v1 Overlay (layer=3) for floating menus, Control Center, Notification Center, Spotlight, etc.
@@ -1045,9 +999,16 @@ def _set_app_running inout st:ShellUiState app_id:String -> ()
   st.apps = updated
   st.focused_app = title
 
+def _log_action act:String -> ()
+  lp = (env.get "HEARTH_ACTION_LOG") ?? ""
+  if not lp.is_empty
+    prev = (fs.read_text lp) ?? ""
+    _ = fs.write_text lp "${prev}${act}\n"
+
 def dispatch_action inout st:ShellUiState act:String -> ()
   if act.is_empty or act == "popup:noop"
     return ()
+  _log_action act
   if act == "window:close"
     st.should_quit = true
     return ()
@@ -1176,7 +1137,7 @@ def dispatch_action inout st:ShellUiState act:String -> ()
       st.active_popup = "lock"
       return ()
     st.active_popup = ""
-    if aid == "settings"
+    if aid == "settings" or aid == "hearth-settings"
       if is_layer_bar_or_dock
         _spawn_popup_surface "settings"
         return ()

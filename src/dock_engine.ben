@@ -1,0 +1,602 @@
+## Hearth Dock Engine — Exact Qt Dock.qml 1-to-1 Parity
+## Implements macOS Liquid Glass floating slab, cosine-integral lens magnification,
+## real Wayland autohide + input region masking, exact live hit-testing, and crisp HiDPI icons.
+import env
+import ffi
+import math
+import string
+import ui
+import ui_anim
+import config
+import services
+import ui_popups
+
+struct DockSlot
+  kind: String
+  key: String
+  name: String
+  icon_spec: String
+  running: bool
+  pinned: bool
+  badge: i64
+  color_r: i64
+  color_g: i64
+  color_b: i64
+  base: f64
+  base_len: f64
+  x: f64
+  len: f64
+  zoom: f64
+
+struct DockLayout
+  slots: Array[DockSlot]
+  icon_size: i64
+  cell: f64
+  sep_len: f64
+  pad: f64
+  thickness: i64
+  margin: i64
+  max_zoom: f64
+  extra: f64
+  win_thickness: i64
+  base_start: f64
+  base_length: f64
+  frame_x: i64
+  frame_y: i64
+  frame_w: i64
+  frame_h: i64
+  hide_offset: i64
+  mag_level: f64
+  hot_index: i64
+  shown: bool
+  mask_x: i64
+  mask_y: i64
+  mask_w: i64
+  mask_h: i64
+
+def now_ms -> i64
+  mut ms: i64 = 0
+  unsafe
+    h = ffi.dlopen "libc.so.6"
+    fn_cg = ffi.dlsym h "clock_gettime"
+    if fn_cg != 0
+      ts = ffi.alloc 16
+      if ts != 0
+        _ = ffi.call2 fn_cg 1 ts
+        sec = ffi.read_i64 ts 0
+        nsec = ffi.read_i64 ts 8
+        ms = sec * 1000 + nsec / 1000000
+        ffi.free ts
+  ms
+
+def _round_i64 v:f64 -> i64
+  if v >= 0.0
+    return (trunc_i32 (v + 0.5)) as i64
+  (trunc_i32 (v - 0.5)) as i64
+
+def _lens_g x:f64 r:f64 -> f64
+  if r <= 0.001
+    return 0.0
+  ax = math.fabs x
+  mut a = ax
+  if a > r
+    a = r
+  pi = 3.141592653589793
+  g = (a + (r / pi) * (math.sin (pi * a / r))) * 0.5
+  if x < 0.0
+    return -g
+  g
+
+def _app_matches_window app_id:String win_app_id:String -> bool
+  if app_id.is_empty or win_app_id.is_empty
+    return false
+  a = app_id.to_ascii_lower
+  w = win_app_id.to_ascii_lower
+  if a == w
+    return true
+  if w.ends_with ".${a}" or a.ends_with ".${w}"
+    return true
+  if w.starts_with "${a}_" or w.starts_with "${a}-" or a.starts_with "${w}-" or a.starts_with "${w}_"
+    return true
+  false
+
+def sync_running_apps inout st:ui_popups.ShellUiState -> ()
+  mut updated: Array[config.DesktopApp] = []
+  for app in st.apps
+    mut na = app
+    mut is_run = false
+    for w in st.arbor.windows
+      if _app_matches_window app.id w.app_id
+        is_run = true
+        break
+    na.running = is_run
+    updated.push na
+  ## Add any running window whose app is not in st.apps yet
+  for w in st.arbor.windows
+    if w.app_id.is_empty
+      continue
+    mut found = false
+    for app in updated
+      if _app_matches_window app.id w.app_id
+        found = true
+        break
+    if not found
+      mut disp = w.app_id
+      if not w.title.is_empty and disp.contains "."
+        disp = w.title
+      updated.push (DesktopApp {
+        id: w.app_id,
+        name: disp,
+        exec_cmd: w.app_id,
+        icon_name: w.app_id,
+        category: "Utilities",
+        pinned: false,
+        running: true,
+        recent: false,
+        badge: 0,
+        color_r: 72,
+        color_g: 118,
+        color_b: 196
+      })
+  st.apps = updated
+
+def _dock_icon_spec app:config.DesktopApp -> String
+  if not app.icon_name.is_empty
+    return app.icon_name
+  if app.id == "hearth-settings" or app.id == "settings"
+    return "preferences-system|configure"
+  if app.id == "grove"
+    return "system-file-manager|folder-blue"
+  if app.id == "tessera"
+    return "utilities-terminal|org.kde.konsole"
+  if app.id == "almanac"
+    return "office-calendar|x-office-calendar"
+  if app.id == "treetop" or app.id == "com.benwbooth.treetop"
+    return "utilities-system-monitor"
+  app.id
+
+def dock_window_height s:config.HearthSettings -> i64
+  icon_sz = s.dock_size
+  thickness = icon_sz + icon_sz / 3
+  mut extra: i64 = 0
+  if s.dock_magnify and s.dock_magnify_size > icon_sz
+    extra = s.dock_magnify_size - icon_sz
+  ## margin(4) + thickness + extra + 14 + labelSpace(64)
+  4 + thickness + extra + 14 + 64
+
+def compute_dock_layout st:ui_popups.ShellUiState win_w:i64 win_h:i64 -> DockLayout
+  s = st.settings
+  ## 1. Build slot list matching Dock.qml: Launchpad -> Pinned -> Divider -> Running + Recents
+  mut raw_slots: Array[DockSlot] = []
+  mut app_count: i64 = 0
+  if s.dock_show_launchpad
+    raw_slots.push (DockSlot {
+      kind: "launchpad", key: "launchpad", name: "Launchpad", icon_spec: "",
+      running: false, pinned: true, badge: 0,
+      color_r: 46, color_g: 52, color_b: 66,
+      base: 0.0, base_len: 0.0, x: 0.0, len: 0.0, zoom: 1.0
+    })
+    app_count += 1
+
+  mut has_pinned_app = false
+  for app in st.apps
+    if app.pinned
+      raw_slots.push (DockSlot {
+        kind: "app", key: app.id, name: app.name, icon_spec: (_dock_icon_spec app),
+        running: app.running, pinned: true, badge: app.badge,
+        color_r: app.color_r, color_g: app.color_g, color_b: app.color_b,
+        base: 0.0, base_len: 0.0, x: 0.0, len: 0.0, zoom: 1.0
+      })
+      has_pinned_app = true
+      app_count += 1
+
+  mut rest_apps: Array[config.DesktopApp] = []
+  for app in st.apps
+    if (not app.pinned) and app.running
+      rest_apps.push app
+  if s.dock_show_recents
+    mut rec_n: i64 = 0
+    for app in st.apps
+      if rec_n >= 3
+        break
+      if (not app.pinned) and (not app.running) and app.recent
+        rest_apps.push app
+        rec_n += 1
+
+  if not rest_apps.is_empty
+    if has_pinned_app
+      raw_slots.push (DockSlot {
+        kind: "sep", key: "sep:apps", name: "", icon_spec: "",
+        running: false, pinned: false, badge: 0,
+        color_r: 0, color_g: 0, color_b: 0,
+        base: 0.0, base_len: 0.0, x: 0.0, len: 0.0, zoom: 1.0
+      })
+    for app in rest_apps
+      raw_slots.push (DockSlot {
+        kind: "app", key: app.id, name: app.name, icon_spec: (_dock_icon_spec app),
+        running: app.running, pinned: false, badge: app.badge,
+        color_r: app.color_r, color_g: app.color_g, color_b: app.color_b,
+        base: 0.0, base_len: 0.0, x: 0.0, len: 0.0, zoom: 1.0
+      })
+      app_count += 1
+
+  ## 2. Exact Dock.qml proportions & fit-to-screen shrinking
+  mut denom = app_count
+  if denom < 1
+    denom = 1
+  fit_size = ((win_w - 60 - 34) / denom) - 10
+  mut icon_size = s.dock_size
+  if fit_size < icon_size
+    icon_size = fit_size
+  if icon_size > 128
+    icon_size = 128
+  if icon_size < 20
+    icon_size = 20
+
+  icon_f = (trunc_i32 icon_size) as f64
+  cell = icon_f + (_round_i64 (icon_f * 0.17) as f64)
+  sep_len = (_round_i64 (icon_f * 0.36)) as f64
+  pad = ((_round_i64 (icon_f * 0.12)) as f64) + 4.0
+  thickness = icon_size + (icon_size + 1) / 3
+  margin: i64 = 4
+
+  mut max_zoom: f64 = 1.0
+  if s.dock_magnify and s.dock_magnify_size > icon_size
+    max_zoom = ((trunc_i32 s.dock_magnify_size) as f64) / icon_f
+  extra = icon_f * (max_zoom - 1.0)
+  win_thickness = margin + thickness + (_round_i64 extra) + 14 + 64
+
+  ## 3. Resting positions
+  mut pos: f64 = 0.0
+  mut i: i64 = 0
+  while i < raw_slots.length
+    mut sl = raw_slots[i]
+    sl.base = pos
+    if sl.kind == "sep"
+      sl.base_len = sep_len
+    else
+      sl.base_len = cell
+    pos += sl.base_len
+    raw_slots.set i sl
+    i += 1
+
+  mut base_length = pos
+  if base_length < cell
+    base_length = cell
+  base_start = (_round_i64 ((((trunc_i32 win_w) as f64) - base_length) * 0.5)) as f64
+
+  ## 4. Autohide slide offset (0 = shown, margin+thickness+28 = offscreen)
+  shown = (not s.dock_autohide) or st.dock_shown
+  mut target_hide: i64 = 0
+  if not shown
+    target_hide = margin + thickness + 28
+  mut anim_ms = s.dock_animation_ms
+  if anim_ms < 1
+    anim_ms = 1
+  hide_offset = ui_anim.animate_i64 "dock_hide_offset" target_hide anim_ms
+
+  ## 5. Cosine-integral magnification lens (exact Dock.qml math)
+  frame_y_rest = win_h - margin - thickness
+  mag_band_top = frame_y_rest - (_round_i64 extra) - 10
+  tracking = st.dock_ptr_inside and shown and s.dock_magnify and (st.dock_ptr_y >= mag_band_top) and (st.dock_ptr_x >= (_round_i64 (base_start - pad - 24.0))) and (st.dock_ptr_x <= (_round_i64 (base_start + base_length + pad + 24.0)))
+  mut mag_target: f64 = 0.0
+  mut mag_dur: i64 = 260
+  if tracking
+    mag_target = 1.0
+    mag_dur = 160
+  mag_level = ui_anim.animate "dock_mag_level" mag_target mag_dur
+
+  lens_range = cell * 2.6
+  g_half = _lens_g (cell * 0.5) lens_range
+  mut lens_gain: f64 = 0.0
+  if g_half > 0.0001
+    lens_gain = (max_zoom - 1.0) * cell / (2.0 * g_half)
+  mut a_gain: f64 = 0.0
+  if mag_level > 0.001
+    a_gain = lens_gain * mag_level
+
+  ptr_rel = st.dock_last_ptr_x - base_start
+
+  mut geo_start = base_start
+  mut geo_end = base_start + cell
+  i = 0
+  while i < raw_slots.length
+    mut sl = raw_slots[i]
+    mut x0 = sl.base
+    mut x1 = sl.base + sl.base_len
+    if a_gain > 0.0001
+      x0 = x0 + a_gain * (_lens_g (x0 - ptr_rel) lens_range)
+      x1 = x1 + a_gain * (_lens_g (x1 - ptr_rel) lens_range)
+    sl.x = base_start + x0
+    sl.len = x1 - x0
+    if sl.base_len > 0.001
+      sl.zoom = sl.len / sl.base_len
+    else
+      sl.zoom = 1.0
+    if i == 0
+      geo_start = sl.x
+    if i == (raw_slots.length - 1)
+      geo_end = sl.x + sl.len
+    raw_slots.set i sl
+    i += 1
+
+  if geo_end < (geo_start + cell)
+    geo_end = geo_start + cell
+
+  frame_x = _round_i64 (geo_start - pad)
+  frame_w = (_round_i64 (geo_end + pad)) - frame_x
+  frame_y = frame_y_rest + hide_offset
+  frame_h = thickness
+
+  ## 6. Hot icon index from drawn layout
+  mut hot_index: i64 = -1
+  if st.dock_ptr_inside and shown and hide_offset < 12
+    px_f = (trunc_i32 st.dock_ptr_x) as f64
+    hot_top = frame_y - (_round_i64 (extra * mag_level)) - 8
+    if st.dock_ptr_y >= hot_top and st.dock_ptr_y <= win_h
+      i = 0
+      while i < raw_slots.length
+        sl = raw_slots[i]
+        if sl.kind != "sep" and px_f >= sl.x and px_f < (sl.x + sl.len)
+          hot_index = i
+          break
+        i += 1
+
+  ## 7. Wayland input region (frameMask when shown, 4px bottom trigger strip when hidden)
+  base_fx = _round_i64 (base_start - pad)
+  base_fw = (_round_i64 (base_start + base_length + pad)) - base_fx
+  mut mask_x = base_fx
+  mut mask_y = win_h - 4
+  mut mask_w = base_fw
+  mut mask_h: i64 = 4
+  if shown
+    band = _round_i64 (extra * mag_level)
+    mask_x = frame_x
+    if mask_x < 0
+      mask_x = 0
+    mask_y = frame_y_rest - band
+    if mask_y < 0
+      mask_y = 0
+    mask_w = frame_w
+    if mask_x + mask_w > win_w
+      mask_w = win_w - mask_x
+    mask_h = win_h - mask_y
+
+  DockLayout {
+    slots: raw_slots,
+    icon_size,
+    cell,
+    sep_len,
+    pad,
+    thickness,
+    margin,
+    max_zoom,
+    extra,
+    win_thickness,
+    base_start,
+    base_length,
+    frame_x,
+    frame_y,
+    frame_w,
+    frame_h,
+    hide_offset,
+    mag_level,
+    hot_index,
+    shown,
+    mask_x,
+    mask_y,
+    mask_w,
+    mask_h
+  }
+
+def dock_hit_test layout:DockLayout mx:i64 my:i64 win_h:i64 -> String
+  if (not layout.shown) or layout.hide_offset >= (layout.margin + layout.thickness)
+    return ""
+  top_y = layout.frame_y - (_round_i64 (layout.extra * layout.mag_level)) - 8
+  if my < top_y or my > win_h
+    return ""
+  mx_f = (trunc_i32 mx) as f64
+  for sl in layout.slots
+    if sl.kind != "sep" and mx_f >= sl.x and mx_f < (sl.x + sl.len)
+      return "dock:${sl.key}"
+  if mx >= layout.frame_x and mx <= (layout.frame_x + layout.frame_w) and my >= layout.frame_y
+    return "dock:frame"
+  ""
+
+def dock_update_autohide inout st:ui_popups.ShellUiState layout:DockLayout -> bool
+  mut changed = false
+  s = st.settings
+  t_now = now_ms
+  if not s.dock_autohide
+    if not st.dock_shown
+      st.dock_shown = true
+      changed = true
+    st.dock_pending_show_ms = 0
+    st.dock_pending_hide_ms = 0
+  else
+    if st.dock_ptr_inside
+      st.dock_pending_hide_ms = 0
+      if not st.dock_shown
+        if s.dock_show_delay <= 0
+          st.dock_shown = true
+          st.dock_pending_show_ms = 0
+          changed = true
+        elif st.dock_pending_show_ms == 0
+          st.dock_pending_show_ms = t_now
+          ui_anim.request_repaint_after s.dock_show_delay
+        elif (t_now - st.dock_pending_show_ms) >= s.dock_show_delay
+          st.dock_shown = true
+          st.dock_pending_show_ms = 0
+          changed = true
+        else
+          rem = s.dock_show_delay - (t_now - st.dock_pending_show_ms)
+          ui_anim.request_repaint_after rem
+    else
+      st.dock_pending_show_ms = 0
+      if st.dock_shown
+        if s.dock_autohide_delay <= 0
+          st.dock_shown = false
+          st.dock_pending_hide_ms = 0
+          changed = true
+        elif st.dock_pending_hide_ms == 0
+          st.dock_pending_hide_ms = t_now
+          ui_anim.request_repaint_after s.dock_autohide_delay
+        elif (t_now - st.dock_pending_hide_ms) >= s.dock_autohide_delay
+          st.dock_shown = false
+          st.dock_pending_hide_ms = 0
+          changed = true
+        else
+          rem = s.dock_autohide_delay - (t_now - st.dock_pending_hide_ms)
+          ui_anim.request_repaint_after rem
+
+  ## Sync Wayland input region whenever it changes
+  if st.surface_mode == "dock"
+    if layout.mask_x != st.dock_last_in_x or layout.mask_y != st.dock_last_in_y or layout.mask_w != st.dock_last_in_w or layout.mask_h != st.dock_last_in_h
+      ui.window_set_input_region layout.mask_x layout.mask_y layout.mask_w layout.mask_h
+      st.dock_last_in_x = layout.mask_x
+      st.dock_last_in_y = layout.mask_y
+      st.dock_last_in_w = layout.mask_w
+      st.dock_last_in_h = layout.mask_h
+  changed
+
+def _draw_tooltip canvas:i64 cx:i64 tip_y:i64 label:String win_w:i64 dark:bool -> ()
+  if label.is_empty
+    return ()
+  tw = ui.ui_measure_text label 13
+  pw = tw + 22
+  ph: i64 = 26
+  mut px = cx - pw / 2
+  if px < 4
+    px = 4
+  if px + pw > (win_w - 4)
+    px = win_w - pw - 4
+  mut py = tip_y
+  if py < 4
+    py = 4
+  if dark
+    ui.ui_fill_rect canvas px py pw ph 8 28 32 42 224
+    ui.ui_stroke_rect canvas px py pw ph 8 255 255 255 72
+    ui.ui_draw_text canvas (px + 11) (py + 6) label 13 false 246 248 255 255
+  else
+    ui.ui_fill_rect canvas px py pw ph 8 248 250 254 236
+    ui.ui_stroke_rect canvas px py pw ph 8 255 255 255 220
+    ui.ui_draw_text canvas (px + 11) (py + 6) label 13 false 28 30 34 255
+
+def _draw_launchpad_icon canvas:i64 dx:i64 dy:i64 sz:i64 -> ()
+  rad = sz / 4
+  ui.ui_fill_rect canvas dx dy sz sz rad 44 50 64 244
+  ui.ui_fill_rect canvas (dx + 2) (dy + 1) (sz - 4) (sz / 2 - 2) (rad - 2) 255 255 255 24
+  ui.ui_stroke_rect canvas dx dy sz sz rad 255 255 255 74
+  mut tile = (sz * 13) / 100
+  if tile < 4
+    tile = 4
+  mut gap = (sz * 7) / 100
+  if gap < 2
+    gap = 2
+  grid_w = tile * 3 + gap * 2
+  gx0 = dx + (sz - grid_w) / 2
+  gy0 = dy + (sz - grid_w) / 2
+  mut tr = tile / 3
+  if tr < 1
+    tr = 1
+  step = tile + gap
+  ui.ui_fill_rect canvas gx0 gy0 tile tile tr 255 95 86 255
+  ui.ui_fill_rect canvas (gx0 + step) gy0 tile tile tr 255 189 46 255
+  ui.ui_fill_rect canvas (gx0 + step * 2) gy0 tile tile tr 40 205 65 255
+  ui.ui_fill_rect canvas gx0 (gy0 + step) tile tile tr 10 132 255 255
+  ui.ui_fill_rect canvas (gx0 + step) (gy0 + step) tile tile tr 94 92 230 255
+  ui.ui_fill_rect canvas (gx0 + step * 2) (gy0 + step) tile tile tr 255 55 95 255
+  ui.ui_fill_rect canvas gx0 (gy0 + step * 2) tile tile tr 100 210 255 255
+  ui.ui_fill_rect canvas (gx0 + step) (gy0 + step * 2) tile tile tr 255 159 10 255
+  ui.ui_fill_rect canvas (gx0 + step * 2) (gy0 + step * 2) tile tile tr 175 82 222 255
+
+def render_dock_layout canvas:i64 st:ui_popups.ShellUiState layout:DockLayout win_w:i64 win_h:i64 -> ()
+  if layout.hide_offset >= (layout.margin + layout.thickness + 22)
+    return ()
+  dark = st.settings.appearance_mode != "light"
+  fx = layout.frame_x
+  fy = layout.frame_y
+  fw = layout.frame_w
+  fh = layout.frame_h
+  slab_rad = _round_i64 (((trunc_i32 fh) as f64) * 0.38)
+
+  ## 1. Liquid Glass floating slab (translucent frosted backdrop + crisp specular rim + top sheen)
+  if dark
+    mut bg_a: i64 = 172
+    if st.settings.reduce_transparency
+      bg_a = 238
+    ui.ui_fill_rect canvas fx fy fw fh slab_rad 24 28 38 bg_a
+    ui.ui_fill_rect canvas (fx + 2) (fy + 1) (fw - 4) (fh / 2) (slab_rad - 2) 255 255 255 14
+    ui.ui_stroke_rect canvas fx fy fw fh slab_rad 255 255 255 82
+    ui.ui_draw_line canvas (fx + slab_rad) (fy + 1) (fx + fw - slab_rad) (fy + 1) 255 255 255 68
+  else
+    mut bg_a: i64 = 196
+    if st.settings.reduce_transparency
+      bg_a = 245
+    ui.ui_fill_rect canvas fx fy fw fh slab_rad 246 248 254 bg_a
+    ui.ui_fill_rect canvas (fx + 2) (fy + 1) (fw - 4) (fh / 2) (slab_rad - 2) 255 255 255 32
+    ui.ui_stroke_rect canvas fx fy fw fh slab_rad 255 255 255 224
+    ui.ui_draw_line canvas (fx + slab_rad) (fy + 1) (fx + fw - slab_rad) (fy + 1) 255 255 255 140
+
+  ## 2. Slots (icons grow upward from the resting icon baseline as they magnify!)
+  rest_top = fy + (fh - layout.icon_size) / 2 - 2
+  rest_bottom = rest_top + layout.icon_size
+  mut i: i64 = 0
+  while i < layout.slots.length
+    sl = layout.slots[i]
+    if sl.kind == "sep"
+      sx = _round_i64 (sl.x + sl.len * 0.5)
+      sh = (fh * 55) / 100
+      sy = fy + (fh - sh) / 2
+      if dark
+        ui.ui_fill_rect canvas sx sy 1 sh 0 255 255 255 76
+      else
+        ui.ui_fill_rect canvas sx sy 1 sh 0 0 0 0 56
+    else
+      draw_sz = _round_i64 (((trunc_i32 layout.icon_size) as f64) * sl.zoom)
+      ix = _round_i64 (sl.x + (sl.len - ((trunc_i32 draw_sz) as f64)) * 0.5)
+      iy = rest_bottom - draw_sz
+      if sl.kind == "launchpad"
+        _draw_launchpad_icon canvas ix iy draw_sz
+      else
+        mut drew = false
+        if not sl.icon_spec.is_empty
+          drew = ui.ui_draw_icon canvas sl.icon_spec ix iy draw_sz 255 255 255 255
+        if not drew
+          rad = draw_sz / 4
+          ui.ui_fill_rect canvas ix iy draw_sz draw_sz rad sl.color_r sl.color_g sl.color_b 245
+          ui.ui_fill_rect canvas (ix + 2) (iy + 1) (draw_sz - 4) (draw_sz / 2 - 2) (rad - 2) 255 255 255 32
+          ui.ui_stroke_rect canvas ix iy draw_sz draw_sz rad 255 255 255 68
+          if not sl.name.is_empty
+            ch = sl.name[0:1]
+            fsz = (draw_sz * 42) / 100
+            tw = ui.ui_measure_text_bold ch fsz
+            ui.ui_draw_text canvas (ix + (draw_sz - tw) / 2) (iy + (draw_sz - fsz) / 2) ch fsz true 255 255 255 250
+
+        ## Running indicator dot in lower slab padding
+        if sl.running and st.settings.dock_show_indicators
+          dot_cx = _round_i64 (sl.x + sl.len * 0.5)
+          dot_y = fy + fh - 6
+          if dark
+            ui.ui_fill_rect canvas (dot_cx - 2) dot_y 4 4 2 242 246 255 235
+          else
+            ui.ui_fill_rect canvas (dot_cx - 2) dot_y 4 4 2 34 38 46 225
+
+        ## Unread badge pill at top-right
+        if sl.badge > 0
+          bx = ix + draw_sz - 12
+          by = iy - 3
+          ui.ui_fill_rect canvas bx by 16 16 8 255 59 48 255
+          ui.ui_stroke_rect canvas bx by 16 16 8 255 255 255 180
+          bstr = "${sl.badge}"
+          btw = ui.ui_measure_text_bold bstr 10
+          ui.ui_draw_text canvas (bx + (16 - btw) / 2) (by + 2) bstr 10 true 255 255 255 255
+    i += 1
+
+  ## 3. Floating Liquid Glass app-name tooltip above the hot icon (steady height, macOS-style)
+  if layout.hot_index >= 0 and layout.hot_index < layout.slots.length and layout.hide_offset < 4
+    hsl = layout.slots[layout.hot_index]
+    cx = _round_i64 (hsl.x + hsl.len * 0.5)
+    inner = layout.margin + layout.thickness + (_round_i64 (layout.extra * layout.mag_level)) + 10
+    tip_y = win_h - inner - 26
+    _draw_tooltip canvas cx tip_y hsl.name win_w dark
