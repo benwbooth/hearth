@@ -1,0 +1,721 @@
+## Hearth Phase 2 — Unified Single-Process Multi-Surface Wayland Shell
+## Owns Menubar, Dock, Instant Overlay Popups, Floating Notification Toast Banner,
+## Standalone OSD Pill, and Alt+Tab Switcher on ONE wl_display connection with ZERO child spawns.
+import env
+import fs
+import string
+import ui
+import ui_anim
+import ui_canvas
+import config
+import services
+import notif_daemon
+import tray_sni
+import appmenu_dbus
+import ui_popups
+import ui_shell
+import dock_engine
+
+def _clamp_pct v:i64 -> i64
+  if v < 0
+    return 0
+  if v > 100
+    return 100
+  v
+
+def _push_hist arr:Array[i64] val:i64 -> Array[i64]
+  v = _clamp_pct val
+  mut out: Array[i64] = []
+  mut start: i64 = 0
+  if arr.length >= 24
+    start = arr.length - 23
+  mut i = start
+  while i < arr.length
+    out.push arr[i]
+    i += 1
+  out.push v
+  out
+
+def _focused_win_id arb:services.ArborState -> i64
+  for w in arb.windows
+    if w.focused
+      return w.id
+  0
+
+def _sync_notif_recs recs:Array[notif_daemon.NotifRecord] -> Array[services.NotificationItem]
+  mut out: Array[services.NotificationItem] = []
+  for r in recs
+    out.push (NotificationItem { id: r.id, app: r.app, summary: r.summary, body: r.body, time_str: r.time_str, urgent: r.urgent })
+  out
+
+def _ensure_canvas canvas:i64 w:i64 h:i64 sc:i64 -> i64
+  mut cw = w
+  mut ch = h
+  mut csc = sc
+  if cw < 1
+    cw = 1
+  if ch < 1
+    ch = 1
+  if csc < 1
+    csc = 1
+  mut id = canvas
+  if id <= 0
+    id = ui.canvas_new cw ch
+  if id > 0
+    ui_canvas.canvas_resize id cw ch csc
+  id
+
+def _trigger_banner inout st:ui_popups.ShellUiState rec:notif_daemon.NotifRecord -> ()
+  if st.settings.dnd
+    return ()
+  st.banner_notif_id = rec.id
+  st.banner_app = rec.app
+  st.banner_summary = rec.summary
+  st.banner_body = rec.body
+  st.banner_urgent = rec.urgent
+  mut ttl = st.settings.notif_timeout_sec
+  if ttl < 4
+    ttl = 5
+  st.banner_ticks = ttl
+
+def _dock_excl_zone s:config.HearthSettings -> i64
+  if s.dock_autohide
+    return 0
+  4 + s.dock_size + (s.dock_size + 1) / 3
+
+def _write_surface_status bar_sid:i64 dock_sid:i64 popup_sid:i64 banner_sid:i64 osd_sid:i64 switcher_sid:i64 st:ui_popups.ShellUiState -> ()
+  rdir = config.runtime_hearth_dir
+  _ = fs.mkdir_p rdir
+  mut bw: i64 = 0
+  mut bh: i64 = 0
+  mut bs: i64 = 0
+  if bar_sid >= 0
+    bw = ui.layer_width bar_sid
+    bh = ui.layer_height bar_sid
+    bs = ui.layer_scale_120 bar_sid
+  mut dw: i64 = 0
+  mut dh: i64 = 0
+  mut ds: i64 = 0
+  if dock_sid >= 0
+    dw = ui.layer_width dock_sid
+    dh = ui.layer_height dock_sid
+    ds = ui.layer_scale_120 dock_sid
+  mut s = "bar_sid=${bar_sid} bar_w=${bw} bar_h=${bh} bar_s120=${bs}\n"
+  s += "dock_sid=${dock_sid} dock_w=${dw} dock_h=${dh} dock_s120=${ds}\n"
+  s += "popup_sid=${popup_sid} active_menu=${st.active_menu} active_popup=${st.active_popup} dock_ctx_app=${st.dock_ctx_app}\n"
+  s += "banner_sid=${banner_sid} banner_id=${st.banner_notif_id} banner_ticks=${st.banner_ticks}\n"
+  s += "osd_sid=${osd_sid} osd_text=${st.osd_text} osd_pct=${st.osd_pct} osd_ticks=${st.osd_ticks}\n"
+  s += "switcher_sid=${switcher_sid} switcher_idx=${st.switcher_idx}\n"
+  _ = fs.write_text "${rdir}/surfaces.state" s
+
+def run_unified_shell inout st:ui_popups.ShellUiState inout nd:notif_daemon.NotifDaemon inout notif_recs:Array[notif_daemon.NotifRecord] -> bool
+  if not ui.wl_connect_only
+    return false
+
+  st.surface_mode = "unified"
+
+  ## 1. Create primary always-on shell surfaces on the single wl_display:
+  ##    - hearth-menubar: layer=2 (top), anchor=top|left|right (13), excl_zone=28, kb=0
+  ##    - hearth-dock:    layer=2 (top), anchor=bottom|left|right (14), excl_zone=dynamic, kb=0
+  bar_sid = ui.layer_create "hearth-menubar" 2 13 28 0 28 0
+  if bar_sid < 0
+    return false
+  mut bar_w = ui.layer_width bar_sid
+  mut bar_h = ui.layer_height bar_sid
+  if bar_w < 200
+    bar_w = 1920
+  if bar_h < 20
+    bar_h = 28
+  mut bar_sc = ui.layer_scale bar_sid
+  bar_canvas = _ensure_canvas 0 bar_w bar_h bar_sc
+
+  init_dock_h = dock_engine.dock_window_height st.settings
+  mut last_dock_ez = _dock_excl_zone st.settings
+  dock_sid = ui.layer_create "hearth-dock" 2 14 last_dock_ez 0 init_dock_h 0
+  st.dock_sid = dock_sid
+  mut dock_w = bar_w
+  mut dock_h = init_dock_h
+  mut dock_sc = bar_sc
+  if dock_sid >= 0
+    dock_w = ui.layer_width dock_sid
+    dock_h = ui.layer_height dock_sid
+    dock_sc = ui.layer_scale dock_sid
+  if dock_w < 200
+    dock_w = bar_w
+  if dock_h < 40
+    dock_h = init_dock_h
+  mut dock_canvas: i64 = 0
+  if dock_sid >= 0
+    dock_canvas = _ensure_canvas 0 dock_w dock_h dock_sc
+
+  ## 2. Dynamic overlay surface slots (created/destroyed in-process on demand)
+  mut popup_sid: i64 = -1
+  mut popup_canvas: i64 = 0
+  mut popup_w: i64 = bar_w
+  mut popup_h: i64 = 1080
+  mut popup_sc: i64 = bar_sc
+
+  mut banner_sid: i64 = -1
+  mut banner_canvas: i64 = 0
+  mut banner_w: i64 = 380
+  mut banner_h: i64 = 148
+  mut banner_sc: i64 = bar_sc
+
+  mut osd_sid: i64 = -1
+  mut osd_canvas: i64 = 0
+  mut osd_w: i64 = 328
+  mut osd_h: i64 = 86
+  mut osd_sc: i64 = bar_sc
+
+  mut switcher_sid: i64 = -1
+  mut switcher_canvas: i64 = 0
+  mut switcher_w: i64 = 700
+  mut switcher_h: i64 = 260
+  mut switcher_sc: i64 = bar_sc
+
+  mut bar_dirty = true
+  mut dock_dirty = dock_sid >= 0
+  mut popup_dirty = false
+  mut banner_dirty = false
+  mut osd_dirty = false
+  mut switcher_dirty = false
+
+  mut bar_hovered = ""
+  mut dock_hovered = ""
+  mut popup_hovered = ""
+  mut banner_hovered = ""
+  mut switcher_hovered = ""
+
+  mut bar_tree = ui.build_themed (ui.Label text="") ui.hearth_dark 1 1
+  mut popup_tree = ui.build_themed (ui.Label text="") ui.hearth_dark 1 1
+  mut banner_tree = ui.build_themed (ui.Label text="") ui.hearth_dark 1 1
+  mut switcher_tree = ui.build_themed (ui.Label text="") ui.hearth_dark 1 1
+  mut dock_layout = dock_engine.compute_dock_layout st dock_w dock_h
+
+  mut tick_count: i64 = 0
+  mut last_dock_ah = st.settings.dock_autohide
+  mut last_dock_sz = st.settings.dock_size
+  mut last_notif_id: i64 = 0
+  if notif_recs.length > 0
+    last_notif_id = notif_recs[0].id
+
+  rdir = config.runtime_hearth_dir
+  cmd_path = "${rdir}/cmd"
+
+  while not st.should_quit
+    ## A. Reconcile dynamic overlay surfaces with live in-process state
+    want_switcher = st.active_popup == "switcher"
+    want_popup = (not st.active_menu.is_empty) or (not st.active_popup.is_empty and not want_switcher)
+    want_banner = (not st.settings.dnd) and st.banner_ticks > 0 and ((not st.banner_summary.is_empty) or (not st.banner_app.is_empty))
+    want_osd = st.osd_ticks > 0 and (not st.osd_text.is_empty)
+
+    if want_popup and popup_sid < 0
+      mut kb_mode: i64 = 1
+      if st.active_popup == "lock" or st.active_popup == "greeter"
+        kb_mode = 2
+      popup_sid = ui.layer_create "hearth-popup" 3 15 -1 0 0 kb_mode
+      if popup_sid >= 0
+        popup_w = ui.layer_width popup_sid
+        popup_h = ui.layer_height popup_sid
+        if popup_w < 200
+          popup_w = bar_w
+        if popup_h < 200
+          popup_h = 1080
+        popup_sc = ui.layer_scale popup_sid
+        popup_canvas = _ensure_canvas popup_canvas popup_w popup_h popup_sc
+        popup_dirty = true
+        bar_dirty = true
+    elif (not want_popup) and popup_sid >= 0
+      ui.layer_destroy popup_sid
+      popup_sid = -1
+      popup_hovered = ""
+      bar_dirty = true
+      dock_dirty = dock_sid >= 0
+
+    if want_banner and banner_sid < 0
+      banner_sid = ui.layer_create "hearth-notif-banner" 3 9 0 380 148 0
+      if banner_sid >= 0
+        banner_w = ui.layer_width banner_sid
+        banner_h = ui.layer_height banner_sid
+        if banner_w < 200
+          banner_w = 380
+        if banner_h < 60
+          banner_h = 148
+        banner_sc = ui.layer_scale banner_sid
+        banner_canvas = _ensure_canvas banner_canvas banner_w banner_h banner_sc
+        banner_dirty = true
+    elif (not want_banner) and banner_sid >= 0
+      ui.layer_destroy banner_sid
+      banner_sid = -1
+      banner_hovered = ""
+
+    if want_osd and osd_sid < 0
+      osd_sid = ui.layer_create "hearth-osd" 3 2 0 328 86 0
+      if osd_sid >= 0
+        osd_w = ui.layer_width osd_sid
+        osd_h = ui.layer_height osd_sid
+        if osd_w < 180
+          osd_w = 328
+        if osd_h < 50
+          osd_h = 86
+        osd_sc = ui.layer_scale osd_sid
+        osd_canvas = _ensure_canvas osd_canvas osd_w osd_h osd_sc
+        osd_dirty = true
+    elif (not want_osd) and osd_sid >= 0
+      ui.layer_destroy osd_sid
+      osd_sid = -1
+
+    if want_switcher and switcher_sid < 0
+      switcher_sid = ui.layer_create "hearth-switcher" 3 0 0 700 260 1
+      if switcher_sid >= 0
+        switcher_w = ui.layer_width switcher_sid
+        switcher_h = ui.layer_height switcher_sid
+        if switcher_w < 300
+          switcher_w = 700
+        if switcher_h < 160
+          switcher_h = 260
+        switcher_sc = ui.layer_scale switcher_sid
+        switcher_canvas = _ensure_canvas switcher_canvas switcher_w switcher_h switcher_sc
+        switcher_dirty = true
+    elif (not want_switcher) and switcher_sid >= 0
+      ui.layer_destroy switcher_sid
+      switcher_sid = -1
+      switcher_hovered = ""
+
+    ## Dynamic Dock exclusive zone sync (zero settings.json desync!)
+    if dock_sid >= 0 and (last_dock_ah != st.settings.dock_autohide or last_dock_sz != st.settings.dock_size)
+      last_dock_ah = st.settings.dock_autohide
+      last_dock_sz = st.settings.dock_size
+      new_ez = _dock_excl_zone st.settings
+      if new_ez != last_dock_ez
+        last_dock_ez = new_ez
+        ui.layer_set_exclusive_zone dock_sid new_ez
+      if not st.settings.dock_autohide
+        st.dock_shown = true
+      dock_dirty = true
+
+    ## B. Render any dirty surfaces
+    if bar_dirty or dock_dirty or popup_dirty or banner_dirty or osd_dirty or switcher_dirty
+      ui_anim.repaint_begin_frame
+      if bar_dirty
+        bar_tree = ui_shell.render_bar_only_frame bar_canvas st bar_w bar_h bar_hovered
+        _ = ui.layer_present bar_sid bar_canvas
+        bar_dirty = false
+      if dock_dirty and dock_sid >= 0
+        dock_layout = ui_shell.render_dock_only_frame dock_canvas st dock_w dock_h dock_hovered
+        _ = ui.layer_present dock_sid dock_canvas
+        dock_dirty = false
+      if popup_dirty and popup_sid >= 0
+        popup_tree = ui_shell.render_popup_only_frame popup_canvas st popup_w popup_h popup_hovered
+        _ = ui.layer_present popup_sid popup_canvas
+        popup_dirty = false
+      if banner_dirty and banner_sid >= 0
+        banner_tree = ui_shell.render_notif_banner_frame banner_canvas st banner_w banner_h banner_hovered
+        _ = ui.layer_present banner_sid banner_canvas
+        banner_dirty = false
+      if osd_dirty and osd_sid >= 0
+        _ = ui_shell.render_osd_frame osd_canvas st osd_w osd_h ""
+        _ = ui.layer_present osd_sid osd_canvas
+        osd_dirty = false
+      if switcher_dirty and switcher_sid >= 0
+        switcher_tree = ui_shell.render_switcher_frame switcher_canvas st switcher_w switcher_h switcher_hovered
+        _ = ui.layer_present switcher_sid switcher_canvas
+        switcher_dirty = false
+      _write_surface_status bar_sid dock_sid popup_sid banner_sid osd_sid switcher_sid st
+
+    ## C. Wait for next Wayland event or timer/animation wakeup
+    mut wait_ms: i64 = 250
+    anim_ms = ui_anim.next_repaint_timeout_ms
+    if anim_ms >= 0 and anim_ms < wait_ms
+      wait_ms = anim_ms
+    ev = ui.window_wait_event_timeout wait_ms
+    esid = ui.event_surface_id
+
+    if ev == -1
+      st.should_quit = true
+    elif ev <= 0
+      if anim_ms >= 0
+        if dock_sid >= 0
+          dock_dirty = true
+        if osd_sid >= 0
+          osd_dirty = true
+        if popup_sid >= 0
+          popup_dirty = true
+
+      ## Check live control command file ($XDG_RUNTIME_DIR/hearth/cmd) for IPC / keybind / test triggers
+      if fs.path_exists cmd_path
+        raw_cmd = ((fs.read_text cmd_path) ?? "").trim
+        _ = fs.remove_file cmd_path
+        for line in string.split raw_cmd "\n"
+          c = line.trim
+          if c.is_empty
+            continue
+          if c == "quit"
+            st.should_quit = true
+          elif c == "dismiss"
+            ui_shell.handle_key_event st 1 ""
+            bar_dirty = true
+            dock_dirty = dock_sid >= 0
+            popup_dirty = popup_sid >= 0
+          elif c == "switcher"
+            st.arbor = services.arbor_query_state
+            st.switcher_idx = 0
+            st.active_menu = ""
+            st.active_popup = "switcher"
+            switcher_dirty = true
+          elif (c.starts_with "menu:") or (c.starts_with "popup:")
+            ui_shell.dispatch_action st c
+            bar_dirty = true
+            popup_dirty = true
+          elif c.starts_with "dock_ctx:"
+            parts = string.split c[9:] ":"
+            if parts.length >= 1
+              st.dock_ctx_app = parts[0]
+              mut cx = dock_w / 2
+              if parts.length >= 2
+                cx = string.parse_i64 parts[1] cx
+              else
+                cx = dock_engine.dock_slot_center_x dock_layout st.dock_ctx_app cx
+              st.dock_ctx_x = cx
+              st.active_menu = ""
+              st.active_popup = "dock_ctx"
+              popup_dirty = true
+          elif c.starts_with "dock_hover:"
+            parts = string.split c[11:] ":"
+            if parts.length >= 1
+              hx = string.parse_i64 parts[0] -1
+              mut hy = dock_h - 30
+              if parts.length >= 2
+                hy = string.parse_i64 parts[1] hy
+              if hx >= 0
+                st.dock_ptr_inside = true
+                st.dock_ptr_x = hx
+                st.dock_ptr_y = hy
+                st.dock_last_ptr_x = dock_engine.f64_from_i64 hx
+                st.dock_shown = true
+              else
+                st.dock_ptr_inside = false
+              dock_dirty = dock_sid >= 0
+          elif c.starts_with "osd:"
+            parts = string.split c[4:] ":"
+            mut lbl = "Sound"
+            mut pct: i64 = 65
+            if parts.length >= 1 and (not parts[0].is_empty)
+              lbl = parts[0]
+            if parts.length >= 2
+              pct = string.parse_i64 parts[1] 65
+            st.osd_text = lbl
+            st.osd_pct = pct
+            st.osd_ticks = 6
+            osd_dirty = true
+          elif c.starts_with "notif:"
+            parts = string.split c[6:] "|"
+            mut napp = "Hearth"
+            mut nsum = "Notification"
+            mut nbody = ""
+            mut nurg = false
+            if parts.length >= 1 and (not parts[0].is_empty)
+              napp = parts[0]
+            if parts.length >= 2 and (not parts[1].is_empty)
+              nsum = parts[1]
+            if parts.length >= 3
+              nbody = parts[2]
+            if parts.length >= 4 and (parts[3] == "urgent" or parts[3] == "true" or parts[3] == "1")
+              nurg = true
+            _ = notif_daemon.push_record notif_recs napp nsum nbody nurg 0 nd.next_id nd.store_path
+            st.notifs = _sync_notif_recs notif_recs
+            if notif_recs.length > 0
+              last_notif_id = notif_recs[0].id
+              _trigger_banner st notif_recs[0]
+              banner_dirty = true
+            bar_dirty = true
+            if popup_sid >= 0 and st.active_popup == "notifications"
+              popup_dirty = true
+          elif (c.starts_with "dump_png:") or (c.starts_with "dump_ppm:")
+            parts = string.split c[9:] ":"
+            if parts.length >= 2
+              which = parts[0]
+              out_path = parts[1]
+              mut target_c: i64 = 0
+              if which == "bar" and bar_canvas > 0
+                _ = ui_shell.render_bar_only_frame bar_canvas st bar_w bar_h bar_hovered
+                target_c = bar_canvas
+              elif which == "dock" and dock_canvas > 0
+                _ = ui_shell.render_dock_only_frame dock_canvas st dock_w dock_h dock_hovered
+                target_c = dock_canvas
+              elif which == "popup" and popup_canvas > 0
+                _ = ui_shell.render_popup_only_frame popup_canvas st popup_w popup_h popup_hovered
+                target_c = popup_canvas
+              elif which == "banner" and banner_canvas > 0
+                _ = ui_shell.render_notif_banner_frame banner_canvas st banner_w banner_h banner_hovered
+                target_c = banner_canvas
+              elif which == "osd" and osd_canvas > 0
+                _ = ui_shell.render_osd_frame osd_canvas st osd_w osd_h ""
+                target_c = osd_canvas
+              elif which == "switcher" and switcher_canvas > 0
+                _ = ui_shell.render_switcher_frame switcher_canvas st switcher_w switcher_h switcher_hovered
+                target_c = switcher_canvas
+              if target_c > 0
+                if out_path.ends_with ".ppm"
+                  _ = ui.save_ppm target_c out_path
+                else
+                  if not (ui.canvas_save_png target_c out_path)
+                    _ = ui.save_ppm target_c "${out_path}.ppm"
+
+      ## Poll org.freedesktop.Notifications D-Bus daemon (non-blocking)
+      if nd.registered
+        if (notif_daemon.daemon_poll nd notif_recs) > 0
+          st.notifs = _sync_notif_recs notif_recs
+          if notif_recs.length > 0 and notif_recs[0].id != last_notif_id
+            last_notif_id = notif_recs[0].id
+            _trigger_banner st notif_recs[0]
+            banner_dirty = true
+          bar_dirty = true
+          if popup_sid >= 0 and st.active_popup == "notifications"
+            popup_dirty = true
+
+      tick_count += 1
+      if (tick_count % 4) == 0
+        ## ~1s cadence: OSD fade, Notification banner auto-dismiss, clock & telemetry
+        if st.osd_ticks > 0
+          st.osd_ticks -= 1
+          if st.osd_ticks == 0
+            st.osd_text = ""
+          else
+            osd_dirty = true
+        if st.banner_ticks > 0
+          st.banner_ticks -= 1
+          if st.banner_ticks == 0
+            st.banner_notif_id = 0
+            st.banner_app = ""
+            st.banner_summary = ""
+            st.banner_body = ""
+        if (tick_count % 8) == 0
+          st.telemetry = config.read_telemetry st.settings
+          st.h_cpu = _push_hist st.h_cpu st.telemetry.cpu_pct
+          st.h_mem = _push_hist st.h_mem st.telemetry.mem_pct
+          st.h_gpu = _push_hist st.h_gpu st.telemetry.gpu_pct
+          st.h_net = _push_hist st.h_net st.telemetry.net_pct
+          st.h_temp = _push_hist st.h_temp st.telemetry.cpu_temp_c
+          bar_dirty = true
+        if (tick_count % 16) == 0
+          prev_foc = st.focused_app
+          st.arbor = services.arbor_query_state
+          dock_engine.sync_running_apps st
+          st.sys = services.query_live_system_state
+          services.sync_live_system_into_settings st.settings st.sys
+          st.tray_items = tray_sni.query_tray_items
+          if st.arbor.focused_app != prev_foc or (not st.app_menu.available)
+            st.app_menu = appmenu_dbus.query_app_menu st.arbor.focused_app (_focused_win_id st.arbor)
+          st.focused_app = st.arbor.focused_app
+          for w in st.arbor.workspaces
+            if w.focused
+              st.active_ws = w.idx
+              break
+          bar_dirty = true
+          dock_dirty = dock_sid >= 0
+          if popup_sid >= 0
+            popup_dirty = true
+    elif ev == 1
+      ## Left click routed by event_surface_id
+      if esid == bar_sid
+        mx = ui.layer_mouse_x bar_sid
+        my = ui.layer_mouse_y bar_sid
+        act = ui.hit_test bar_tree mx my
+        if not act.is_empty
+          ui_anim.press_trigger act
+          ui_shell.dispatch_action st act
+          bar_dirty = true
+          popup_dirty = popup_sid >= 0
+          osd_dirty = osd_sid >= 0 or st.osd_ticks > 0
+      elif esid == dock_sid and dock_sid >= 0
+        mx = ui.layer_mouse_x dock_sid
+        my = ui.layer_mouse_y dock_sid
+        act = dock_engine.dock_hit_test dock_layout mx my dock_h
+        if not act.is_empty
+          ui_anim.press_trigger act
+          ui_shell.dispatch_action st act
+          dock_dirty = true
+          bar_dirty = true
+          popup_dirty = popup_sid >= 0
+      elif esid == popup_sid and popup_sid >= 0
+        mx = ui.layer_mouse_x popup_sid
+        my = ui.layer_mouse_y popup_sid
+        act = ui.hit_test popup_tree mx my
+        if not act.is_empty
+          ui_anim.press_trigger act
+          if not (ui_shell.handle_slider_click st popup_tree act mx)
+            ui_shell.dispatch_action st act
+          popup_dirty = true
+          bar_dirty = true
+          dock_dirty = dock_sid >= 0
+          osd_dirty = osd_sid >= 0 or st.osd_ticks > 0
+        elif st.active_popup != "lock" and st.active_popup != "greeter"
+          st.active_menu = ""
+          st.active_popup = ""
+          st.dock_ctx_app = ""
+          bar_dirty = true
+      elif esid == banner_sid and banner_sid >= 0
+        mx = ui.layer_mouse_x banner_sid
+        my = ui.layer_mouse_y banner_sid
+        act = ui.hit_test banner_tree mx my
+        if not act.is_empty
+          ui_shell.dispatch_action st act
+        else
+          ui_shell.dispatch_action st "banner:dismiss"
+        bar_dirty = true
+        popup_dirty = popup_sid >= 0
+      elif esid == switcher_sid and switcher_sid >= 0
+        mx = ui.layer_mouse_x switcher_sid
+        my = ui.layer_mouse_y switcher_sid
+        act = ui.hit_test switcher_tree mx my
+        if not act.is_empty
+          ui_shell.dispatch_action st act
+        else
+          st.active_popup = ""
+        bar_dirty = true
+        switcher_dirty = switcher_sid >= 0
+    elif ev == 6
+      ## Right click (BTN_RIGHT) — Dock context menu!
+      if esid == dock_sid and dock_sid >= 0
+        mx = ui.layer_mouse_x dock_sid
+        my = ui.layer_mouse_y dock_sid
+        act = dock_engine.dock_hit_test dock_layout mx my dock_h
+        if (act.starts_with "dock:") and act != "dock:frame" and act != "dock:launchpad" and act != "dock:screenshot" and act != "dock:lock"
+          aid = act[5:]
+          st.dock_ctx_app = aid
+          st.dock_ctx_x = dock_engine.dock_slot_center_x dock_layout aid mx
+          st.active_menu = ""
+          st.active_popup = "dock_ctx"
+          popup_dirty = true
+          bar_dirty = true
+    elif ev == 2
+      ## Resize / fractional scale change routed by event_surface_id
+      if esid == bar_sid
+        nw = ui.layer_width bar_sid
+        nh = ui.layer_height bar_sid
+        nsc = ui.layer_scale bar_sid
+        if nw >= 200 and nh >= 20
+          bar_w = nw
+          bar_h = nh
+          bar_sc = nsc
+          _ = _ensure_canvas bar_canvas bar_w bar_h bar_sc
+          bar_dirty = true
+      elif esid == dock_sid and dock_sid >= 0
+        nw = ui.layer_width dock_sid
+        nh = ui.layer_height dock_sid
+        nsc = ui.layer_scale dock_sid
+        if nw >= 200 and nh >= 20
+          dock_w = nw
+          dock_h = nh
+          dock_sc = nsc
+          _ = _ensure_canvas dock_canvas dock_w dock_h dock_sc
+          dock_dirty = true
+      elif esid == popup_sid and popup_sid >= 0
+        nw = ui.layer_width popup_sid
+        nh = ui.layer_height popup_sid
+        nsc = ui.layer_scale popup_sid
+        if nw >= 200 and nh >= 20
+          popup_w = nw
+          popup_h = nh
+          popup_sc = nsc
+          _ = _ensure_canvas popup_canvas popup_w popup_h popup_sc
+          popup_dirty = true
+      elif esid == banner_sid and banner_sid >= 0
+        nw = ui.layer_width banner_sid
+        nh = ui.layer_height banner_sid
+        nsc = ui.layer_scale banner_sid
+        if nw >= 120 and nh >= 40
+          banner_w = nw
+          banner_h = nh
+          banner_sc = nsc
+          _ = _ensure_canvas banner_canvas banner_w banner_h banner_sc
+          banner_dirty = true
+      elif esid == osd_sid and osd_sid >= 0
+        nw = ui.layer_width osd_sid
+        nh = ui.layer_height osd_sid
+        nsc = ui.layer_scale osd_sid
+        if nw >= 120 and nh >= 40
+          osd_w = nw
+          osd_h = nh
+          osd_sc = nsc
+          _ = _ensure_canvas osd_canvas osd_w osd_h osd_sc
+          osd_dirty = true
+      elif esid == switcher_sid and switcher_sid >= 0
+        nw = ui.layer_width switcher_sid
+        nh = ui.layer_height switcher_sid
+        nsc = ui.layer_scale switcher_sid
+        if nw >= 200 and nh >= 100
+          switcher_w = nw
+          switcher_h = nh
+          switcher_sc = nsc
+          _ = _ensure_canvas switcher_canvas switcher_w switcher_h switcher_sc
+          switcher_dirty = true
+    elif ev == 3
+      st.scroll_y += ui.ui_scroll_dy
+      if st.scroll_y < 0
+        st.scroll_y = 0
+      if popup_sid >= 0
+        popup_dirty = true
+    elif ev == 4
+      ui_shell.handle_key_event st ui.key_code ui.key_char
+      bar_dirty = true
+      if popup_sid >= 0
+        popup_dirty = true
+      if switcher_sid >= 0
+        switcher_dirty = true
+    elif ev == 5
+      ## Pointer enter / leave / motion — always sync Dock pointer state for magnification & autohide
+      if dock_sid >= 0
+        prev_in = st.dock_ptr_inside
+        prev_x = st.dock_ptr_x
+        prev_y = st.dock_ptr_y
+        st.dock_ptr_inside = ui.layer_pointer_inside dock_sid
+        st.dock_ptr_x = ui.layer_mouse_x dock_sid
+        st.dock_ptr_y = ui.layer_mouse_y dock_sid
+        if st.dock_ptr_inside and st.dock_ptr_x >= 0
+          st.dock_last_ptr_x = dock_engine.f64_from_i64 st.dock_ptr_x
+        if esid == dock_sid or st.dock_ptr_inside != prev_in or st.dock_ptr_x != prev_x or st.dock_ptr_y != prev_y
+          dock_hovered = dock_engine.dock_hit_test dock_layout st.dock_ptr_x st.dock_ptr_y dock_h
+          dock_dirty = true
+      if esid == bar_sid
+        nhov = ui.hit_test bar_tree (ui.layer_mouse_x bar_sid) (ui.layer_mouse_y bar_sid)
+        if nhov != bar_hovered
+          bar_hovered = nhov
+          bar_dirty = true
+      elif esid == popup_sid and popup_sid >= 0
+        pmx = ui.layer_mouse_x popup_sid
+        pmy = ui.layer_mouse_y popup_sid
+        nhov = ui.hit_test popup_tree pmx pmy
+        if ui.mouse_down and (nhov == "slider:brightness" or nhov == "slider:volume")
+          if ui_shell.handle_slider_click st popup_tree nhov pmx
+            popup_dirty = true
+            osd_dirty = true
+        if nhov != popup_hovered
+          popup_hovered = nhov
+          popup_dirty = true
+      elif esid == banner_sid and banner_sid >= 0
+        nhov = ui.hit_test banner_tree (ui.layer_mouse_x banner_sid) (ui.layer_mouse_y banner_sid)
+        if nhov != banner_hovered
+          banner_hovered = nhov
+          banner_dirty = true
+      elif esid == switcher_sid and switcher_sid >= 0
+        nhov = ui.hit_test switcher_tree (ui.layer_mouse_x switcher_sid) (ui.layer_mouse_y switcher_sid)
+        if nhov != switcher_hovered
+          switcher_hovered = nhov
+          switcher_dirty = true
+
+  ## Clean teardown of all active layer surfaces
+  if switcher_sid >= 0
+    ui.layer_destroy switcher_sid
+  if osd_sid >= 0
+    ui.layer_destroy osd_sid
+  if banner_sid >= 0
+    ui.layer_destroy banner_sid
+  if popup_sid >= 0
+    ui.layer_destroy popup_sid
+  if dock_sid >= 0
+    ui.layer_destroy dock_sid
+  if bar_sid >= 0
+    ui.layer_destroy bar_sid
+  true

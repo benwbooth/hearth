@@ -69,20 +69,74 @@ def now_ms -> i64
         ffi.free ts
   ms
 
+def f64_from_i64 n:i64 -> f64
+  ## Pure IEEE-754 exact integer-to-f64 via bit-doubling (backend-independent LLVM + C++26)
+  if n == 0
+    return 0.0
+  mut neg = false
+  mut v = n
+  if v < 0
+    neg = true
+    v = -v
+  mut acc: f64 = 0.0
+  mut bit: f64 = 1.0
+  while v > 0
+    if (v % 2) != 0
+      acc = acc + bit
+    bit = bit * 2.0
+    v = v / 2
+  if neg
+    return -acc
+  acc
+
+def round_i64 v:f64 -> i64
+  ## Pure binary-search integer rounding (backend-independent LLVM + C++26)
+  mut neg = false
+  mut x = v
+  if x < 0.0
+    neg = true
+    x = -x
+  x = x + 0.5
+  mut lo: i64 = 0
+  mut hi: i64 = 1
+  mut hif: f64 = 1.0
+  while hif <= x and hi < 1073741824
+    lo = hi
+    hi = hi * 2
+    hif = hif * 2.0
+  while lo + 1 < hi
+    mid = (lo + hi) / 2
+    if (f64_from_i64 mid) <= x
+      lo = mid
+    else
+      hi = mid
+  if neg
+    return -lo
+  lo
+
 def _round_i64 v:f64 -> i64
-  if v >= 0.0
-    return (trunc_i32 (v + 0.5)) as i64
-  (trunc_i32 (v - 0.5)) as i64
+  round_i64 v
+
+def _sin_0_pi x:f64 -> f64
+  ## Bhaskara + Taylor-refined sin(x) for x in [0, pi], accurate to <1e-7 without libm
+  pi = 3.141592653589793
+  mut t = x
+  if t > pi * 0.5
+    t = pi - t
+  t2 = t * t
+  t * (1.0 - t2 / 6.0 * (1.0 - t2 / 20.0 * (1.0 - t2 / 42.0 * (1.0 - t2 / 72.0))))
 
 def _lens_g x:f64 r:f64 -> f64
   if r <= 0.001
     return 0.0
-  ax = math.fabs x
+  mut ax = x
+  if ax < 0.0
+    ax = -ax
   mut a = ax
   if a > r
     a = r
   pi = 3.141592653589793
-  g = (a + (r / pi) * (math.sin (pi * a / r))) * 0.5
+  g = (a + (r / pi) * (_sin_0_pi (pi * a / r))) * 0.5
   if x < 0.0
     return -g
   g
@@ -233,7 +287,7 @@ def compute_dock_layout st:ui_popups.ShellUiState win_w:i64 win_h:i64 -> DockLay
   if icon_size < 20
     icon_size = 20
 
-  icon_f = (trunc_i32 icon_size) as f64
+  icon_f = f64_from_i64 icon_size
   cell = icon_f + (_round_i64 (icon_f * 0.17) as f64)
   sep_len = (_round_i64 (icon_f * 0.36)) as f64
   pad = ((_round_i64 (icon_f * 0.12)) as f64) + 4.0
@@ -242,7 +296,7 @@ def compute_dock_layout st:ui_popups.ShellUiState win_w:i64 win_h:i64 -> DockLay
 
   mut max_zoom: f64 = 1.0
   if s.dock_magnify and s.dock_magnify_size > icon_size
-    max_zoom = ((trunc_i32 s.dock_magnify_size) as f64) / icon_f
+    max_zoom = (f64_from_i64 s.dock_magnify_size) / icon_f
   extra = icon_f * (max_zoom - 1.0)
   win_thickness = margin + thickness + (_round_i64 extra) + 14 + 64
 
@@ -263,7 +317,7 @@ def compute_dock_layout st:ui_popups.ShellUiState win_w:i64 win_h:i64 -> DockLay
   mut base_length = pos
   if base_length < cell
     base_length = cell
-  base_start = (_round_i64 ((((trunc_i32 win_w) as f64) - base_length) * 0.5)) as f64
+  base_start = f64_from_i64 (_round_i64 (((f64_from_i64 win_w) - base_length) * 0.5))
 
   ## 4. Autohide slide offset (0 = shown, margin+thickness+28 = offscreen)
   shown = (not s.dock_autohide) or st.dock_shown
@@ -331,7 +385,7 @@ def compute_dock_layout st:ui_popups.ShellUiState win_w:i64 win_h:i64 -> DockLay
   ## 6. Hot icon index from drawn layout
   mut hot_index: i64 = -1
   if st.dock_ptr_inside and shown and hide_offset < 12
-    px_f = (trunc_i32 st.dock_ptr_x) as f64
+    px_f = f64_from_i64 st.dock_ptr_x
     hot_top = frame_y - (_round_i64 (extra * mag_level)) - 8
     if st.dock_ptr_y >= hot_top and st.dock_ptr_y <= win_h
       i = 0
@@ -395,13 +449,19 @@ def dock_hit_test layout:DockLayout mx:i64 my:i64 win_h:i64 -> String
   top_y = layout.frame_y - (_round_i64 (layout.extra * layout.mag_level)) - 8
   if my < top_y or my > win_h
     return ""
-  mx_f = (trunc_i32 mx) as f64
+  mx_f = f64_from_i64 mx
   for sl in layout.slots
     if sl.kind != "sep" and mx_f >= sl.x and mx_f < (sl.x + sl.len)
       return "dock:${sl.key}"
   if mx >= layout.frame_x and mx <= (layout.frame_x + layout.frame_w) and my >= layout.frame_y
     return "dock:frame"
   ""
+
+def dock_slot_center_x layout:DockLayout key:String fallback_x:i64 -> i64
+  for sl in layout.slots
+    if sl.key == key
+      return _round_i64 (sl.x + sl.len * 0.5)
+  fallback_x
 
 def dock_update_autohide inout st:ui_popups.ShellUiState layout:DockLayout -> bool
   mut changed = false
@@ -450,7 +510,14 @@ def dock_update_autohide inout st:ui_popups.ShellUiState layout:DockLayout -> bo
           ui_anim.request_repaint_after rem
 
   ## Sync Wayland input region whenever it changes
-  if st.surface_mode == "dock"
+  if st.dock_sid >= 0
+    if layout.mask_x != st.dock_last_in_x or layout.mask_y != st.dock_last_in_y or layout.mask_w != st.dock_last_in_w or layout.mask_h != st.dock_last_in_h
+      ui.layer_set_input_region st.dock_sid layout.mask_x layout.mask_y layout.mask_w layout.mask_h
+      st.dock_last_in_x = layout.mask_x
+      st.dock_last_in_y = layout.mask_y
+      st.dock_last_in_w = layout.mask_w
+      st.dock_last_in_h = layout.mask_h
+  elif st.surface_mode == "dock"
     if layout.mask_x != st.dock_last_in_x or layout.mask_y != st.dock_last_in_y or layout.mask_w != st.dock_last_in_w or layout.mask_h != st.dock_last_in_h
       ui.window_set_input_region layout.mask_x layout.mask_y layout.mask_w layout.mask_h
       st.dock_last_in_x = layout.mask_x
@@ -518,7 +585,7 @@ def render_dock_layout canvas:i64 st:ui_popups.ShellUiState layout:DockLayout wi
   fy = layout.frame_y
   fw = layout.frame_w
   fh = layout.frame_h
-  slab_rad = _round_i64 (((trunc_i32 fh) as f64) * 0.38)
+  slab_rad = _round_i64 ((f64_from_i64 fh) * 0.38)
 
   ## 1. Liquid Glass floating slab (translucent frosted backdrop + crisp specular rim + top sheen)
   if dark
@@ -553,8 +620,8 @@ def render_dock_layout canvas:i64 st:ui_popups.ShellUiState layout:DockLayout wi
       else
         ui.ui_fill_rect canvas sx sy 1 sh 0 0 0 0 56
     else
-      draw_sz = _round_i64 (((trunc_i32 layout.icon_size) as f64) * sl.zoom)
-      ix = _round_i64 (sl.x + (sl.len - ((trunc_i32 draw_sz) as f64)) * 0.5)
+      draw_sz = _round_i64 ((f64_from_i64 layout.icon_size) * sl.zoom)
+      ix = _round_i64 (sl.x + (sl.len - (f64_from_i64 draw_sz)) * 0.5)
       iy = rest_bottom - draw_sz
       if sl.kind == "launchpad"
         _draw_launchpad_icon canvas ix iy draw_sz

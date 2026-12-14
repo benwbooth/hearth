@@ -929,6 +929,10 @@ def render_shell_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:St
     root_children.push (ui_popups.build_overview_modal st win_w win_h)
   elif st.active_popup == "about"
     root_children.push (ui_popups.build_about_modal st win_w win_h)
+  elif st.active_popup == "dock_ctx"
+    root_children.push (ui_popups.build_dock_context_menu st win_w win_h)
+  elif st.active_popup == "switcher"
+    root_children.push (ui_popups.build_switcher_overlay st win_w win_h)
 
   mut th = ui.hearth_dark
   mut wall_bg = ui.rgb 16 28 52
@@ -1011,11 +1015,102 @@ def render_popup_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hover
     root_children.push (ui_popups.build_overview_modal st win_w win_h)
   elif st.active_popup == "about"
     root_children.push (ui_popups.build_about_modal st win_w win_h)
+  elif st.active_popup == "dock_ctx"
+    root_children.push (ui_popups.build_dock_context_menu st win_w win_h)
+  elif st.active_popup == "switcher"
+    root_children.push (ui_popups.build_switcher_overlay st win_w win_h)
 
   root_el = ui.Column spacing=0 pad=0 flex=1 children=root_children
   tree = ui.build_themed root_el th win_w win_h
   ui.render_tree_hovered canvas tree hovered
   _draw_popup_vectors canvas tree st
+  tree
+
+def render_notif_banner_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:String -> ui.UiTree
+  ui.canvas_clear_transparent canvas
+  mut th = ui.hearth_dark
+  if st.settings.appearance_mode == "light"
+    th = ui.hearth_light
+  root_el = ui.Column spacing=0 pad=0 flex=1 children=[ui_popups.build_notif_banner st win_w]
+  tree = ui.build_themed root_el th win_w win_h
+  ui.render_tree_hovered canvas tree hovered
+  tree
+
+def _draw_osd_glyph canvas:i64 cx:i64 cy:i64 kind:String fg_r:i64 fg_g:i64 fg_b:i64 -> ()
+  if kind == "Display" or kind == "Brightness"
+    ## Crisp sun icon
+    ui.ui_fill_rect canvas (cx - 5) (cy - 5) 10 10 5 fg_r fg_g fg_b 245
+    ui.ui_draw_line canvas cx (cy - 10) cx (cy - 7) fg_r fg_g fg_b 235
+    ui.ui_draw_line canvas cx (cy + 7) cx (cy + 10) fg_r fg_g fg_b 235
+    ui.ui_draw_line canvas (cx - 10) cy (cx - 7) cy fg_r fg_g fg_b 235
+    ui.ui_draw_line canvas (cx + 7) cy (cx + 10) cy fg_r fg_g fg_b 235
+    ui.ui_draw_line canvas (cx - 7) (cy - 7) (cx - 5) (cy - 5) fg_r fg_g fg_b 210
+    ui.ui_draw_line canvas (cx + 5) (cy - 5) (cx + 7) (cy - 7) fg_r fg_g fg_b 210
+    ui.ui_draw_line canvas (cx - 7) (cy + 7) (cx - 5) (cy + 5) fg_r fg_g fg_b 210
+    ui.ui_draw_line canvas (cx + 5) (cy + 5) (cx + 7) (cy + 7) fg_r fg_g fg_b 210
+  else
+    ## Crisp speaker icon + sound waves
+    ui.ui_fill_rect canvas (cx - 9) (cy - 4) 5 8 1 fg_r fg_g fg_b 245
+    ui.ui_fill_rect canvas (cx - 4) (cy - 7) 4 14 1 fg_r fg_g fg_b 245
+    ui.ui_draw_line canvas (cx + 3) (cy - 4) (cx + 5) (cy - 2) fg_r fg_g fg_b 225
+    ui.ui_draw_line canvas (cx + 5) (cy - 2) (cx + 5) (cy + 2) fg_r fg_g fg_b 225
+    ui.ui_draw_line canvas (cx + 5) (cy + 2) (cx + 3) (cy + 4) fg_r fg_g fg_b 225
+    ui.ui_draw_line canvas (cx + 7) (cy - 7) (cx + 9) (cy - 3) fg_r fg_g fg_b 175
+    ui.ui_draw_line canvas (cx + 9) (cy - 3) (cx + 9) (cy + 3) fg_r fg_g fg_b 175
+    ui.ui_draw_line canvas (cx + 9) (cy + 3) (cx + 7) (cy + 7) fg_r fg_g fg_b 175
+
+def render_osd_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:String -> ui.UiTree
+  ui.canvas_clear_transparent canvas
+  mut th = ui.hearth_dark
+  mut fg_r: i64 = 244
+  mut fg_g: i64 = 246
+  mut fg_b: i64 = 250
+  if st.settings.appearance_mode == "light"
+    th = ui.hearth_light
+    fg_r = 22
+    fg_g = 24
+    fg_b = 30
+  apct = st.osd_pct
+  mut lbl = st.osd_text
+  if lbl.is_empty
+    lbl = "Sound"
+  mut cw = win_w - 16
+  if cw > 304
+    cw = 304
+  if cw < 220
+    cw = 220
+  root_el = ui.Column spacing=0 pad=0 flex=1 children=[
+    ui.Spacer flex=1,
+    ui.Row spacing=0 pad=8 children=[
+      ui.Spacer flex=1,
+      ui.Card pad=14 spacing=8 width=cw height=66 radius=20 bg=(ui_popups.glass_card_bg st.settings) border=(ui_popups.glass_rim_col st.settings) action="osd:pill" children=[
+        ui.Row spacing=8 children=[
+          ui.Spacer flex=0,
+          ui.Label text="     ${lbl}" size=13 bold=true fg=(ui_popups.fg_main st.settings),
+          ui.Spacer flex=1,
+          ui.Label text="${apct}%" size=13 mono=true fg=(ui_popups.fg_dim st.settings)
+        ],
+        ui.Progress value=apct height=8
+      ],
+      ui.Spacer flex=1
+    ],
+    ui.Spacer flex=1
+  ]
+  tree = ui.build_themed root_el th win_w win_h
+  ui.render_tree_hovered canvas tree hovered
+  pill_r = _rect_for tree "osd:pill"
+  if pill_r.w > 0
+    _draw_osd_glyph canvas (pill_r.x + 24) (pill_r.y + 23) lbl fg_r fg_g fg_b
+  tree
+
+def render_switcher_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:String -> ui.UiTree
+  ui.canvas_clear_transparent canvas
+  mut th = ui.hearth_dark
+  if st.settings.appearance_mode == "light"
+    th = ui.hearth_light
+  root_el = ui_popups.build_switcher_overlay st win_w win_h
+  tree = ui.build_themed root_el th win_w win_h
+  ui.render_tree_hovered canvas tree hovered
   tree
 
 def _set_osd inout st:ShellUiState msg:String pct:i64 -> ()
@@ -1068,6 +1163,103 @@ def dispatch_action inout st:ShellUiState act:String -> ()
     return ()
   if act == "toast:dismiss"
     st.toast_msg = ""
+    return ()
+  if act == "banner:dismiss"
+    st.banner_notif_id = 0
+    st.banner_ticks = 0
+    st.banner_app = ""
+    st.banner_summary = ""
+    st.banner_body = ""
+    return ()
+  if act == "banner:open"
+    st.banner_notif_id = 0
+    st.banner_ticks = 0
+    st.active_menu = ""
+    st.active_popup = "notifications"
+    return ()
+  if act.starts_with "switcher:pick:"
+    pidx = string.parse_i64 act[14:] 0
+    if pidx >= 0 and pidx < st.arbor.windows.length
+      w = st.arbor.windows[pidx]
+      if w.id > 0
+        _ = services.arbor_focus_window w.id
+        st.arbor = services.arbor_query_state
+        st.focused_app = st.arbor.focused_app
+    st.active_popup = ""
+    if st.surface_mode == "popup" or st.surface_mode == "switcher"
+      st.should_quit = true
+    return ()
+  if act.starts_with "dockctx:"
+    rest = act[8:]
+    st.active_popup = ""
+    st.dock_ctx_app = ""
+    if rest.starts_with "pin:"
+      aid = rest[4:]
+      mut updated: Array[config.DesktopApp] = []
+      mut pins: Array[String] = []
+      mut found = false
+      for a in st.apps
+        mut na = a
+        if a.id == aid
+          na.pinned = true
+          found = true
+        if na.pinned
+          pins.push na.id
+        updated.push na
+      if not found and (not aid.is_empty)
+        pins.push aid
+      st.apps = updated
+      if not _is_dry_run
+        _ = config.save_dock_pins pins
+      st.toast_msg = "Pinned ${aid} to Dock"
+      return ()
+    elif rest.starts_with "unpin:"
+      aid = rest[6:]
+      mut updated: Array[config.DesktopApp] = []
+      mut pins: Array[String] = []
+      for a in st.apps
+        mut na = a
+        if a.id == aid
+          na.pinned = false
+        if na.pinned
+          pins.push na.id
+        updated.push na
+      st.apps = updated
+      if not _is_dry_run
+        _ = config.save_dock_pins pins
+      st.toast_msg = "Unpinned ${aid} from Dock"
+      return ()
+    elif rest.starts_with "new:"
+      aid = rest[4:]
+      mut launch_cmd = ""
+      for a in st.apps
+        if a.id == aid and (not a.exec_cmd.is_empty)
+          launch_cmd = a.exec_cmd
+          break
+      if launch_cmd.is_empty
+        launch_cmd = aid
+      _ = _launch_detached launch_cmd
+      _set_app_running st aid
+      st.toast_msg = "Launched new ${aid} window"
+      return ()
+    elif rest.starts_with "quit:"
+      aid = rest[5:]
+      aid_lo = aid.to_ascii_lower
+      if st.arbor.connected and (not _is_dry_run)
+        for w in st.arbor.windows
+          wid_lo = w.app_id.to_ascii_lower
+          if wid_lo == aid_lo or (wid_lo.ends_with ".${aid_lo}") or (wid_lo.starts_with "${aid_lo}_") or (wid_lo.starts_with "${aid_lo}-")
+            _ = services.arbor_dispatch_action "CloseWindow" "{\"id\":${w.id}}"
+        st.arbor = services.arbor_query_state
+      mut updated: Array[config.DesktopApp] = []
+      for a in st.apps
+        mut na = a
+        if a.id == aid
+          na.running = false
+        updated.push na
+      st.apps = updated
+      st.toast_msg = "Quit ${aid}"
+      return ()
     return ()
 
   is_layer_bar_or_dock = st.surface_mode == "bar" or st.surface_mode == "dock"
@@ -1645,8 +1837,31 @@ def handle_key_event inout st:ShellUiState kc:i64 ch:String -> ()
       st.active_menu = ""
     elif not st.active_popup.is_empty and st.active_popup != "lock" and st.active_popup != "greeter"
       st.active_popup = ""
-    if st.surface_mode == "popup" and st.active_menu.is_empty and st.active_popup.is_empty
+      st.dock_ctx_app = ""
+    if (st.surface_mode == "popup" or st.surface_mode == "switcher") and st.active_menu.is_empty and st.active_popup.is_empty
       st.should_quit = true
+    return ()
+  if st.active_popup == "switcher" or st.surface_mode == "switcher"
+    wcnt = st.arbor.windows.length
+    if kc == 28
+      ## KEY_ENTER: focus selected window
+      if wcnt > 0 and st.switcher_idx >= 0 and st.switcher_idx < wcnt
+        dispatch_action st "switcher:pick:${st.switcher_idx}"
+      else
+        st.active_popup = ""
+        if st.surface_mode == "switcher"
+          st.should_quit = true
+      return ()
+    elif kc == 15 or kc == 106 or kc == 108
+      ## KEY_TAB / KEY_RIGHT / KEY_DOWN
+      if wcnt > 0
+        st.switcher_idx = (st.switcher_idx + 1) % wcnt
+      return ()
+    elif kc == 105 or kc == 103
+      ## KEY_LEFT / KEY_UP
+      if wcnt > 0
+        st.switcher_idx = (st.switcher_idx - 1 + wcnt) % wcnt
+      return ()
     return ()
   if st.active_popup == "search" or st.active_popup == "launchpad"
     if kc == 28

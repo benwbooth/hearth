@@ -56,6 +56,16 @@ struct ShellUiState
   dock_last_in_y: i64 = -1
   dock_last_in_w: i64 = -1
   dock_last_in_h: i64 = -1
+  dock_sid: i64 = -1
+  dock_ctx_app: String = ""
+  dock_ctx_x: i64 = 0
+  switcher_idx: i64 = 0
+  banner_notif_id: i64 = 0
+  banner_app: String = ""
+  banner_summary: String = ""
+  banner_body: String = ""
+  banner_urgent: bool = false
+  banner_ticks: i64 = 0
 
 def glass_menu_bg s:config.HearthSettings -> ui.Color
   if s.appearance_mode == "light"
@@ -935,4 +945,182 @@ def build_about_modal st:ShellUiState win_w:i64 win_h:i64 -> ui.El
         ui.Spacer flex=1
       ]
     ]
+  ]
+
+def build_dock_context_menu st:ShellUiState win_w:i64 win_h:i64 -> ui.El
+  s = st.settings
+  fg = fg_main s
+  dim = fg_dim s
+  rim = glass_rim_col s
+  aid = st.dock_ctx_app
+  mut app_name = aid
+  mut is_pinned = false
+  mut is_running = false
+  for a in st.apps
+    if a.id == aid
+      app_name = a.name
+      is_pinned = a.pinned
+      is_running = a.running
+      break
+  if app_name.is_empty
+    app_name = "Application"
+
+  mut run_lbl = ""
+  if is_running
+    run_lbl = "Running"
+  mut rows: Array[ui.El] = [
+    ui.Row spacing=6 pad=6 height=24 children=[
+      ui.Label text=app_name size=12 bold=true fg=fg,
+      ui.Spacer flex=1,
+      ui.Label text=run_lbl size=11 fg=dim
+    ],
+    _glass_menu_separator s
+  ]
+  if is_pinned
+    rows.push (_menu_item s "Unpin from Dock" "dockctx:unpin:${aid}")
+  else
+    rows.push (_menu_item s "Pin to Dock" "dockctx:pin:${aid}")
+  rows.push (_menu_item s "New Window" "dockctx:new:${aid}")
+  if is_running
+    rows.push (_glass_menu_separator s)
+    rows.push (_menu_item s "Quit ${app_name}" "dockctx:quit:${aid}")
+
+  pw: i64 = 228
+  mut px = st.dock_ctx_x - pw / 2
+  if px < 10
+    px = 10
+  if px + pw > win_w - 10
+    px = win_w - pw - 10
+  mut card_h: i64 = 128
+  if is_running
+    card_h = 166
+  dock_h = 16 + s.dock_size + (s.dock_size + 1) / 3
+  mut py = win_h - dock_h - card_h - 14
+  if py < 36
+    py = 36
+  ui.Popup x=px y=py width=pw dismiss_action="popup:close" children=[
+    ui.Card pad=6 spacing=2 width=pw radius=14 bg=(glass_menu_bg s) border=rim action="popup:noop" children=rows
+  ]
+
+def build_notif_banner st:ShellUiState win_w:i64 -> ui.El
+  s = st.settings
+  fg = fg_main s
+  dim = fg_dim s
+  rim = glass_rim_col s
+  sub_bg = glass_inner_bg s
+  acc = accent_col
+  mut app_lbl = st.banner_app
+  if app_lbl.is_empty
+    app_lbl = "Notification"
+  mut sum_lbl = st.banner_summary
+  if sum_lbl.is_empty
+    sum_lbl = app_lbl
+  mut body_lbl = st.banner_body
+  if body_lbl.length > 76
+    body_lbl = "${body_lbl[0:73]}…"
+  mut badge_bg = ui.rgba 10 132 255 215
+  mut badge_txt = "●"
+  if st.banner_urgent
+    badge_bg = ui.rgba 255 69 58 230
+    badge_txt = "!"
+  mut cw = win_w - 16
+  if cw > 364
+    cw = 364
+  if cw < 240
+    cw = 240
+  mut time_lbl = "now"
+  if st.banner_urgent
+    time_lbl = "Urgent"
+  ui.Row spacing=0 pad=8 children=[
+    ui.Spacer flex=1,
+    ui.Card pad=12 spacing=6 width=cw radius=18 bg=(glass_card_bg s) border=rim action="banner:open" children=[
+      ui.Row spacing=8 children=[
+        ui.Button text=badge_txt width=22 height=22 pad=0 radius=11 size=11 has_bg=true bg=badge_bg has_fg=true fg=(ui.rgb 255 255 255) action="banner:open",
+        ui.Label text=app_lbl size=12 bold=true fg=acc,
+        ui.Spacer flex=1,
+        ui.Label text=time_lbl size=11 fg=dim,
+        ui.Button text="×" width=22 height=22 pad=0 radius=11 size=12 has_bg=true bg=sub_bg has_fg=true fg=fg action="banner:dismiss"
+      ],
+      ui.Label text=sum_lbl size=13 bold=true fg=fg,
+      ui.Label text=body_lbl size=12 fg=dim,
+      ui.Row spacing=8 children=[
+        ui.Spacer flex=1,
+        ui.Button text="Open" width=64 height=24 pad=8 radius=12 size=11 primary=true action="banner:open",
+        ui.Button text="Dismiss" width=72 height=24 pad=8 radius=12 size=11 has_bg=true bg=sub_bg has_fg=true fg=fg action="banner:dismiss"
+      ]
+    ]
+  ]
+
+def build_switcher_overlay st:ShellUiState win_w:i64 win_h:i64 -> ui.El
+  s = st.settings
+  fg = fg_main s
+  dim = fg_dim s
+  rim = glass_rim_col s
+  sub_bg = glass_inner_bg s
+  acc = accent_col
+
+  mut cards: Array[ui.El] = []
+  mut idx: i64 = 0
+  if st.arbor.windows.length > 0
+    for w in st.arbor.windows
+      is_sel = idx == st.switcher_idx
+      mut bg_c = sub_bg
+      mut bdr_c = rim
+      if is_sel
+        bg_c = ui.rgba 10 132 255 72
+        bdr_c = acc
+      mut lbl_app = w.app_id
+      if lbl_app.is_empty
+        lbl_app = "Window"
+      if lbl_app.length > 16
+        lbl_app = "${lbl_app[0:15]}…"
+      mut lbl_title = w.title
+      if lbl_title.is_empty
+        lbl_title = lbl_app
+      if lbl_title.length > 22
+        lbl_title = "${lbl_title[0:21]}…"
+      mut init_ch = "W"
+      if lbl_app.length > 0
+        b0 = str_byte_at lbl_app 0
+        if b0 >= 97 and b0 <= 122
+          init_ch = str_from_byte (b0 - 32)
+        else
+          init_ch = lbl_app[0:1]
+      cards.push (ui.Card pad=10 spacing=6 width=140 height=112 radius=16 bg=bg_c border=bdr_c action="switcher:pick:${idx}" children=[
+        ui.Row spacing=0 children=[
+          ui.Spacer flex=1,
+          ui.Button text=init_ch width=42 height=42 pad=0 radius=12 size=18 primary=is_sel has_bg=(not is_sel) bg=(ui.rgba 70 112 184 210) has_fg=true fg=(ui.rgb 255 255 255) action="switcher:pick:${idx}",
+          ui.Spacer flex=1
+        ],
+        ui.Label text=lbl_app size=12 bold=true align=1 fg=fg,
+        ui.Label text=lbl_title size=11 align=1 fg=dim
+      ])
+      idx += 1
+  else
+    cards.push (ui.Card pad=14 spacing=6 width=280 height=92 radius=14 bg=sub_bg border=rim action="popup:close" children=[
+      ui.Label text="No open windows" size=13 bold=true align=1 fg=fg,
+      ui.Label text="Launch an app from the Dock or Spotlight" size=11 align=1 fg=dim
+    ])
+
+  mut pw = win_w - 32
+  if pw > 680
+    pw = 680
+  if pw < 320
+    pw = 320
+  ui.Column spacing=0 pad=0 flex=1 children=[
+    ui.Spacer flex=1,
+    ui.Row spacing=0 pad=0 children=[
+      ui.Spacer flex=1,
+      ui.Card pad=18 spacing=12 width=pw radius=22 bg=(glass_card_bg s) border=rim action="popup:noop" children=[
+        ui.Row spacing=8 children=[
+          ui.Label text="Window Switcher" size=14 bold=true fg=fg,
+          ui.Spacer flex=1,
+          ui.Label text="${st.arbor.windows.length} windows" size=11 fg=dim
+        ],
+        ui.Flow spacing=10 pad=2 children=cards,
+        ui.Label text="Tab / Arrows to cycle  ·  Enter to focus  ·  Esc to cancel" size=11 align=1 fg=dim
+      ],
+      ui.Spacer flex=1
+    ],
+    ui.Spacer flex=1
   ]

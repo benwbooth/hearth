@@ -686,10 +686,10 @@ def load_dock_pins -> Array[String]
   home = (env.get "HOME") ?? "/tmp"
   xdg_state = (env.get "XDG_STATE_HOME") ?? "${home}/.local/state"
   cands = [
-    "${xdg_state}/quickshell/by-shell/hearth/pins.json",
-    "${home}/.local/state/quickshell/by-shell/hearth/pins.json",
+    "${config_dir}/pins.json",
     "${xdg_state}/hearth/pins.json",
-    "${config_dir}/pins.json"
+    "${xdg_state}/quickshell/by-shell/hearth/pins.json",
+    "${home}/.local/state/quickshell/by-shell/hearth/pins.json"
   ]
   for p in cands
     if fs.path_exists p
@@ -712,6 +712,16 @@ def load_dock_pins -> Array[String]
                 out.push mid
             return out
   default_pin_ids
+
+def save_dock_pins pins:Array[String] -> bool
+  dir = config_dir
+  _ = fs.mkdir_p dir
+  mut quoted: Array[String] = []
+  for id in pins
+    if not id.trim.is_empty
+      quoted.push (json.quote id)
+  payload = "{\n  \"pins\": [${string.join quoted ", "}]\n}\n"
+  (fs.write_text "${dir}/pins.json" payload).is_ok
 
 def default_dock_apps -> Array[DesktopApp]
   [
