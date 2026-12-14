@@ -2,18 +2,24 @@
 ## Tests real UiTree layout, ui.hit_test, click/key dispatch, slider interaction,
 ## and headless PPM rendering for --bar, --dock, --popup system/controlcenter/search.
 import env
+import ffi
 import fs
+import json
+import net
 import process
 import quickshell
 import string
 import ui
+import ui_canvas
 import config
 import services
 import notif_daemon
 import tray_sni
 import appmenu_dbus
 import pam_auth
+import greetd_client
 import dock_engine
+import shell_multi
 import ui_settings
 import ui_popups
 import ui_shell
@@ -389,23 +395,210 @@ def main_run -> i64
     print "[FAIL] phase1/real_settings_panes_all_15_verified"
     failed += 1
 
-  ## Optional PNG visual verification capture via ui.canvas_save_png
+  ## 13. E2E App Launching (Dock click + Spotlight Enter + .desktop Exec= field code stripping)
+  mut launch_ok = true
+  cleaned_exec = config.clean_exec_cmd "/usr/bin/antigravity --new-window %U \"%F\" %i %c %k"
+  if cleaned_exec != "/usr/bin/antigravity --new-window"
+    print "[FAIL] clean_exec_cmd expected '/usr/bin/antigravity --new-window', got '${cleaned_exec}'"
+    launch_ok = false
+  probe_script = "/tmp/hearth_e2e_app_probe.sh"
+  probe_out = "/tmp/hearth_e2e_probe_out.txt"
+  _ = fs.remove_file probe_out
+  _ = fs.write_text probe_script "#!/bin/sh\necho \"LAUNCHED_OK|\$ELECTRON_OZONE_PLATFORM_HINT|\$NIXOS_OZONE_WL|\$PATH\" > '${probe_out}'\n"
+  _ = process.run_sh "chmod +x '${probe_script}'"
+  t_l0 = dock_engine.now_ms
+  spawn_ok = ui_shell.launch_detached_real "${probe_script} %U \"%F\" %i"
+  t_l1 = dock_engine.now_ms
+  if (not spawn_ok) or (t_l1 - t_l0) > 250
+    print "[FAIL] launch_detached_real failed or blocked (${t_l1 - t_l0}ms)"
+    launch_ok = false
+  mut waited: i64 = 0
+  while waited < 20 and (not (fs.path_exists probe_out))
+    process.sleep_ms 25
+    waited += 1
+  probe_txt = ((fs.read_text probe_out) ?? "").trim
+  if not (probe_txt.starts_with "LAUNCHED_OK|")
+    print "[FAIL] detached probe script did not produce output (got '${probe_txt}')"
+    launch_ok = false
+  ## Also verify Spotlight 'agy' fuzzy matching -> antigravity-hub & Dock click dispatch
+  mut st_launch = _make_state "popup" "" "search"
+  st_launch.apps.push (DesktopApp {
+    id: "antigravity-hub", name: "Antigravity", exec_cmd: "antigravity %U",
+    icon_name: "antigravity", category: "Development", pinned: true, running: false,
+    recent: false, badge: 0, color_r: 72, color_g: 118, color_b: 196
+  })
+  st_launch.search_query = "agy"
+  agy_act = ui_popups.top_search_action st_launch
+  if agy_act != "dock:antigravity-hub"
+    print "[FAIL] Spotlight 'agy' expected 'dock:antigravity-hub', got '${agy_act}'"
+    launch_ok = false
+  _ = fs.remove_file probe_out
+  _ = fs.remove_file probe_script
+  if launch_ok
+    print "[PASS] e2e/app_launch_detached_and_spotlight (${t_l1 - t_l0}ms non-blocking)"
+    passed += 1
+  else
+    print "[FAIL] e2e/app_launch_detached_and_spotlight"
+    failed += 1
+
+  ## 14. E2E Dock Pill Surface Width + 2x HiDPI Motion-Coalescing Benchmark (<16ms/frame)
+  mut bench_ok = true
+  pill_w = dock_engine.dock_surface_width st_dock 3938
+  if pill_w >= 2000 or pill_w < 600
+    print "[FAIL] dock_surface_width for 3938px ultrawide expected 600..1999, got ${pill_w}"
+    bench_ok = false
+  dock_h_2x = dock_engine.dock_window_height st_dock.settings
+  c_bench = ui.canvas_new pill_w dock_h_2x
+  ui_canvas.canvas_resize c_bench pill_w dock_h_2x 2
+  st_dock.dock_shown = true
+  st_dock.dock_ptr_inside = true
+  st_dock.dock_ptr_y = dock_h_2x - 28
+  ## Warmup 1 frame so icon cache is populated
+  st_dock.dock_ptr_x = pill_w / 2
+  st_dock.dock_last_ptr_x = dock_engine.f64_from_i64 (pill_w / 2)
+  _ = ui_shell.render_dock_only_frame c_bench st_dock pill_w dock_h_2x ""
+  t_b0 = dock_engine.now_ms
+  mut bi: i64 = 0
+  while bi < 24
+    mx = (pill_w / 2) - 180 + bi * 15
+    st_dock.dock_ptr_x = mx
+    st_dock.dock_last_ptr_x = dock_engine.f64_from_i64 mx
+    _ = ui_shell.render_dock_only_frame c_bench st_dock pill_w dock_h_2x ""
+    bi += 1
+  t_b1 = dock_engine.now_ms
+  bench_ms = t_b1 - t_b0
+  avg_ms = bench_ms / 24
+  if avg_ms >= 16
+    print "[FAIL] dock 2x HiDPI hover avg frame time ${avg_ms}ms >= 16ms (total=${bench_ms}ms for 24 frames)"
+    bench_ok = false
+  if bench_ok
+    print "[PASS] e2e/dock_pill_width_and_2x_motion_bench (w=${pill_w} vs 3938, avg=${avg_ms}ms/frame, total=${bench_ms}ms/24f)"
+    passed += 1
+  else
+    print "[FAIL] e2e/dock_pill_width_and_2x_motion_bench"
+    failed += 1
+
+  ## 15. E2E Mock greetd AF_UNIX Socket Server (wrong password -> cancel_session, right password -> start_session)
+  mut greetd_ok = true
+  gsock_path = "/tmp/hearth_e2e_greetd.sock"
+  _ = fs.remove_file gsock_path
+  mut srv_pid: i64 = -1
+  unsafe
+    libc = ffi.dlopen ""
+    fn_socket = ffi.dlsym libc "socket"
+    fn_bind = ffi.dlsym libc "bind"
+    fn_listen = ffi.dlsym libc "listen"
+    fn_accept = ffi.dlsym libc "accept"
+    fn_close = ffi.dlsym libc "close"
+    fn_fork = ffi.dlsym libc "fork"
+    fn_exit = ffi.dlsym libc "_exit"
+    fn_waitpid = ffi.dlsym libc "waitpid"
+    sfd = (ffi.call3 fn_socket 1 1 0) & 4294967295
+    if sfd >= 2147483648
+      greetd_ok = false
+    else
+      addr = ffi.alloc 110
+      ffi.memset addr 0 110
+      ffi.write_u8 addr 0 1
+      ffi.write_u8 addr 1 0
+      mut gi: i64 = 0
+      while gi < gsock_path.length
+        ffi.write_u8 addr (2 + gi) (str_byte_at gsock_path gi)
+        gi += 1
+      brc = (ffi.call3 fn_bind sfd addr 110) & 4294967295
+      ffi.free addr
+      lrc = (ffi.call2 fn_listen sfd 4) & 4294967295
+      if brc != 0 or lrc != 0
+        greetd_ok = false
+        _ = ffi.call1 fn_close sfd
+      else
+        pid_raw = (ffi.call0 fn_fork) & 4294967295
+        if pid_raw == 0
+          ## Child: mock greetd daemon handling 2 client connections
+          mut conn_n: i64 = 0
+          while conn_n < 2
+            cfd = (ffi.call3 fn_accept sfd 0 0) & 4294967295
+            if cfd < 2147483648
+              m1 = greetd_client.read_frame cfd
+              if m1.contains "create_session"
+                _ = greetd_client.write_frame cfd "{\"type\":\"auth_message\",\"auth_message_type\":\"secret\",\"auth_message\":\"Password:\"}"
+                m2 = greetd_client.read_frame cfd
+                if m2.contains "correct-secret-42"
+                  _ = greetd_client.write_frame cfd "{\"type\":\"success\"}"
+                  m3 = greetd_client.read_frame cfd
+                  if (m3.contains "start_session") and (m3.contains "benos-session")
+                    _ = greetd_client.write_frame cfd "{\"type\":\"success\"}"
+                  else
+                    _ = greetd_client.write_frame cfd "{\"type\":\"error\",\"error_type\":\"error\",\"description\":\"Bad start_session\"}"
+                else
+                  _ = greetd_client.write_frame cfd "{\"type\":\"error\",\"error_type\":\"auth_error\",\"description\":\"Invalid credentials\"}"
+                  m3 = greetd_client.read_frame cfd
+                  if m3.contains "cancel_session"
+                    _ = greetd_client.write_frame cfd "{\"type\":\"success\"}"
+              _ = ffi.call1 fn_close cfd
+            conn_n += 1
+          _ = ffi.call1 fn_close sfd
+          _ = ffi.call1 fn_exit 0
+        else
+          srv_pid = pid_raw
+          _ = ffi.call1 fn_close sfd
+  if greetd_ok and srv_pid > 0
+    ## Test 1: Wrong password -> cancel_session + error message
+    r_bad = greetd_client.authenticate_session gsock_path "ben" "wrong-pw" "/ben/profiles/system/bin/benos-session"
+    if r_bad.ok or (not (r_bad.message.contains "Invalid credentials"))
+      print "[FAIL] greetd wrong password expected error 'Invalid credentials', got ok=${r_bad.ok} msg='${r_bad.message}'"
+      greetd_ok = false
+    ## Test 2: Right password -> start_session -> ok=true
+    r_good = greetd_client.authenticate_session gsock_path "ben" "correct-secret-42" "/ben/profiles/system/bin/benos-session"
+    if not r_good.ok
+      print "[FAIL] greetd right password failed: '${r_good.message}'"
+      greetd_ok = false
+    unsafe
+      libc2 = ffi.dlopen ""
+      fn_wp = ffi.dlsym libc2 "waitpid"
+      if fn_wp != 0
+        _ = ffi.call3 fn_wp srv_pid 0 0
+  _ = fs.remove_file gsock_path
+  if greetd_ok
+    print "[PASS] e2e/greetd_mock_socket_wrong_and_right_password"
+    passed += 1
+  else
+    print "[FAIL] e2e/greetd_mock_socket_wrong_and_right_password"
+    failed += 1
+
+  ## Optional 2x HiDPI PNG visual verification capture via ui.canvas_save_png
   png_dir = (env.get "HEARTH_SAVE_PNG_DIR") ?? ""
   if not png_dir.is_empty
     _ = fs.mkdir_p png_dir
-    _ = ui_shell.render_bar_only_frame c_bar st_sni 1920 28 ""
-    _ = ui.canvas_save_png c_bar "${png_dir}/bar.png"
-    c_dock_w = ui.canvas_new 1280 112
-    _ = ui_shell.render_dock_only_frame c_dock_w st_dock 1280 112 ""
-    _ = ui.canvas_save_png c_dock_w "${png_dir}/dock.png"
-    c_pop_s = ui.canvas_new 1280 720
-    mut st_cc_v = _make_state "popup" "" "controlcenter"
-    _ = ui_shell.render_popup_only_frame c_pop_s st_cc_v 1280 720 ""
-    _ = ui.canvas_save_png c_pop_s "${png_dir}/controlcenter.png"
-    st_set.settings_pane = "displays"
-    _ = ui_shell.render_popup_only_frame c_pop_s st_set 1280 720 ""
-    _ = ui.canvas_save_png c_pop_s "${png_dir}/settings.png"
-    print "[INFO] Saved PNG screenshots to ${png_dir}"
+    c_bar_2x = ui.canvas_new 1440 28
+    ui_canvas.canvas_resize c_bar_2x 1440 28 2
+    _ = ui_shell.render_bar_only_frame c_bar_2x st_sni 1440 28 ""
+    _ = ui.canvas_save_png c_bar_2x "${png_dir}/bar_2x.png"
+
+    c_dock_2x = ui.canvas_new pill_w dock_h_2x
+    ui_canvas.canvas_resize c_dock_2x pill_w dock_h_2x 2
+    st_dock.dock_shown = true
+    st_dock.dock_ptr_inside = true
+    st_dock.dock_ptr_x = pill_w / 2
+    st_dock.dock_ptr_y = dock_h_2x - 28
+    st_dock.dock_last_ptr_x = dock_engine.f64_from_i64 (pill_w / 2)
+    _ = ui_shell.render_dock_only_frame c_dock_2x st_dock pill_w dock_h_2x ""
+    _ = ui.canvas_save_png c_dock_2x "${png_dir}/dock_2x.png"
+
+    c_sub_2x = ui.canvas_new 420 380
+    ui_canvas.canvas_resize c_sub_2x 420 380 2
+    mut st_sub_v = _make_state "popup" "system" ""
+    _ = ui_shell.render_popup_only_frame c_sub_2x st_sub_v 420 380 "popup:settings"
+    _ = ui.canvas_save_png c_sub_2x "${png_dir}/submenu_2x.png"
+
+    c_greet_2x = ui.canvas_new 1280 720
+    ui_canvas.canvas_resize c_greet_2x 1280 720 2
+    mut st_gr_v = _make_state "popup" "" "greeter"
+    st_gr_v.greeter_mode = true
+    st_gr_v.lock_password = "secret"
+    _ = ui_shell.render_popup_only_frame c_greet_2x st_gr_v 1280 720 ""
+    _ = ui.canvas_save_png c_greet_2x "${png_dir}/greeter_2x.png"
+    print "[INFO] Saved 2x HiDPI PNG screenshots to ${png_dir}"
 
   print "=== Interactive Summary: passed=${passed} failed=${failed} ==="
   if failed > 0

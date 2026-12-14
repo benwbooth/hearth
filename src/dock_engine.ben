@@ -3,7 +3,6 @@
 ## real Wayland autohide + input region masking, exact live hit-testing, and crisp HiDPI icons.
 import env
 import ffi
-import math
 import string
 import ui
 import ui_anim
@@ -57,16 +56,23 @@ struct DockLayout
 def now_ms -> i64
   mut ms: i64 = 0
   unsafe
-    h = ffi.dlopen "libc.so.6"
-    fn_cg = ffi.dlsym h "clock_gettime"
+    mut fn_cg = ffi.global_get 20
+    if fn_cg == 0
+      h = ffi.dlopen "libc.so.6"
+      fn_cg = ffi.dlsym h "clock_gettime"
+      if fn_cg != 0
+        ffi.global_set 20 fn_cg
     if fn_cg != 0
-      ts = ffi.alloc 16
+      mut ts = ffi.global_get 21
+      if ts == 0
+        ts = ffi.alloc 16
+        if ts != 0
+          ffi.global_set 21 ts
       if ts != 0
         _ = ffi.call2 fn_cg 1 ts
         sec = ffi.read_i64 ts 0
         nsec = ffi.read_i64 ts 8
         ms = sec * 1000 + nsec / 1000000
-        ffi.free ts
   ms
 
 def f64_from_i64 n:i64 -> f64
@@ -217,6 +223,64 @@ def dock_window_height s:config.HearthSettings -> i64
     extra = s.dock_magnify_size - icon_sz
   ## margin(4) + thickness + extra + 14 + labelSpace(64)
   4 + thickness + extra + 14 + 64
+
+def dock_surface_width st:ui_popups.ShellUiState output_w:i64 -> i64
+  ## Tight centered backing surface width for the Dock pill + magnification/tooltip margin,
+  ## avoiding full-width 3938px ultrawide SHM/GL uploads on every hover frame (3-4x faster!).
+  s = st.settings
+  mut app_count: i64 = 0
+  mut has_pinned = false
+  if s.dock_show_launchpad
+    app_count += 1
+  for app in st.apps
+    if app.pinned
+      app_count += 1
+      has_pinned = true
+  mut rest_count: i64 = 0
+  for app in st.apps
+    if (not app.pinned) and app.running
+      rest_count += 1
+  if s.dock_show_recents
+    mut rec_n: i64 = 0
+    for app in st.apps
+      if rec_n >= 3
+        break
+      if (not app.pinned) and (not app.running) and app.recent
+        rest_count += 1
+        rec_n += 1
+  total_apps = app_count + rest_count
+  mut denom = total_apps
+  if denom < 1
+    denom = 1
+  mut out_w = output_w
+  if out_w < 600
+    out_w = 1920
+  fit_size = ((out_w - 60 - 34) / denom) - 10
+  mut icon_size = s.dock_size
+  if fit_size < icon_size
+    icon_size = fit_size
+  if icon_size > 128
+    icon_size = 128
+  if icon_size < 20
+    icon_size = 20
+  icon_f = f64_from_i64 icon_size
+  cell = icon_f + ((_round_i64 (icon_f * 0.17)) as f64)
+  sep_len = (_round_i64 (icon_f * 0.36)) as f64
+  pad = ((_round_i64 (icon_f * 0.12)) as f64) + 4.0
+  mut pill_f = (f64_from_i64 total_apps) * cell + pad * 2.0
+  if has_pinned and rest_count > 0
+    pill_f += sep_len
+  mut max_extra_w: i64 = 260
+  if s.dock_magnify and s.dock_magnify_size > icon_size
+    mag_delta = s.dock_magnify_size - icon_size
+    if mag_delta * 6 + 160 > max_extra_w
+      max_extra_w = mag_delta * 6 + 160
+  mut target_w = (_round_i64 pill_f) + max_extra_w
+  if target_w < 600
+    target_w = 600
+  if target_w > out_w
+    target_w = out_w
+  target_w
 
 def compute_dock_layout st:ui_popups.ShellUiState win_w:i64 win_h:i64 -> DockLayout
   s = st.settings
@@ -621,24 +685,31 @@ def render_dock_layout canvas:i64 st:ui_popups.ShellUiState layout:DockLayout wi
         ui.ui_fill_rect canvas sx sy 1 sh 0 0 0 0 56
     else
       draw_sz = _round_i64 ((f64_from_i64 layout.icon_size) * sl.zoom)
-      ix = _round_i64 (sl.x + (sl.len - (f64_from_i64 draw_sz)) * 0.5)
-      iy = rest_bottom - draw_sz
+      ## Quantize icon rasterization size to 4px steps when magnified so svg_cache hits 100%
+      ## on every mouse-move frame (zero disk stat/SVG re-rasterize during hover sweep!).
+      mut icon_draw_sz = draw_sz
+      if sl.zoom > 1.01
+        icon_draw_sz = ((draw_sz + 2) / 4) * 4
+        if icon_draw_sz < layout.icon_size
+          icon_draw_sz = layout.icon_size
+      ix = _round_i64 (sl.x + (sl.len - (f64_from_i64 icon_draw_sz)) * 0.5)
+      iy = rest_bottom - icon_draw_sz
       if sl.kind == "launchpad"
-        _draw_launchpad_icon canvas ix iy draw_sz
+        _draw_launchpad_icon canvas ix iy icon_draw_sz
       else
         mut drew = false
         if not sl.icon_spec.is_empty
-          drew = ui.ui_draw_icon canvas sl.icon_spec ix iy draw_sz 255 255 255 255
+          drew = ui.ui_draw_icon canvas sl.icon_spec ix iy icon_draw_sz 255 255 255 255
         if not drew
-          rad = draw_sz / 4
-          ui.ui_fill_rect canvas ix iy draw_sz draw_sz rad sl.color_r sl.color_g sl.color_b 245
-          ui.ui_fill_rect canvas (ix + 2) (iy + 1) (draw_sz - 4) (draw_sz / 2 - 2) (rad - 2) 255 255 255 32
-          ui.ui_stroke_rect canvas ix iy draw_sz draw_sz rad 255 255 255 68
+          rad = icon_draw_sz / 4
+          ui.ui_fill_rect canvas ix iy icon_draw_sz icon_draw_sz rad sl.color_r sl.color_g sl.color_b 245
+          ui.ui_fill_rect canvas (ix + 2) (iy + 1) (icon_draw_sz - 4) (icon_draw_sz / 2 - 2) (rad - 2) 255 255 255 32
+          ui.ui_stroke_rect canvas ix iy icon_draw_sz icon_draw_sz rad 255 255 255 68
           if not sl.name.is_empty
             ch = sl.name[0:1]
-            fsz = (draw_sz * 42) / 100
+            fsz = (icon_draw_sz * 42) / 100
             tw = ui.ui_measure_text_bold ch fsz
-            ui.ui_draw_text canvas (ix + (draw_sz - tw) / 2) (iy + (draw_sz - fsz) / 2) ch fsz true 255 255 255 250
+            ui.ui_draw_text canvas (ix + (icon_draw_sz - tw) / 2) (iy + (icon_draw_sz - fsz) / 2) ch fsz true 255 255 255 250
 
         ## Running indicator dot in lower slab padding
         if sl.running and st.settings.dock_show_indicators

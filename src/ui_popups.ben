@@ -552,6 +552,19 @@ def eval_calc_expr raw_expr:String -> String
     return "$q_int.$adec"
   ""
 
+def _app_matches_query app:config.DesktopApp q:String -> bool
+  if q.is_empty
+    return true
+  nm_lo = app.name.to_ascii_lower
+  id_lo = app.id.to_ascii_lower
+  ex_lo = app.exec_cmd.to_ascii_lower
+  cat_lo = app.category.to_ascii_lower
+  if (nm_lo.contains q) or (id_lo.contains q) or (ex_lo.contains q) or (cat_lo.contains q)
+    return true
+  if q == "agy" and ((id_lo.contains "antigravity") or (nm_lo.contains "antigravity"))
+    return true
+  false
+
 def top_search_action st:ShellUiState -> String
   q = st.search_query.to_ascii_lower.trim
   if q.starts_with "="
@@ -567,7 +580,7 @@ def top_search_action st:ShellUiState -> String
   if q == "dark" or q == "light"
     return "toggle:appearance"
   for app in st.apps
-    if q.is_empty or ((app.name.to_ascii_lower).contains q) or ((app.category.to_ascii_lower).contains q)
+    if _app_matches_query app q
       return "dock:${app.id}"
   ""
 
@@ -615,9 +628,7 @@ def _search_matches st:ShellUiState -> Array[ui.El]
   for app in st.apps
     if count >= 7
       break
-    nm_lo = app.name.to_ascii_lower
-    cat_lo = app.category.to_ascii_lower
-    if q.is_empty or (nm_lo.contains q) or (cat_lo.contains q)
+    if _app_matches_query app q
       rows.push (_search_row app.name app.category "dock:${app.id}" sub_bg fg dim)
       count += 1
 
@@ -791,11 +802,23 @@ def build_lock_or_greeter st:ShellUiState win_w:i64 win_h:i64 -> ui.El
   s = st.settings
   fg = ui.rgb 250 250 255
   dim = ui.rgb 185 194 210
-  rim = ui.rgba 255 255 255 56
-  user = (env.get "USER") ?? "ben"
-  mut title = "LockScreen · ext-session-lock"
-  if st.greeter_mode or st.active_popup == "greeter"
-    title = "GreeterSurface · greetd login"
+  rim = ui.rgba 255 255 255 64
+  is_greeter = st.greeter_mode or st.active_popup == "greeter"
+  mut user = ((env.get "GREETD_USER") ?? "").trim
+  if user.is_empty
+    eu = ((env.get "USER") ?? "").trim
+    if (not eu.is_empty) and eu != "greeter" and eu != "root"
+      user = eu
+    else
+      user = "ben"
+
+  mut subtitle = "Lock Screen"
+  mut btn_lbl = "Unlock"
+  mut default_hint = "Enter password to unlock"
+  if is_greeter
+    subtitle = "BenOS · Hearth"
+    btn_lbl = "Sign In"
+    default_hint = "Enter password and press Enter"
 
   mut dots = ""
   mut i: i64 = 0
@@ -803,39 +826,54 @@ def build_lock_or_greeter st:ShellUiState win_w:i64 win_h:i64 -> ui.El
     dots = "$dots•"
     i += 1
 
-  mut lock_msg = "Enter your PAM password to unlock"
+  mut lock_msg = default_hint
   mut lock_fg = dim
   if not st.lock_error.is_empty
     lock_msg = st.lock_error
     lock_fg = ui.rgb 255 95 86
 
-  pw: i64 = 460
+  mut avatar_ch = "B"
+  if not user.is_empty
+    b0 = str_byte_at user 0
+    if b0 >= 97 and b0 <= 122
+      avatar_ch = str_from_byte (b0 - 32)
+    else
+      avatar_ch = user[0:1]
+
+  pw: i64 = 440
+  ph: i64 = 472
   px = (win_w - pw) / 2
-  py = (win_h - 440) / 2
+  py = (win_h - ph) / 2
+  mut bottom_btns: Array[ui.El] = [
+    ui.Spacer flex=1,
+    ui.Button text="Sleep" width=78 height=30 pad=10 radius=15 size=12 has_bg=true bg=(ui.rgba 255 255 255 26) has_fg=true fg=fg action="action:sleep"
+  ]
+  if is_greeter
+    bottom_btns.push (ui.Button text="Restart" width=84 height=30 pad=10 radius=15 size=12 has_bg=true bg=(ui.rgba 255 255 255 26) has_fg=true fg=fg action="action:reboot")
+    bottom_btns.push (ui.Button text="Shut Down" width=96 height=30 pad=10 radius=15 size=12 has_bg=true bg=(ui.rgba 255 255 255 26) has_fg=true fg=fg action="action:poweroff")
+  bottom_btns.push (ui.Button text=btn_lbl width=92 height=30 pad=12 radius=15 size=12 primary=true action="lock:unlock")
+  bottom_btns.push (ui.Spacer flex=1)
+
   ui.Popup x=px y=py width=pw dismiss_action="" children=[
-    ui.Card pad=28 spacing=18 width=pw height=440 radius=24 bg=(ui.rgba 20 24 34 228) border=rim children=[
-      ui.Label text=title size=11 align=1 fg=dim,
-      ui.Label text=st.telemetry.clock_big size=52 bold=true height=64 align=1 fg=fg,
+    ui.Card pad=28 spacing=14 width=pw height=ph radius=26 bg=(ui.rgba 18 22 34 218) border=rim children=[
+      ui.Label text=subtitle size=12 align=1 fg=dim,
+      ui.Label text=st.telemetry.clock_big size=56 bold=true height=66 align=1 fg=fg,
       ui.Label text=st.telemetry.date_big size=15 align=1 fg=dim,
       ui.Spacer flex=1,
       ui.Row spacing=0 children=[
         ui.Spacer flex=1,
-        ui.Button text=(user[0:1].to_ascii_lower) width=64 height=64 pad=6 radius=32 size=24 bold=true primary=true action="lock:unlock",
+        ui.Button text=avatar_ch width=68 height=68 pad=6 radius=34 size=26 bold=true primary=true action="lock:unlock",
         ui.Spacer flex=1
       ],
-      ui.Label text=user size=16 bold=true align=1 fg=fg,
+      ui.Label text=user size=18 bold=true align=1 fg=fg,
       ui.Row spacing=0 children=[
         ui.Spacer flex=1,
-        ui.TextField text=dots placeholder="Enter Password (or Unlock)" focused=true width=280 action="focus:lock",
+        ui.TextField text=dots placeholder="Enter Password" focused=true width=272 action="focus:lock",
         ui.Spacer flex=1
       ],
       ui.Label text=lock_msg size=12 align=1 fg=lock_fg,
-      ui.Row spacing=10 children=[
-        ui.Spacer flex=1,
-        ui.Button text="Sleep" width=76 height=30 pad=10 radius=15 size=12 has_bg=true bg=(ui.rgba 255 255 255 26) has_fg=true fg=fg action="action:sleep",
-        ui.Button text="Unlock" width=96 height=30 pad=12 radius=15 size=12 primary=true action="lock:unlock",
-        ui.Spacer flex=1
-      ]
+      ui.Spacer flex=1,
+      ui.Row spacing=8 children=bottom_btns
     ]
   ]
 

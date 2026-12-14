@@ -730,16 +730,29 @@ def default_dock_apps -> Array[DesktopApp]
     DesktopApp { id: "tessera", name: "Tessera", exec_cmd: "tessera", icon_name: "utilities-terminal", category: "Development", pinned: true, running: false, recent: false, badge: 0, color_r: 52, color_g: 62, color_b: 82 }
   ]
 
-def _clean_exec_cmd raw:String -> String
+def clean_exec_cmd raw:String -> String
+  ## Strip all freedesktop Desktop Entry Exec= field codes (quoted and unquoted)
   mut s = raw.trim
-  s = s.replace " %U" ""
-  s = s.replace " %u" ""
-  s = s.replace " %F" ""
-  s = s.replace " %f" ""
-  s = s.replace " %i" ""
-  s = s.replace " %c" ""
-  s = s.replace " %k" ""
+  codes = [
+    "\"%U\"", "'%U'", "\"%u\"", "'%u'", "\"%F\"", "'%F'", "\"%f\"", "'%f'",
+    "\"%i\"", "'%i'", "\"%c\"", "'%c'", "\"%k\"", "'%k'", "\"%d\"", "'%d'",
+    "\"%D\"", "'%D'", "\"%n\"", "'%n'", "\"%N\"", "'%N'", "\"%v\"", "'%v'", "\"%m\"", "'%m'",
+    " %U", "\t%U", " %u", "\t%u", " %F", "\t%F", " %f", "\t%f",
+    " %i", "\t%i", " %c", "\t%c", " %k", "\t%k", " %d", "\t%d",
+    " %D", "\t%D", " %n", "\t%n", " %N", "\t%N", " %v", "\t%v", " %m", "\t%m"
+  ]
+  for c in codes
+    s = s.replace c ""
+  ## Also handle trailing or standalone field codes without leading space
+  tail_codes = ["%U", "%u", "%F", "%f", "%i", "%c", "%k", "%d", "%D", "%n", "%N", "%v", "%m"]
+  for tc in tail_codes
+    if s.ends_with tc
+      s = s[0:(s.length - tc.length)].trim
+  s = s.replace "%%" "%"
   s.trim
+
+def _clean_exec_cmd raw:String -> String
+  clean_exec_cmd raw
 
 def _parse_desktop_file path:String -> Option[DesktopApp]
   txt = (fs.read_text path) ?? ""

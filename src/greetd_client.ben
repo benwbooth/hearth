@@ -1,0 +1,210 @@
+## Hearth Desktop Shell — Real `greetd` IPC Login Client (`GREETD_SOCK`)
+## 100% Pure BenLang speaking the standard greetd AF_UNIX wire protocol:
+##   [u32 little-endian payload length][UTF-8 JSON payload]
+## Flow:
+##   1. {"type":"create_session","username":"<user>"}
+##   2. Loop while "auth_message" -> {"type":"post_auth_message_response","response":"<password>"}
+##   3. On "success" -> {"type":"start_session","cmd":["<session_cmd>"],"env":[]}
+##   4. On "error"   -> {"type":"cancel_session"} and return error description
+import env
+import ffi
+import fs
+import json
+import net
+import string
+
+struct GreetdResult
+  ok: bool
+  message: String
+
+def default_session_cmd -> String
+  c = ((env.get "GREETD_SESSION_CMD") ?? "").trim
+  if not c.is_empty
+    return c
+  "/ben/profiles/system/bin/benos-session"
+
+def default_greeter_user -> String
+  u = ((env.get "GREETD_USER") ?? "").trim
+  if not u.is_empty
+    return u
+  eu = ((env.get "USER") ?? "").trim
+  if (not eu.is_empty) and eu != "greeter" and eu != "root"
+    return eu
+  "ben"
+
+def socket_path -> String
+  ((env.get "GREETD_SOCK") ?? "").trim
+
+def _write_exact fd:i64 buf:i64 total:i64 -> bool
+  if fd < 0 or buf == 0 or total <= 0
+    return false
+  mut sent: i64 = 0
+  unsafe
+    libc = ffi.dlopen ""
+    fn_write = ffi.dlsym libc "write"
+    if fn_write == 0
+      return false
+    while sent < total
+      n = ffi.call3 fn_write fd (buf + sent) (total - sent)
+      if n <= 0
+        return false
+      sent += n
+  true
+
+def _read_exact fd:i64 buf:i64 total:i64 -> bool
+  if fd < 0 or buf == 0 or total <= 0
+    return false
+  mut got: i64 = 0
+  unsafe
+    libc = ffi.dlopen ""
+    fn_read = ffi.dlsym libc "read"
+    if fn_read == 0
+      return false
+    while got < total
+      n = ffi.call3 fn_read fd (buf + got) (total - got)
+      if n <= 0
+        return false
+      got += n
+  true
+
+## Writes one length-prefixed greetd IPC frame (4-byte LE u32 length + UTF-8 JSON).
+def write_frame fd:i64 payload:String -> bool
+  plen = payload.length
+  if fd < 0 or plen <= 0 or plen > 65536
+    return false
+  mut ok = false
+  unsafe
+    buf = ffi.alloc (4 + plen)
+    if buf != 0
+      ffi.write_u8 buf 0 (plen & 255)
+      ffi.write_u8 buf 1 ((plen / 256) & 255)
+      ffi.write_u8 buf 2 ((plen / 65536) & 255)
+      ffi.write_u8 buf 3 ((plen / 16777216) & 255)
+      mut i: i64 = 0
+      while i < plen
+        ffi.write_u8 buf (4 + i) (str_byte_at payload i)
+        i += 1
+      ok = _write_exact fd buf (4 + plen)
+      ffi.free buf
+  ok
+
+## Reads one length-prefixed greetd IPC frame (4-byte LE u32 length + UTF-8 JSON).
+def read_frame fd:i64 -> String
+  if fd < 0
+    return ""
+  mut out = ""
+  unsafe
+    hdr = ffi.alloc 4
+    if hdr != 0
+      if _read_exact fd hdr 4
+        b0 = ffi.read_u8 hdr 0
+        b1 = ffi.read_u8 hdr 1
+        b2 = ffi.read_u8 hdr 2
+        b3 = ffi.read_u8 hdr 3
+        plen = b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+        if plen > 0 and plen <= 65536
+          body = ffi.alloc (plen + 1)
+          if body != 0
+            if _read_exact fd body plen
+              ffi.write_u8 body plen 0
+              out = ffi.read_cstr body
+            ffi.free body
+      ffi.free hdr
+  out
+
+def _cancel_and_close fd:i64 -> ()
+  if fd >= 0
+    _ = write_frame fd "{\"type\":\"cancel_session\"}"
+    _ = read_frame fd
+    net.unix_close fd
+
+## Authenticates `username` + `password` with `greetd` over `GREETD_SOCK` and starts `session_cmd`.
+def authenticate_session sock_in:String username:String password:String session_cmd_in:String="" -> GreetdResult
+  if password.is_empty
+    return GreetdResult { ok: false, message: "Password required" }
+  mut sp = sock_in.trim
+  if sp.is_empty
+    sp = socket_path
+  if sp.is_empty or (not (fs.path_exists sp))
+    return GreetdResult { ok: false, message: "greetd socket unavailable (GREETD_SOCK)" }
+
+  mut user = username.trim
+  if user.is_empty
+    user = default_greeter_user
+  mut scmd = session_cmd_in.trim
+  if scmd.is_empty
+    scmd = default_session_cmd
+
+  fd = net.unix_connect sp 4000
+  if fd < 0
+    return GreetdResult { ok: false, message: "Failed to connect to greetd socket" }
+
+  ## 1. create_session
+  req1 = "{\"type\":\"create_session\",\"username\":${json.quote user}}"
+  if not (write_frame fd req1)
+    net.unix_close fd
+    return GreetdResult { ok: false, message: "Failed to send create_session" }
+
+  mut sent_pw = false
+  mut round: i64 = 0
+  while round < 8
+    round += 1
+    raw = read_frame fd
+    if raw.is_empty
+      net.unix_close fd
+      return GreetdResult { ok: false, message: "Empty response from greetd" }
+    j = json.parse raw
+    rtype = (j.get "type").as_str ?? ""
+
+    if rtype == "auth_message"
+      mtype = (j.get "auth_message_type").as_str ?? ""
+      if mtype == "secret" or mtype == "visible"
+        mut resp_json = "{\"type\":\"post_auth_message_response\"}"
+        if not sent_pw
+          resp_json = "{\"type\":\"post_auth_message_response\",\"response\":${json.quote password}}"
+          sent_pw = true
+        if not (write_frame fd resp_json)
+          net.unix_close fd
+          return GreetdResult { ok: false, message: "Failed to send auth response" }
+      else
+        ## "info" or "error" message from PAM — acknowledge with empty response
+        if not (write_frame fd "{\"type\":\"post_auth_message_response\"}")
+          net.unix_close fd
+          return GreetdResult { ok: false, message: "Failed to acknowledge auth message" }
+    elif rtype == "success"
+      ## 3. start_session
+      ## Split session command by spaces if arguments were provided
+      mut cmd_parts: Array[String] = []
+      for tok in scmd.split " "
+        t = tok.trim
+        if not t.is_empty
+          cmd_parts.push (json.quote t)
+      if cmd_parts.is_empty
+        cmd_parts.push (json.quote "/ben/profiles/system/bin/benos-session")
+      start_req = "{\"type\":\"start_session\",\"cmd\":[${string.join cmd_parts ","}],\"env\":[]}"
+      if not (write_frame fd start_req)
+        _cancel_and_close fd
+        return GreetdResult { ok: false, message: "Failed to send start_session" }
+      sraw = read_frame fd
+      sj = json.parse sraw
+      stype = (sj.get "type").as_str ?? ""
+      if stype == "success"
+        net.unix_close fd
+        return GreetdResult { ok: true, message: "Session started" }
+      mut sdesc = (sj.get "description").as_str ?? ""
+      if sdesc.is_empty
+        sdesc = "Failed to start session"
+      _cancel_and_close fd
+      return GreetdResult { ok: false, message: sdesc }
+    elif rtype == "error"
+      mut desc = (j.get "description").as_str ?? ""
+      if desc.is_empty
+        desc = "Incorrect password"
+      _cancel_and_close fd
+      return GreetdResult { ok: false, message: desc }
+    else
+      _cancel_and_close fd
+      return GreetdResult { ok: false, message: "Unexpected greetd response: ${rtype}" }
+
+  _cancel_and_close fd
+  GreetdResult { ok: false, message: "Authentication timed out" }

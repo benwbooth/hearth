@@ -48,6 +48,25 @@ def _sync_notif_recs recs:Array[notif_daemon.NotifRecord] -> Array[services.Noti
     out.push (NotificationItem { id: r.id, app: r.app, summary: r.summary, body: r.body, time_str: r.time_str, urgent: r.urgent })
   out
 
+def effective_scale sid:i64 -> i64
+  env_sc = string.parse_i64 ((env.get "HEARTH_SCALE") ?? "") 0
+  if env_sc >= 1 and env_sc <= 4
+    return env_sc
+  mut sc: i64 = 1
+  if sid >= 0
+    sc120 = ui.layer_scale_120 sid
+    sc = ui.layer_scale sid
+    ## Always render at >=2x whenever fractional scale > 100% (e.g. 130% = 156/120)
+    ## so FreeType AA and rounded corners downscale crisply instead of blocky 1x upscaling!
+    if sc120 > 120 and sc < 2
+      sc = 2
+  wsc = ui.window_scale
+  if wsc > sc
+    sc = wsc
+  if sc < 1
+    sc = 1
+  sc
+
 def _ensure_canvas canvas:i64 w:i64 h:i64 sc:i64 -> i64
   mut cw = w
   mut ch = h
@@ -126,24 +145,26 @@ def run_unified_shell inout st:ui_popups.ShellUiState inout nd:notif_daemon.Noti
     bar_w = 1920
   if bar_h < 20
     bar_h = 28
-  mut bar_sc = ui.layer_scale bar_sid
+  mut bar_sc = effective_scale bar_sid
   bar_canvas = _ensure_canvas 0 bar_w bar_h bar_sc
 
+  init_dock_w = dock_engine.dock_surface_width st bar_w
   init_dock_h = dock_engine.dock_window_height st.settings
   mut last_dock_ez = _dock_excl_zone st.settings
-  dock_sid = ui.layer_create "hearth-dock" 2 14 last_dock_ez 0 init_dock_h 0
+  ## anchor=2 (bottom-centered pill width instead of full 3938px ultrawide output!)
+  dock_sid = ui.layer_create "hearth-dock" 2 2 last_dock_ez init_dock_w init_dock_h 0
   st.dock_sid = dock_sid
-  mut dock_w = bar_w
+  mut dock_w = init_dock_w
   mut dock_h = init_dock_h
   mut dock_sc = bar_sc
   if dock_sid >= 0
-    dock_w = ui.layer_width dock_sid
-    dock_h = ui.layer_height dock_sid
-    dock_sc = ui.layer_scale dock_sid
-  if dock_w < 200
-    dock_w = bar_w
-  if dock_h < 40
-    dock_h = init_dock_h
+    cfg_dw = ui.layer_width dock_sid
+    cfg_dh = ui.layer_height dock_sid
+    if cfg_dw >= 200
+      dock_w = cfg_dw
+    if cfg_dh >= 40
+      dock_h = cfg_dh
+    dock_sc = effective_scale dock_sid
   mut dock_canvas: i64 = 0
   if dock_sid >= 0
     dock_canvas = _ensure_canvas 0 dock_w dock_h dock_sc
@@ -198,6 +219,11 @@ def run_unified_shell inout st:ui_popups.ShellUiState inout nd:notif_daemon.Noti
   mut last_notif_id: i64 = 0
   if notif_recs.length > 0
     last_notif_id = notif_recs[0].id
+  mut status_dirty = true
+  mut last_dock_render_ms: i64 = 0
+  mut dock_motion_deferred = false
+  mut pending_ev: i64 = -999
+  mut pending_esid: i64 = -1
 
   rdir = config.runtime_hearth_dir
   cmd_path = "${rdir}/cmd"
@@ -221,16 +247,18 @@ def run_unified_shell inout st:ui_popups.ShellUiState inout nd:notif_daemon.Noti
           popup_w = bar_w
         if popup_h < 200
           popup_h = 1080
-        popup_sc = ui.layer_scale popup_sid
+        popup_sc = effective_scale popup_sid
         popup_canvas = _ensure_canvas popup_canvas popup_w popup_h popup_sc
         popup_dirty = true
         bar_dirty = true
+        status_dirty = true
     elif (not want_popup) and popup_sid >= 0
       ui.layer_destroy popup_sid
       popup_sid = -1
       popup_hovered = ""
       bar_dirty = true
       dock_dirty = dock_sid >= 0
+      status_dirty = true
 
     if want_banner and banner_sid < 0
       banner_sid = ui.layer_create "hearth-notif-banner" 3 9 0 380 148 0
@@ -241,13 +269,15 @@ def run_unified_shell inout st:ui_popups.ShellUiState inout nd:notif_daemon.Noti
           banner_w = 380
         if banner_h < 60
           banner_h = 148
-        banner_sc = ui.layer_scale banner_sid
+        banner_sc = effective_scale banner_sid
         banner_canvas = _ensure_canvas banner_canvas banner_w banner_h banner_sc
         banner_dirty = true
+        status_dirty = true
     elif (not want_banner) and banner_sid >= 0
       ui.layer_destroy banner_sid
       banner_sid = -1
       banner_hovered = ""
+      status_dirty = true
 
     if want_osd and osd_sid < 0
       osd_sid = ui.layer_create "hearth-osd" 3 2 0 328 86 0
@@ -258,12 +288,14 @@ def run_unified_shell inout st:ui_popups.ShellUiState inout nd:notif_daemon.Noti
           osd_w = 328
         if osd_h < 50
           osd_h = 86
-        osd_sc = ui.layer_scale osd_sid
+        osd_sc = effective_scale osd_sid
         osd_canvas = _ensure_canvas osd_canvas osd_w osd_h osd_sc
         osd_dirty = true
+        status_dirty = true
     elif (not want_osd) and osd_sid >= 0
       ui.layer_destroy osd_sid
       osd_sid = -1
+      status_dirty = true
 
     if want_switcher and switcher_sid < 0
       switcher_sid = ui.layer_create "hearth-switcher" 3 0 0 700 260 1
@@ -274,13 +306,15 @@ def run_unified_shell inout st:ui_popups.ShellUiState inout nd:notif_daemon.Noti
           switcher_w = 700
         if switcher_h < 160
           switcher_h = 260
-        switcher_sc = ui.layer_scale switcher_sid
+        switcher_sc = effective_scale switcher_sid
         switcher_canvas = _ensure_canvas switcher_canvas switcher_w switcher_h switcher_sc
         switcher_dirty = true
+        status_dirty = true
     elif (not want_switcher) and switcher_sid >= 0
       ui.layer_destroy switcher_sid
       switcher_sid = -1
       switcher_hovered = ""
+      status_dirty = true
 
     ## Dynamic Dock exclusive zone sync (zero settings.json desync!)
     if dock_sid >= 0 and (last_dock_ah != st.settings.dock_autohide or last_dock_sz != st.settings.dock_size)
@@ -294,17 +328,27 @@ def run_unified_shell inout st:ui_popups.ShellUiState inout nd:notif_daemon.Noti
         st.dock_shown = true
       dock_dirty = true
 
-    ## B. Render any dirty surfaces
-    if bar_dirty or dock_dirty or popup_dirty or banner_dirty or osd_dirty or switcher_dirty
+    ## B. Render any dirty surfaces (cap Dock motion redraws to <=60fps, zero disk I/O per frame!)
+    mut do_dock_render = dock_dirty and dock_sid >= 0
+    if do_dock_render and dock_motion_deferred
+      now_r = dock_engine.now_ms
+      elapsed_r = now_r - last_dock_render_ms
+      if elapsed_r >= 0 and elapsed_r < 16
+        do_dock_render = false
+        ui_anim.request_repaint_after (16 - elapsed_r)
+
+    if bar_dirty or do_dock_render or popup_dirty or banner_dirty or osd_dirty or switcher_dirty
       ui_anim.repaint_begin_frame
       if bar_dirty
         bar_tree = ui_shell.render_bar_only_frame bar_canvas st bar_w bar_h bar_hovered
         _ = ui.layer_present bar_sid bar_canvas
         bar_dirty = false
-      if dock_dirty and dock_sid >= 0
+      if do_dock_render
         dock_layout = ui_shell.render_dock_only_frame dock_canvas st dock_w dock_h dock_hovered
         _ = ui.layer_present dock_sid dock_canvas
         dock_dirty = false
+        dock_motion_deferred = false
+        last_dock_render_ms = dock_engine.now_ms
       if popup_dirty and popup_sid >= 0
         popup_tree = ui_shell.render_popup_only_frame popup_canvas st popup_w popup_h popup_hovered
         _ = ui.layer_present popup_sid popup_canvas
@@ -321,15 +365,26 @@ def run_unified_shell inout st:ui_popups.ShellUiState inout nd:notif_daemon.Noti
         switcher_tree = ui_shell.render_switcher_frame switcher_canvas st switcher_w switcher_h switcher_hovered
         _ = ui.layer_present switcher_sid switcher_canvas
         switcher_dirty = false
+    if status_dirty
       _write_surface_status bar_sid dock_sid popup_sid banner_sid osd_sid switcher_sid st
+      status_dirty = false
 
     ## C. Wait for next Wayland event or timer/animation wakeup
-    mut wait_ms: i64 = 250
-    anim_ms = ui_anim.next_repaint_timeout_ms
-    if anim_ms >= 0 and anim_ms < wait_ms
-      wait_ms = anim_ms
-    ev = ui.window_wait_event_timeout wait_ms
-    esid = ui.event_surface_id
+    mut ev: i64 = 0
+    mut esid: i64 = -1
+    mut anim_ms: i64 = -1
+    if pending_ev != -999
+      ev = pending_ev
+      esid = pending_esid
+      pending_ev = -999
+      pending_esid = -1
+    else
+      mut wait_ms: i64 = 250
+      anim_ms = ui_anim.next_repaint_timeout_ms
+      if anim_ms >= 0 and anim_ms < wait_ms
+        wait_ms = anim_ms
+      ev = ui.window_wait_event_timeout wait_ms
+      esid = ui.event_surface_id
 
     if ev == -1
       st.should_quit = true
@@ -584,7 +639,8 @@ def run_unified_shell inout st:ui_popups.ShellUiState inout nd:notif_daemon.Noti
         if (act.starts_with "dock:") and act != "dock:frame" and act != "dock:launchpad" and act != "dock:screenshot" and act != "dock:lock"
           aid = act[5:]
           st.dock_ctx_app = aid
-          st.dock_ctx_x = dock_engine.dock_slot_center_x dock_layout aid mx
+          dock_off_x = (bar_w - dock_w) / 2
+          st.dock_ctx_x = dock_off_x + (dock_engine.dock_slot_center_x dock_layout aid mx)
           st.active_menu = ""
           st.active_popup = "dock_ctx"
           popup_dirty = true
@@ -594,63 +650,69 @@ def run_unified_shell inout st:ui_popups.ShellUiState inout nd:notif_daemon.Noti
       if esid == bar_sid
         nw = ui.layer_width bar_sid
         nh = ui.layer_height bar_sid
-        nsc = ui.layer_scale bar_sid
+        nsc = effective_scale bar_sid
         if nw >= 200 and nh >= 20
           bar_w = nw
           bar_h = nh
           bar_sc = nsc
           _ = _ensure_canvas bar_canvas bar_w bar_h bar_sc
           bar_dirty = true
+          status_dirty = true
       elif esid == dock_sid and dock_sid >= 0
         nw = ui.layer_width dock_sid
         nh = ui.layer_height dock_sid
-        nsc = ui.layer_scale dock_sid
+        nsc = effective_scale dock_sid
         if nw >= 200 and nh >= 20
           dock_w = nw
           dock_h = nh
           dock_sc = nsc
           _ = _ensure_canvas dock_canvas dock_w dock_h dock_sc
           dock_dirty = true
+          status_dirty = true
       elif esid == popup_sid and popup_sid >= 0
         nw = ui.layer_width popup_sid
         nh = ui.layer_height popup_sid
-        nsc = ui.layer_scale popup_sid
+        nsc = effective_scale popup_sid
         if nw >= 200 and nh >= 20
           popup_w = nw
           popup_h = nh
           popup_sc = nsc
           _ = _ensure_canvas popup_canvas popup_w popup_h popup_sc
           popup_dirty = true
+          status_dirty = true
       elif esid == banner_sid and banner_sid >= 0
         nw = ui.layer_width banner_sid
         nh = ui.layer_height banner_sid
-        nsc = ui.layer_scale banner_sid
+        nsc = effective_scale banner_sid
         if nw >= 120 and nh >= 40
           banner_w = nw
           banner_h = nh
           banner_sc = nsc
           _ = _ensure_canvas banner_canvas banner_w banner_h banner_sc
           banner_dirty = true
+          status_dirty = true
       elif esid == osd_sid and osd_sid >= 0
         nw = ui.layer_width osd_sid
         nh = ui.layer_height osd_sid
-        nsc = ui.layer_scale osd_sid
+        nsc = effective_scale osd_sid
         if nw >= 120 and nh >= 40
           osd_w = nw
           osd_h = nh
           osd_sc = nsc
           _ = _ensure_canvas osd_canvas osd_w osd_h osd_sc
           osd_dirty = true
+          status_dirty = true
       elif esid == switcher_sid and switcher_sid >= 0
         nw = ui.layer_width switcher_sid
         nh = ui.layer_height switcher_sid
-        nsc = ui.layer_scale switcher_sid
+        nsc = effective_scale switcher_sid
         if nw >= 200 and nh >= 100
           switcher_w = nw
           switcher_h = nh
           switcher_sc = nsc
           _ = _ensure_canvas switcher_canvas switcher_w switcher_h switcher_sc
           switcher_dirty = true
+          status_dirty = true
     elif ev == 3
       st.scroll_y += ui.ui_scroll_dy
       if st.scroll_y < 0
@@ -665,6 +727,21 @@ def run_unified_shell inout st:ui_popups.ShellUiState inout nd:notif_daemon.Noti
       if switcher_sid >= 0
         switcher_dirty = true
     elif ev == 5
+      ## Coalesce queued pointer-motion events (drain up to 32 buffered motion events before rendering 1 frame!)
+      mut last_mot_sid = esid
+      mut drained: i64 = 0
+      while drained < 32
+        nev = ui.window_wait_event_timeout 0
+        if nev == 5
+          last_mot_sid = ui.event_surface_id
+          drained += 1
+        elif nev == 0
+          break
+        else
+          pending_ev = nev
+          pending_esid = ui.event_surface_id
+          break
+      esid = last_mot_sid
       ## Pointer enter / leave / motion — always sync Dock pointer state for magnification & autohide
       if dock_sid >= 0
         prev_in = st.dock_ptr_inside
@@ -678,6 +755,7 @@ def run_unified_shell inout st:ui_popups.ShellUiState inout nd:notif_daemon.Noti
         if esid == dock_sid or st.dock_ptr_inside != prev_in or st.dock_ptr_x != prev_x or st.dock_ptr_y != prev_y
           dock_hovered = dock_engine.dock_hit_test dock_layout st.dock_ptr_x st.dock_ptr_y dock_h
           dock_dirty = true
+          dock_motion_deferred = true
       if esid == bar_sid
         nhov = ui.hit_test bar_tree (ui.layer_mouse_x bar_sid) (ui.layer_mouse_y bar_sid)
         if nhov != bar_hovered

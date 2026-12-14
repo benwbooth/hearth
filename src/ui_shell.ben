@@ -17,6 +17,7 @@ import notif_daemon
 import tray_sni
 import appmenu_dbus
 import pam_auth
+import greetd_client
 import ui_popups
 import dock_engine
 
@@ -109,14 +110,105 @@ def _exe_dir -> String
 def _is_dry_run -> bool
   (not ((env.get "HEARTH_DRY_RUN") ?? "").is_empty) or (not ((env.get "BENUI_SCREENSHOT") ?? "").is_empty)
 
+def _alloc_cstr s:String -> i64
+  unsafe
+    buf = ffi.alloc (s.length + 1)
+    if buf == 0
+      return 0
+    mut i: i64 = 0
+    while i < s.length
+      ffi.write_u8 buf i (str_byte_at s i)
+      i += 1
+    ffi.write_u8 buf s.length 0
+    return buf
+
+def _sign_ext_i32 v:i64 -> i64
+  u = v & 4294967295
+  if u >= 2147483648
+    return u - 4294967296
+  u
+
+def launch_detached_real cmd:String -> bool
+  cleaned = config.clean_exec_cmd cmd
+  if cleaned.is_empty
+    return false
+  home = (env.get "HOME") ?? "/tmp"
+  user = (env.get "USER") ?? "ben"
+  extra_path = "${home}/.local/state/hearth/launch/bin:${home}/.local/bin:${home}/.nix-profile/bin:/etc/profiles/per-user/${user}/bin:/ben/profiles/system/sw/bin:/run/current-system/sw/bin:/run/wrappers/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin"
+  cur_path = (env.get "PATH") ?? ""
+  mut full_path = extra_path
+  if not cur_path.is_empty
+    full_path = "${extra_path}:${cur_path}"
+  ## Preserve Wayland/X11/Electron/DBus session environment and exec detached in background
+  full_cmd = "export PATH=\"${full_path}\"; export ELECTRON_OZONE_PLATFORM_HINT=\"\${ELECTRON_OZONE_PLATFORM_HINT:-auto}\"; export NIXOS_OZONE_WL=\"\${NIXOS_OZONE_WL:-1}\"; exec ${cleaned}"
+  mut ok = false
+  unsafe
+    libc = ffi.dlopen ""
+    fn_fork = ffi.dlsym libc "fork"
+    fn_setsid = ffi.dlsym libc "setsid"
+    fn_open = ffi.dlsym libc "open"
+    fn_dup2 = ffi.dlsym libc "dup2"
+    fn_close = ffi.dlsym libc "close"
+    fn_execv = ffi.dlsym libc "execv"
+    fn_exit = ffi.dlsym libc "_exit"
+    fn_waitpid = ffi.dlsym libc "waitpid"
+    if fn_fork != 0 and fn_execv != 0 and fn_exit != 0 and fn_waitpid != 0
+      ## Allocate all strings/argv BEFORE fork() so child is 100% async-signal-safe
+      sh_p = _alloc_cstr "/bin/sh"
+      c_p = _alloc_cstr "-c"
+      cmd_p = _alloc_cstr full_cmd
+      dn_p = _alloc_cstr "/dev/null"
+      argv = ffi.alloc 32
+      if sh_p != 0 and c_p != 0 and cmd_p != 0 and dn_p != 0 and argv != 0
+        ffi.write_i64 argv 0 sh_p
+        ffi.write_i64 argv 8 c_p
+        ffi.write_i64 argv 16 cmd_p
+        ffi.write_i64 argv 24 0
+        pid1 = _sign_ext_i32 (ffi.call0 fn_fork)
+        if pid1 == 0
+          ## First child: create new session, fork grandchild, exit immediately
+          if fn_setsid != 0
+            _ = ffi.call0 fn_setsid
+          pid2 = _sign_ext_i32 (ffi.call0 fn_fork)
+          if pid2 == 0
+            ## Grandchild: redirect stdio to /dev/null and close inherited fds (Wayland/DBus/IPC)
+            if fn_open != 0 and fn_dup2 != 0
+              dn = _sign_ext_i32 (ffi.call3 fn_open dn_p 2 0)
+              if dn >= 0
+                _ = ffi.call2 fn_dup2 dn 0
+                _ = ffi.call2 fn_dup2 dn 1
+                _ = ffi.call2 fn_dup2 dn 2
+                if dn > 2 and fn_close != 0
+                  _ = ffi.call1 fn_close dn
+            if fn_close != 0
+              mut fd: i64 = 3
+              while fd < 128
+                _ = ffi.call1 fn_close fd
+                fd += 1
+            _ = ffi.call2 fn_execv sh_p argv
+            _ = ffi.call1 fn_exit 127
+          _ = ffi.call1 fn_exit 0
+        elif pid1 > 0
+          _ = ffi.call3 fn_waitpid pid1 0 0
+          ok = true
+      if sh_p != 0
+        ffi.free sh_p
+      if c_p != 0
+        ffi.free c_p
+      if cmd_p != 0
+        ffi.free cmd_p
+      if dn_p != 0
+        ffi.free dn_p
+      if argv != 0
+        ffi.free argv
+  ok
+
 def _launch_detached cmd:String -> bool
   if cmd.trim.is_empty
     return false
-  if _is_dry_run
+  if _is_dry_run and (((env.get "HEARTH_ALLOW_REAL_LAUNCH") ?? "") != "1")
     return true
-  home = (env.get "HOME") ?? "/tmp"
-  full = "PATH=\"/ben/profiles/system/sw/bin:/run/current-system/sw/bin:${home}/.local/bin:\$PATH\"; ${cmd}"
-  quickshell.quickshell_exec_detached full
+  launch_detached_real cmd
 
 def _spawn_popup_surface kind:String -> ()
   if kind.is_empty or (not ((env.get "BENUI_SCREENSHOT") ?? "").is_empty)
@@ -987,9 +1079,13 @@ def render_popup_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hover
   if st.settings.appearance_mode == "light"
     th = ui.hearth_light
 
-  has_modal = st.active_popup == "search" or st.active_popup == "launchpad" or st.active_popup == "settings" or st.active_popup == "lock" or st.active_popup == "greeter" or st.active_popup == "overview" or st.active_popup == "about"
-  if has_modal
-    ui.ui_fill_rect canvas 0 0 win_w win_h 0 6 10 18 145
+  if st.active_popup == "greeter" or st.active_popup == "lock"
+    _draw_wallpaper canvas win_w win_h st.settings
+    ui.ui_fill_rect canvas 0 0 win_w win_h 0 6 10 20 88
+  else
+    has_modal = st.active_popup == "search" or st.active_popup == "launchpad" or st.active_popup == "settings" or st.active_popup == "overview" or st.active_popup == "about"
+    if has_modal
+      ui.ui_fill_rect canvas 0 0 win_w win_h 0 6 10 18 145
 
   mut root_children: Array[ui.El] = []
   if not st.active_menu.is_empty
@@ -1404,13 +1500,15 @@ def dispatch_action inout st:ShellUiState act:String -> ()
             break
     if not focused_existing
       mut launch_cmd = ""
+      aid_lo2 = aid.to_ascii_lower
       for a in st.apps
-        if a.id == aid and (not a.exec_cmd.is_empty)
+        if (a.id == aid or a.id.to_ascii_lower == aid_lo2) and (not a.exec_cmd.is_empty)
           launch_cmd = a.exec_cmd
           break
       if launch_cmd.is_empty
         launch_cmd = aid
       _ = _launch_detached launch_cmd
+    st.search_query = ""
     _set_app_running st aid
     st.toast_msg = "Activated $aid"
     return ()
@@ -1695,9 +1793,45 @@ def dispatch_action inout st:ShellUiState act:String -> ()
     st.search_query = act[12:]
     return ()
   if act == "lock:unlock"
-    user = (env.get "USER") ?? "ben"
-    auth = pam_auth.authenticate user st.lock_password "login"
+    pw = st.lock_password
     st.lock_password = ""
+    if st.greeter_mode or st.active_popup == "greeter"
+      guser = greetd_client.default_greeter_user
+      gsock = greetd_client.socket_path
+      if not gsock.is_empty
+        gres = greetd_client.authenticate_session gsock guser pw ""
+        if gres.ok
+          st.lock_error = ""
+          st.greeter_mode = false
+          st.active_popup = ""
+          st.toast_msg = "Session started"
+          st.should_quit = true
+        else
+          st.lock_error = gres.message
+      elif _is_dry_run
+        if pw.is_empty
+          st.lock_error = "Password required"
+        elif pw == "__bad_password__"
+          st.lock_error = "Incorrect password"
+        else
+          st.lock_error = ""
+          st.greeter_mode = false
+          st.active_popup = ""
+          st.toast_msg = "Session started (dry-run)"
+          st.should_quit = true
+      else
+        auth = pam_auth.authenticate guser pw "login"
+        if auth.ok
+          st.lock_error = ""
+          st.greeter_mode = false
+          st.active_popup = ""
+          st.toast_msg = "Session unlocked"
+          st.should_quit = true
+        else
+          st.lock_error = auth.message
+      return ()
+    user = (env.get "USER") ?? "ben"
+    auth = pam_auth.authenticate user pw "login"
     if auth.ok
       st.lock_error = ""
       st.greeter_mode = false
