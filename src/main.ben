@@ -382,14 +382,7 @@ def main_run -> i64
   elif surface_mode == "crash_report"
     win_w = 640
     win_h = 520
-    opened = ui.layer_window_open "hearth-crash-report" win_w win_h 3 0 0
-    if opened and (not is_shot)
-      wp = wayland.wl_state
-      wls = wayland.sget wp 72
-      wsurf = wayland.sget wp 16
-      if wls != 0 and wsurf != 0
-        _ = wayland.send_words wp (wayland.encode_layer_set_keyboard_interactivity wls 1)
-        _ = wayland.send_words wp (wayland.encode_surface_commit wsurf)
+    opened = wayland.window_open_app "${st.crash_report.app} Quit Unexpectedly" "hearth-crash-report" true
   elif surface_mode == "popup"
     if not is_shot
       my_popup_pid = _register_popup_pid popup_kind
@@ -452,6 +445,8 @@ def main_run -> i64
           tree = ui_shell.render_bar_only_frame canvas st win_w win_h hovered
         elif surface_mode == "dock"
           dock_layout = ui_shell.render_dock_only_frame canvas st win_w win_h hovered
+        elif surface_mode == "crash_report"
+          wayland.window_start_move
         elif surface_mode == "popup" or surface_mode == "crash_report"
           tree = ui_shell.render_popup_only_frame canvas st win_w win_h hovered
         elif surface_mode == "osd"
@@ -569,6 +564,8 @@ def main_run -> i64
           if (surface_mode == "popup" or surface_mode == "crash_report") and st.active_menu.is_empty and st.active_popup.is_empty
             st.should_quit = true
           dirty = true
+        elif surface_mode == "crash_report"
+          wayland.window_start_move
         elif surface_mode == "popup"
           if st.active_popup != "lock" and st.active_popup != "greeter"
             st.active_menu = ""
@@ -586,6 +583,8 @@ def main_run -> i64
         mut ok_sz = (nw >= 640 and nh >= 400)
         if surface_mode == "bar" or surface_mode == "dock" or surface_mode == "popup"
           ok_sz = (nw >= 200 and nh >= 20)
+        elif surface_mode == "crash_report"
+          ok_sz = (nw >= 480 and nh >= 360)
         if ok_sz
           win_w = nw
           win_h = nh
