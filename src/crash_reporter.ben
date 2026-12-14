@@ -1,0 +1,475 @@
+## Hearth Automatic Crash Reporter & LLM Diagnosis Engine (`src/crash_reporter.ben`)
+## 100% Pure BenLang using stdlib `json`, `fs`, `env`, and `http_client` (zero `curl` / zero shell-outs).
+import env
+import fs
+import http_client
+import json
+import string
+
+struct CrashReport
+  path: String = ""
+  app: String = "Application"
+  exe: String = ""
+  timestamp: String = ""
+  signal: String = "SIGABRT"
+  message: String = "Application terminated unexpectedly"
+  frames: Array[String] = []
+  loaded: bool = false
+
+struct CrashDiagnosis
+  status: String = "idle"
+  provider: String = ""
+  root_cause: String = ""
+  location: String = ""
+  suggested_fix: String = ""
+  raw_text: String = ""
+  saved_path: String = ""
+
+struct AiApiConfig
+  configured: bool = false
+  provider: String = "openai"
+  url: String = ""
+  api_key: String = ""
+  model: String = "qwen3.5:4b"
+
+def empty_crash_report -> CrashReport
+  CrashReport {
+    path: "",
+    app: "Application",
+    exe: "",
+    timestamp: "",
+    signal: "SIGABRT",
+    message: "No crash report loaded.",
+    frames: [],
+    loaded: false
+  }
+
+def empty_crash_diagnosis -> CrashDiagnosis
+  CrashDiagnosis {
+    status: "idle",
+    provider: "",
+    root_cause: "",
+    location: "",
+    suggested_fix: "",
+    raw_text: "",
+    saved_path: ""
+  }
+
+def _parse_json_string_array raw:String -> Array[String]
+  mut out: Array[String] = []
+  n = raw.length
+  mut i: i64 = 0
+  while i < n
+    if (str_byte_at raw i) == 34
+      i += 1
+      mut item = ""
+      while i < n
+        b = str_byte_at raw i
+        if b == 92 and (i + 1) < n
+          i += 1
+          c = str_byte_at raw i
+          if c == 110
+            item += "\n"
+          elif c == 114
+            item += "\r"
+          elif c == 116
+            item += "\t"
+          else
+            item += str_from_byte c
+          i += 1
+          continue
+        if b == 34
+          break
+        item += str_from_byte b
+        i += 1
+      out.push item
+    i += 1
+  out
+
+def parse_crash_report_json raw:String path:String -> CrashReport
+  mut rep = empty_crash_report
+  rep.path = path
+  if raw.trim.is_empty
+    return rep
+  root = json.parse raw
+  if not root.found
+    return rep
+
+  exe_v = (root.get "exe").as_str ?? ""
+  mut app_v = (root.get "app").as_str ?? ""
+  if app_v.is_empty and (not exe_v.is_empty)
+    app_v = fs.basename exe_v
+  if app_v.is_empty
+    app_v = "Unknown App"
+
+  ts_v = (root.get "timestamp").as_str ?? ""
+  mut sig_v = (root.get "signal").as_str ?? ""
+  if sig_v.is_empty
+    sig_v = "SIGABRT"
+  mut msg_v = (root.get "message").as_str ?? ""
+  if msg_v.is_empty
+    msg_v = "Application terminated unexpectedly"
+
+  frames_raw = (root.get "frames").raw
+  mut frames_arr: Array[String] = []
+  if not frames_raw.is_empty
+    frames_arr = _parse_json_string_array frames_raw
+
+  CrashReport {
+    path: path,
+    app: app_v,
+    exe: exe_v,
+    timestamp: ts_v,
+    signal: sig_v,
+    message: msg_v,
+    frames: frames_arr,
+    loaded: true
+  }
+
+def parse_crash_report path:String -> CrashReport
+  if path.is_empty or (not (fs.path_exists path))
+    mut rep = empty_crash_report
+    rep.path = path
+    if not path.is_empty
+      rep.message = "Crash report file not found: ${path}"
+    return rep
+  raw = (fs.read_text path) ?? ""
+  parse_crash_report_json raw path
+
+def _sanitize_text s:String -> String
+  home = (env.get "HOME") ?? ""
+  if home.is_empty or home == "/"
+    return s
+  s.replace home "~"
+
+def _is_runtime_frame f:String -> bool
+  (f.contains "ben_crash_handler") or (f.contains "__libc_start_main") or (f.contains "libc.so") or (f.contains "gsignal") or (f.contains "pthread_kill") or (f.contains "abort (") or (f.contains "__restore_rt")
+
+def _primary_user_frame frames:Array[String] -> String
+  for f in frames
+    t = f.trim
+    if (not t.is_empty) and (not (_is_runtime_frame t))
+      return _sanitize_text t
+  if frames.length > 0
+    return _sanitize_text frames[0].trim
+  "No stack frames captured"
+
+def _load_ai_api_config allow_cloud:bool -> AiApiConfig
+  mut cfg = AiApiConfig { configured: false, provider: "openai", url: "", api_key: "", model: "qwen3.5:4b" }
+  home = (env.get "HOME") ?? "/tmp"
+  xdg_state = (env.get "XDG_STATE_HOME") ?? "${home}/.local/state"
+  xdg_rt = (env.get "XDG_RUNTIME_DIR") ?? "/tmp"
+  candidates = [
+    "${xdg_state}/hearth/ai-api.json",
+    "${home}/.local/state/hearth/ai-api.json",
+    "${xdg_rt}/hearth/ai-api.json"
+  ]
+
+  mut raw = ""
+  for p in candidates
+    if fs.path_exists p
+      txt = (fs.read_text p) ?? ""
+      if not txt.trim.is_empty
+        raw = txt
+        break
+
+  if not raw.is_empty
+    root = json.parse raw
+    prov = ((root.get "provider").as_str ?? "").trim
+    mut url = ((root.get "url").as_str ?? "").trim
+    if url.is_empty
+      url = ((root.get "endpoint").as_str ?? "").trim
+    if url.is_empty
+      base_u = ((root.get "base_url").as_str ?? "").trim
+      if not base_u.is_empty
+        if base_u.ends_with "/"
+          url = "${base_u}chat/completions"
+        else
+          url = "${base_u}/chat/completions"
+    if url.is_empty
+      addr = ((root.get "address").as_str ?? "").trim
+      if not addr.is_empty
+        if (addr.starts_with "http://") or (addr.starts_with "https://")
+          url = "${addr}/v1/chat/completions"
+        else
+          url = "http://${addr}/v1/chat/completions"
+
+    mut key = ((root.get "api_key").as_str ?? "").trim
+    if key.is_empty
+      key = ((root.get "apiKey").as_str ?? "").trim
+    if key.is_empty
+      key = ((root.get "key").as_str ?? "").trim
+
+    mut model = ((root.get "model").as_str ?? "").trim
+    if not prov.is_empty
+      cfg.provider = prov
+    elif url.contains "generativelanguage.googleapis.com"
+      cfg.provider = "gemini"
+    elif url.contains "api.anthropic.com"
+      cfg.provider = "anthropic"
+
+    if model.is_empty
+      if cfg.provider == "gemini"
+        model = "gemini-2.5-flash"
+      elif cfg.provider == "anthropic"
+        model = "claude-3-5-sonnet-latest"
+      else
+        model = "qwen3.5:4b"
+
+    cfg.url = url
+    cfg.api_key = key
+    cfg.model = model
+    if (not cfg.url.is_empty) or (not cfg.api_key.is_empty)
+      cfg.configured = true
+      return cfg
+
+  if allow_cloud
+    gkey = ((env.get "GEMINI_API_KEY") ?? "").trim
+    if not gkey.is_empty
+      return AiApiConfig { configured: true, provider: "gemini", url: "", api_key: gkey, model: "gemini-2.5-flash" }
+    okey = ((env.get "OPENAI_API_KEY") ?? "").trim
+    if not okey.is_empty
+      return AiApiConfig { configured: true, provider: "openai", url: "https://api.openai.com/v1/chat/completions", api_key: okey, model: "gpt-4o-mini" }
+    akey = ((env.get "ANTHROPIC_API_KEY") ?? "").trim
+    if not akey.is_empty
+      return AiApiConfig { configured: true, provider: "anthropic", url: "https://api.anthropic.com/v1/messages", api_key: akey, model: "claude-3-5-sonnet-latest" }
+
+  cfg
+
+def _build_user_prompt rep:CrashReport -> String
+  mut p = "Application: ${rep.app}\n"
+  p += "Signal: ${rep.signal}\n"
+  p += "Message: ${_sanitize_text rep.message}\n"
+  p += "Stack Trace:\n"
+  mut i: i64 = 0
+  while i < rep.frames.length and i < 16
+    p += "  #${i} ${_sanitize_text rep.frames[i]}\n"
+    i += 1
+  p
+
+def _system_prompt -> String
+  "You are a BenOS/BenLang systems crash diagnostician. Respond concisely with exactly 3 labeled lines:\nRoot Cause: <root cause in at most 2 sentences>\nLocation: <exact file and function to check>\nSuggested Fix: <concise actionable fix>"
+
+def _extract_labeled_section text:String prefix:String -> String
+  lines = text.split "\n"
+  for line in lines
+    t = line.trim
+    if t.starts_with prefix
+      return (t[prefix.length:]).trim
+  ""
+
+def _parse_llm_diagnosis text:String provider:String rep:CrashReport -> CrashDiagnosis
+  cleaned = text.trim
+  mut rc = _extract_labeled_section cleaned "Root Cause:"
+  mut loc = _extract_labeled_section cleaned "Location:"
+  mut fix = _extract_labeled_section cleaned "Suggested Fix:"
+  if rc.is_empty
+    rc = _extract_labeled_section cleaned "**Root Cause:**"
+  if loc.is_empty
+    loc = _extract_labeled_section cleaned "**Location:**"
+  if fix.is_empty
+    fix = _extract_labeled_section cleaned "**Suggested Fix:**"
+  if rc.is_empty
+    ## Fallback: use first non-empty line(s) as root cause
+    lines = cleaned.split "\n"
+    for ln in lines
+      t = ln.trim
+      if not t.is_empty
+        rc = t
+        break
+  if loc.is_empty
+    loc = _primary_user_frame rep.frames
+  if fix.is_empty
+    fix = "Inspect the failing call site and guard invalid inputs or null/out-of-bounds accesses."
+
+  CrashDiagnosis {
+    status: "ready",
+    provider: provider,
+    root_cause: rc,
+    location: loc,
+    suggested_fix: fix,
+    raw_text: cleaned,
+    saved_path: ""
+  }
+
+def _local_heuristic_diagnosis rep:CrashReport reason:String -> CrashDiagnosis
+  sig = rep.signal
+  msg = _sanitize_text rep.message
+  loc = _primary_user_frame rep.frames
+  mut rc = "${rep.app} terminated with ${sig}: ${msg}."
+  mut fix = "Inspect ${loc} for invalid state, add boundary checks, and verify invariants before the failing operation."
+
+  if (msg.contains "out of bounds") or (msg.contains "index")
+    rc = "${rep.app} hit an array or slice bounds violation (${sig}), attempting to access an element outside valid range."
+    fix = "Validate index < array.length before indexing in ${loc}, and clamp cursor/offset math on empty buffers."
+  elif (msg.contains "unwrap") or (msg.contains "None") or (msg.contains "null") or (sig == "SIGSEGV")
+    rc = "${rep.app} dereferenced a null or invalid memory address (${sig}). This typically occurs from an unchecked Option unwrap, dangling pointer, or uninitialized FFI handle."
+    fix = "Check for null/None before dereferencing in ${loc}, and ensure FFI buffers remain live across the call."
+  elif (sig == "SIGFPE") or (msg.contains "divide by zero")
+    rc = "${rep.app} performed an invalid arithmetic operation such as integer division by zero (${sig})."
+    fix = "Guard the divisor against 0 in ${loc} before computing the quotient or modulo."
+  elif (sig == "SIGBUS")
+    rc = "${rep.app} triggered a bus error (${sig}) due to misaligned memory access or a truncated mmap/shared-memory buffer."
+    fix = "Verify buffer size and alignment in ${loc}, especially after Wayland SHM or mmap resize."
+  elif (sig == "SIGILL")
+    rc = "${rep.app} executed an illegal CPU instruction (${sig}), often caused by corrupted function pointers or unreachable code."
+    fix = "Verify FFI symbol lookup return values and function signatures near ${loc}."
+  elif (sig == "SIGABRT") or (msg.contains "panic") or (msg.contains "assert")
+    rc = "${rep.app} aborted via an explicit panic or runtime assertion (${sig}): ${msg}."
+    fix = "Review the assertion condition in ${loc} and handle the error case gracefully with Result/Option instead of aborting."
+
+  mut raw = "Root Cause: ${rc}\nLocation: ${loc}\nSuggested Fix: ${fix}\n"
+  if not reason.is_empty
+    raw += "\n(Local heuristic analysis: ${reason})\n"
+
+  CrashDiagnosis {
+    status: "ready",
+    provider: "local-heuristic",
+    root_cause: rc,
+    location: loc,
+    suggested_fix: fix,
+    raw_text: raw,
+    saved_path: ""
+  }
+
+def _save_diagnosis_file rep:CrashReport diag:CrashDiagnosis -> String
+  if rep.path.is_empty
+    return ""
+  out_path = "${rep.path}.diagnosis.txt"
+  mut body = "Hearth Crash Diagnosis\n"
+  body += "======================\n"
+  body += "App: ${rep.app}\n"
+  if not rep.exe.is_empty
+    body += "Executable: ${_sanitize_text rep.exe}\n"
+  body += "Signal: ${rep.signal}\n"
+  if not rep.timestamp.is_empty
+    body += "Timestamp: ${rep.timestamp}\n"
+  body += "Provider: ${diag.provider}\n\n"
+  body += "Root Cause: ${diag.root_cause}\n"
+  body += "Location: ${diag.location}\n"
+  body += "Suggested Fix: ${diag.suggested_fix}\n"
+  r = fs.write_text out_path body
+  if r.is_ok
+    return out_path
+  ""
+
+def analyze_crash_report rep:CrashReport allow_cloud:bool dry_run:bool -> CrashDiagnosis
+  mut diag = empty_crash_diagnosis
+  if dry_run
+    diag = _local_heuristic_diagnosis rep "offline dry-run mode"
+    diag.saved_path = _save_diagnosis_file rep diag
+    return diag
+
+  cfg = _load_ai_api_config allow_cloud
+  if not cfg.configured
+    diag = _local_heuristic_diagnosis rep "no AI API configured in ~/.local/state/hearth/ai-api.json"
+    diag.saved_path = _save_diagnosis_file rep diag
+    return diag
+
+  sys_p = _system_prompt
+  usr_p = _build_user_prompt rep
+  mut llm_text = ""
+  mut err_note = ""
+
+  if cfg.provider == "gemini"
+    mut url = cfg.url
+    if url.is_empty
+      url = "https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:generateContent?key=${cfg.api_key}"
+    combined = "${sys_p}\n\n${usr_p}"
+    body = "{\"contents\":[{\"parts\":[{\"text\":${json.quote combined}}]}]}"
+    hdrs = ["Content-Type: application/json"]
+    resp = http_client.http_post url body hdrs 12000
+    if resp.status >= 200 and resp.status < 300 and (not resp.body.is_empty)
+      root = json.parse resp.body
+      llm_text = ((root.get "text").as_str ?? "").trim
+    else
+      err_note = "Gemini HTTP ${resp.status} ${resp.error}"
+  elif cfg.provider == "anthropic"
+    mut url = cfg.url
+    if url.is_empty
+      url = "https://api.anthropic.com/v1/messages"
+    body = "{\"model\":${json.quote cfg.model},\"max_tokens\":300,\"system\":${json.quote sys_p},\"messages\":[{\"role\":\"user\",\"content\":${json.quote usr_p}}]}"
+    hdrs = [
+      "Content-Type: application/json",
+      "x-api-key: ${cfg.api_key}",
+      "anthropic-version: 2023-06-01"
+    ]
+    resp = http_client.http_post url body hdrs 12000
+    if resp.status >= 200 and resp.status < 300 and (not resp.body.is_empty)
+      root = json.parse resp.body
+      llm_text = ((root.get "text").as_str ?? "").trim
+    else
+      err_note = "Anthropic HTTP ${resp.status} ${resp.error}"
+  else
+    ## OpenAI-compatible / local Hearth AI / Ollama /v1/chat/completions
+    mut url = cfg.url
+    if url.is_empty
+      url = "http://127.0.0.1:11435/v1/chat/completions"
+    body = "{\"model\":${json.quote cfg.model},\"max_tokens\":300,\"messages\":[{\"role\":\"system\",\"content\":${json.quote sys_p}},{\"role\":\"user\",\"content\":${json.quote usr_p}}]}"
+    mut hdrs: Array[String] = ["Content-Type: application/json"]
+    if not cfg.api_key.is_empty
+      hdrs.push "Authorization: Bearer ${cfg.api_key}"
+    resp = http_client.http_post url body hdrs 12000
+    if resp.status >= 200 and resp.status < 300 and (not resp.body.is_empty)
+      root = json.parse resp.body
+      llm_text = ((root.get "content").as_str ?? "").trim
+    else
+      err_note = "AI API HTTP ${resp.status} ${resp.error}"
+
+  if not llm_text.is_empty
+    diag = _parse_llm_diagnosis llm_text cfg.provider rep
+  else
+    diag = _local_heuristic_diagnosis rep err_note
+
+  diag.saved_path = _save_diagnosis_file rep diag
+  diag
+
+def format_clipboard_report rep:CrashReport diag:CrashDiagnosis -> String
+  mut out = "=== Hearth Crash Report ===\n"
+  out += "App: ${rep.app}\n"
+  if not rep.exe.is_empty
+    out += "Executable: ${_sanitize_text rep.exe}\n"
+  out += "Signal: ${rep.signal}\n"
+  if not rep.timestamp.is_empty
+    out += "Timestamp: ${rep.timestamp}\n"
+  out += "Message: ${_sanitize_text rep.message}\n\n"
+  out += "Stack Trace (${rep.frames.length} frames):\n"
+  mut i: i64 = 0
+  while i < rep.frames.length
+    out += "  #${i} ${_sanitize_text rep.frames[i]}\n"
+    i += 1
+  if diag.status == "ready"
+    out += "\n=== AI Diagnosis (${diag.provider}) ===\n"
+    out += "Root Cause: ${diag.root_cause}\n"
+    out += "Location: ${diag.location}\n"
+    out += "Suggested Fix: ${diag.suggested_fix}\n"
+  out
+
+def wrap_lines text:String max_chars:i64 max_lines:i64 -> Array[String]
+  mut out: Array[String] = []
+  clean = (text.replace "\n" " ").trim
+  if clean.is_empty or max_chars <= 4 or max_lines <= 0
+    return out
+  words = clean.split " "
+  mut cur = ""
+  for w in words
+    if w.is_empty
+      continue
+    if cur.is_empty
+      if w.length > max_chars
+        cur = "${w[0:max_chars - 1]}…"
+      else
+        cur = w
+    elif cur.length + 1 + w.length <= max_chars
+      cur = "${cur} ${w}"
+    else
+      out.push cur
+      if out.length >= max_lines
+        return out
+      if w.length > max_chars
+        cur = "${w[0:max_chars - 1]}…"
+      else
+        cur = w
+  if (not cur.is_empty) and out.length < max_lines
+    out.push cur
+  out

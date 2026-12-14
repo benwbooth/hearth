@@ -47,6 +47,7 @@ struct HearthSettings
   ai_allow_cloud: bool = false
   ai_model: String = "qwen3.5:4b"
   ai_vram_reserve_mb: i64 = 1024
+  crash_auto_submit: bool = true
   voice_tts_engine: String = "kokoro"
   voice_stt_engine: String = "whisperlive"
   clipboard_max_items: i64 = 200
@@ -150,6 +151,7 @@ def default_hearth_settings -> HearthSettings
     ai_allow_cloud: false,
     ai_model: "qwen3.5:4b",
     ai_vram_reserve_mb: 1024,
+    crash_auto_submit: true,
     voice_tts_engine: "kokoro",
     voice_stt_engine: "whisperlive",
     clipboard_max_items: 200,
@@ -268,6 +270,9 @@ def load_settings -> HearthSettings
         m = (root.get "model").as_str ?? ""
       if not m.is_empty
         s.ai_model = m
+      cas_opt = (ai_j.get "crashAutoSubmit").as_bool
+      if cas_opt.is_some
+        s.crash_auto_submit = cas_opt.unwrap
 
   env_lay = (env.get "HEARTH_LAYOUT") ?? ""
   if env_lay == "panel" or env_lay == "mac"
@@ -304,6 +309,9 @@ def save_settings s:HearthSettings -> bool
   mut cl_str = "false"
   if s.ai_allow_cloud
     cl_str = "true"
+  mut cas_str = "true"
+  if not s.crash_auto_submit
+    cas_str = "false"
   mut body = "{\n"
   body += "  \"layout\": \"${s.layout}\",\n"
   body += "  \"appearance\": {\n"
@@ -333,7 +341,8 @@ def save_settings s:HearthSettings -> bool
   body += "  },\n"
   body += "  \"ai\": {\n"
   body += "    \"allowCloud\": $cl_str,\n"
-  body += "    \"model\": \"${s.ai_model}\"\n"
+  body += "    \"model\": \"${s.ai_model}\",\n"
+  body += "    \"crashAutoSubmit\": $cas_str\n"
   body += "  }\n"
   body += "}\n"
   r = fs.write_text p body

@@ -9,6 +9,7 @@ import services
 import tray_sni
 import appmenu_dbus
 import ui_settings
+import crash_reporter
 
 struct ShellUiState
   settings: config.HearthSettings
@@ -66,6 +67,8 @@ struct ShellUiState
   banner_body: String = ""
   banner_urgent: bool = false
   banner_ticks: i64 = 0
+  crash_report: crash_reporter.CrashReport = CrashReport { path: "", app: "Application", exe: "", timestamp: "", signal: "SIGABRT", message: "", frames: [], loaded: false }
+  crash_diag: crash_reporter.CrashDiagnosis = CrashDiagnosis { status: "idle", provider: "", root_cause: "", location: "", suggested_fix: "", raw_text: "", saved_path: "" }
 
 def glass_menu_bg s:config.HearthSettings -> ui.Color
   if s.appearance_mode == "light"
@@ -1158,6 +1161,184 @@ def build_switcher_overlay st:ShellUiState win_w:i64 win_h:i64 -> ui.El
         ui.Flow spacing=10 pad=2 children=cards,
         ui.Label text="Tab / Arrows to cycle  ·  Enter to focus  ·  Esc to cancel" size=11 align=1 fg=dim
       ],
+      ui.Spacer flex=1
+    ],
+    ui.Spacer flex=1
+  ]
+
+def build_crash_report_popup st:ShellUiState win_w:i64 win_h:i64 -> ui.El
+  s = st.settings
+  is_dark = s.appearance_mode != "light"
+  fg = fg_main s
+  dim = fg_dim s
+  rim = glass_rim_col s
+  sub_bg = glass_inner_bg s
+  acc = accent_col
+  rep = st.crash_report
+  diag = st.crash_diag
+
+  mut app_name = rep.app
+  if app_name.is_empty
+    app_name = "Application"
+  mut sig_lbl = rep.signal
+  if sig_lbl.is_empty
+    sig_lbl = "SIGABRT"
+  mut ts_lbl = rep.timestamp
+  if ts_lbl.length > 24
+    ts_lbl = ts_lbl[0:24]
+
+  ## Card colors tuned for Liquid Glass in dark and light modes
+  mut err_bg = ui.rgba 255 69 58 26
+  mut err_bdr = ui.rgba 255 69 58 84
+  mut err_hdr = ui.rgb 255 112 102
+  mut trace_bg = ui.rgba 12 15 22 215
+  mut trace_bdr = ui.rgba 255 255 255 28
+  mut trace_fg = ui.rgb 218 228 242
+  mut trace_dim = ui.rgb 138 152 174
+  mut ai_bg = ui.rgba 10 132 255 24
+  mut ai_bdr = ui.rgba 10 132 255 82
+  if not is_dark
+    err_bg = ui.rgba 255 59 48 22
+    err_bdr = ui.rgba 255 59 48 80
+    err_hdr = ui.rgb 204 38 30
+    trace_bg = ui.rgba 20 24 34 232
+    trace_bdr = ui.rgba 0 0 0 42
+    ai_bg = ui.rgba 10 132 255 18
+    ai_bdr = ui.rgba 10 132 255 72
+
+  ## Error message lines (max 2 lines)
+  mut msg_lines = crash_reporter.wrap_lines rep.message 82 2
+  if msg_lines.length == 0
+    msg_lines = ["Application terminated unexpectedly."]
+  mut err_children: Array[ui.El] = [
+    ui.Label text="ERROR MESSAGE" size=10 bold=true height=13 fg=err_hdr
+  ]
+  for ml in msg_lines
+    err_children.push (ui.Label text=ml size=12 height=15 fg=fg)
+
+  ## Monospace stack trace lines (up to 5 frames)
+  mut trace_children: Array[ui.El] = [
+    ui.Row spacing=8 height=14 children=[
+      ui.Label text="STACK TRACE" size=10 bold=true height=13 fg=trace_dim,
+      ui.Spacer flex=1,
+      ui.Label text="${rep.frames.length} frames" size=10 height=13 fg=trace_dim
+    ]
+  ]
+  if rep.frames.length == 0
+    trace_children.push (ui.Label text="  (no stack frames captured)" size=11 mono=true height=15 fg=trace_dim)
+  else
+    mut fi: i64 = 0
+    while fi < rep.frames.length and fi < 5
+      mut fl = "#${fi}  ${rep.frames[fi]}"
+      if fl.length > 74
+        fl = "${fl[0:73]}…"
+      mut fcol = trace_fg
+      if fi > 0
+        fcol = ui.rgb 188 200 218
+      trace_children.push (ui.Label text=fl size=11 mono=true height=14 fg=fcol)
+      fi += 1
+    if rep.frames.length > 5
+      rem = rep.frames.length - 5
+      trace_children.push (ui.Label text="  … +${rem} more frames" size=10 mono=true height=13 fg=trace_dim)
+
+  ## AI Diagnosis card
+  mut diag_badge = "Idle"
+  if diag.status == "analyzing"
+    diag_badge = "Analyzing…"
+  elif diag.status == "ready"
+    if diag.provider.is_empty
+      diag_badge = "Ready"
+    else
+      diag_badge = "Ready · ${diag.provider}"
+  elif diag.status == "error"
+    diag_badge = "Offline Fallback"
+
+  mut ai_children: Array[ui.El] = [
+    ui.Row spacing=8 height=14 children=[
+      ui.Label text="AI DIAGNOSIS" size=10 bold=true height=13 fg=acc,
+      ui.Spacer flex=1,
+      ui.Label text=diag_badge size=10 height=13 fg=dim
+    ]
+  ]
+  if diag.status == "analyzing"
+    ai_children.push (ui.Label text="Analyzing stack trace…" size=12 bold=true height=16 fg=fg)
+    ai_children.push (ui.Label text="Sending sanitized crash frames to configured AI diagnosis endpoint." size=11 height=15 fg=dim)
+  elif diag.status == "ready" or diag.status == "error"
+    rc_lines = crash_reporter.wrap_lines diag.root_cause 82 2
+    for rl in rc_lines
+      ai_children.push (ui.Label text=rl size=11 height=14 fg=fg)
+    mut loc_s = "Check: ${diag.location}"
+    if loc_s.length > 74
+      loc_s = "${loc_s[0:73]}…"
+    ai_children.push (ui.Label text=loc_s size=11 mono=true height=14 fg=acc)
+    fix_lines = crash_reporter.wrap_lines "Fix: ${diag.suggested_fix}" 82 2
+    for fxl in fix_lines
+      ai_children.push (ui.Label text=fxl size=11 height=14 fg=dim)
+  else
+    ai_children.push (ui.Label text="Click \"Analyze with AI\" to inspect the root cause and suggested fix." size=12 height=16 fg=fg)
+    ai_children.push (ui.Label text="Sanitized frames only · saved alongside the crash report as .diagnosis.txt" size=11 height=15 fg=dim)
+
+  ## Signal pill width
+  mut sig_w = sig_lbl.length * 8 + 18
+  if sig_w < 68
+    sig_w = 68
+  if sig_w > 120
+    sig_w = 120
+
+  mut pw = win_w - 20
+  if pw > 620
+    pw = 620
+  if pw < 360
+    pw = 360
+  mut ph = win_h - 20
+  if ph > 500
+    ph = 500
+  if ph < 360
+    ph = 360
+
+  mut analyze_lbl = "Analyze with AI"
+  if diag.status == "analyzing"
+    analyze_lbl = "Analyzing…"
+  elif diag.status == "ready"
+    analyze_lbl = "Re-Analyze"
+
+  mut card_children: Array[ui.El] = [
+    ui.Row spacing=12 height=40 children=[
+      ui.Button text="" width=40 height=40 pad=0 radius=12 size=18 has_bg=true bg=(ui.rgba 255 69 58 225) has_fg=true fg=(ui.rgb 255 255 255) action="crash:icon",
+      ui.Column spacing=2 flex=1 children=[
+        ui.Label text="${app_name} Quit Unexpectedly" size=15 bold=true height=20 fg=fg,
+        ui.Label text="Inspect the stack trace and AI diagnosis, or relaunch the application." size=11 height=15 fg=dim
+      ],
+      ui.Column spacing=3 width=140 children=[
+        ui.Row spacing=0 children=[
+          ui.Spacer flex=1,
+          ui.Button text=sig_lbl width=sig_w height=22 pad=6 radius=11 size=11 has_bg=true bg=(ui.rgba 255 69 58 46) has_fg=true fg=err_hdr action="popup:noop"
+        ],
+        ui.Label text=ts_lbl size=10 align=2 height=13 fg=dim
+      ]
+    ],
+    ui.Card pad=9 spacing=2 radius=12 bg=err_bg border=err_bdr action="popup:noop" children=err_children,
+    ui.Card pad=9 spacing=2 radius=12 bg=trace_bg border=trace_bdr action="popup:noop" children=trace_children,
+    ui.Card pad=9 spacing=3 radius=12 bg=ai_bg border=ai_bdr action="popup:noop" children=ai_children,
+    ui.Spacer flex=1
+  ]
+
+  if not st.toast_msg.is_empty
+    card_children.push (ui.Label text=st.toast_msg size=11 height=14 fg=acc)
+
+  card_children.push (ui.Row spacing=8 height=32 children=[
+    ui.Button text=analyze_lbl width=128 height=30 pad=10 radius=10 size=12 primary=true action="crash:analyze",
+    ui.Button text="Copy Report" width=106 height=30 pad=10 radius=10 size=12 has_bg=true bg=sub_bg has_fg=true fg=fg action="crash:copy",
+    ui.Spacer flex=1,
+    ui.Button text="Relaunch App" width=116 height=30 pad=10 radius=10 size=12 enabled=(not rep.exe.is_empty) has_bg=true bg=sub_bg has_fg=true fg=fg action="crash:relaunch",
+    ui.Button text="Dismiss" width=82 height=30 pad=10 radius=10 size=12 has_bg=true bg=sub_bg has_fg=true fg=fg action="crash:dismiss"
+  ])
+
+  ui.Column spacing=0 pad=0 flex=1 children=[
+    ui.Spacer flex=1,
+    ui.Row spacing=0 pad=0 children=[
+      ui.Spacer flex=1,
+      ui.Card pad=15 spacing=8 width=pw height=ph radius=20 bg=(glass_card_bg s) border=rim action="popup:noop" children=card_children,
       ui.Spacer flex=1
     ],
     ui.Spacer flex=1

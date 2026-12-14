@@ -23,6 +23,7 @@ import shell_multi
 import ui_settings
 import ui_popups
 import ui_shell
+import crash_reporter
 
 def _center_of tree:ui.UiTree act:String -> Array[i64]
   for n in tree.nodes
@@ -564,6 +565,53 @@ def main_run -> i64
     passed += 1
   else
     print "[FAIL] e2e/greetd_mock_socket_wrong_and_right_password"
+    failed += 1
+
+  ## 16. Crash Reporter JSON parsing, AI diagnosis (.diagnosis.txt), Liquid Glass UI hit-test & actions
+  mut crash_ok = true
+  cr_path = "/tmp/hearth_test_crash_report.json"
+  cr_diag_path = "${cr_path}.diagnosis.txt"
+  _ = fs.remove_file cr_path
+  _ = fs.remove_file cr_diag_path
+  cr_json = "{\n  \"app\": \"Tessera\",\n  \"exe\": \"/usr/bin/tessera\",\n  \"timestamp\": \"2026-12-14 11:05:42 UTC\",\n  \"signal\": \"SIGSEGV\",\n  \"message\": \"index out of bounds: attempted to dereference row 128 of 64\",\n  \"frames\": [\n    \"0x0040a1f2  term_grid_write (src/grid.ben:142)\",\n    \"0x0040c810  vt_dispatch_csi (src/vt_parser.ben:318)\",\n    \"0x00410224  pty_read_loop (src/pty.ben:89)\",\n    \"0x004019a0  main_run (src/main.ben:54)\"\n  ]\n}\n"
+  _ = fs.write_text cr_path cr_json
+  rep = crash_reporter.parse_crash_report cr_path
+  if (not rep.loaded) or rep.app != "Tessera" or rep.signal != "SIGSEGV" or rep.frames.length != 4
+    print "[FAIL] crash_reporter parse mismatch: loaded=${rep.loaded} app=${rep.app} sig=${rep.signal} frames=${rep.frames.length}"
+    crash_ok = false
+  mut st_cr = _make_state "crash_report" "" "crash_report"
+  st_cr.crash_report = rep
+  c_cr = ui.canvas_new 640 520
+  t_cr = ui_shell.render_popup_only_frame c_cr st_cr 640 520 ""
+  for act in ["crash:analyze", "crash:copy", "crash:relaunch", "crash:dismiss"]
+    pt = _center_of t_cr act
+    if pt[0] < 0 or (ui.hit_test t_cr pt[0] pt[1]) != act
+      print "[FAIL] crash_report popup missing/misaligned action: ${act}"
+      crash_ok = false
+  ui_shell.dispatch_action st_cr "crash:analyze"
+  if st_cr.crash_diag.status != "ready" or st_cr.crash_diag.root_cause.is_empty or (not (fs.path_exists cr_diag_path))
+    print "[FAIL] crash:analyze did not populate diagnosis or write .diagnosis.txt"
+    crash_ok = false
+  ui_shell.dispatch_action st_cr "crash:copy"
+  if not (st_cr.toast_msg.contains "Copied")
+    print "[FAIL] crash:copy did not set clipboard toast"
+    crash_ok = false
+  prev_auto = st_cr.settings.crash_auto_submit
+  ui_shell.dispatch_action st_cr "toggle:crash_auto_submit"
+  if st_cr.settings.crash_auto_submit == prev_auto
+    print "[FAIL] toggle:crash_auto_submit did not toggle setting"
+    crash_ok = false
+  ui_shell.handle_key_event st_cr 1 ""
+  if (not st_cr.should_quit) or (not st_cr.active_popup.is_empty)
+    print "[FAIL] Esc did not dismiss crash_report overlay"
+    crash_ok = false
+  _ = fs.remove_file cr_path
+  _ = fs.remove_file cr_diag_path
+  if crash_ok
+    print "[PASS] e2e/crash_reporter_parse_diagnosis_and_ui_actions"
+    passed += 1
+  else
+    print "[FAIL] e2e/crash_reporter_parse_diagnosis_and_ui_actions"
     failed += 1
 
   ## Optional 2x HiDPI PNG visual verification capture via ui.canvas_save_png

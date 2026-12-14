@@ -20,6 +20,7 @@ import pam_auth
 import greetd_client
 import ui_popups
 import dock_engine
+import crash_reporter
 
 def _draw_wallpaper canvas:i64 win_w:i64 win_h:i64 s:config.HearthSettings -> ()
   ## Deep Hearth Tahoe / Aurora wallpaper gradient (non-uniform, rich depth for liquid glass)
@@ -594,6 +595,21 @@ def _draw_popup_vectors canvas:i64 tree:ui.UiTree st:ShellUiState -> ()
       vicon = "audio-volume-muted-symbolic"
     _ = ui.ui_draw_icon canvas vicon (vr.x + 5) (vr.y + (vr.h - 13) / 2) 13 38 42 50 180
 
+  ## Crisp warning triangle + exclamation vector inside Crash Reporter red icon badge
+  cir = _rect_for tree "crash:icon"
+  if cir.w > 0
+    cx = cir.x + cir.w / 2
+    cy = cir.y + cir.h / 2
+    ## White warning triangle outline
+    ui.ui_draw_line canvas cx (cy - 10) (cx - 11) (cy + 9) 255 255 255 245
+    ui.ui_draw_line canvas cx (cy - 10) (cx + 11) (cy + 9) 255 255 255 245
+    ui.ui_draw_line canvas (cx - 11) (cy + 9) (cx + 11) (cy + 9) 255 255 255 245
+    ui.ui_draw_line canvas cx (cy - 9) (cx - 10) (cy + 8) 255 255 255 220
+    ui.ui_draw_line canvas cx (cy - 9) (cx + 10) (cy + 8) 255 255 255 220
+    ## Exclamation stem & dot
+    ui.ui_fill_rect canvas (cx - 1) (cy - 4) 2 8 1 255 255 255 255
+    ui.ui_fill_rect canvas (cx - 1) (cy + 5) 2 2 1 255 255 255 255
+
 def _dock_icon_spec app:config.DesktopApp -> String
   mut spec = app.icon_name
   if app.id == "grove"
@@ -1025,6 +1041,8 @@ def render_shell_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hovered:St
     root_children.push (ui_popups.build_dock_context_menu st win_w win_h)
   elif st.active_popup == "switcher"
     root_children.push (ui_popups.build_switcher_overlay st win_w win_h)
+  elif st.active_popup == "crash_report"
+    root_children.push (ui_popups.build_crash_report_popup st win_w win_h)
 
   mut th = ui.hearth_dark
   mut wall_bg = ui.rgb 16 28 52
@@ -1082,6 +1100,9 @@ def render_popup_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hover
   if st.active_popup == "greeter" or st.active_popup == "lock"
     _draw_wallpaper canvas win_w win_h st.settings
     ui.ui_fill_rect canvas 0 0 win_w win_h 0 6 10 20 88
+  elif st.active_popup == "crash_report" and (not ((env.get "BENUI_SCREENSHOT") ?? "").is_empty)
+    _draw_wallpaper canvas win_w win_h st.settings
+    ui.ui_fill_rect canvas 0 0 win_w win_h 0 6 10 18 96
   else
     has_modal = st.active_popup == "search" or st.active_popup == "launchpad" or st.active_popup == "settings" or st.active_popup == "overview" or st.active_popup == "about"
     if has_modal
@@ -1115,6 +1136,8 @@ def render_popup_only_frame canvas:i64 st:ShellUiState win_w:i64 win_h:i64 hover
     root_children.push (ui_popups.build_dock_context_menu st win_w win_h)
   elif st.active_popup == "switcher"
     root_children.push (ui_popups.build_switcher_overlay st win_w win_h)
+  elif st.active_popup == "crash_report"
+    root_children.push (ui_popups.build_crash_report_popup st win_w win_h)
 
   root_el = ui.Column spacing=0 pad=0 flex=1 children=root_children
   tree = ui.build_themed root_el th win_w win_h
@@ -1733,6 +1756,15 @@ def dispatch_action inout st:ShellUiState act:String -> ()
     if not _is_dry_run
       _ = config.save_settings st.settings
     return ()
+  if act == "toggle:crash_auto_submit"
+    st.settings.crash_auto_submit = not st.settings.crash_auto_submit
+    if not _is_dry_run
+      _ = config.save_settings st.settings
+    if st.settings.crash_auto_submit
+      st.toast_msg = "Auto-analyze crashes with AI enabled"
+    else
+      st.toast_msg = "Auto-analyze crashes with AI disabled"
+    return ()
   if act == "toggle:mute"
     st.settings.volume_muted = not st.settings.volume_muted
     if not _is_dry_run
@@ -1933,6 +1965,34 @@ def dispatch_action inout st:ShellUiState act:String -> ()
     st.active_popup = ""
     st.toast_msg = "Copied entry #${act[5:]} to clipboard"
     return ()
+  if act == "crash:icon"
+    return ()
+  if act == "crash:analyze"
+    st.crash_diag = crash_reporter.analyze_crash_report st.crash_report st.settings.ai_allow_cloud _is_dry_run
+    if not st.crash_diag.saved_path.is_empty
+      st.toast_msg = "Diagnosis saved to ${fs.basename st.crash_diag.saved_path}"
+    else
+      st.toast_msg = "AI diagnosis ready (${st.crash_diag.provider})"
+    return ()
+  if act == "crash:copy"
+    rep_txt = crash_reporter.format_clipboard_report st.crash_report st.crash_diag
+    if not _is_dry_run
+      _ = clip_store.copy_live rep_txt
+    st.toast_msg = "Copied crash report to clipboard"
+    return ()
+  if act == "crash:relaunch"
+    if not st.crash_report.exe.is_empty
+      _ = _launch_detached st.crash_report.exe
+      st.toast_msg = "Relaunching ${st.crash_report.app}…"
+      st.active_popup = ""
+      if st.surface_mode == "crash_report" or st.surface_mode == "popup"
+        st.should_quit = true
+    return ()
+  if act == "crash:dismiss"
+    st.active_popup = ""
+    if st.surface_mode == "crash_report" or st.surface_mode == "popup"
+      st.should_quit = true
+    return ()
 
 def handle_slider_click inout st:ShellUiState tree:ui.UiTree act:String mx:i64 -> bool
   if act == "slider:brightness"
@@ -1972,7 +2032,7 @@ def handle_key_event inout st:ShellUiState kc:i64 ch:String -> ()
     elif not st.active_popup.is_empty and st.active_popup != "lock" and st.active_popup != "greeter"
       st.active_popup = ""
       st.dock_ctx_app = ""
-    if (st.surface_mode == "popup" or st.surface_mode == "switcher") and st.active_menu.is_empty and st.active_popup.is_empty
+    if (st.surface_mode == "popup" or st.surface_mode == "switcher" or st.surface_mode == "crash_report") and st.active_menu.is_empty and st.active_popup.is_empty
       st.should_quit = true
     return ()
   if st.active_popup == "switcher" or st.surface_mode == "switcher"

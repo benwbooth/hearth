@@ -25,6 +25,7 @@ import ui_popups
 import ui_shell
 import dock_engine
 import shell_multi
+import crash_reporter
 
 def registered_subsystems -> Array[String]
   [
@@ -129,6 +130,7 @@ def main_run -> i64
   mut initial_popup = ""
   mut initial_menu = ""
   mut popup_kind = ""
+  mut crash_report_path = ""
   mut greeter = false
   mut surface_mode = "shell"
 
@@ -182,6 +184,11 @@ def main_run -> i64
       initial_popup = "notifications"
     elif a == "--panel"
       settings.layout = "panel"
+    elif a == "--crash-report" and (i + 1 < args.length)
+      surface_mode = "crash_report"
+      initial_popup = "crash_report"
+      crash_report_path = args[i + 1]
+      i += 1
     elif a == "--menu" and (i + 1 < args.length)
       initial_menu = args[i + 1]
       i += 1
@@ -212,7 +219,16 @@ def main_run -> i64
     mpris_artist: ""
   }
   is_shot_early = (not ((env.get "BENUI_SCREENSHOT") ?? "").is_empty) or (not ((env.get "HEARTH_DRY_RUN") ?? "").is_empty)
-  if (not greeter) and (not is_shot_early) and (surface_mode != "popup" or popup_kind == "controlcenter" or popup_kind == "settings")
+  mut crash_rep = crash_reporter.empty_crash_report
+  mut crash_diag = crash_reporter.empty_crash_diagnosis
+  if surface_mode == "crash_report"
+    crash_rep = crash_reporter.parse_crash_report crash_report_path
+    if settings.crash_auto_submit
+      if is_shot_early
+        crash_diag = crash_reporter.analyze_crash_report crash_rep settings.ai_allow_cloud true
+      else
+        crash_diag.status = "analyzing"
+  if (not greeter) and (not is_shot_early) and surface_mode != "crash_report" and (surface_mode != "popup" or popup_kind == "controlcenter" or popup_kind == "settings")
     sys = services.query_live_system_state
     services.sync_live_system_into_settings settings sys
   mut apps = config.default_dock_apps
@@ -300,7 +316,9 @@ def main_run -> i64
     banner_summary: "",
     banner_body: "",
     banner_urgent: false,
-    banner_ticks: 0
+    banner_ticks: 0,
+    crash_report: crash_rep,
+    crash_diag: crash_diag
   }
   dock_engine.sync_running_apps st
 
@@ -361,6 +379,17 @@ def main_run -> i64
       if wls != 0 and wsurf != 0
         _ = wayland.send_words wp (wayland.encode_layer_set_keyboard_interactivity wls 1)
         _ = wayland.send_words wp (wayland.encode_surface_commit wsurf)
+  elif surface_mode == "crash_report"
+    win_w = 640
+    win_h = 520
+    opened = ui.layer_window_open "hearth-crash-report" win_w win_h 3 0 0
+    if opened and (not is_shot)
+      wp = wayland.wl_state
+      wls = wayland.sget wp 72
+      wsurf = wayland.sget wp 16
+      if wls != 0 and wsurf != 0
+        _ = wayland.send_words wp (wayland.encode_layer_set_keyboard_interactivity wls 1)
+        _ = wayland.send_words wp (wayland.encode_surface_commit wsurf)
   elif surface_mode == "popup"
     if not is_shot
       my_popup_pid = _register_popup_pid popup_kind
@@ -379,7 +408,7 @@ def main_run -> i64
   if opened
     init_w = ui.window_width
     init_h = ui.window_height
-    if surface_mode == "bar" or surface_mode == "dock" or surface_mode == "popup" or surface_mode == "osd" or surface_mode == "banner" or surface_mode == "switcher"
+    if surface_mode == "bar" or surface_mode == "dock" or surface_mode == "popup" or surface_mode == "osd" or surface_mode == "banner" or surface_mode == "switcher" or surface_mode == "crash_report"
       if init_w >= 120 and init_h >= 20
         win_w = init_w
         win_h = init_h
@@ -407,6 +436,8 @@ def main_run -> i64
 
     canvas = ui.canvas_new win_w win_h
     mut cur_sc = shell_multi.effective_scale -1
+    if surface_mode == "crash_report" and cur_sc < 2
+      cur_sc = 2
     ui_canvas.canvas_resize canvas win_w win_h cur_sc
     mut dirty = true
     mut hovered = (env.get "HEARTH_HOVER_ACTION") ?? ""
@@ -421,7 +452,7 @@ def main_run -> i64
           tree = ui_shell.render_bar_only_frame canvas st win_w win_h hovered
         elif surface_mode == "dock"
           dock_layout = ui_shell.render_dock_only_frame canvas st win_w win_h hovered
-        elif surface_mode == "popup"
+        elif surface_mode == "popup" or surface_mode == "crash_report"
           tree = ui_shell.render_popup_only_frame canvas st win_w win_h hovered
         elif surface_mode == "osd"
           tree = ui_shell.render_osd_frame canvas st win_w win_h hovered
@@ -431,11 +462,17 @@ def main_run -> i64
           tree = ui_shell.render_switcher_frame canvas st win_w win_h hovered
         else
           tree = ui_shell.render_shell_frame canvas st win_w win_h hovered
-        _ = ui.window_present canvas
+        shot_p = (env.get "BENUI_SCREENSHOT") ?? ""
+        if is_shot and (shot_p.ends_with ".png")
+          _ = ui.canvas_save_png canvas shot_p
+        else
+          _ = ui.window_present canvas
         dirty = false
 
       mut ev: i64 = -1
       mut wait_ms: i64 = 1000
+      if surface_mode == "crash_report" and st.crash_diag.status == "analyzing" and (not is_shot)
+        wait_ms = 20
       anim_ms = ui_anim.next_repaint_timeout_ms
       if anim_ms >= 0 and anim_ms < wait_ms
         wait_ms = anim_ms
@@ -447,7 +484,12 @@ def main_run -> i64
       if ev == -1
         st.should_quit = true
       elif ev <= 0
-        if anim_ms >= 0
+        if surface_mode == "crash_report" and st.crash_diag.status == "analyzing"
+          st.crash_diag = crash_reporter.analyze_crash_report st.crash_report st.settings.ai_allow_cloud false
+          if not st.crash_diag.saved_path.is_empty
+            st.toast_msg = "Diagnosis saved to ${fs.basename st.crash_diag.saved_path}"
+          dirty = true
+        elif anim_ms >= 0
           ## 60fps animation frame or autohide timer tick
           dirty = true
         else
@@ -524,7 +566,7 @@ def main_run -> i64
           ui_anim.press_trigger act
           if not (ui_shell.handle_slider_click st tree act ui.mouse_x)
             ui_shell.dispatch_action st act
-          if surface_mode == "popup" and st.active_menu.is_empty and st.active_popup.is_empty
+          if (surface_mode == "popup" or surface_mode == "crash_report") and st.active_menu.is_empty and st.active_popup.is_empty
             st.should_quit = true
           dirty = true
         elif surface_mode == "popup"
@@ -557,7 +599,7 @@ def main_run -> i64
         dirty = true
       elif ev == 4
         ui_shell.handle_key_event st ui.key_code ui.key_char
-        if surface_mode == "popup" and st.active_menu.is_empty and st.active_popup.is_empty
+        if (surface_mode == "popup" or surface_mode == "crash_report") and st.active_menu.is_empty and st.active_popup.is_empty
           st.should_quit = true
         dirty = true
       elif ev == 5
