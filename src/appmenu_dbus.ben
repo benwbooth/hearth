@@ -1,0 +1,469 @@
+## Hearth Desktop Shell — Real `com.canonical.dbusmenu` GlobalMenu Client
+## 100% Pure BenLang using direct `libdbus-1.so.3` FFI (zero CLI shell-outs).
+## Queries the focused window's exported dbusmenu (`GetLayout`) via
+## `com.canonical.AppMenu.Registrar` or the app's session D-Bus endpoint,
+## and invokes menu items via `com.canonical.dbusmenu.Event("clicked")`.
+import env
+import ffi
+import string
+
+struct DbusMenuItem
+  id: i64
+  label: String
+  enabled: bool
+  visible: bool
+  is_separator: bool
+  checked: bool
+  shortcut: String
+
+struct DbusTopMenu
+  id: i64
+  label: String
+  items: Array[DbusMenuItem]
+
+struct AppMenuState
+  available: bool
+  app_id: String
+  service: String
+  obj_path: String
+  menus: Array[DbusTopMenu]
+
+def empty_app_menu app_id:String -> AppMenuState
+  AppMenuState {
+    available: false,
+    app_id: app_id,
+    service: "",
+    obj_path: "",
+    menus: []
+  }
+
+def _open_dbus_lib -> i64
+  unsafe
+    h1 = ffi.dlopen "libdbus-1.so.3"
+    if h1 != 0
+      return h1
+    ffi.dlopen "libdbus-1.so"
+
+def probe_dbus_symbols -> bool
+  mut ok = false
+  unsafe
+    h = _open_dbus_lib
+    if h != 0
+      f1 = ffi.dlsym h "dbus_bus_get"
+      f2 = ffi.dlsym h "dbus_message_new_method_call"
+      f3 = ffi.dlsym h "dbus_connection_send_with_reply_and_block"
+      f4 = ffi.dlsym h "dbus_message_iter_init"
+      f5 = ffi.dlsym h "dbus_message_iter_init_append"
+      f6 = ffi.dlsym h "dbus_message_iter_open_container"
+      f7 = ffi.dlsym h "dbus_message_iter_close_container"
+      f8 = ffi.dlsym h "dbus_message_iter_recurse"
+      f9 = ffi.dlsym h "dbus_message_iter_get_basic"
+      f10 = ffi.dlsym h "dbus_connection_send"
+      if f1 != 0 and f2 != 0 and f3 != 0 and f4 != 0 and f5 != 0 and f6 != 0 and f7 != 0 and f8 != 0 and f9 != 0 and f10 != 0
+        ok = true
+  ok
+
+## Strips Qt/GTK mnemonic markers (`&File` -> `File`, `_Edit` -> `Edit`).
+def strip_mnemonic raw:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  n = raw.length
+  while i < n
+    b = str_byte_at raw i
+    if (b == 95 or b == 38) and (i + 1) < n
+      nb = str_byte_at raw (i + 1)
+      if nb == b
+        out = "${out}${raw[i:(i + 1)]}"
+        i += 2
+        continue
+      i += 1
+      continue
+    out = "${out}${raw[i:(i + 1)]}"
+    i += 1
+  out.trim
+
+def _iter_str h:i64 it:i64 -> String
+  mut out = ""
+  unsafe
+    fn_t = ffi.dlsym h "dbus_message_iter_get_arg_type"
+    fn_b = ffi.dlsym h "dbus_message_iter_get_basic"
+    if fn_t != 0 and fn_b != 0
+      ty = (ffi.call1 fn_t it) & 4294967295
+      if ty == 115 or ty == 111
+        p = ffi.alloc 8
+        if p != 0
+          ffi.write_i64 p 0 0
+          _ = ffi.call2 fn_b it p
+          cs = ffi.read_i64 p 0
+          if cs != 0
+            out = ffi.read_cstr cs
+          ffi.free p
+  out
+
+def _iter_i32 h:i64 it:i64 -> i64
+  mut out: i64 = 0
+  unsafe
+    fn_t = ffi.dlsym h "dbus_message_iter_get_arg_type"
+    fn_b = ffi.dlsym h "dbus_message_iter_get_basic"
+    if fn_t != 0 and fn_b != 0
+      ty = (ffi.call1 fn_t it) & 4294967295
+      if ty == 105 or ty == 117 or ty == 98
+        p = ffi.alloc 4
+        if p != 0
+          ffi.write_i32 p 0 0
+          _ = ffi.call2 fn_b it p
+          out = ffi.read_i32 p 0
+          ffi.free p
+  out
+
+def _parse_menu_item_struct h:i64 struct_it:i64 -> DbusMenuItem
+  mut item = DbusMenuItem {
+    id: 0,
+    label: "",
+    enabled: true,
+    visible: true,
+    is_separator: false,
+    checked: false,
+    shortcut: ""
+  }
+  unsafe
+    fn_t = ffi.dlsym h "dbus_message_iter_get_arg_type"
+    fn_rec = ffi.dlsym h "dbus_message_iter_recurse"
+    fn_next = ffi.dlsym h "dbus_message_iter_next"
+    if fn_t == 0 or fn_rec == 0 or fn_next == 0
+      return item
+    sub = ffi.alloc 128
+    arr_it = ffi.alloc 128
+    ent_it = ffi.alloc 128
+    val_it = ffi.alloc 128
+    sc_outer = ffi.alloc 128
+    sc_inner = ffi.alloc 128
+    if sub != 0 and arr_it != 0 and ent_it != 0 and val_it != 0 and sc_outer != 0 and sc_inner != 0
+      _ = ffi.call2 fn_rec struct_it sub
+      item.id = _iter_i32 h sub
+      if ((ffi.call1 fn_next sub) & 4294967295) != 0 and ((ffi.call1 fn_t sub) & 4294967295) == 97
+        _ = ffi.call2 fn_rec sub arr_it
+        mut guard: i64 = 0
+        while ((ffi.call1 fn_t arr_it) & 4294967295) == 101 and guard < 32
+          _ = ffi.call2 fn_rec arr_it ent_it
+          k = _iter_str h ent_it
+          if ((ffi.call1 fn_next ent_it) & 4294967295) != 0 and ((ffi.call1 fn_t ent_it) & 4294967295) == 118
+            _ = ffi.call2 fn_rec ent_it val_it
+            if k == "label"
+              item.label = strip_mnemonic (_iter_str h val_it)
+            elif k == "enabled"
+              item.enabled = (_iter_i32 h val_it) != 0
+            elif k == "visible"
+              item.visible = (_iter_i32 h val_it) != 0
+            elif k == "type"
+              if (_iter_str h val_it) == "separator"
+                item.is_separator = true
+            elif k == "toggle-state"
+              item.checked = (_iter_i32 h val_it) == 1
+            elif k == "shortcut"
+              ## shortcut is aas (array of array of strings), e.g. [["Control", "S"]]
+              if ((ffi.call1 fn_t val_it) & 4294967295) == 97
+                _ = ffi.call2 fn_rec val_it sc_outer
+                if ((ffi.call1 fn_t sc_outer) & 4294967295) == 97
+                  _ = ffi.call2 fn_rec sc_outer sc_inner
+                  mut keys: Array[String] = []
+                  mut kg: i64 = 0
+                  while ((ffi.call1 fn_t sc_inner) & 4294967295) == 115 and kg < 6
+                    ks = _iter_str h sc_inner
+                    if not ks.is_empty
+                      if ks == "Control"
+                        keys.push "Ctrl"
+                      else
+                        keys.push ks
+                    _ = ffi.call1 fn_next sc_inner
+                    kg += 1
+                  if keys.length > 0
+                    item.shortcut = string.join keys "+"
+          _ = ffi.call1 fn_next arr_it
+          guard += 1
+    if sub != 0
+      ffi.free sub
+    if arr_it != 0
+      ffi.free arr_it
+    if ent_it != 0
+      ffi.free ent_it
+    if val_it != 0
+      ffi.free val_it
+    if sc_outer != 0
+      ffi.free sc_outer
+    if sc_inner != 0
+      ffi.free sc_inner
+  item
+
+def _fetch_layout h:i64 conn:i64 service:String obj_path:String app_id:String -> AppMenuState
+  mut st = empty_app_menu app_id
+  unsafe
+    fn_new = ffi.dlsym h "dbus_message_new_method_call"
+    fn_iapp = ffi.dlsym h "dbus_message_iter_init_append"
+    fn_bapp = ffi.dlsym h "dbus_message_iter_append_basic"
+    fn_open = ffi.dlsym h "dbus_message_iter_open_container"
+    fn_close = ffi.dlsym h "dbus_message_iter_close_container"
+    fn_call = ffi.dlsym h "dbus_connection_send_with_reply_and_block"
+    fn_iter = ffi.dlsym h "dbus_message_iter_init"
+    fn_t = ffi.dlsym h "dbus_message_iter_get_arg_type"
+    fn_rec = ffi.dlsym h "dbus_message_iter_recurse"
+    fn_next = ffi.dlsym h "dbus_message_iter_next"
+    fn_unref = ffi.dlsym h "dbus_message_unref"
+    fn_einit = ffi.dlsym h "dbus_error_init"
+    fn_efree = ffi.dlsym h "dbus_error_free"
+    if fn_new == 0 or fn_call == 0 or fn_iter == 0 or fn_rec == 0
+      return st
+    msg = ffi.call4 fn_new (ffi.cstr service) (ffi.cstr obj_path) (ffi.cstr "com.canonical.dbusmenu") (ffi.cstr "GetLayout")
+    if msg == 0
+      return st
+    it = ffi.alloc 128
+    sub = ffi.alloc 128
+    ip = ffi.alloc 4
+    sp = ffi.alloc 8
+    err = ffi.alloc 64
+    if it != 0 and sub != 0 and ip != 0 and sp != 0 and err != 0
+      _ = ffi.call2 fn_iapp msg it
+      ## parentId: i32 = 0
+      ffi.write_i32 ip 0 0
+      _ = ffi.call3 fn_bapp it 105 ip
+      ## recursionDepth: i32 = 2
+      ffi.write_i32 ip 0 2
+      _ = ffi.call3 fn_bapp it 105 ip
+      ## propertyNames: as = [] (empty -> return all standard properties)
+      _ = ffi.call4 fn_open it 97 (ffi.cstr "s") sub
+      _ = ffi.call2 fn_close it sub
+      ffi.memset err 0 64
+      if fn_einit != 0
+        _ = ffi.call1 fn_einit err
+      reply = ffi.call4 fn_call conn msg 180 err
+      if fn_efree != 0
+        _ = ffi.call1 fn_efree err
+      if reply != 0
+        root_s = ffi.alloc 128
+        top_arr = ffi.alloc 128
+        top_var = ffi.alloc 128
+        top_s = ffi.alloc 128
+        ch_arr = ffi.alloc 128
+        ch_var = ffi.alloc 128
+        if root_s != 0 and top_arr != 0 and top_var != 0 and top_s != 0 and ch_arr != 0 and ch_var != 0
+          ## Reply signature: (u revision, (ia{sv}av) layout)
+          if ((ffi.call2 fn_iter reply it) & 4294967295) != 0
+            if ((ffi.call1 fn_next it) & 4294967295) != 0 and ((ffi.call1 fn_t it) & 4294967295) == 114
+              _ = ffi.call2 fn_rec it root_s
+              ## root_s fields: id (i), props (a{sv}), children (av)
+              if ((ffi.call1 fn_next root_s) & 4294967295) != 0
+                if ((ffi.call1 fn_next root_s) & 4294967295) != 0 and ((ffi.call1 fn_t root_s) & 4294967295) == 97
+                  _ = ffi.call2 fn_rec root_s top_arr
+                  mut tguard: i64 = 0
+                  while ((ffi.call1 fn_t top_arr) & 4294967295) == 118 and tguard < 10
+                    _ = ffi.call2 fn_rec top_arr top_var
+                    if ((ffi.call1 fn_t top_var) & 4294967295) == 114
+                      top_meta = _parse_menu_item_struct h top_var
+                      if top_meta.visible and (not top_meta.is_separator) and (not top_meta.label.is_empty)
+                        mut sub_items: Array[DbusMenuItem] = []
+                        _ = ffi.call2 fn_rec top_var top_s
+                        if ((ffi.call1 fn_next top_s) & 4294967295) != 0
+                          if ((ffi.call1 fn_next top_s) & 4294967295) != 0 and ((ffi.call1 fn_t top_s) & 4294967295) == 97
+                            _ = ffi.call2 fn_rec top_s ch_arr
+                            mut cguard: i64 = 0
+                            while ((ffi.call1 fn_t ch_arr) & 4294967295) == 118 and cguard < 32
+                              _ = ffi.call2 fn_rec ch_arr ch_var
+                              if ((ffi.call1 fn_t ch_var) & 4294967295) == 114
+                                ci = _parse_menu_item_struct h ch_var
+                                if ci.visible and (ci.is_separator or (not ci.label.is_empty))
+                                  sub_items.push ci
+                              _ = ffi.call1 fn_next ch_arr
+                              cguard += 1
+                        st.menus.push (DbusTopMenu { id: top_meta.id, label: top_meta.label, items: sub_items })
+                    _ = ffi.call1 fn_next top_arr
+                    tguard += 1
+        if root_s != 0
+          ffi.free root_s
+        if top_arr != 0
+          ffi.free top_arr
+        if top_var != 0
+          ffi.free top_var
+        if top_s != 0
+          ffi.free top_s
+        if ch_arr != 0
+          ffi.free ch_arr
+        if ch_var != 0
+          ffi.free ch_var
+        if fn_unref != 0
+          _ = ffi.call1 fn_unref reply
+    if it != 0
+      ffi.free it
+    if sub != 0
+      ffi.free sub
+    if ip != 0
+      ffi.free ip
+    if sp != 0
+      ffi.free sp
+    if err != 0
+      ffi.free err
+    if fn_unref != 0
+      _ = ffi.call1 fn_unref msg
+  if st.menus.length > 0
+    st.available = true
+    st.service = service
+    st.obj_path = obj_path
+  st
+
+def _query_registrar_for_window h:i64 conn:i64 win_id:i64 -> Array[String]
+  mut out = ["", ""]
+  if win_id <= 0
+    return out
+  unsafe
+    fn_new = ffi.dlsym h "dbus_message_new_method_call"
+    fn_iapp = ffi.dlsym h "dbus_message_iter_init_append"
+    fn_bapp = ffi.dlsym h "dbus_message_iter_append_basic"
+    fn_call = ffi.dlsym h "dbus_connection_send_with_reply_and_block"
+    fn_iter = ffi.dlsym h "dbus_message_iter_init"
+    fn_next = ffi.dlsym h "dbus_message_iter_next"
+    fn_unref = ffi.dlsym h "dbus_message_unref"
+    fn_einit = ffi.dlsym h "dbus_error_init"
+    fn_efree = ffi.dlsym h "dbus_error_free"
+    if fn_new == 0 or fn_call == 0 or fn_iter == 0
+      return out
+    msg = ffi.call4 fn_new (ffi.cstr "com.canonical.AppMenu.Registrar") (ffi.cstr "/com/canonical/AppMenu/Registrar") (ffi.cstr "com.canonical.AppMenu.Registrar") (ffi.cstr "GetMenuForWindow")
+    if msg == 0
+      return out
+    it = ffi.alloc 128
+    up = ffi.alloc 4
+    err = ffi.alloc 64
+    if it != 0 and up != 0 and err != 0
+      _ = ffi.call2 fn_iapp msg it
+      ffi.write_i32 up 0 win_id
+      _ = ffi.call3 fn_bapp it 117 up
+      ffi.memset err 0 64
+      if fn_einit != 0
+        _ = ffi.call1 fn_einit err
+      reply = ffi.call4 fn_call conn msg 120 err
+      if fn_efree != 0
+        _ = ffi.call1 fn_efree err
+      if reply != 0
+        if ((ffi.call2 fn_iter reply it) & 4294967295) != 0
+          svc = _iter_str h it
+          if ((ffi.call1 fn_next it) & 4294967295) != 0
+            pth = _iter_str h it
+            if (not svc.is_empty) and (not pth.is_empty)
+              out = [svc, pth]
+        if fn_unref != 0
+          _ = ffi.call1 fn_unref reply
+    if it != 0
+      ffi.free it
+    if up != 0
+      ffi.free up
+    if err != 0
+      ffi.free err
+    if fn_unref != 0
+      _ = ffi.call1 fn_unref msg
+  out
+
+## Queries the focused window's live `com.canonical.dbusmenu` menu tree.
+## Falls back cleanly to `available: false` when the app exports no dbusmenu.
+def query_app_menu app_id:String win_id:i64=0 -> AppMenuState
+  if app_id.is_empty or (not ((env.get "HEARTH_DRY_RUN") ?? "").is_empty)
+    return empty_app_menu app_id
+  mut result = empty_app_menu app_id
+  unsafe
+    h = _open_dbus_lib
+    if h == 0
+      return result
+    fn_bus = ffi.dlsym h "dbus_bus_get"
+    fn_einit = ffi.dlsym h "dbus_error_init"
+    fn_efree = ffi.dlsym h "dbus_error_free"
+    if fn_bus == 0
+      return result
+    err = ffi.alloc 64
+    if err == 0
+      return result
+    ffi.memset err 0 64
+    if fn_einit != 0
+      _ = ffi.call1 fn_einit err
+    conn = ffi.call2 fn_bus 0 err
+    if fn_efree != 0
+      _ = ffi.call1 fn_efree err
+    ffi.free err
+    if conn == 0
+      return result
+    ## 1. Check com.canonical.AppMenu.Registrar for the window ID
+    reg = _query_registrar_for_window h conn win_id
+    if (not reg[0].is_empty) and (not reg[1].is_empty)
+      result = _fetch_layout h conn reg[0] reg[1] app_id
+      if result.available
+        return result
+    ## 2. Probe direct dbusmenu endpoints on matching bus name (e.g. org.kde.<app> or <app_id>)
+    if app_id.contains "."
+      for p in ["/MenuBar", "/com/canonical/menu", "/org/ayatana/NotificationItem/menu"]
+        cand = _fetch_layout h conn app_id p app_id
+        if cand.available
+          return cand
+  result
+
+## Invokes a real `com.canonical.dbusmenu.Event(id, "clicked", variant(0), 0)` over D-Bus.
+def invoke_menu_item service:String obj_path:String item_id:i64 -> bool
+  if service.is_empty or obj_path.is_empty or item_id <= 0
+    return false
+  if not ((env.get "HEARTH_DRY_RUN") ?? "").is_empty
+    return true
+  mut sent = false
+  unsafe
+    h = _open_dbus_lib
+    if h != 0
+      fn_bus = ffi.dlsym h "dbus_bus_get"
+      fn_new = ffi.dlsym h "dbus_message_new_method_call"
+      fn_iapp = ffi.dlsym h "dbus_message_iter_init_append"
+      fn_bapp = ffi.dlsym h "dbus_message_iter_append_basic"
+      fn_open = ffi.dlsym h "dbus_message_iter_open_container"
+      fn_close = ffi.dlsym h "dbus_message_iter_close_container"
+      fn_send = ffi.dlsym h "dbus_connection_send"
+      fn_flush = ffi.dlsym h "dbus_connection_flush"
+      fn_unref = ffi.dlsym h "dbus_message_unref"
+      fn_efree = ffi.dlsym h "dbus_error_free"
+      if fn_bus != 0 and fn_new != 0 and fn_iapp != 0 and fn_bapp != 0 and fn_open != 0 and fn_close != 0 and fn_send != 0
+        err = ffi.alloc 64
+        if err != 0
+          ffi.memset err 0 64
+          conn = ffi.call2 fn_bus 0 err
+          if fn_efree != 0
+            _ = ffi.call1 fn_efree err
+          ffi.free err
+          if conn != 0
+            msg = ffi.call4 fn_new (ffi.cstr service) (ffi.cstr obj_path) (ffi.cstr "com.canonical.dbusmenu") (ffi.cstr "Event")
+            if msg != 0
+              it = ffi.alloc 128
+              vit = ffi.alloc 128
+              ip = ffi.alloc 4
+              sp = ffi.alloc 8
+              if it != 0 and vit != 0 and ip != 0 and sp != 0
+                _ = ffi.call2 fn_iapp msg it
+                ## id: i32
+                ffi.write_i32 ip 0 item_id
+                _ = ffi.call3 fn_bapp it 105 ip
+                ## eventId: s = "clicked"
+                ffi.write_i64 sp 0 (ffi.cstr "clicked")
+                _ = ffi.call3 fn_bapp it 115 sp
+                ## data: v = i32(0)
+                _ = ffi.call4 fn_open it 118 (ffi.cstr "i") vit
+                ffi.write_i32 ip 0 0
+                _ = ffi.call3 fn_bapp vit 105 ip
+                _ = ffi.call2 fn_close it vit
+                ## timestamp: u32 = 0
+                ffi.write_i32 ip 0 0
+                _ = ffi.call3 fn_bapp it 117 ip
+                _ = ffi.call3 fn_send conn msg 0
+                if fn_flush != 0
+                  _ = ffi.call1 fn_flush conn
+                sent = true
+              if it != 0
+                ffi.free it
+              if vit != 0
+                ffi.free vit
+              if ip != 0
+                ffi.free ip
+              if sp != 0
+                ffi.free sp
+              if fn_unref != 0
+                _ = ffi.call1 fn_unref msg
+  sent

@@ -1,0 +1,311 @@
+## Hearth Desktop Shell — Real SNI System Tray (`StatusNotifierWatcher` / `StatusNotifierItem`)
+## 100% Pure BenLang using direct `libdbus-1.so.3` FFI (zero CLI shell-outs).
+import env
+import ffi
+import string
+
+struct SniTrayItem
+  service: String
+  obj_path: String
+  id: String
+  title: String
+  icon_name: String
+  tooltip: String
+  status: String
+
+def _open_dbus_lib -> i64
+  unsafe
+    h1 = ffi.dlopen "libdbus-1.so.3"
+    if h1 != 0
+      return h1
+    ffi.dlopen "libdbus-1.so"
+
+def probe_dbus_symbols -> bool
+  mut ok = false
+  unsafe
+    h = _open_dbus_lib
+    if h != 0
+      f1 = ffi.dlsym h "dbus_bus_get"
+      f2 = ffi.dlsym h "dbus_message_new_method_call"
+      f3 = ffi.dlsym h "dbus_connection_send_with_reply_and_block"
+      f4 = ffi.dlsym h "dbus_message_iter_init"
+      f5 = ffi.dlsym h "dbus_message_iter_recurse"
+      f6 = ffi.dlsym h "dbus_message_iter_get_basic"
+      f7 = ffi.dlsym h "dbus_message_iter_next"
+      f8 = ffi.dlsym h "dbus_connection_send"
+      if f1 != 0 and f2 != 0 and f3 != 0 and f4 != 0 and f5 != 0 and f6 != 0 and f7 != 0 and f8 != 0
+        ok = true
+  ok
+
+## Splits a StatusNotifierWatcher entry ("service/path" or "service") into [service, obj_path].
+def parse_watcher_entry entry:String -> Array[String]
+  t = entry.trim
+  if t.is_empty
+    return ["", ""]
+  slash = string.index_of t "/"
+  if slash > 0
+    return [t[0:slash], t[slash:]]
+  [t, "/StatusNotifierItem"]
+
+def _read_iter_str h:i64 it:i64 -> String
+  mut out = ""
+  unsafe
+    fn_t = ffi.dlsym h "dbus_message_iter_get_arg_type"
+    fn_b = ffi.dlsym h "dbus_message_iter_get_basic"
+    if fn_t != 0 and fn_b != 0
+      ty = (ffi.call1 fn_t it) & 4294967295
+      if ty == 115 or ty == 111
+        p = ffi.alloc 8
+        if p != 0
+          ffi.write_i64 p 0 0
+          _ = ffi.call2 fn_b it p
+          cs = ffi.read_i64 p 0
+          if cs != 0
+            out = ffi.read_cstr cs
+          ffi.free p
+  out
+
+def _query_item_props h:i64 conn:i64 service:String obj_path:String -> SniTrayItem
+  mut item = SniTrayItem {
+    service: service,
+    obj_path: obj_path,
+    id: service,
+    title: service,
+    icon_name: "application-x-executable",
+    tooltip: "",
+    status: "Active"
+  }
+  unsafe
+    fn_new = ffi.dlsym h "dbus_message_new_method_call"
+    fn_iapp = ffi.dlsym h "dbus_message_iter_init_append"
+    fn_bapp = ffi.dlsym h "dbus_message_iter_append_basic"
+    fn_call = ffi.dlsym h "dbus_connection_send_with_reply_and_block"
+    fn_iter = ffi.dlsym h "dbus_message_iter_init"
+    fn_t = ffi.dlsym h "dbus_message_iter_get_arg_type"
+    fn_rec = ffi.dlsym h "dbus_message_iter_recurse"
+    fn_next = ffi.dlsym h "dbus_message_iter_next"
+    fn_unref = ffi.dlsym h "dbus_message_unref"
+    fn_einit = ffi.dlsym h "dbus_error_init"
+    fn_efree = ffi.dlsym h "dbus_error_free"
+    if fn_new == 0 or fn_call == 0 or fn_iter == 0 or fn_rec == 0
+      return item
+    msg = ffi.call4 fn_new (ffi.cstr service) (ffi.cstr obj_path) (ffi.cstr "org.freedesktop.DBus.Properties") (ffi.cstr "GetAll")
+    if msg == 0
+      return item
+    it = ffi.alloc 128
+    sp = ffi.alloc 8
+    err = ffi.alloc 64
+    if it != 0 and sp != 0 and err != 0
+      _ = ffi.call2 fn_iapp msg it
+      ffi.write_i64 sp 0 (ffi.cstr "org.kde.StatusNotifierItem")
+      _ = ffi.call3 fn_bapp it 115 sp
+      ffi.memset err 0 64
+      if fn_einit != 0
+        _ = ffi.call1 fn_einit err
+      reply = ffi.call4 fn_call conn msg 180 err
+      if fn_efree != 0
+        _ = ffi.call1 fn_efree err
+      if reply != 0
+        arr_it = ffi.alloc 128
+        ent_it = ffi.alloc 128
+        val_it = ffi.alloc 128
+        sub_it = ffi.alloc 128
+        if arr_it != 0 and ent_it != 0 and val_it != 0 and sub_it != 0
+          if ((ffi.call2 fn_iter reply it) & 4294967295) != 0
+            if ((ffi.call1 fn_t it) & 4294967295) == 97
+              _ = ffi.call2 fn_rec it arr_it
+              mut guard: i64 = 0
+              while ((ffi.call1 fn_t arr_it) & 4294967295) == 101 and guard < 48
+                _ = ffi.call2 fn_rec arr_it ent_it
+                k = _read_iter_str h ent_it
+                if ((ffi.call1 fn_next ent_it) & 4294967295) != 0 and ((ffi.call1 fn_t ent_it) & 4294967295) == 118
+                  _ = ffi.call2 fn_rec ent_it val_it
+                  if k == "Id"
+                    v = _read_iter_str h val_it
+                    if not v.is_empty
+                      item.id = v
+                  elif k == "Title"
+                    v = _read_iter_str h val_it
+                    if not v.is_empty
+                      item.title = v
+                  elif k == "IconName"
+                    v = _read_iter_str h val_it
+                    if not v.is_empty
+                      item.icon_name = v
+                  elif k == "Status"
+                    v = _read_iter_str h val_it
+                    if not v.is_empty
+                      item.status = v
+                  elif k == "ToolTip"
+                    ## ToolTip is struct (s icon, a(iiay) pixmap, s title, s desc)
+                    if ((ffi.call1 fn_t val_it) & 4294967295) == 114
+                      _ = ffi.call2 fn_rec val_it sub_it
+                      if ((ffi.call1 fn_next sub_it) & 4294967295) != 0
+                        if ((ffi.call1 fn_next sub_it) & 4294967295) != 0
+                          tt = _read_iter_str h sub_it
+                          if not tt.is_empty
+                            item.tooltip = tt
+                _ = ffi.call1 fn_next arr_it
+                guard += 1
+        if arr_it != 0
+          ffi.free arr_it
+        if ent_it != 0
+          ffi.free ent_it
+        if val_it != 0
+          ffi.free val_it
+        if sub_it != 0
+          ffi.free sub_it
+        if fn_unref != 0
+          _ = ffi.call1 fn_unref reply
+    if it != 0
+      ffi.free it
+    if sp != 0
+      ffi.free sp
+    if err != 0
+      ffi.free err
+    if fn_unref != 0
+      _ = ffi.call1 fn_unref msg
+  if item.tooltip.is_empty
+    item.tooltip = item.title
+  item
+
+## Queries `org.kde.StatusNotifierWatcher` on the session bus for all live SNI tray icons.
+def query_tray_items -> Array[SniTrayItem]
+  mut out: Array[SniTrayItem] = []
+  if not ((env.get "HEARTH_DRY_RUN") ?? "").is_empty
+    return out
+  unsafe
+    h = _open_dbus_lib
+    if h == 0
+      return out
+    fn_bus = ffi.dlsym h "dbus_bus_get"
+    fn_new = ffi.dlsym h "dbus_message_new_method_call"
+    fn_iapp = ffi.dlsym h "dbus_message_iter_init_append"
+    fn_bapp = ffi.dlsym h "dbus_message_iter_append_basic"
+    fn_call = ffi.dlsym h "dbus_connection_send_with_reply_and_block"
+    fn_iter = ffi.dlsym h "dbus_message_iter_init"
+    fn_t = ffi.dlsym h "dbus_message_iter_get_arg_type"
+    fn_rec = ffi.dlsym h "dbus_message_iter_recurse"
+    fn_next = ffi.dlsym h "dbus_message_iter_next"
+    fn_unref = ffi.dlsym h "dbus_message_unref"
+    fn_einit = ffi.dlsym h "dbus_error_init"
+    fn_efree = ffi.dlsym h "dbus_error_free"
+    if fn_bus == 0 or fn_new == 0 or fn_call == 0 or fn_iter == 0 or fn_rec == 0
+      return out
+    err = ffi.alloc 64
+    if err == 0
+      return out
+    ffi.memset err 0 64
+    if fn_einit != 0
+      _ = ffi.call1 fn_einit err
+    conn = ffi.call2 fn_bus 0 err
+    if fn_efree != 0
+      _ = ffi.call1 fn_efree err
+    if conn != 0
+      msg = ffi.call4 fn_new (ffi.cstr "org.kde.StatusNotifierWatcher") (ffi.cstr "/StatusNotifierWatcher") (ffi.cstr "org.freedesktop.DBus.Properties") (ffi.cstr "Get")
+      if msg != 0
+        it = ffi.alloc 128
+        sp = ffi.alloc 8
+        if it != 0 and sp != 0
+          _ = ffi.call2 fn_iapp msg it
+          ffi.write_i64 sp 0 (ffi.cstr "org.kde.StatusNotifierWatcher")
+          _ = ffi.call3 fn_bapp it 115 sp
+          ffi.write_i64 sp 0 (ffi.cstr "RegisteredStatusNotifierItems")
+          _ = ffi.call3 fn_bapp it 115 sp
+          ffi.memset err 0 64
+          if fn_einit != 0
+            _ = ffi.call1 fn_einit err
+          reply = ffi.call4 fn_call conn msg 250 err
+          if fn_efree != 0
+            _ = ffi.call1 fn_efree err
+          if reply != 0
+            var_it = ffi.alloc 128
+            arr_it = ffi.alloc 128
+            if var_it != 0 and arr_it != 0
+              if ((ffi.call2 fn_iter reply it) & 4294967295) != 0
+                if ((ffi.call1 fn_t it) & 4294967295) == 118
+                  _ = ffi.call2 fn_rec it var_it
+                  if ((ffi.call1 fn_t var_it) & 4294967295) == 97
+                    _ = ffi.call2 fn_rec var_it arr_it
+                    mut entries: Array[String] = []
+                    mut guard: i64 = 0
+                    while ((ffi.call1 fn_t arr_it) & 4294967295) == 115 and guard < 16
+                      e = _read_iter_str h arr_it
+                      if not e.is_empty
+                        entries.push e
+                      _ = ffi.call1 fn_next arr_it
+                      guard += 1
+                    for e in entries
+                      pair = parse_watcher_entry e
+                      if not pair[0].is_empty
+                        item = _query_item_props h conn pair[0] pair[1]
+                        if item.status != "Passive"
+                          out.push item
+            if var_it != 0
+              ffi.free var_it
+            if arr_it != 0
+              ffi.free arr_it
+            if fn_unref != 0
+              _ = ffi.call1 fn_unref reply
+        if it != 0
+          ffi.free it
+        if sp != 0
+          ffi.free sp
+        if fn_unref != 0
+          _ = ffi.call1 fn_unref msg
+    ffi.free err
+  out
+
+def _call_sni_xy service:String obj_path:String method:String x:i64 y:i64 -> bool
+  if service.is_empty or obj_path.is_empty
+    return false
+  if not ((env.get "HEARTH_DRY_RUN") ?? "").is_empty
+    return true
+  mut sent = false
+  unsafe
+    h = _open_dbus_lib
+    if h != 0
+      fn_bus = ffi.dlsym h "dbus_bus_get"
+      fn_new = ffi.dlsym h "dbus_message_new_method_call"
+      fn_iapp = ffi.dlsym h "dbus_message_iter_init_append"
+      fn_bapp = ffi.dlsym h "dbus_message_iter_append_basic"
+      fn_send = ffi.dlsym h "dbus_connection_send"
+      fn_flush = ffi.dlsym h "dbus_connection_flush"
+      fn_unref = ffi.dlsym h "dbus_message_unref"
+      fn_efree = ffi.dlsym h "dbus_error_free"
+      if fn_bus != 0 and fn_new != 0 and fn_iapp != 0 and fn_bapp != 0 and fn_send != 0
+        err = ffi.alloc 64
+        if err != 0
+          ffi.memset err 0 64
+          conn = ffi.call2 fn_bus 0 err
+          if fn_efree != 0
+            _ = ffi.call1 fn_efree err
+          ffi.free err
+          if conn != 0
+            msg = ffi.call4 fn_new (ffi.cstr service) (ffi.cstr obj_path) (ffi.cstr "org.kde.StatusNotifierItem") (ffi.cstr method)
+            if msg != 0
+              it = ffi.alloc 128
+              ip = ffi.alloc 4
+              if it != 0 and ip != 0
+                _ = ffi.call2 fn_iapp msg it
+                ffi.write_i32 ip 0 x
+                _ = ffi.call3 fn_bapp it 105 ip
+                ffi.write_i32 ip 0 y
+                _ = ffi.call3 fn_bapp it 105 ip
+                _ = ffi.call3 fn_send conn msg 0
+                if fn_flush != 0
+                  _ = ffi.call1 fn_flush conn
+                sent = true
+              if it != 0
+                ffi.free it
+              if ip != 0
+                ffi.free ip
+              if fn_unref != 0
+                _ = ffi.call1 fn_unref msg
+  sent
+
+def activate_item service:String obj_path:String x:i64 y:i64 -> bool
+  _call_sni_xy service obj_path "Activate" x y
+
+def context_menu_item service:String obj_path:String x:i64 y:i64 -> bool
+  _call_sni_xy service obj_path "ContextMenu" x y

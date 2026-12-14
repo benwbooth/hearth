@@ -16,6 +16,9 @@ import ui_anim
 import wayland
 import config
 import services
+import notif_daemon
+import tray_sni
+import appmenu_dbus
 import cli
 import ui_popups
 import ui_shell
@@ -100,7 +103,19 @@ def _cleanup_popup_pid my_pid:i64 -> ()
       _ = fs.remove_file kind_path
 
 def _is_menu_kind k:String -> bool
-  k == "system" or k == "app" or k == "file" or k == "edit" or k == "view" or k == "window" or k == "help"
+  k == "system" or k == "app" or k == "file" or k == "edit" or k == "view" or k == "window" or k == "help" or (k.starts_with "dbus:")
+
+def _focused_win_id arb:services.ArborState -> i64
+  for w in arb.windows
+    if w.focused
+      return w.id
+  0
+
+def _sync_notif_recs recs:Array[notif_daemon.NotifRecord] -> Array[services.NotificationItem]
+  mut out: Array[services.NotificationItem] = []
+  for r in recs
+    out.push (NotificationItem { id: r.id, app: r.app, summary: r.summary, body: r.body, time_str: r.time_str, urgent: r.urgent })
+  out
 
 def main_run -> i64
   args = cli_args
@@ -176,15 +191,29 @@ def main_run -> i64
     mpris_title: "Nothing Playing",
     mpris_artist: ""
   }
-  if surface_mode != "popup" or popup_kind == "controlcenter" or popup_kind == "settings"
+  is_shot_early = (not ((env.get "BENUI_SCREENSHOT") ?? "").is_empty) or (not ((env.get "HEARTH_DRY_RUN") ?? "").is_empty)
+  if (not is_shot_early) and (surface_mode != "popup" or popup_kind == "controlcenter" or popup_kind == "settings")
     sys = services.query_live_system_state
     services.sync_live_system_into_settings settings sys
   mut apps = config.default_dock_apps
   if surface_mode == "shell" or surface_mode == "dock" or popup_kind == "search" or popup_kind == "launchpad"
     apps = config.scan_installed_apps 512
   mut notifs = services.default_notifications
-  if surface_mode == "shell" or popup_kind == "notifications"
-    notifs = services.live_notifications
+  mut notif_recs: Array[notif_daemon.NotifRecord] = []
+  mut nd = NotifDaemon { lib_h: 0, conn: 0, registered: false, dbus_available: false, next_id: 1, store_path: "" }
+  if surface_mode == "shell" or surface_mode == "bar" or popup_kind == "notifications"
+    nd = notif_daemon.daemon_start
+    notif_recs = notif_daemon.load_records nd.store_path
+    notifs = _sync_notif_recs notif_recs
+  mut tray_items: Array[tray_sni.SniTrayItem] = []
+  if surface_mode == "shell" or surface_mode == "bar" or popup_kind == "settings"
+    tray_items = tray_sni.query_tray_items
+  mut app_menu = appmenu_dbus.empty_app_menu arb.focused_app
+  if surface_mode == "shell" or surface_mode == "bar" or surface_mode == "popup"
+    app_menu = appmenu_dbus.query_app_menu arb.focused_app (_focused_win_id arb)
+  mut init_settings_pane = (env.get "HEARTH_SETTINGS_PANE") ?? "appearance"
+  if init_settings_pane.is_empty
+    init_settings_pane = "appearance"
   mut clip = services.default_clipboard_history
   if surface_mode == "shell" or popup_kind == "clipboard"
     clip = services.live_clipboard_history
@@ -204,9 +233,12 @@ def main_run -> i64
     apps: apps,
     notifs: notifs,
     clipboard: clip,
+    tray_items: tray_items,
+    app_menu: app_menu,
+    notif_daemon_active: nd.registered,
     active_menu: initial_menu,
     active_popup: initial_popup,
-    settings_pane: "appearance",
+    settings_pane: init_settings_pane,
     settings_search: "",
     search_query: "",
     lock_password: "",
@@ -358,13 +390,23 @@ def main_run -> i64
             st.h_net = _push_hist st.h_net st.telemetry.net_pct
             st.h_temp = _push_hist st.h_temp st.telemetry.cpu_temp_c
             dirty = true
+          ## Poll org.freedesktop.Notifications D-Bus daemon (non-blocking)
+          if nd.registered
+            if (notif_daemon.daemon_poll nd notif_recs) > 0
+              st.notifs = _sync_notif_recs notif_recs
+              dirty = true
           if (tick_count % 4) == 0
+            prev_foc = st.focused_app
             st.arbor = services.arbor_query_state
             if surface_mode == "dock"
               dock_engine.sync_running_apps st
             else
               st.sys = services.query_live_system_state
               services.sync_live_system_into_settings st.settings st.sys
+              if surface_mode == "bar" or surface_mode == "shell"
+                st.tray_items = tray_sni.query_tray_items
+                if st.arbor.focused_app != prev_foc or (not st.app_menu.available)
+                  st.app_menu = appmenu_dbus.query_app_menu st.arbor.focused_app (_focused_win_id st.arbor)
             if surface_mode == "bar" or surface_mode == "dock"
               reloaded = config.load_settings
               old_ah = st.settings.dock_autohide
@@ -461,6 +503,7 @@ def main_run -> i64
             dirty = true
   else
     print "hearth-ben: headless mode (no Wayland display). Run with --help for CLI options."
+  notif_daemon.daemon_stop nd
   if surface_mode == "popup"
     _cleanup_popup_pid my_popup_pid
   0

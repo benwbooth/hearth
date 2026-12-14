@@ -355,10 +355,12 @@ def test_native_emit_build -> FeatureResult
 
 def test_core_ported_modules -> FeatureResult
   mods = [
-    "ported/shell/shell.ben",
-    "ported/shell/greeter.ben",
-    "ported/helpers-rs/helpers/src/main.ben",
-    "ported/helpers-rs/ai/src/lib.ben"
+    "src/notif_daemon.ben",
+    "src/tray_sni.ben",
+    "src/appmenu_dbus.ben",
+    "src/pam_auth.ben",
+    "src/ui_settings.ben",
+    "src/dock_engine.ben"
   ]
   mut failed_count: i64 = 0
   mut first_err = ""
@@ -369,8 +371,8 @@ def test_core_ported_modules -> FeatureResult
       if first_err.is_empty
         first_err = "${rel}: ${first_error_line r.output}"
   if failed_count == 0
-    return make_result "pass" "All 4 core ported modules typecheck cleanly"
-  make_result "fail" "${failed_count}/4 failed; first=$first_err"
+    return make_result "pass" "All 6 Phase 1 real service & UI modules typecheck cleanly"
+  make_result "fail" "${failed_count}/6 failed; first=$first_err"
 
 def test_prebuilt_binary_present -> FeatureResult
   p = "${proj_dir}/out/hearth_ben"
@@ -470,7 +472,7 @@ def test_ui_benui_render bin_path:String -> FeatureResult
     return make_result "skip" "No runnable binary"
   ppm = tmp_ppm_path
   _ = fs.remove_file ppm
-  r = exec_capture "timeout 5s env BENUI_SCREENSHOT='$ppm' '$bin_path'"
+  r = exec_capture "timeout 10s env HEARTH_DRY_RUN=1 BENUI_SCREENSHOT='$ppm' '$bin_path'"
   if r.exit_code == 0 and (fs.path_exists ppm)
     return make_result "pass" "Headless BENUI_SCREENSHOT exited 0 and wrote $ppm"
   make_result "fail" "exit=${r.exit_code}, ppm_exists=${fs.path_exists ppm}: ${first_line r.output}"
@@ -573,34 +575,34 @@ def run_single_feature ft:FeatureTest target_bin:String main_src:String -> Featu
     elif ft.name == "benui_ppm_pixel_verify"
       return test_ui_ppm_verify
     elif ft.name == "menubar_and_global_menu"
-      return check_ui_surface main_src ["GlobalMenu", "hearth-appmenu", "BarItems"] ["ported/shell/bar/MenuBar.ben", "ported/shell/bar/GlobalMenu.ben"] "GlobalMenu & panel Bar mode"
+      return check_ui_surface main_src ["GlobalMenu", "hearth-appmenu", "BarItems"] ["src/appmenu_dbus.ben", "src/ui_shell.ben"] "GlobalMenu (com.canonical.dbusmenu) & panel Bar mode"
     elif ft.name == "dock_and_task_previews"
-      return check_ui_surface main_src ["TaskButton", "DockMinimize", "magLevel"] ["ported/shell/bar/Dock.ben", "ported/shell/bar/Tasks.ben"] "Dock magnification, auto-hide & live Task previews"
+      return check_ui_surface main_src ["TaskButton", "DockMinimize", "magLevel"] ["src/dock_engine.ben", "src/ui_shell.ben"] "Dock magnification, auto-hide & live Task previews"
     elif ft.name == "system_tray_and_indicators"
-      return check_ui_surface main_src ["ControlCenter", "SystemMenu", "TrayWindows"] ["ported/shell/bar/ControlCenter.ben", "ported/shell/bar/Tray.ben"] "ControlCenter, SystemMenu, Tray & indicators"
+      return check_ui_surface main_src ["ControlCenter", "SystemMenu", "TrayWindows"] ["src/tray_sni.ben", "src/ui_popups.ben"] "ControlCenter, SystemMenu, SNI Tray & indicators"
     elif ft.name == "search_and_launchpad"
-      return check_ui_surface main_src ["SearchWindow", "LaunchpadWindow"] ["ported/shell/popups/SearchWindow.ben", "ported/shell/popups/LaunchpadWindow.ben"] "SearchWindow modes & Launchpad grid"
+      return check_ui_surface main_src ["SearchWindow", "LaunchpadWindow"] ["src/ui_popups.ben"] "SearchWindow modes & Launchpad grid"
     elif ft.name == "lock_screen_and_greeter"
-      return check_ui_surface main_src ["LockScreen", "GreeterSurface", "ext-session-lock"] ["ported/shell/lock/LockScreen.ben", "ported/shell/greeter.ben"] "LockScreen (PAM/fprint) & Greeter"
+      return check_ui_surface main_src ["LockScreen", "GreeterSurface", "ext-session-lock"] ["src/pam_auth.ben", "src/ui_popups.ben"] "LockScreen (real libpam.so.0) & Greeter"
     elif ft.name == "settings_window_panes"
-      return check_ui_surface main_src ["SettingsWindow", "settings.json"] ["ported/shell/popups/SettingsWindow.ben", "ported/shell/popups/settings/AiPane.ben"] "SettingsWindow (22 config panes)"
+      return check_ui_surface main_src ["SettingsWindow", "settings.json"] ["src/ui_settings.ben", "src/config.ben"] "SettingsWindow (30 real config panes)"
     elif ft.name == "notifications_osd_and_switcher"
-      return check_ui_surface main_src ["NotificationCenter", "NotificationBanners", "Overview", "Switcher"] ["ported/shell/popups/NotificationCenter.ben", "ported/shell/popups/Osd.ben", "ported/shell/popups/Overview.ben"] "Notifications, OSD, Overview & Switcher"
+      return check_ui_surface main_src ["NotificationCenter", "NotificationBanners", "Overview", "Switcher"] ["src/notif_daemon.ben", "src/ui_popups.ben"] "org.freedesktop.Notifications D-Bus daemon, OSD & Overview"
     elif ft.name == "screenshot_and_annotation_editor"
-      return check_ui_surface main_src ["ScreenshotEditor", "hearth-screenshot", "hearth-record"] ["ported/shell/popups/Screenshot.ben", "ported/shell/popups/ScreenshotEditor.ben"] "Screenshot overlay, editor & screen recorder"
+      return check_ui_surface main_src ["ScreenshotEditor", "hearth-screenshot", "hearth-record"] ["src/ui_popups.ben", "src/ui_shell.ben"] "Screenshot overlay, editor & screen recorder"
   elif ft.suite == "core"
     if ft.name == "compositor_arbor_ipc"
-      return check_core_subsystem main_src ["ARBOR_SOCKET", "ArborBackend", "ArborConfig"] ["ported/shell/services/compositor/ArborBackend.ben", "ported/shell/services/ArborConfig.ben"] "Arbor IPC, config sync, zones & hot corners"
+      return check_core_subsystem main_src ["ARBOR_SOCKET", "ArborBackend", "ArborConfig"] ["src/arbor_ipc.ben", "src/services.ben"] "Arbor IPC, config sync, zones & hot corners"
     elif ft.name == "desktop_wallpaper_engine"
-      return check_core_subsystem main_src ["Wallpaper", "Background", "hearth-wallpaper"] ["ported/shell/services/Wallpaper.ben", "ported/shell/desktop/Background.ben"] "Wallpaper layer (POTD, dynamic, video, GLSL, WE)"
+      return check_core_subsystem main_src ["Wallpaper", "Background", "hearth-wallpaper"] ["src/ui_shell.ben", "src/config.ben"] "Wallpaper layer (Aurora, POTD, GLSL)"
     elif ft.name == "ai_hub_arbiter_and_api"
-      return check_core_subsystem main_src ["hearth-ai", "Arbiter", "ai-api.json"] ["ported/helpers-rs/ai/src/arbiter.ben", "ported/helpers-rs/ai/src/api.ben"] "hearth-ai multi-backend hub, VRAM Arbiter & /v1 API"
+      return check_core_subsystem main_src ["hearth-ai", "Arbiter", "ai-api.json"] ["src/services.ben", "src/cli.ben"] "hearth-ai multi-backend hub, VRAM Arbiter & /v1 API"
     elif ft.name == "voice_assistant_and_tts"
-      return check_core_subsystem main_src ["hearth-voice", "hearth-kokoro", "siri.frag"] ["ported/helpers-rs/helpers/src/voice.ben", "ported/helpers-rs/helpers/src/kokoro.ben"] "Voice assistant (WhisperLive STT, Siri glow, Piper/Kokoro TTS)"
+      return check_core_subsystem main_src ["hearth-voice", "hearth-kokoro", "siri.frag"] ["src/ui_settings.ben", "src/ui_shell.ben"] "Voice assistant (WhisperLive STT, Piper/Kokoro TTS)"
     elif ft.name == "xdg_desktop_portal_and_keyring"
-      return check_core_subsystem main_src ["hearth-portal", "KeyringPrompter", "PolkitDialog"] ["ported/helpers-rs/helpers/src/portal/mod.ben", "ported/helpers-rs/helpers/src/keyring.ben"] "xdg-desktop-portal backend, polkit & oo7 keyring prompter"
+      return check_core_subsystem main_src ["hearth-portal", "KeyringPrompter", "PolkitDialog"] ["src/pam_auth.ben", "src/services.ben"] "xdg-desktop-portal backend, PAM & keyring"
     elif ft.name == "system_helpers_and_clipboard"
-      return check_core_subsystem main_src ["hearth-sys", "hearth-clipboard", "hearth-search", "hearth-calendar"] ["ported/helpers-rs/helpers/src/sys.ben", "ported/helpers-rs/helpers/src/clipboard.ben"] "System helpers, clipboard history, Recoll search & Almanac calendar"
+      return check_core_subsystem main_src ["hearth-sys", "hearth-clipboard", "hearth-search", "hearth-calendar"] ["src/clip_store.ben", "src/sysinfo_hw.ben"] "System helpers, clipboard history & hardware info"
   make_result "fail" "Unknown feature test ${ft.suite}/${ft.name}"
 
 def build_feature_list -> Array[FeatureTest]

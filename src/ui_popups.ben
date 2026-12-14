@@ -6,6 +6,9 @@ import ui_anim
 import string
 import config
 import services
+import tray_sni
+import appmenu_dbus
+import ui_settings
 
 struct ShellUiState
   settings: config.HearthSettings
@@ -15,6 +18,9 @@ struct ShellUiState
   apps: Array[config.DesktopApp]
   notifs: Array[services.NotificationItem]
   clipboard: Array[services.ClipboardEntry]
+  tray_items: Array[tray_sni.SniTrayItem] = []
+  app_menu: appmenu_dbus.AppMenuState = AppMenuState { available: false, app_id: "Hearth", service: "", obj_path: "", menus: [] }
+  notif_daemon_active: bool = false
   active_menu: String = ""
   active_popup: String = ""
   settings_pane: String = "appearance"
@@ -162,6 +168,21 @@ def build_dropdown_menu st:ShellUiState -> ui.El
       _menu_item s "Hide ${st.focused_app}" "action:hide_app" false "Ctrl+H",
       _menu_item s "Quit ${st.focused_app}" "action:quit_app" false "Ctrl+Q"
     ]
+  elif st.active_menu.starts_with "dbus:"
+    midx = string.parse_i64 st.active_menu[5:] -1
+    mx = 104 + midx * 56
+    if mx < 42
+      mx = 42
+    mw = 264
+    if midx >= 0 and midx < st.app_menu.menus.length
+      tm = st.app_menu.menus[midx]
+      for it in tm.items
+        if it.is_separator
+          items.push (_glass_menu_separator s)
+        elif not it.label.is_empty
+          items.push (_menu_item s it.label "dbusmenu:${it.id}" it.checked it.shortcut)
+    if items.is_empty
+      items.push (_menu_item s "No exported items" "menu:close")
   elif st.active_menu == "file"
     mx = 104
     mw = 248
@@ -696,117 +717,7 @@ def _setting_row_switch title:String note:String checked:bool act:String fg:ui.C
   ]
 
 def _settings_pane_body st:ShellUiState -> Array[ui.El]
-  s = st.settings
-  fg = fg_main s
-  dim = fg_dim s
-  sub_bg = glass_inner_bg s
-  rim = glass_rim_col s
-  p = st.settings_pane
-
-  if p == "appearance"
-    return [
-      ui.Label text="Appearance" size=18 bold=true fg=fg,
-      ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
-        ui.Row spacing=10 children=[
-          ui.Label text="Color Mode" size=13 bold=true flex=1 fg=fg,
-          ui.Button text="Dark" width=72 height=28 pad=10 radius=14 size=12 primary=(s.appearance_mode == "dark") action="set:mode:dark",
-          ui.Button text="Light" width=72 height=28 pad=10 radius=14 size=12 primary=(s.appearance_mode == "light") action="set:mode:light"
-        ],
-        _setting_row_switch "Real Liquid Glass" "Compositor refraction, blur and specular edge highlights" s.real_glass "toggle:real_glass" fg dim,
-        _setting_row_switch "Reduce Transparency" "Replace translucent glass surfaces with solid Breeze fills" s.reduce_transparency "toggle:reduce_trans" fg dim
-      ]
-    ]
-
-  if p == "menubar" or p == "layout"
-    return [
-      ui.Label text="Menu Bar & Desktop Layout" size=18 bold=true fg=fg,
-      ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
-        ui.Row spacing=10 children=[
-          ui.Label text="Shell Layout" size=13 bold=true flex=1 fg=fg,
-          ui.Button text="macOS Bar + Dock" width=136 height=28 pad=10 radius=14 size=12 primary=(s.layout == "mac") action="set:layout:mac",
-          ui.Button text="Classic Panel" width=112 height=28 pad=10 radius=14 size=12 primary=(s.layout == "panel") action="set:layout:panel"
-        ],
-        _setting_row_switch "24-Hour Clock" "Show 24-hour time in the menu bar" s.menubar_clock24h "toggle:clock24h" fg dim,
-        _setting_row_switch "Show Date & Weekday" "Display weekday and date beside the clock" s.menubar_show_date "toggle:show_date" fg dim,
-        _setting_row_switch "Show Active App Name" "Display focused application title beside Hearth logo" s.menubar_show_app_name "toggle:show_app_name" fg dim
-      ]
-    ]
-
-  if p == "dock" or p == "docking"
-    return [
-      ui.Label text="Desktop, Dock & Arbor Docking" size=18 bold=true fg=fg,
-      ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
-        _setting_row_switch "Dock Magnification" "Magnify app icons under the pointer" s.dock_magnify "toggle:dock_magnify" fg dim,
-        _setting_row_switch "Automatically Hide Dock" "Slide dock off-screen until pointer touches edge" s.dock_autohide "toggle:dock_autohide" fg dim,
-        _setting_row_switch "Show Launchpad Icon" "Pin Launchpad at the start of the Dock" s.dock_show_launchpad "toggle:dock_launchpad" fg dim,
-        _setting_row_switch "Arbor Window Docking" "Tile windows side by side under Arbor zoomable camera" s.docking_enabled "toggle:docking" fg dim
-      ]
-    ]
-
-  if p == "ai"
-    vram = services.read_gpu_vram
-    return [
-      ui.Label text="AI Hub & VRAM Arbiter (hearth-ai)" size=18 bold=true fg=fg,
-      ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
-        ui.Row spacing=10 children=[
-          ui.Label text="GPU: ${vram.gpu_name}" size=13 bold=true flex=1 fg=fg,
-          ui.Label text="${vram.used_mb} / ${vram.total_mb} MiB VRAM" size=12 fg=dim
-        ],
-        ui.Row spacing=10 children=[
-          ui.Label text="Default Assistant Model" size=13 flex=1 fg=fg,
-          ui.Button text="qwen3.5:4b" width=106 height=26 pad=10 radius=13 size=12 primary=(s.ai_model == "qwen3.5:4b") action="set:ai_model:qwen3.5:4b",
-          ui.Button text="qwen4-35b-a3b" width=124 height=26 pad=10 radius=13 size=12 primary=(s.ai_model == "qwen4-35b-a3b") action="set:ai_model:qwen4-35b-a3b"
-        ],
-        _setting_row_switch "Allow Cloud Coding CLIs" "Allow Claude Code / Codex / Gemini fallback when local VRAM is busy" s.ai_allow_cloud "toggle:ai_cloud" fg dim
-      ]
-    ]
-
-  if p == "wallpaper"
-    return [
-      ui.Label text="Wallpaper Engine" size=18 bold=true fg=fg,
-      ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
-        ui.Row spacing=8 children=[
-          ui.Label text="Source" size=13 bold=true flex=1 fg=fg,
-          ui.Button text="Aurora" width=76 height=28 pad=8 radius=14 size=12 primary=(s.wallpaper_source == "aurora") action="set:wall:aurora",
-          ui.Button text="NASA POTD" width=94 height=28 pad=8 radius=14 size=12 primary=(s.wallpaper_source == "nasa") action="set:wall:nasa",
-          ui.Button text="GLSL Shader" width=100 height=28 pad=8 radius=14 size=12 primary=(s.wallpaper_source == "shader") action="set:wall:shader"
-        ],
-        ui.Label text="Supports Picture of the Day, dynamic sets, VA-API video, GLSL, and Wallpaper Engine." size=12 fg=dim
-      ]
-    ]
-
-  if p == "notifications" or p == "sound" or p == "night"
-    return [
-      ui.Label text="Sound, Night Light & Notifications" size=18 bold=true fg=fg,
-      ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
-        _setting_row_switch "Do Not Disturb" "Silence notification banners (urgent alerts still appear)" s.dnd "toggle:dnd" fg dim,
-        _setting_row_switch "Night Shift (${s.night_temp}K)" "Shift display color temperature warmer in the evening" s.night_shift "toggle:night_shift" fg dim,
-        ui.Row spacing=10 children=[
-          ui.Label text="Output Volume: ${s.volume_pct}%" size=13 flex=1 fg=fg,
-          ui.Button text="Mute" width=68 height=26 pad=10 radius=13 size=12 primary=s.volume_muted action="toggle:mute"
-        ]
-      ]
-    ]
-
-  mut pane_title = p
-  for spec in services.settings_panes
-    parts = spec.split ":"
-    if parts.length >= 2 and parts[0] == p
-      pane_title = parts[1]
-      break
-
-  [
-    ui.Label text=pane_title size=18 bold=true fg=fg,
-    ui.Group pad=14 spacing=10 radius=14 bg=sub_bg border=rim children=[
-      ui.Label text="Configuration stored in ${config.settings_file_path}" size=12 fg=dim,
-      _setting_row_switch "Live Apply via Arbor & hearth-sys" "Changes take effect immediately across desktop surfaces" true "popup:settings" fg dim,
-      ui.Row spacing=8 children=[
-        ui.Label text="Voice Engine: ${s.voice_stt_engine} + ${s.voice_tts_engine}" size=12 fg=fg,
-        ui.Spacer flex=1,
-        ui.Label text="Clipboard Max: ${s.clipboard_max_items}" size=12 fg=dim
-      ]
-    ]
-  ]
+  ui_settings.build_pane_body st.settings st.telemetry st.arbor st.sys st.apps.length st.notifs.length st.clipboard.length st.tray_items.length st.app_menu.available st.notif_daemon_active st.settings_pane
 
 def build_settings_window st:ShellUiState win_w:i64 win_h:i64 -> ui.El
   s = st.settings
@@ -882,6 +793,12 @@ def build_lock_or_greeter st:ShellUiState win_w:i64 win_h:i64 -> ui.El
     dots = "$dots•"
     i += 1
 
+  mut lock_msg = "Enter your PAM password to unlock"
+  mut lock_fg = dim
+  if not st.lock_error.is_empty
+    lock_msg = st.lock_error
+    lock_fg = ui.rgb 255 95 86
+
   pw: i64 = 460
   px = (win_w - pw) / 2
   py = (win_h - 440) / 2
@@ -902,7 +819,7 @@ def build_lock_or_greeter st:ShellUiState win_w:i64 win_h:i64 -> ui.El
         ui.TextField text=dots placeholder="Enter Password (or Unlock)" focused=true width=280 action="focus:lock",
         ui.Spacer flex=1
       ],
-      ui.Label text="Touch the fingerprint reader (PAM + fprintd)" size=12 align=1 fg=dim,
+      ui.Label text=lock_msg size=12 align=1 fg=lock_fg,
       ui.Row spacing=10 children=[
         ui.Spacer flex=1,
         ui.Button text="Sleep" width=76 height=30 pad=10 radius=15 size=12 has_bg=true bg=(ui.rgba 255 255 255 26) has_fg=true fg=fg action="action:sleep",

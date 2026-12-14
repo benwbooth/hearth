@@ -10,6 +10,7 @@ import string
 import config
 import arbor_ipc
 import clip_store
+import notif_daemon
 import sysinfo_hw
 
 struct ArborWindow
@@ -304,11 +305,7 @@ def ai_make_room target:String s:config.HearthSettings -> String
   "hearth-ai: ${vram.free_mb} MiB free of ${need_mb} MiB needed (${s.ai_vram_reserve_mb} MiB kept for desktop)"
 
 def default_notifications -> Array[NotificationItem]
-  [
-    NotificationItem { id: 1, app: "Hearth Shell", summary: "Liquid Glass Desktop Active", body: "Arbor compositor, global menu, and BenUI Vulkan renderer running.", time_str: "now", urgent: false },
-    NotificationItem { id: 2, app: "hearth-ai", summary: "VRAM Arbiter Ready", body: "Model standby reserve configured for local inference.", time_str: "2m ago", urgent: false },
-    NotificationItem { id: 3, app: "Cairn Backup", summary: "Snapshot Verified", body: "Hourly Btrfs snapshot completed on /home.", time_str: "18m ago", urgent: false }
-  ]
+  []
 
 def default_clipboard_history -> Array[ClipboardEntry]
   [
@@ -336,25 +333,10 @@ def live_clipboard_history -> Array[ClipboardEntry]
   out
 
 def live_notifications -> Array[NotificationItem]
-  home = (env.get "HOME") ?? "/tmp"
-  hist_path = "${home}/.local/state/hearth/notifications.tsv"
   mut out: Array[NotificationItem] = []
-  if fs.path_exists hist_path
-    raw = (fs.read_text hist_path) ?? ""
-    mut nid: i64 = 1
-    for ln in string.split raw "\n"
-      t = ln.trim
-      if t.is_empty
-        continue
-      parts = string.split t "\t"
-      if parts.length >= 3
-        mut tm = "recent"
-        if parts.length >= 4
-          tm = parts[3]
-        out.push (NotificationItem { id: nid, app: parts[0], summary: parts[1], body: parts[2], time_str: tm, urgent: false })
-        nid += 1
-  if out.is_empty
-    return default_notifications
+  recs = notif_daemon.load_records ""
+  for r in recs
+    out.push (NotificationItem { id: r.id, app: r.app, summary: r.summary, body: r.body, time_str: r.time_str, urgent: r.urgent })
   out
 
 def settings_panes -> Array[String]
@@ -371,6 +353,7 @@ def settings_panes -> Array[String]
     "lockscreen:Lock Screen",
     "datetime:Date & Time",
     "hotcorners:Hot Corners",
+    "network:Network",
     "bluetooth:Bluetooth",
     "displays:Displays",
     "printers:Printers",
@@ -386,7 +369,8 @@ def settings_panes -> Array[String]
     "ai:AI",
     "voice:Voice Assistant",
     "clipboard:Clipboard",
-    "screenshots:Screenshots"
+    "screenshots:Screenshots",
+    "about:About & System"
   ]
 
 def all_helpers_list -> Array[String]

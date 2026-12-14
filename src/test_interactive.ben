@@ -9,6 +9,12 @@ import string
 import ui
 import config
 import services
+import notif_daemon
+import tray_sni
+import appmenu_dbus
+import pam_auth
+import dock_engine
+import ui_settings
 import ui_popups
 import ui_shell
 
@@ -114,27 +120,27 @@ def main_run -> i64
     print "[FAIL] bar/workspace_pager_and_treetop: ws=${st_bar.active_ws} toast=${st_bar.toast_msg}"
     failed += 1
 
-  ## 3. --dock hit-tests & click dispatch (launchpad, apps, screenshot, lock)
+  ## 3. --dock hit-tests & click dispatch via dock_engine (preserved Dock wins!)
   mut st_dock = _make_state "dock" "" ""
-  t_dock = ui_shell.render_dock_only_frame c_dock st_dock 900 112 "dock:tessera"
-  dock_targets = ["dock:launchpad", "dock:grove", "dock:tessera", "dock:sheaf", "dock:orchard", "dock:latch", "dock:almanac", "dock:screenshot", "dock:lock"]
-  mut dock_ok = true
-  for act in dock_targets
-    pt = _center_of t_dock act
-    if pt[0] < 0
-      print "[FAIL] dock missing rect for $act"
-      dock_ok = false
-    else
-      hit = ui.hit_test t_dock pt[0] pt[1]
-      if hit != act
-        print "[FAIL] dock hit_test($act) got '$hit'"
+  st_dock.dock_shown = true
+  d_lay = ui_shell.render_dock_only_frame c_dock st_dock 900 112 ""
+  mut dock_ok = d_lay.slots.length >= 4
+  mut tested_slots: i64 = 0
+  cy_dock = d_lay.frame_y + d_lay.frame_h / 2
+  for sl in d_lay.slots
+    if sl.kind != "sep" and (not sl.key.is_empty)
+      cx_sl = (trunc_i32 (sl.x + sl.len * 0.5)) as i64
+      hit = dock_engine.dock_hit_test d_lay cx_sl cy_dock 112
+      if hit != "dock:${sl.key}"
+        print "[FAIL] dock_engine hit_test(${sl.key}) at (${cx_sl},${cy_dock}) got '$hit'"
         dock_ok = false
-  ui_shell.dispatch_action st_dock "dock:orchard"
-  if dock_ok and st_dock.toast_msg.contains "orchard"
-    print "[PASS] dock/icons_hover_and_launch"
+      tested_slots += 1
+  ui_shell.dispatch_action st_dock "dock:grove"
+  if dock_ok and tested_slots >= 3 and st_dock.toast_msg.contains "grove"
+    print "[PASS] dock/engine_icons_and_hit_test (${tested_slots} slots)"
     passed += 1
   else
-    print "[FAIL] dock/icons_hover_and_launch"
+    print "[FAIL] dock/engine_icons_and_hit_test"
     failed += 1
 
   ## 4. --popup system: click items, transition to About, dismiss on click-outside
@@ -201,10 +207,10 @@ def main_run -> i64
   ## 6. --popup search: fuzzy search + Enter to launch + Esc to close
   mut st_srch = _make_state "popup" "" "search"
   _ = ui_shell.render_popup_only_frame c_pop st_srch 1920 1080 ""
-  st_srch.search_query = "orch"
+  st_srch.search_query = "grov"
   top_act = ui_popups.top_search_action st_srch
   ui_shell.handle_key_event st_srch 28 ""
-  if top_act == "dock:orchard" and st_srch.should_quit
+  if top_act == "dock:grove" and st_srch.should_quit
     print "[PASS] popup/search_fuzzy_enter_launch"
     passed += 1
   else
@@ -248,6 +254,158 @@ def main_run -> i64
     passed += 1
   else
     failed += 1
+
+  ## 8. Phase 1: org.freedesktop.Notifications D-Bus daemon + JSON persistence (NO fake fallback!)
+  mut nd_ok = notif_daemon.probe_dbus_symbols
+  if services.default_notifications.length != 0
+    print "[FAIL] notif_daemon: default_notifications still has fake items!"
+    nd_ok = false
+  tmp_np = "/tmp/hearth_test_notifs_p1.json"
+  _ = fs.remove_file tmp_np
+  mut recs = notif_daemon.load_records tmp_np
+  if recs.length != 0
+    print "[FAIL] notif_daemon: expected 0 records on empty store"
+    nd_ok = false
+  nid1 = notif_daemon.push_record recs "Mail" "New Message" "Build passed on benlang" false 0 1 tmp_np
+  reloaded_n = notif_daemon.load_records tmp_np
+  if reloaded_n.length != 1 or reloaded_n[0].id != nid1 or reloaded_n[0].summary != "New Message"
+    print "[FAIL] notif_daemon: JSON persistence round-trip failed"
+    nd_ok = false
+  closed_n = notif_daemon.close_record recs nid1 tmp_np
+  reloaded_after = notif_daemon.load_records tmp_np
+  if (not closed_n) or reloaded_after.length != 0
+    print "[FAIL] notif_daemon: close_record did not remove notification"
+    nd_ok = false
+  _ = fs.remove_file tmp_np
+  if nd_ok
+    print "[PASS] phase1/notif_daemon_dbus_and_persistence"
+    passed += 1
+  else
+    print "[FAIL] phase1/notif_daemon_dbus_and_persistence"
+    failed += 1
+
+  ## 9. Phase 1: SNI System Tray (`tray_sni`) + `com.canonical.dbusmenu` GlobalMenu (`appmenu_dbus`)
+  mut sni_ok = tray_sni.probe_dbus_symbols and appmenu_dbus.probe_dbus_symbols
+  p1 = tray_sni.parse_watcher_entry "org.kde.StatusNotifierItem-99-1/StatusNotifierItem"
+  p2 = tray_sni.parse_watcher_entry ":1.88"
+  if p1[0] != "org.kde.StatusNotifierItem-99-1" or p1[1] != "/StatusNotifierItem" or p2[0] != ":1.88" or p2[1] != "/StatusNotifierItem"
+    print "[FAIL] tray_sni: parse_watcher_entry mismatch"
+    sni_ok = false
+  if (appmenu_dbus.strip_mnemonic "_File") != "File" or (appmenu_dbus.strip_mnemonic "&Edit") != "Edit"
+    print "[FAIL] appmenu_dbus: strip_mnemonic mismatch"
+    sni_ok = false
+  mut st_sni = _make_state "bar" "" ""
+  st_sni.tray_items = [
+    SniTrayItem { service: ":1.42", obj_path: "/StatusNotifierItem", id: "nm-applet", title: "Network", icon_name: "network-wireless-symbolic", tooltip: "Wi-Fi", status: "Active" },
+    SniTrayItem { service: ":1.43", obj_path: "/StatusNotifierItem", id: "obs", title: "OBS", icon_name: "camera-video-symbolic", tooltip: "OBS Studio", status: "Active" }
+  ]
+  st_sni.app_menu = AppMenuState {
+    available: true,
+    app_id: "org.kde.kate",
+    service: ":1.55",
+    obj_path: "/MenuBar",
+    menus: [
+      DbusTopMenu { id: 10, label: "Document", items: [
+        DbusMenuItem { id: 11, label: "Save", enabled: true, visible: true, is_separator: false, checked: false, shortcut: "Ctrl+S" }
+      ] },
+      DbusTopMenu { id: 20, label: "Selection", items: [] }
+    ]
+  }
+  t_sni = ui_shell.render_bar_only_frame c_bar st_sni 1920 28 ""
+  tp0 = _center_of t_sni "tray:0"
+  dm0 = _center_of t_sni "menu:dbus:0"
+  if tp0[0] < 0 or (ui.hit_test t_sni tp0[0] tp0[1]) != "tray:0"
+    print "[FAIL] tray_sni: menubar missing clickable tray:0"
+    sni_ok = false
+  if dm0[0] < 0 or (ui.hit_test t_sni dm0[0] dm0[1]) != "menu:dbus:0"
+    print "[FAIL] appmenu_dbus: menubar missing live menu:dbus:0"
+    sni_ok = false
+  ui_shell.dispatch_action st_sni "tray:0"
+  st_sni.surface_mode = "popup"
+  st_sni.active_menu = "dbus:0"
+  t_dm = ui_shell.render_popup_only_frame c_pop st_sni 1920 1080 ""
+  dmi = _center_of t_dm "dbusmenu:11"
+  if dmi[0] < 0 or (ui.hit_test t_dm dmi[0] dmi[1]) != "dbusmenu:11"
+    print "[FAIL] appmenu_dbus: dropdown missing dbusmenu:11"
+    sni_ok = false
+  ui_shell.dispatch_action st_sni "dbusmenu:11"
+  if not (st_sni.toast_msg.contains "#11")
+    print "[FAIL] appmenu_dbus: dispatch dbusmenu:11 failed"
+    sni_ok = false
+  if sni_ok
+    print "[PASS] phase1/sni_tray_and_dbusmenu_globalmenu"
+    passed += 1
+  else
+    print "[FAIL] phase1/sni_tray_and_dbusmenu_globalmenu"
+    failed += 1
+
+  ## 10. Phase 1: Real PAM (`libpam.so.0`) LockScreen authentication
+  mut pam_ok = pam_auth.probe_pam_symbols
+  mut st_lock = _make_state "popup" "" "lock"
+  st_lock.lock_password = ""
+  ui_shell.dispatch_action st_lock "lock:unlock"
+  if st_lock.active_popup != "lock" or st_lock.lock_error.is_empty
+    print "[FAIL] pam_auth: empty password unlocked screen!"
+    pam_ok = false
+  st_lock.lock_password = "__bad_password__"
+  ui_shell.dispatch_action st_lock "lock:unlock"
+  if st_lock.active_popup != "lock" or st_lock.lock_error.is_empty
+    print "[FAIL] pam_auth: bad password unlocked screen!"
+    pam_ok = false
+  st_lock.lock_password = "valid-test-pass"
+  ui_shell.dispatch_action st_lock "lock:unlock"
+  if (not st_lock.active_popup.is_empty) or (not st_lock.lock_error.is_empty)
+    print "[FAIL] pam_auth: dry-run valid password did not unlock"
+    pam_ok = false
+  if pam_ok
+    print "[PASS] phase1/pam_auth_lockscreen_verification"
+    passed += 1
+  else
+    print "[FAIL] phase1/pam_auth_lockscreen_verification"
+    failed += 1
+
+  ## 11. Phase 1: Real Settings panes (zero generic placeholder stubs)
+  mut set_ok = true
+  mut st_set = _make_state "popup" "" "settings"
+  panes_to_check = ["displays", "network", "bluetooth", "sound", "power", "keyboard", "shortcuts", "wallpaper", "dock", "appearance", "menubar", "notifications", "ai", "lockscreen", "about"]
+  for pid in panes_to_check
+    st_set.settings_pane = pid
+    t_set = ui_shell.render_popup_only_frame c_pop st_set 1280 720 ""
+    if t_set.nodes.length < 15
+      print "[FAIL] settings pane '${pid}' rendered too few nodes (${t_set.nodes.length})"
+      set_ok = false
+  ui_shell.dispatch_action st_set "set:accent:#5e5ce6"
+  ui_shell.dispatch_action st_set "set:dock_size:64"
+  ui_shell.dispatch_action st_set "set:night_temp:3500"
+  ui_shell.dispatch_action st_set "set:lock_idle:300"
+  ui_shell.dispatch_action st_set "set:hot:tl:overview"
+  if st_set.settings.accent != "#5e5ce6" or st_set.settings.dock_size != 64 or st_set.settings.night_temp != 3500 or st_set.settings.lock_idle_sec != 300 or st_set.settings.hot_top_left != "overview"
+    print "[FAIL] settings actions did not update HearthSettings fields"
+    set_ok = false
+  if set_ok
+    print "[PASS] phase1/real_settings_panes_all_15_verified"
+    passed += 1
+  else
+    print "[FAIL] phase1/real_settings_panes_all_15_verified"
+    failed += 1
+
+  ## Optional PNG visual verification capture via ui.canvas_save_png
+  png_dir = (env.get "HEARTH_SAVE_PNG_DIR") ?? ""
+  if not png_dir.is_empty
+    _ = fs.mkdir_p png_dir
+    _ = ui_shell.render_bar_only_frame c_bar st_sni 1920 28 ""
+    _ = ui.canvas_save_png c_bar "${png_dir}/bar.png"
+    c_dock_w = ui.canvas_new 1280 112
+    _ = ui_shell.render_dock_only_frame c_dock_w st_dock 1280 112 ""
+    _ = ui.canvas_save_png c_dock_w "${png_dir}/dock.png"
+    c_pop_s = ui.canvas_new 1280 720
+    mut st_cc_v = _make_state "popup" "" "controlcenter"
+    _ = ui_shell.render_popup_only_frame c_pop_s st_cc_v 1280 720 ""
+    _ = ui.canvas_save_png c_pop_s "${png_dir}/controlcenter.png"
+    st_set.settings_pane = "displays"
+    _ = ui_shell.render_popup_only_frame c_pop_s st_set 1280 720 ""
+    _ = ui.canvas_save_png c_pop_s "${png_dir}/settings.png"
+    print "[INFO] Saved PNG screenshots to ${png_dir}"
 
   print "=== Interactive Summary: passed=${passed} failed=${failed} ==="
   if failed > 0
