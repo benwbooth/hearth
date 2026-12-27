@@ -280,15 +280,19 @@
         rdir="\''${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/hearth"
         mkdir -p "\$rdir"
         sess="\''${ARBOR_SOCKET:-\''${WAYLAND_DISPLAY:-}}"
-        # One hearth per session (two meant two menu bars, two docks and two
-        # of every popup, 2026-12-01). A launcher holds a per-session lock
-        # (ARBOR_SOCKET; the shell and what it starts don't inherit it) and
-        # writes its pid next to it. A second one:
+        # One hearth per Wayland display (two meant two menu bars, two docks
+        # and two of every popup, 2026-12-01). Key the lock on WAYLAND_DISPLAY
+        # rather than ARBOR_SOCKET: ARBOR_SOCKET embeds arbor's PID, so if
+        # arbor crashes and restarts on the same WAYLAND_DISPLAY (wayland-1),
+        # a surviving devloop-hearth with the old ARBOR_SOCKET would otherwise
+        # lock a different file and spawn a second bar (2026-12-27).
+        # The shell and what it starts don't inherit fd 9. A second one:
         # - arbor's login fallback (HEARTH_FALLBACK=1, arbor/config.kdl)
         #   leaves the running hearth alone and exits;
         # - any other (devloop's, a manual start) replaces it: TERM, then up
         #   to 10 s for it to let go. devloop stops its old one first anyway.
-        lockf="\$rdir/launcher-\$(printf '%s' "\$sess" | ${pkgs.coreutils}/bin/tr -c 'A-Za-z0-9._-' _).lock"
+        lock_key="\''${WAYLAND_DISPLAY:-\''${ARBOR_SOCKET:-}}"
+        lockf="\$rdir/launcher-\$(printf '%s' "\$lock_key" | ${pkgs.coreutils}/bin/tr -c 'A-Za-z0-9._-' _).lock"
         exec 9>>"\$lockf"
         if ! ${pkgs.util-linux}/bin/flock -n 9; then
           if [ -n "\''${HEARTH_FALLBACK:-}" ]; then
