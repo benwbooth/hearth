@@ -136,12 +136,15 @@ def test_sandbox_window counts:Array[i64] -> ()
   ## 14. Regression: clicking MenuBar Search opens visible popup (> 5000 diff px) (Bug #6)
   win_id = sh "ARBOR_SOCKET=$sock XDG_RUNTIME_DIR=$rdir $arbor_bin msg windows 2>/dev/null | awk '/Window ID/{id=\$3} /hearth_ben/{gsub(/:/,\"\",id); print id; exit}'"
   if not win_id.is_empty
+    _ = sh "ben-computer-use rpc-eval '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"resize_window\",\"arguments\":{\"window_id\":$win_id,\"width\":1440,\"height\":900}}}' --window >/dev/null 2>&1; sleep 0.6"
     _ = sh "ben-computer-use screenshot $QA_DIR/sb_base.png --window --window-id $win_id >/dev/null 2>&1"
     _ = sh "ben-computer-use click $win_id 1218 14 --window --label 'Search' >/dev/null 2>&1; sleep 0.6"
     _ = sh "ben-computer-use screenshot $QA_DIR/sb_search.png --window --window-id $win_id >/dev/null 2>&1"
     diff_px_str = sh "ben-computer-use diff $QA_DIR/sb_base.png $QA_DIR/sb_search.png 2>/dev/null | python3 -c \"import sys,json; print(json.load(sys.stdin).get('diff_pixels',0))\" 2>/dev/null || echo 0"
     diff_px = (diff_px_str.parse[i64]).value_or 0
     record counts "Regression: clicking Search opens visible popup (>5000 diff px)" (diff_px > 5000) "win=$win_id diff_pixels=$diff_px"
+    ## Close Search before resize test
+    _ = sh "ben-computer-use click $win_id 1218 14 --window --label 'Close Search' >/dev/null 2>&1; sleep 0.4"
 
     ## 15. Regression: dynamic window resize (900x600) keeps Dock & Clock inside viewport (Bug #5)
     _ = sh "ben-computer-use rpc-eval '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"resize_window\",\"arguments\":{\"window_id\":$win_id,\"width\":900,\"height\":600}}}' --window >/dev/null 2>&1; sleep 0.6"

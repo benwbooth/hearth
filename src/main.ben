@@ -262,6 +262,26 @@ def _find_child_by_type root_obj:i64 type_name:String -> i64
       return found
   -1
 
+def _trace_mem tag:String -> ()
+  if (env.get "HEARTH_MEM_TRACE" ?? "").is_empty
+    return ()
+  mut rss_kb = ""
+  if let Ok(st) = fs.read_text "/proc/self/status"
+    for ln in st.split "\n"
+      if ln.starts_with "VmRSS:"
+        rss_kb = ln.trim
+        break
+  eprint "MEM[$tag]: objs=${ui_core.OBJS.length} slots=${ui_core.SLOTS.length} binds=${ui_core.BINDINGS.length} $rss_kb"
+  if tag == "post_create" or tag == "post_polish1"
+    mut tc: Dict[String, i64] = Dict.new ()
+    for o in ui_core.OBJS
+      if o.alive
+        tn = o.type_name
+        tc[tn] = (if tc.contains tn then tc[tn] else 0) + 1
+    for k in tc.keys
+      if tc[k] >= 250
+        eprint "  TYPE[$tag] $k: ${tc[k]}"
+
 def main -> ()
   args = env.args
   mut cli: Array[String] = []
@@ -286,14 +306,20 @@ def main -> ()
     if bh >= 240
       win_h = bh as f64
 
+  _trace_mem "start"
   ui_controls_basic.init ()
+  _trace_mem "post_ctrl_init"
   bridge.register_hearth win_w win_h headless
+  _trace_mem "post_reg_hearth"
   ui_core.begin_create ()
   qml.qml_registry.register_all ()
+  _trace_mem "post_reg_all"
   ui_core.end_create ()
 
   root_type = if has_arg cli "--greeter" then "greeter" else "shell"
+  _trace_mem "pre_create"
   win = ui_core.create root_type (ui_core.root_ctx ()) -1
+  _trace_mem "post_create"
   if win < 0
     eprint "hearth: failed to create $root_type root"
     process.exit 1
@@ -302,11 +328,21 @@ def main -> ()
   ui_core.write_raw win "height" (ui_js.num win_h)
   ci = ui_core.peek_ref win "contentItem"
   if ci >= 0
+    bridge.set_root_content ci
     ui_core.write_raw ci "width" (ui_js.num win_w)
     ui_core.write_raw ci "height" (ui_js.num win_h)
     for ch in ui_core.OBJS[win].data
       if ui_core.alive ch and ui_core.OBJS[ch].is_item
         ui_core.set_parent_item ch ci
+
+  _ = ui_core.connect win "widthChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    bridge.on_window_resize win
+    ui_js.Val.Undef
+  ) false
+  _ = ui_core.connect win "heightChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    bridge.on_window_resize win
+    ui_js.Val.Undef
+  ) false
 
   if has_arg cli "--with-dock"
     dock_obj = _find_child_by_type win "Dock"
@@ -314,8 +350,11 @@ def main -> ()
       ui_core.set_value dock_obj "held" (ui_js.bool true)
 
   bridge.sync_layout ()
+  _trace_mem "post_sync1"
   bridge.wait_procs 1200
+  _trace_mem "post_wait_procs"
   ui_items.polish_all ()
+  _trace_mem "post_polish1"
   if headless
     ui_items.advance_clock 500
     _ = ui_items.step_timers ()
@@ -323,9 +362,10 @@ def main -> ()
     bridge.sync_layout ()
     ui_items.polish_all ()
     bridge.sync_layout ()
+    _trace_mem "post_headless_prep"
 
   pump_timer = ui_core.create "Timer" (ui_core.root_ctx ()) win
-  ui_core.write_raw pump_timer "interval" (ui_js.num 100.0)
+  ui_core.write_raw pump_timer "interval" (ui_js.num 250.0)
   ui_core.write_raw pump_timer "repeat" (ui_js.bool true)
   ui_core.write_raw pump_timer "running" (ui_js.bool true)
   _ = ui_core.connect pump_timer "triggered" (fn (_a:Array[ui_js.Val]) -> ui_js.Val

@@ -18,14 +18,22 @@ static mut G_SCREEN_H: f64 = 900.0
 static mut G_HEADLESS: bool = false
 static mut G_SHELL_DIR: String = ""
 static mut G_SELF_EXE: String = ""
+static mut G_ROOT_CONTENT: i64 = -1
+static mut G_PRIMARY_SCREEN_OBJ: i64 = -1
+static mut G_LAST_CLOCK_SEC: i64 = -1
+static mut G_LAST_CLOCK_MIN: i64 = -1
+static mut G_LAYOUT_NEEDS_SYNC: bool = true
 
 ## Tracked live objects for layout sync / pumping
 static mut G_PANELS: Array[i64] = []
+static mut G_FLOATINGS: Array[i64] = []
+static mut G_POPUPS: Array[i64] = []
 static mut G_VARIANTS: Array[i64] = []
 static mut G_LAZY: Array[i64] = []
 static mut G_CLOCKS: Array[i64] = []
 static mut G_SHADERS: Array[i64] = []
 static mut G_FILE_TEXTS: Dict[i64, String] = Dict.new ()
+static mut G_LAZY_DONE: Dict[String, bool] = Dict.new ()
 
 ## Async process completions
 struct ProcResult
@@ -77,9 +85,12 @@ def _is_compiled_helper name:String -> bool
 def _should_skip_proc cmd:Array[String] -> bool
   if cmd.is_empty
     return true
+  exe = cmd[0]
+  ## Native _resolve_icon_path handles icon lookup directly; skip the 10K-line JS icon-index dump.
+  if exe == "hearth-sys" and cmd.length >= 2 and cmd[1] == "icon-index"
+    return true
   if not G_HEADLESS
     return false
-  exe = cmd[0]
   ## In headless screenshot/probe mode, only allow fast one-shot telemetry/info commands.
   if exe == "hearth-sys"
     if cmd.length >= 2 and (cmd[1] == "hw" or cmd[1] == "info")
@@ -589,7 +600,16 @@ def _sync_panel obj:i64 -> ()
   mut sw = G_SCREEN_W
   mut sh = G_SCREEN_H
   scr = ui_core.peek obj "screen"
-  if ui_js.is_obj scr
+  if ui_js.is_ref scr
+    sh_obj = ui_js.raw_ref scr
+    if sh_obj >= 0 and (ui_core.alive sh_obj)
+      sw0 = ui_core.peek_num sh_obj "width"
+      sh0 = ui_core.peek_num sh_obj "height"
+      if sw0 > 0.0
+        sw = sw0
+      if sh0 > 0.0
+        sh = sh0
+  elif ui_js.is_obj scr
     sw0 = ui_js.to_num (ui_js.get scr "width")
     sh0 = ui_js.to_num (ui_js.get scr "height")
     if sw0 > 0.0
@@ -653,11 +673,20 @@ def _sync_panel obj:i64 -> ()
   ui_core.write_raw obj "y" (N y)
   ui_core.write_raw obj "width" (N w)
   ui_core.write_raw obj "height" (N h)
-  ## Keep closed BarPopups hidden and detached from parent layouts
+  ## Keep closed BarPopups hidden and detached from parent layouts;
+  ## attach open BarPopups and Scope-wrapped PanelWindows to G_ROOT_CONTENT.
   if ui_core.inherits obj "BarPopup"
-    if not (ui_js.truthy (ui_core.peek obj "open"))
+    if ui_js.truthy (ui_core.peek obj "open")
+      ui_core.write_raw obj "visible" (B true)
+      ui_core.write_raw obj "painted" (B true)
+      if G_ROOT_CONTENT >= 0 and ui_core.OBJS[obj].vparent != G_ROOT_CONTENT
+        ui_core.set_parent_item obj G_ROOT_CONTENT
+    else
       ui_core.write_raw obj "visible" (B false)
-      ui_core.set_parent_item obj -1
+      if ui_core.OBJS[obj].vparent >= 0
+        ui_core.set_parent_item obj -1
+  elif G_ROOT_CONTENT >= 0 and ui_core.OBJS[obj].vparent < 0
+    ui_core.set_parent_item obj G_ROOT_CONTENT
   ## Z-order from WlrLayershell.layer + namespace
   att = ui_core.attached_opt obj "WlrLayershell"
   mut z = 50.0
@@ -770,13 +799,6 @@ def _detach_indicator_popups -> ()
             ui_core.write_raw pch "visible" (B false)
       elif ui_core.inherits i "ScriptModel"
         _sync_script_model i
-      elif ui_core.inherits i "QsWindow.Attached"
-        owner = ui_core.peek_ref i "@target"
-        w = _enclosing_window owner
-        if w >= 0
-          cur = ui_core.peek_ref i "window"
-          if cur != w
-            ui_core.set_value i "window" (ui_js.ref w)
       elif ui_core.inherits i "Icon"
         sc = ui_core.peek_num i "scale"
         if sc > 0.05 and sc < 0.995
@@ -805,16 +827,32 @@ def _detach_indicator_popups -> ()
     i += 1
 
 def panel_complete obj:i64 -> ()
+  if ui_core.inherits obj "BarPopup"
+    _ = ui_core.connect obj "openChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+      _sync_panel obj
+      G_LAYOUT_NEEDS_SYNC = true
+      ui_core.mark_layout_dirty ()
+      U ()
+    ) false
+  else
+    _ = ui_core.connect obj "visibleChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+      _sync_panel obj
+      G_LAYOUT_NEEDS_SYNC = true
+      ui_core.mark_layout_dirty ()
+      U ()
+    ) false
   _sync_panel obj
 
 def clip_rect_init obj:i64 -> ()
   ui_core.write_raw obj "clip" (B true)
 
 def floating_init obj:i64 -> ()
+  G_FLOATINGS.push obj
   ui_core.write_raw obj "visible" (B false)
   ui_core.write_raw obj "z" (N 300.0)
 
 def popup_init obj:i64 -> ()
+  G_POPUPS.push obj
   ui_core.write_raw obj "visible" (B false)
   ui_core.write_raw obj "z" (N 350.0)
   anc = ui_js.obj_of ["window", "edges", "gravity", "adjustment", "rect"] [
@@ -836,7 +874,101 @@ def clock_init obj:i64 -> ()
 
 ## ── Public pump / sync API ──────────────────────────────────────────────────
 
+pub def set_root_content ci:i64 -> ()
+  G_ROOT_CONTENT = ci
+  G_LAYOUT_NEEDS_SYNC = true
+
+pub def extract_kdl_binds_body text:String start_idx:i64 strip_comments:bool -> String
+  bs = text.bytes
+  n = bs.length
+  mut i = start_idx
+  if i < 0
+    return ""
+  mut depth: i64 = 1
+  mut parts: Array[String] = []
+  mut chunk = i
+  while i < n and depth > 0
+    b = bs[i] as i64
+    if strip_comments and b == 47 and (i + 1) < n and (bs[i + 1] as i64) == 47
+      if i > chunk
+        parts.push text[chunk:i]
+      while i < n and (bs[i] as i64) != 10
+        i += 1
+      parts.push "\n"
+      chunk = i + 1
+      i += 1
+      continue
+    if b == 34
+      mut j = i + 1
+      while j < n and (bs[j] as i64) != 34
+        if (bs[j] as i64) == 92
+          j += 1
+        j += 1
+      i = j + 1
+      continue
+    if b == 123
+      depth += 1
+    elif b == 125
+      depth -= 1
+      if depth == 0
+        if i > chunk
+          parts.push text[chunk:i]
+        return string.join parts ""
+    i += 1
+  if i > chunk
+    parts.push text[chunk:i]
+  string.join parts ""
+
+pub def lazy_child parent:i64 ctx:i64 comp_name:String singleton_name:String prop_name:String invert:bool -> ()
+  if singleton_name.is_empty or prop_name.is_empty
+    return ()
+  s_val = ui_core.lookup ctx parent singleton_name
+  if not (ui_js.is_ref s_val)
+    return ()
+  sobj = ui_js.raw_ref s_val
+  if sobj < 0 or not (ui_core.alive sobj)
+    return ()
+  key = "$parent:$comp_name"
+  check_fn = fn () -> ()
+    if G_LAZY_DONE.contains key
+      return ()
+    v = ui_js.truthy (ui_core.read sobj prop_name)
+    want = if invert then not v else v
+    if want
+      G_LAZY_DONE[key] = true
+      _ = ui_core.child comp_name ctx parent
+      G_LAYOUT_NEEDS_SYNC = true
+      sync_layout ()
+      ui_core.emit sobj "${prop_name}Changed" []
+      ui_core.mark_layout_dirty ()
+  _ = ui_core.connect sobj "${prop_name}Changed" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    check_fn ()
+    U ()
+  ) false
+  check_fn ()
+
+pub def on_window_resize win:i64 -> ()
+  if win < 0 or not (ui_core.alive win)
+    return ()
+  nw = ui_core.peek_num win "width"
+  nh = ui_core.peek_num win "height"
+  if nw < 1.0 or nh < 1.0
+    return ()
+  if nw == G_SCREEN_W and nh == G_SCREEN_H
+    return ()
+  G_SCREEN_W = nw
+  G_SCREEN_H = nh
+  if G_PRIMARY_SCREEN_OBJ >= 0 and (ui_core.alive G_PRIMARY_SCREEN_OBJ)
+    ui_core.set_value G_PRIMARY_SCREEN_OBJ "width" (N nw)
+    ui_core.set_value G_PRIMARY_SCREEN_OBJ "height" (N nh)
+  if G_ROOT_CONTENT >= 0 and (ui_core.alive G_ROOT_CONTENT)
+    ui_core.write_raw G_ROOT_CONTENT "width" (N nw)
+    ui_core.write_raw G_ROOT_CONTENT "height" (N nh)
+  sync_layout ()
+  ui_core.mark_layout_dirty ()
+
 pub def sync_layout -> ()
+  G_LAYOUT_NEEDS_SYNC = false
   _detach_indicator_popups ()
   for v in G_VARIANTS
     _sync_variant v
@@ -844,6 +976,12 @@ pub def sync_layout -> ()
     _sync_lazy l
   for p in G_PANELS
     _sync_panel p
+  for fl in G_FLOATINGS
+    if ui_core.alive fl and G_ROOT_CONTENT >= 0 and ui_core.OBJS[fl].vparent < 0
+      ui_core.set_parent_item fl G_ROOT_CONTENT
+  for pop in G_POPUPS
+    if ui_core.alive pop and G_ROOT_CONTENT >= 0 and ui_core.OBJS[pop].vparent < 0
+      ui_core.set_parent_item pop G_ROOT_CONTENT
   for s in G_SHADERS
     _sync_shader s
 
@@ -858,11 +996,25 @@ pub def pump -> bool
           _deliver_proc_result pr
           changed = true
         None -> break
-  now = _make_now_date ()
-  for c in G_CLOCKS
-    if ui_core.alive c
-      ui_core.set_value c "date" now
-  sync_layout ()
+  sn = datetime.now_unix_secs_nanos ()
+  sec = if sn.length >= 1 then sn[0] else 0
+  min = sec / 60
+  if sec != G_LAST_CLOCK_SEC
+    sec_changed = true
+    min_changed = min != G_LAST_CLOCK_MIN
+    G_LAST_CLOCK_SEC = sec
+    G_LAST_CLOCK_MIN = min
+    ms = if sn.length >= 2 then (sn[0] * 1000) + (sn[1] / 1000000) else (sec * 1000)
+    mut now_val: Option[ui_js.Val] = None
+    for c in G_CLOCKS
+      if ui_core.alive c and (ui_js.truthy (ui_core.peek c "enabled"))
+        prec = ui_core.peek_num c "precision"
+        if (prec <= 1.0 and sec_changed) or (prec > 1.0 and min_changed)
+          if now_val.is_none
+            now_val = Some (ui_js.new_date (ms as f64))
+          ui_core.set_value c "date" now_val.unwrap
+  if changed or G_LAYOUT_NEEDS_SYNC
+    sync_layout ()
   changed
 
 pub def pump_tick -> ()
@@ -1034,7 +1186,6 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.type_attached "WlrLayershell" "WlrLayershell.Attached"
 
   ui_core.register_type "QsWindow.Attached" "QtObject" false [
-    P "window" "var" (NL ()),
     P "contentItem" "var" (NL ())
   ]
   ui_core.native_getter "QsWindow.Attached" "window" qswindow_get_window
@@ -1048,11 +1199,20 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.native_method "Instantiator" "objectAt" inst_object_at
 
   ## 2. Core Quickshell singletons
-  scr = ui_js.obj_of [
-    "name", "width", "height", "x", "y", "devicePixelRatio", "model", "manufacturer", "serialNumber"
-  ] [
-    (S "DP-1"), (N w), (N h), (N 0.0), (N 0.0), (N 1.0), (S "Display"), (S ""), (S "")
+  ui_core.register_type "QsScreen" "QtObject" false [
+    P "name" "string" (S "DP-1"),
+    P "width" "real" (N w),
+    P "height" "real" (N h),
+    P "x" "real" (N 0.0),
+    P "y" "real" (N 0.0),
+    P "devicePixelRatio" "real" (N 1.0),
+    P "model" "string" (S "Display"),
+    P "manufacturer" "string" (S ""),
+    P "serialNumber" "string" (S "")
   ]
+  scr_obj = ui_core.create "QsScreen" (ui_core.root_ctx ()) -1
+  G_PRIMARY_SCREEN_OBJ = scr_obj
+  scr = ui_js.ref scr_obj
   G_PRIMARY_SCREEN = scr
   ui_core.set_extra (ui_core.root_ctx ()) "modelData" scr
   ui_core.register_type "QuickshellSingleton" "QtObject" false [
