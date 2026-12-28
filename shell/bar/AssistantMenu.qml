@@ -145,6 +145,37 @@ Indicator {
             apps: Ai.apps
         }
         AiModels { Layout.fillWidth: true }
+        MenuSeparator { Layout.fillWidth: true }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Label { text: "Computer-Use HUD"; color: Theme.fgSecondary }
+            Toggle {
+                checked: Ai.cfg.computerUseHud !== false
+                onToggled: c => Ai.setComputerUseHud(c)
+            }
+            Item { Layout.fillWidth: true }
+            PushButton {
+                text: Ai.stressRunning ? "Testing…" : "Sandbox Window"
+                enabled: !Ai.stressRunning
+                tooltip: "Watch app stress tests live inside an isolated nested Arbor sandbox window"
+                onClicked: Ai.runStressTest("all", "window")
+            }
+            PushButton {
+                text: "Headless"
+                enabled: !Ai.stressRunning
+                tooltip: "Run app stress tests silently in a headless Arbor session"
+                onClicked: Ai.runStressTest("all", "headless")
+            }
+        }
+        Label {
+            visible: Ai.lastStressSummary !== ""
+            text: Ai.lastStressSummary
+            color: Theme.fgSecondary
+            font.pointSize: Theme.smallFontSize
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+        }
         Label {
             visible: Ai.lastError !== ""
             text: Ai.lastError
