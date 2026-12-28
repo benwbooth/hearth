@@ -1,0 +1,1998 @@
+import rc as Rc
+from rc import Weak
+## Auto-ported from mod.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import env
+import path
+import sync
+import process
+import dbus
+import appmenu.craft as craft
+import appmenu.extras as extras
+import appmenu.menus as menus
+import appmenu.rt as rt
+import electron
+import zvariant
+import util
+import hearth_common
+import hearth_common.bus
+from appmenu.craft  import CraftMenu
+from appmenu.extras  import ElectronMenus
+from appmenu.extras  import ModuleMenu
+from appmenu.extras  import Mpris
+from appmenu.extras  import Shortcuts
+from appmenu.extras  import module_for
+from appmenu.extras  import module_for_pid
+from appmenu.extras  import pid_of
+from appmenu.menus  import AppActions
+from appmenu.menus  import DbusMenu
+from appmenu.menus  import GtkMenu
+from appmenu.menus  import has_menu
+from util import ancestors
+from util import err
+from util import flatpak_proxies
+from util import out
+from indexmap import IndexMap
+from appmenu.rt  import Ev
+from appmenu.rt  import Rule
+from json import Json as J
+from dbus import serve_at, build, request_name_with_flags, RequestNameFlags, RequestNameReply
+
+## hearth-appmenu: the global menu relay. Reads apps' menus off the session
+## bus for hearth's menu bar.
+##
+## The compositor tells hearth where the focused window's menu lives. Quickshell
+## can't call arbitrary DBus, so hearth runs this and talks JSON lines. Three
+## kinds of menus, all turned into the same tree:
+##
+## dbusmenu  com.canonical.dbusmenu (Qt/KDE apps, LibreOffice, Chromium and
+## Electron on X11, Java with jayatana). arbor IPC `Window.app_menu`
+## (KDE appmenu Wayland protocol), or the X11 window's
+## _KDE_NET_WM_APPMENU_* properties / RegisterWindow on our registrar.
+## gtk       GMenuModel: org.gtk.Menus + org.gtk.Actions (GtkApplication menu
+## bars in GTK 3 and 4, and plain GtkMenuBars exported by
+## appmenu-gtk-module). arbor IPC `Window.gtk_menu` (gtk_shell1
+## set_dbus_properties) or the X11 window's _GTK_* properties.
+## x11       an X11 window through xwayland-satellite: the helper finds the X
+## window (_NET_ACTIVE_WINDOW, which the satellite sets on focus) and
+## then one of the two above.
+##
+## stdin (one command per line):
+## {"cmd": "watch", "key": K, "kind": "dbusmenu", "service": S, "path": P}
+## {"cmd": "watch", "key": K, "kind": "gtk", "bus": B, "menubar": P,
+## "appmenu": P, "app": P, "win": P}
+## {"cmd": "watch", "key": K, "kind": "x11", "title": T, "pid": N, "window": ID,
+## "gbus": B, "gapp": P, "gwin": P,   (g*: a GTK window's actions, no menus)
+## "appid": A}   (a menu module for app id A replaces the lookup; see ModuleMenu)
+## (any window without an address: "none" unless pid is the satellite)
+## {"cmd": "unwatch"}
+## {"cmd": "open", "id": N}     a (sub)menu is about to show
+## {"cmd": "close", "id": N}    it closed
+## {"cmd": "click", "id": N}    an item was activated
+## {"cmd": "engaged", "on": B}  the user is in the global menu
+##
+## stdout:
+## {"type": "registrar", "owned": bool}
+## {"type": "menu", "key": K, "source": "dbusmenu"|"gtk"|..., "menu": ITEM}
+## ITEM = {id, label, enabled, visible, type ("standard"|"separator"),
+## toggleType (""|"checkmark"|"radio"), toggleState (-1|0|1),
+## icon, shortcut ("Ctrl+S"), submenu (bool), children: [ITEM]}
+## Labels have their mnemonic underscores removed. A GTK app menu (GNOME 3
+## style) comes as a root child with id -2 and an empty label.
+## {"type": "none", "key": K}   the window has no exported menu (x11)
+## {"type": "extramenus", "key": K, "menus": [ITEM]}  top-level menus added to
+## the window's own (MPRIS: Playback), clicks through the x11 watch
+## {"type": "appactions", "key": K, "menu": ITEM|null}  a GTK window's app
+## actions without menus (Settings…, Keyboard Shortcuts, Help), as an
+## app menu (id -2); clicks go through the x11 watch
+## {"type": "resolved", "key": K, "request": R}  the x11 window's menu, as a
+## dbusmenu/gtk watch command (hearth keeps it for the app's other windows)
+## {"type": "error", "message": str}
+##
+## Qt (plasma-integration), Chromium, Electron and appmenu-gtk-module only
+## export menus when the session bus has `com.canonical.AppMenu.Registrar`;
+## Plasma provides it (kded's appmenu module). Outside Plasma this registers a
+## minimal one, which records X11 window ids for apps that use RegisterWindow.
+const REGISTRAR: String = "com.canonical.AppMenu.Registrar"
+const REGISTRAR_PATH: String = "/com/canonical/AppMenu/Registrar"
+type Windows = Mutex[Dict[u32, (String, String)]]
+
+static mut CURRENT: Option[Source] = None
+static mut WINDOWS: Option[Windows] = None
+static mut WORKER: Worker = Worker { child: None, stdin: None, owner: 0 }
+static mut SCREEN_READER: (Set[i64], bool) = (Set {}, false)
+static mut NEXT_SERIAL: Mutex[u64] = Mutex.new 1
+static mut ENGAGED_NOW: Mutex[bool] = Mutex.new false
+## The focused window's menu, whatever it turned out to be.
+pub enum Inner
+  Dbus(DbusMenu)
+  Gtk(GtkMenu)
+  Module(ModuleMenu)
+  Craft(CraftMenu)
+  Atspi(AtspiMenu)
+
+impl Inner
+  def stop self -> ()
+    match self
+      Inner.Dbus(m) ->
+        m.stop
+      Inner.Gtk(m) ->
+        m.stop
+      Inner.Module(m) ->
+        m.stop
+      Inner.Craft(m) ->
+        m.stop
+      Inner.Atspi(m) ->
+        AtspiMenu.stop m
+
+  def open self nid:i64 -> ()
+    match self
+      Inner.Dbus(m) ->
+        DbusMenu.open m nid
+      Inner.Gtk(m) ->
+        m.open nid
+      Inner.Module(_) ->
+        ()
+      Inner.Craft(m) ->
+        CraftMenu.fetch m
+      Inner.Atspi(m) ->
+        m.open nid
+
+  def close self nid:i64 -> ()
+    match self
+      Inner.Dbus(m) ->
+        m.close nid
+      Inner.Gtk(m) ->
+        m.close nid
+      Inner.Atspi(m) ->
+        m.close nid
+      _ ->
+        ()
+
+  def click self nid:i64 -> ()
+    match self
+      Inner.Dbus(m) ->
+        m.click nid
+      Inner.Gtk(m) ->
+        m.click nid
+      Inner.Module(m) ->
+        m.click nid
+      Inner.Craft(m) ->
+        CraftMenu.click m nid
+      Inner.Atspi(m) ->
+        m.click nid
+
+  def request self -> Option[J]
+    match self
+      Inner.Dbus(m) ->
+        Some m.request
+      Inner.Gtk(m) ->
+        Some m.request
+      Inner.Module(m) ->
+        Some m.request
+      Inner.Craft(m) ->
+        Some m.request
+      Inner.Atspi(_) ->
+        None
+
+  ## Whether `other` is the same menu (then it isn't swapped in).
+  def same self other:Inner -> bool
+    _mv3 = do
+      _ms0 = (self, other)
+      mut _mf1 = false
+      mut _mres2: Option[bool] = None
+      if not _mf1
+        match _ms0.0
+          Inner.Dbus(a) ->
+            match _ms0.1
+              Inner.Dbus(b) ->
+                _mf1 = true
+                (a, b) = (a, b)
+                _mres2 = Some ((a.service == b.service) and (a.path == b.path))
+              _ -> ()
+          _ -> ()
+      if not _mf1
+        match _ms0.0
+          Inner.Gtk(a) ->
+            match _ms0.1
+              Inner.Gtk(b) ->
+                _mf1 = true
+                _mres2 = Some (a.same b)
+              _ -> ()
+          _ -> ()
+      if not _mf1
+        match _ms0.0
+          Inner.Module(a) ->
+            match _ms0.1
+              Inner.Module(b) ->
+                _mf1 = true
+                (a, b) = (a, b)
+                _mres2 = Some ((a.key == b.key) and (a.path == b.path))
+              _ -> ()
+          _ -> ()
+      if not _mf1
+        match _ms0.0
+          Inner.Craft(a) ->
+            match _ms0.1
+              Inner.Craft(b) ->
+                _mf1 = true
+                (a, b) = (a, b)
+                _mres2 = Some ((a.key == b.key) and (a.info == b.info))
+              _ -> ()
+          _ -> ()
+      if not _mf1
+        match _ms0.0
+          Inner.Atspi(a) ->
+            match _ms0.1
+              Inner.Atspi(b) ->
+                _mf1 = true
+                _mres2 = Some (a.key == b.key)
+              _ -> ()
+          _ -> ()
+      if not _mf1
+        _mf1 = true
+        _mres2 = Some (false)
+      _mres2.unwrap
+    _mv3
+
+
+## The watched source.
+enum Source
+  Dbus(DbusMenu)
+  Gtk(GtkMenu)
+  X11(X11Window)
+
+impl Source
+  def stop self -> ()
+    match self
+      Source.Dbus(m) ->
+        m.stop
+      Source.Gtk(m) ->
+        m.stop
+      Source.X11(m) ->
+        X11Window.stop m
+
+
+def current -> Option[Source]
+  _wcb4 = (fn (c) = c)
+  _wcb4 CURRENT
+
+def current_x11 -> Option[X11Window]
+  _mv9 = do
+    _ms5 = current
+    mut _mf6 = false
+    mut _mres7: Option[Option[X11Window]] = None
+    if not _mf6
+      match _ms5
+        Some(_vp8) ->
+          match _vp8
+            Source.X11(x) ->
+              _mf6 = true
+              _mres7 = Some (Some x)
+            _ -> ()
+        _ -> ()
+    if not _mf6
+      _mf6 = true
+      _mres7 = Some (None)
+    _mres7.unwrap
+  _mv9
+
+## The registrar's windows (X11 id -> (service, menu path)), when we own it.
+def registrar -> Option[Windows]
+  _wcb10 = (fn (w) = w)
+  _wcb10 WINDOWS
+
+def registrar_snapshot -> Option[Array[(u32, (String, String))]]
+  registrar.map fn (w:Windows)
+    w.get.map (fn (_cp0) = (_cp0.0, _cp0.1))
+
+const X11_PROPS: Array[String] = ["_KDE_NET_WM_APPMENU_SERVICE_NAME", "_KDE_NET_WM_APPMENU_OBJECT_PATH", "_GTK_UNIQUE_BUS_NAME", "_GTK_MENUBAR_OBJECT_PATH", "_GTK_APP_MENU_OBJECT_PATH", "_GTK_APPLICATION_OBJECT_PATH", "_GTK_WINDOW_OBJECT_PATH", "_NET_WM_NAME"]
+## Run xprop and capture stdout (real X11 properties through the X server).
+def _xprop args:Array[String] -> Option[String]
+  mut cmd = process.Command.new "xprop"
+  cmd.args args
+  cmd.env "LC_ALL" "C"
+  cmd.stdin 2
+  cmd.stdout 1
+  cmd.stderr 2
+  match cmd.output
+    Ok(o) ->
+      if o.status.success
+        return Some o.stdout
+      None
+    Err(_) -> None
+
+def _hex_u32 s:String -> u32
+  mut t = s.trim
+  if t.starts_with "0x" or t.starts_with "0X"
+    t = t[2:]
+  mut v: i64 = 0
+  for ch in t
+    b = str_byte_at ch 0
+    mut d = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 65 and b <= 70
+      d = b - 55
+    elif b >= 97 and b <= 102
+      d = b - 87
+    if d < 0
+      break
+    v = (v * 16) + d
+  trunc_u32 v
+
+def prop32 win:u32 name:String -> Array[u32]
+  mut out: Array[u32] = []
+  res = _xprop ["-id", "0x${_hex_str (win as i64)}", name]
+  if res.is_none
+    return out
+  text = res.unwrap
+  for line in text.split "\n"
+    if not line.contains name
+      continue
+    eq = str_index_of line "="
+    if eq < 0
+      continue
+    mut rhs = line[(eq + 1):].trim
+    if rhs.starts_with "window id #"
+      rhs = rhs[11:].trim
+    for part in rhs.split ","
+      tok = part.trim
+      if tok.is_empty
+        continue
+      if tok.starts_with "0x" or tok.starts_with "0X"
+        out.push (_hex_u32 tok)
+      else
+        if let Some(n) = tok.parse[i64]
+          out.push (trunc_u32 n)
+  out
+
+def _hex_str v:i64 -> String
+  digits = "0123456789abcdef"
+  mut x = v
+  if x == 0
+    return "0"
+  mut parts: Array[String] = []
+  while x > 0
+    d = x & 15
+    parts.insert 0 (str_from_byte (str_byte_at digits d))
+    x = x >> 4
+  parts.join ""
+
+## A text property (UTF8_STRING or STRING), as xprop printed it unquoted.
+def prop_text win:u32 name:String -> Option[String]
+  res = _xprop ["-id", "0x${_hex_str (win as i64)}", name]
+  if res.is_none
+    return None
+  text = res.unwrap
+  for line in text.split "\n"
+    if not line.contains name
+      continue
+    eq = str_index_of line "="
+    if eq < 0
+      continue
+    mut rhs = line[(eq + 1):].trim
+    if rhs == "not found."
+      return None
+    if rhs.starts_with "\"" and rhs.ends_with "\"" and rhs.length >= 2
+      rhs = rhs[1:(rhs.length - 1)]
+    # xprop escapes \" \\ \n etc.
+    mut out = ""
+    mut i = 0
+    while i < rhs.length
+      c = rhs[i:i + 1]
+      if c == "\\" and i + 1 < rhs.length
+        n = rhs[(i + 1):(i + 2)]
+        if n == "n"
+          out += "\n"
+        elif n == "t"
+          out += "\t"
+        else
+          out += n
+        i += 2
+        continue
+      out += c
+      i += 1
+    return Some out
+  None
+
+def x11_active_window -> u32
+  res = _xprop ["-root", "_NET_ACTIVE_WINDOW"]
+  if res.is_none
+    return 0
+  text = res.unwrap
+  for line in text.split "\n"
+    if line.contains "_NET_ACTIVE_WINDOW"
+      h = str_index_of line "#"
+      if h >= 0
+        tok = line[(h + 1):].trim.split_whitespace
+        if not tok.is_empty
+          return _hex_u32 tok[0]
+  0
+
+## The menu-related properties of an X11 window, via xprop.
+def x11_props xid:u32 -> Dict[String, String]
+  mut out: Dict[String, String] = Dict {}
+  for p in X11_PROPS
+    if let Some(v) = prop_text xid p
+      out[p] = v
+  out
+
+## The pid of an X11 window's client: _NET_WM_PID when set.
+def x11_pid xid:u32 -> i64
+  ((prop32 xid "_NET_WM_PID").first.map (fn (p:u32) = trunc_i64 p)) ?? 0
+
+## Whether the Wayland client `pid` is xwayland-satellite (X11 windows).
+pub def is_satellite pid:i64 -> bool
+  (fs.read_text "/proc/$pid/comm").is_ok_and (fn (c) = c.contains "xwayland-sat")
+
+def mine pid:i64 -> Array[i64]
+  mut m = ancestors pid
+  m.extend (flatpak_proxies pid)
+  m
+
+## (service, path) of the newest RegisterWindow from process `pid` (or
+## its parent or child), or None.
+def registered_for_pid pid:i64 -> Option[(String, String)]
+  windows = registrar_snapshot?
+  if pid == 0
+    return None
+  mine = mine pid
+  _call18 = windows.filter_map fn (_cp0)
+    mut wid = _cp0.0
+    mut s = (_cp0.1).0
+    mut p = (_cp0.1).1
+    sp = pid_of s
+    _tv17 = if (((sp != 0) and ((mine.contains sp) or ((ancestors sp).contains pid)))) == true then Some (wid, s, p) else None
+    _tv17
+  mut found: Array[(u32, String, String)] = _call18
+  found.sort
+  (found.rev.find (fn (_cp0) = has_menu _cp0.1 _cp0.2)).map (fn (_cp0) = (_cp0.1, _cp0.2))
+
+## (service, menu path) of a tray icon (StatusNotifierItem) of process
+## `pid` (or a parent/child) whose menu has items, or None.
+def tray_menu_for_pid pid:i64 -> Option[(String, String)]
+  if pid == 0
+    return None
+  entries_res = rt.call_sync "org.kde.StatusNotifierWatcher" "/StatusNotifierWatcher" "org.freedesktop.DBus.Properties" "Get" ("org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems") (2 * 1000)
+  entries_msg = entries_res?
+  if entries_msg.body.items.is_empty
+    return None
+  entries: Array[String] = (entries_msg.body.items[0].as_array ?? []).map (fn (x:json.Json) = x.as_str ?? "")
+  mine = mine pid
+  for entry in entries
+    _mv25 = do
+      _so19 = entry
+      _dlm20 = "/"
+      _soi21 = str_index_of _so19 _dlm20
+      _ms22 = if _soi21 >= 0 then Some (_so19[0:_soi21], _so19[(_soi21 + _dlm20.length):]) else None
+      mut _mf23 = false
+      mut _mres24: Option[(String, String)] = None
+      if not _mf23
+        if (_ms22.is_some)
+          mut s = ((_ms22.unwrap)).0
+          mut p = ((_ms22.unwrap)).1
+          _mf23 = true
+          _mres24 = Some ((s, "/$p"))
+      if not _mf23
+        if (_ms22.is_none)
+          _mf23 = true
+          _mres24 = Some ((entry, "/StatusNotifierItem"))
+      _mres24.unwrap
+    (service, path) = _mv25
+    p = pid_of service
+    if (p == 0) or (not ((mine.contains p) or ((ancestors p).contains pid)))
+      continue
+    mres = rt.call_sync service path "org.freedesktop.DBus.Properties" "Get" ("org.kde.StatusNotifierItem", "Menu") (2 * 1000)
+    mut menu: Option[String] = None
+    if mres.is_ok
+      mm0 = mres.unwrap
+      if not mm0.body.items.is_empty
+        menu = Some (menus.v_str mm0.body.items[0])
+    _le26 = menu
+    if _le26.is_none
+      continue
+    mut menu = (_le26.unwrap)
+    if ((not menu.is_empty) and (menu != "/NO_DBUSMENU")) and (has_menu service menu)
+      return Some (service, menu)
+  None
+
+## Normalized top-level menu titles from a converted menu tree (for comparing
+## a registered dbusmenu against a visible in-page web menu bar).
+pub def menu_titles menu:J -> Array[String]
+  _call30 = ((menu.get_opt "children").and_then (fn (_jv:json.Json) = _jv.as_array)).map fn (kids:Array[json.Json])
+    _call27 = kids.filter fn (c:json.Json)
+      ((c.get_opt "visible").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? true
+    _call28 = _call27.filter fn (c:json.Json)
+      (((c.get_opt "type").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "standard") != "separator"
+    _call29 = _call28.filter_map fn (c:json.Json)
+      (c.get_opt "label").and_then (fn (_jv:json.Json) = _jv.as_str)
+    (_call29.map (fn (s:String) = s.trim.to_lower)).filter (fn (s:String) = not s.is_empty)
+  _call30 ?? []
+
+## The focused X11 window (xwayland-satellite): resolve, then delegate.
+## Also any Wayland window without an address for its menu.
+pub struct X11Window
+  key: String
+  title: String
+  inner: Option[Inner]
+  web_probe: Option[AtspiMenu]
+  prefer_web: bool
+  xid: u32
+  alive: bool
+  tries: u32
+  extras: Dict[String, Array[J]]
+  actions: Option[AppActions]
+  mpris: Option[Mpris]
+  shortcuts: Option[Shortcuts]
+  electron: Option[ElectronMenus]
+  r_module: Option[ModuleMenu]
+  pid: i64
+  window: i64
+  wayland: bool
+
+type Gtk = (String, String, String)
+impl X11Window
+  def new key:String title:String pid:i64 window:i64 gtk:Gtk appid:String -> X11Window
+    _call31 = Rc.new_cyclic fn (w:Weak[X11Window])
+      (gbus, gapp, gwin) = gtk
+      actions = if (((not gbus.is_empty) and ((not gapp.is_empty) or (not gwin.is_empty)))) == true then Some (AppActions.new key gbus gapp gwin (Some w)) else None
+      mpris = if ((pid != 0)) == true then Some (Mpris.new pid appid title w) else None
+      native = ((pid != 0) and (not (is_satellite pid))) and (module_for appid).is_none
+      shortcuts = if (native) == true then Some (Shortcuts.new pid window (Some gtk) w) else None
+      electron = if (native) == true then Some (ElectronMenus.new pid window w) else None
+      X11Window { key: key, title: title, inner: None, web_probe: None, prefer_web: false, xid: 0, alive: true, tries: 0, extras: Dict {}, actions: actions, mpris: mpris, shortcuts: shortcuts, electron: electron, r_module: None, pid: pid, window: window, wayland: false }
+    me = _call31
+    _ifl32 = module_for appid
+    if (_ifl32.is_some)
+      mut r_module = ((_ifl32.unwrap)).0
+      mut path = ((_ifl32.unwrap)).1
+      m = ModuleMenu.new key r_module path window (Some gtk)
+      mut b = me
+      b.r_module = Some m
+      b.inner = Some (Inner.Module m)
+      return me
+    wayland = (pid != 0) and (not (is_satellite pid))
+    me.wayland = wayland
+    if (wayland and true)
+      X11Window.resolve_wayland me
+    else
+      X11Window.resolve me
+    me
+
+  def replace_inner me:X11Window new:Option[Inner] -> ()
+    _blk34 = do
+      mut b = me
+      _mrp33 = b.inner
+      b.inner = new
+      (_mrp33, b.web_probe.take)
+    (old, probe) = _blk34
+    if let Some(_ifb35) = old
+      o = _ifb35
+      o.stop
+    if let Some(_ifb36) = probe
+      p = _ifb36
+      AtspiMenu.stop p
+
+  ## A Wayland window without an address for its menu. Electron
+  ## (43+, with the registrar and the appmenu protocol) still exports
+  ## its menu and calls RegisterWindow, with its own window number in
+  ## place of an X11 id: the registration from this window's process is
+  ## its menu. Otherwise its in-window menu bar over AT-SPI (Firefox,
+  ## Electron with a ☰ or a menu bar drawn in the page...).
+  def resolve_wayland me:X11Window -> ()
+    if let Some(_ifb37) = me.r_module
+      m = _ifb37
+      m.rebuild
+      return ()
+    _blk38 = do
+      b = me
+      (b.pid, b.prefer_web)
+    (pid, prefer_web) = _blk38
+    if X11Window.craft_route me pid
+      return ()
+    if not prefer_web
+      _ifl39 = registered_for_pid pid
+      if (_ifl39.is_some)
+        mut s = ((_ifl39.unwrap)).0
+        mut p = ((_ifl39.unwrap)).1
+        inner = me.inner
+        _ifl40 = inner
+        mut _ifm41 = false
+        if not _ifm41
+          match _ifl40
+            Some(_vp42) ->
+              match _vp42
+                Inner.Dbus(d) ->
+                  _ifm41 = true
+                  if (d.service, d.path) == (s, p)
+                    DbusMenu.fetch d
+                    return ()
+                _ -> ()
+            _ -> ()
+        _blk44 = do
+          _b43 = me
+          (_b43.key, _b43.title, _b43.window)
+        (key, title, window) = _blk44
+        _m45 = DbusMenu.new key s p false
+        match _m45
+          Ok(d) ->
+            X11Window.replace_inner me (Some (Inner.Dbus d))
+            out (Dict { "type": "resolved", "key": key, "request": d.request })
+            if not (electron.app_path pid).is_empty
+              probe = AtspiMenu.new key title pid window true
+              me.web_probe = Some probe
+            return ()
+          Err(e) ->
+            err e
+    inner = me.inner
+    _ifl46 = inner
+    mut _ifm47 = false
+    if not _ifm47
+      match _ifl46
+        Some(_vp48) ->
+          match _vp48
+            Inner.Atspi(a) ->
+              _ifm47 = true
+              a.emit
+              return ()
+            _ -> ()
+        _ -> ()
+    _blk50 = do
+      _b49 = me
+      (_b49.key, _b49.title, _b49.pid, _b49.window)
+    mut (key, title, pid, window) = _blk50
+    a = AtspiMenu.new key title pid window false
+    X11Window.replace_inner me (Some (Inner.Atspi a))
+
+  def check_web_probe me:X11Window m:J waited:bool -> ()
+    _blk51 = do
+      mut b = me
+      (b.alive, b.web_probe, b.inner)
+    (alive, probe, inner) = _blk51
+    if not alive
+      return ()
+    _le52 = probe.filter (fn (p) = p.alive)
+    if _le52.is_none
+      return ()
+    mut probe = (_le52.unwrap)
+    web_tops = ((m.get_opt "menu").map menu_titles) ?? ""
+    _le53 = inner
+    mut d_opt = None
+    mut _lem54 = false
+    if not _lem54
+      match _le53
+        Some(_vp55) ->
+          match _vp55
+            Inner.Dbus(d) ->
+              _lem54 = true
+              d_opt = Some d
+            _ -> ()
+        _ -> ()
+    if not _lem54
+      if let Some(_ifb56) = me.web_probe.take
+        p = _ifb56
+        AtspiMenu.stop p
+      return ()
+    mut d = d_opt.unwrap
+    dbus_tops = d.tops
+    if dbus_tops.is_empty and (not waited)
+      w = Rc.downgrade me
+      rt.later 120 fn ()
+        if let Some(_ifb57) = w.upgrade
+          x = _ifb57
+          X11Window.check_web_probe x m true
+          ()
+        else
+          ()
+      return ()
+    if web_tops.is_empty or (web_tops == dbus_tops)
+      if let Some(_ifb58) = me.web_probe.take
+        p = _ifb58
+        AtspiMenu.stop p
+      return ()
+    me.web_probe.take
+    _blk59 = do
+      mut b = me
+      b.prefer_web = true
+      b.key
+    key = _blk59
+    X11Window.replace_inner me (Some (Inner.Atspi probe))
+    out (Dict { "type": "resolved", "key": key, "request": "null" })
+    AtspiMenu.from_worker probe m
+
+  ## An ArtCraft app started by hearth's launcher: its Mac menu over
+  ## its control server (CraftMenu).
+  def craft_route me:X11Window pid:i64 -> bool
+    _le60 = craft.control_for_pid pid
+    if _le60.is_none
+      return false
+    mut info = (_le60.unwrap)
+    inner = me.inner
+    _ifl61 = inner
+    mut _ifm62 = false
+    if not _ifm62
+      match _ifl61
+        Some(_vp63) ->
+          match _vp63
+            Inner.Craft(c) ->
+              _ifm62 = true
+              if c.info == info
+                CraftMenu.fetch c
+                return true
+            _ -> ()
+        _ -> ()
+    _blk64 = do
+      b = me
+      (b.key, b.window)
+    (key, window) = _blk64
+    _m65 = CraftMenu.new key info window
+    match _m65
+      Ok(c) ->
+        X11Window.replace_inner me (Some (Inner.Craft c))
+        true
+      Err(e) ->
+        err e
+        false
+
+  def set_extra me:X11Window name:String menus:Array[J] -> ()
+    mut b = me
+    if not b.alive
+      return ()
+    b.extras.insert name menus
+    mut names = ["electron", "shortcuts", "mpris"]
+    if (b.extras.get "shortcuts").is_none_or (fn (_x) = _x.is_empty)
+      names.insert 2 "gtkactions"
+    merged: Array[J] = names.flat_map (fn (n) = (b.extras.get n) ?? [])
+    out (Dict { "type": "extramenus", "key": b.key, "menus": merged })
+
+  def resolve me:X11Window -> ()
+    if let Some(_ifb66) = me.r_module
+      m = _ifb66
+      m.rebuild
+      return ()
+    _blk67 = do
+      b = me
+      (b.alive, b.wayland, b.title, b.tries, b.key, b.window, b.pid)
+    (alive, wayland, title, tries, key, window, pid) = _blk67
+    if not alive
+      return ()
+    if (wayland and true)
+      return X11Window.resolve_wayland me
+    xid = x11_active_window
+    props = if (xid != 0) == true then (x11_props xid) else ()
+    if ((not title.is_empty) and ((props.get "_NET_WM_NAME").is_some_and (fn (n:String) = n != title))) and (tries < 5)
+      me.tries += 1
+      w = Rc.downgrade me
+      rt.later (80 * ((trunc_u64 tries) + 1)) fn ()
+        if let Some(_ifb68) = w.upgrade
+          mut m = _ifb68
+          X11Window.resolve m
+        else
+          ()
+      return ()
+    me.xid = xid
+    mut new: Option[Inner] = None
+    windows = registrar_snapshot
+    _tmp88 = fn ()
+      _ca69 = do
+        mut k: String = "_KDE_NET_WM_APPMENU_SERVICE_NAME"
+        (props.get k) ?? ""
+      mut _sc71 = (not _ca69.is_empty)
+      if _sc71
+        _ca70 = do
+          mut k: String = "_KDE_NET_WM_APPMENU_OBJECT_PATH"
+          (props.get k) ?? ""
+        _sc71 = (not _ca70.is_empty)
+      if (_sc71 and true)
+        _ca72 = do
+          mut k: String = "_KDE_NET_WM_APPMENU_SERVICE_NAME"
+          (props.get k) ?? ""
+        _ca73 = do
+          mut k: String = "_KDE_NET_WM_APPMENU_OBJECT_PATH"
+          (props.get k) ?? ""
+        new = Some (Inner.Dbus ((DbusMenu.new key _ca72 _ca73 false)?))
+      else
+        _ca74 = do
+          mut k: String = "_GTK_UNIQUE_BUS_NAME"
+          (props.get k) ?? ""
+        mut _sc78 = (not _ca74.is_empty)
+        if _sc78
+          _ca75 = do
+            mut k: String = "_GTK_MENUBAR_OBJECT_PATH"
+            (props.get k) ?? ""
+          mut _sc77 = (not _ca75.is_empty)
+          if not _sc77
+            _ca76 = do
+              mut k: String = "_GTK_APP_MENU_OBJECT_PATH"
+              (props.get k) ?? ""
+            _sc77 = (not _ca76.is_empty)
+          _sc78 = _sc77
+        if (_sc78 and true)
+          _ca79 = do
+            mut k: String = "_GTK_UNIQUE_BUS_NAME"
+            (props.get k) ?? ""
+          _ca80 = do
+            mut k: String = "_GTK_MENUBAR_OBJECT_PATH"
+            (props.get k) ?? ""
+          _ca81 = do
+            mut k: String = "_GTK_APP_MENU_OBJECT_PATH"
+            (props.get k) ?? ""
+          _ca82 = do
+            mut k: String = "_GTK_APPLICATION_OBJECT_PATH"
+            (props.get k) ?? ""
+          _ca83 = do
+            mut k: String = "_GTK_WINDOW_OBJECT_PATH"
+            (props.get k) ?? ""
+          new = Some (Inner.Gtk ((GtkMenu.new key _ca79 _ca80 _ca81 _ca82 _ca83)?))
+        else
+          _call84 = windows.and_then fn (w:Array[(u32, (String, String))])
+            (w.find (fn (_cp0) = _cp0.0 == xid)).map (fn (x:(u32, (String, String))) = x.1)
+          _ifl85 = _call84.filter (fn (_cp0) = has_menu _cp0.0 _cp0.1)
+          if (_ifl85.is_some)
+            mut s = ((_ifl85.unwrap)).0
+            mut pth = ((_ifl85.unwrap)).1
+            new = Some (Inner.Dbus ((DbusMenu.new key s pth false)?))
+          else
+            _ifl86 = (windows, xid != 0)
+            if ((_ifl86.0.is_some) and (_ifl86.1 == true))
+              mut w = (_ifl86.0.unwrap)
+              mut xpid = x11_pid xid
+              mut sorted = w
+              sorted.sort
+              for _for87 in sorted.rev
+                mut wid = _for87.0
+                mut s = (_for87.1).0
+                mut pth = (_for87.1).1
+                if ((xpid != 0) and ((x11_pid wid) == xpid)) and (has_menu s pth)
+                  new = Some (Inner.Dbus ((DbusMenu.new key s pth false)?))
+                  break
+      Ok ()
+    made: Result[(), String] = _tmp88
+    if let Err(_ifb89) = made
+      e = _ifb89
+      err e
+    inner = me.inner
+    mut xpid = 0
+    if new.is_none and (xid != 0)
+      xpid = x11_pid xid
+      _ifl90 = (if ((xpid != 0)) == true then Some (module_for_pid xpid) else None).flatten
+      if (_ifl90.is_some)
+        mut r_module = ((_ifl90.unwrap)).0
+        mut path = ((_ifl90.unwrap)).1
+        mut _mr91: Option[bool] = Some false
+        mut _mm92 = false
+        if not _mm92
+          match inner
+            Some(_vp93) ->
+              match _vp93
+                Inner.Module(_) ->
+                  _mm92 = true
+                  _mr91 = Some (true)
+                _ -> ()
+            _ -> ()
+        if _mr91 ?? false
+          return ()
+        new = Some (Inner.Module (ModuleMenu.new key r_module path window None))
+    if (new.is_none and (xid != 0)) and (X11Window.craft_route me (if (xpid != 0) == true then xpid else pid))
+      return ()
+    if new.is_none and (xid != 0)
+      mut _mr94: Option[bool] = Some false
+      mut _mm95 = false
+      if not _mm95
+        match inner
+          Some(_vp96) ->
+            match _vp96
+              Inner.Atspi(_) ->
+                _mm95 = true
+                _mr94 = Some (true)
+              _ -> ()
+          _ -> ()
+      if _mr94 ?? false
+        return ()
+      new = Some (Inner.Atspi (AtspiMenu.new key title (if (xpid != 0) == true then xpid else pid) window false))
+    _ifl97 = (inner, new)
+    if ((_ifl97.0.is_some) and (_ifl97.1.is_some))
+      mut i = (_ifl97.0.unwrap)
+      mut n = (_ifl97.1.unwrap)
+      if i.same n
+        n.stop
+        return ()
+    X11Window.replace_inner me new
+    mut _mf98 = false
+    if not _mf98
+      if (new.is_none)
+        _mf98 = true
+        out (Dict { "type": "none", "key": key })
+    if not _mf98
+      match new
+        Some(_vp99) ->
+          match _vp99
+            Inner.Atspi(_) ->
+              _mf98 = true
+              ()
+            _ -> ()
+        _ -> ()
+    if not _mf98
+      if (new.is_some)
+        mut n = (new.unwrap)
+        _mf98 = true
+        out (Dict { "type": "resolved", "key": key, "request": n.request })
+
+  def registered me:X11Window xid:u32 -> ()
+    _blk100 = do
+      b = me
+      (b.alive, b.wayland, b.xid)
+    (alive, wayland, mine) = _blk100
+    if not alive
+      return ()
+    if (wayland and true)
+      X11Window.resolve_wayland me
+    elif xid == mine
+      X11Window.resolve me
+
+  def stop me:X11Window -> ()
+    _blk101 = do
+      mut b = me
+      b.alive = false
+      (b.inner, b.web_probe.take, b.actions, b.mpris, b.shortcuts, b.electron)
+    (inner, probe, actions, mpris, shortcuts, electron) = _blk101
+    if let Some(_ifb102) = inner
+      i = _ifb102
+      i.stop
+    if let Some(_ifb103) = probe
+      p = _ifb103
+      AtspiMenu.stop p
+    if let Some(_ifb104) = actions
+      a = _ifb104
+      a.stop
+    if let Some(_ifb105) = mpris
+      m = _ifb105
+      m.stop
+    if let Some(_ifb106) = shortcuts
+      s = _ifb106
+      s.stop
+    if let Some(_ifb107) = electron
+      e = _ifb107
+      e.stop
+
+  def click me:X11Window nid:i64 -> ()
+    b = me
+    if let Some(_ifb108) = b.mpris.filter (fn (m:Mpris) = m.ids.contains_key nid)
+      mut m = _ifb108
+      m.click nid
+    elif let Some(_ifb109) = b.shortcuts.filter (fn (s:Shortcuts) = s.ids.contains_key nid)
+      mut s = _ifb109
+      s.click nid
+    elif let Some(_ifb110) = b.electron.filter (fn (e:ElectronMenus) = e.ids.contains_key nid)
+      mut e = _ifb110
+      e.click nid
+    elif let Some(_ifb111) = b.actions.filter (fn (a:AppActions) = a.ids.contains_key nid)
+      mut a = _ifb111
+      a.click nid
+    elif let Some(_ifb112) = b.inner
+      i = _ifb112
+      i.click nid
+
+
+struct Worker
+  child: Option[process.Child]
+  stdin: Option[process.ChildPipe]
+  owner: u64
+
+## hearth-atspi-menu: this same program under that name (the multicall
+## binary picks the helper by argv[0]).
+def worker_command -> Command
+  _opt113 = env.current_exe
+  exe = _opt113 ?? "hearth-atspi-menu"
+  mut c = process.Command.new exe
+  c.arg0 "hearth-atspi-menu"
+  c
+
+def worker_send obj:J -> bool
+  _wcb124 = fn (w_in:Worker)
+    mut w = w_in
+    mut w = w
+    _mv116 = do
+      _m114 = w.child
+      match _m114
+        None -> true
+        Some(c) ->
+          _ms115 = c.try_wait
+          not ((_ms115.is_ok) and ((_ms115.unwrap).is_none))
+    dead = _mv116
+    if (dead and true)
+      accessibility_on
+      spawned = ((worker_command.stdin 1).stdout 1).spawn
+      _mv117 = do
+        match spawned
+          Ok(c) -> c
+          Err(e) ->
+            err "hearth-atspi-menu: $e"
+            return false
+            ()
+      mut child = _mv117
+      stdout = child.stdout.take.unwrap
+      w.stdin = child.stdin.take
+      w.child = Some child
+      if ENGAGED_NOW.get
+        if let Some(_ifb119) = w.stdin
+          _fmt120 = Dict { "cmd": "engaged", "on": true }
+          _ = _ifb119.write_all ("$_fmt120" + "\n")
+      tx = rt.sender
+      _sp122 = fn ()
+        while true
+          mut line = ""
+          _rln = stdout.read_line line
+          if _rln.is_err
+            break
+          if _rln.unwrap == 0
+            break
+          if (tx.send (Ev.Worker line.trim)).is_err
+            break
+        ()
+      spawn _sp122
+    mut ok = false
+    if w.stdin.is_some
+      ok = (w.stdin.unwrap.write_all ("$obj" + "\n")).is_ok
+    if not ok
+      w.child = None
+      w.stdin = None
+    ok
+  _wcb124 WORKER
+
+def worker_alive -> bool
+  _wcb126 = fn (w)
+    w.child.is_some_and fn (c)
+      _ms125 = c.try_wait
+      (_ms125.is_ok) and ((_ms125.unwrap).is_none)
+  _wcb126 WORKER
+
+def on_worker line:String -> ()
+  _le127 = json.try_parse line
+  if _le127.is_err
+    return ()
+  mut m = (_le127.unwrap)
+  if ((m.get "type").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some "error")
+    return out m
+  _le128 = current_x11
+  if _le128.is_none
+    return ()
+  mut x = (_le128.unwrap)
+  _blk129 = do
+    b = x
+    (b.inner, b.web_probe)
+  (inner, probe) = _blk129
+  _ifl130 = inner
+  mut _ifm131 = false
+  if not _ifm131
+    match _ifl130
+      Some(_vp132) ->
+        match _vp132
+          Inner.Atspi(a) ->
+            _ifm131 = true
+            _blk134 = do
+              _b133 = a
+              _b133.alive and (((m.get "key").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some _b133.key))
+            ok = _blk134
+            if (ok and true)
+              AtspiMenu.from_worker a m
+          _ -> ()
+      _ -> ()
+  if not _ifm131
+    if let Some(_ifb135) = probe
+      mut probe = _ifb135
+      _blk137 = do
+        _b136 = probe
+        _b136.alive and (((m.get "key").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some _b136.key))
+      ok = _blk137
+      if (ok and true)
+        t = ((m.get "type").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+        kind = ((m.get "kind").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+        if (t == "menu") and (kind == "web")
+          X11Window.check_web_probe x m false
+        elif (t == "none") or (t == "menu")
+          if let Some(_ifb138) = x.web_probe.take
+            p = _ifb138
+            AtspiMenu.stop p
+
+## The accessibility bus must say it's on (org.a11y.Status IsEnabled):
+## Chromium, Electron and CEF register on it only then, and hearth reads the
+## menus of apps that export none (Claude's ☰, Spotify's ⋯) through it.
+## The bus launcher takes it from GSettings' toolkit-accessibility, but it
+## can hold a stale `false` (2026-12-02: true in dconf, false on the bus
+## from login on; no Electron app registered, their menus showed only
+## Playback). So hearth sets it itself when it starts, when it starts its
+## reader, and when the launcher starts again. Never turned off here.
+def accessibility_on -> ()
+  gres = rt.call_sync "org.a11y.Bus" "/org/a11y/bus" "org.freedesktop.DBus.Properties" "Get" ("org.a11y.Status", "IsEnabled") (5 * 1000)
+  mut get: Result[json.Json, String] = Err "no reply"
+  if gres.is_ok
+    gm = gres.unwrap
+    if not gm.body.items.is_empty
+      get = Ok gm.body.items[0]
+    else
+      get = Err "empty reply"
+  else
+    get = Err (gres.unwrap_err)
+  mut _mf139 = false
+  if not _mf139
+    if (get.is_ok)
+      mut v = (get.unwrap)
+      if (menus.v_bool v)
+        _mf139 = true
+        return ()
+  if not _mf139
+    if (get.is_ok)
+      _mf139 = true
+      ()
+  if not _mf139
+    match get
+      Err(e) ->
+        _mf139 = true
+        err "accessibility bus: $e"
+        return ()
+      _ -> ()
+  if let Err(_ifb140) = rt.call_sync "org.a11y.Bus" "/org/a11y/bus" "org.freedesktop.DBus.Properties" "Set" ("org.a11y.Status", "IsEnabled", zvariant.Value.r_from true) (5 * 1000)
+    e = _ifb140
+    err "accessibility bus: turning it on: $e"
+
+## The a11y bus's ScreenReaderEnabled, on only while it's needed (Ben,
+## 2026-11-25: "turn it on as needed"). EFL apps (Terminology, Ephoto)
+## build their AT-SPI tree only with it (and ELM_ATSPI_MODE=1, set by the
+## session), and pick it up while running. Chromium, Electron and Firefox
+## keep full trees while it's on, so it goes off again once no EFL app
+## runs. Left alone when it was already on (a real screen reader).
+def screen_reader_needs pid:i64 -> bool
+  pat = [47, 108, 105, 98, 101, 108, 101, 109, 101, 110, 116, 97, 114, 121]
+  _tmp141 = fn (m)
+    (m.windows pat.length).any (fn (w) = w == pat)
+  (fs.read_bytes "/proc/$pid/maps").is_ok_and fn (m)
+    (m.windows pat.length).any (fn (w) = w == pat)
+
+## True when this just turned it on (the app registers a moment later).
+def screen_reader_need pid:i64 -> bool
+  if (pid == 0) or (not (screen_reader_needs pid))
+    return false
+  _wcb142 = fn (s_in)
+    mut s = s_in
+    mut s = s
+    s.0.insert pid
+    s.1
+  ours = _wcb142 SCREEN_READER
+  if (ours and true)
+    return false
+  gres2 = rt.call_sync "org.a11y.Bus" "/org/a11y/bus" "org.freedesktop.DBus.Properties" "Get" ("org.a11y.Status", "ScreenReaderEnabled") (25 * 1000)
+  mut get: Result[json.Json, String] = Err "no reply"
+  if gres2.is_ok
+    gm2 = gres2.unwrap
+    if not gm2.body.items.is_empty
+      get = Ok gm2.body.items[0]
+    else
+      get = Err "empty reply"
+  else
+    get = Err (gres2.unwrap_err)
+  mut _mf143 = false
+  if not _mf143
+    if (get.is_ok)
+      mut v = (get.unwrap)
+      if (menus.v_bool v)
+        _mf143 = true
+        return false
+  if not _mf143
+    if (get.is_ok)
+      _mf143 = true
+      ()
+  if not _mf143
+    match get
+      Err(e) ->
+        _mf143 = true
+        err e
+        return false
+      _ -> ()
+  if let Err(_ifb144) = rt.call_sync "org.a11y.Bus" "/org/a11y/bus" "org.freedesktop.DBus.Properties" "Set" ("org.a11y.Status", "ScreenReaderEnabled", zvariant.Value.r_from true) (25 * 1000)
+    e = _ifb144
+    err e
+    return false
+  _wcb145 = fn (s)
+    s.1 = true
+  _wcb145 SCREEN_READER
+  rt.later 15000 screen_reader_check
+  true
+
+def screen_reader_check -> ()
+  _wcb146 = fn (s_in)
+    mut s = s_in
+    mut s = s
+    s.0.retain (fn (p) = (Path "/proc/$p").exists)
+    not s.0.is_empty
+  left = _wcb146 SCREEN_READER
+  if (left and true)
+    rt.later 15000 screen_reader_check
+    return ()
+  if let Err(_ifb147) = rt.call_sync "org.a11y.Bus" "/org/a11y/bus" "org.freedesktop.DBus.Properties" "Set" ("org.a11y.Status", "ScreenReaderEnabled", zvariant.Value.r_from false) (25 * 1000)
+    e = _ifb147
+    err e
+  _wcb148 = fn (s)
+    s.1 = false
+  _wcb148 SCREEN_READER
+
+## The focused window's menu through hearth-atspi-menu.
+pub struct AtspiMenu
+  serial: u64
+  key: String
+  title: String
+  pid: i64
+  window: i64
+  alive: bool
+  tray: Option[DbusMenu]
+
+impl AtspiMenu
+  def new key:String title:String pid:i64 window:i64 probe:bool -> AtspiMenu
+    serial = NEXT_SERIAL.get
+    NEXT_SERIAL.set (serial + 1)
+    me = AtspiMenu { serial: serial, key: key, title: title, pid: pid, window: window, alive: true, tray: None }
+    if (not probe) and (screen_reader_need pid)
+      w = Rc.downgrade me
+      rt.later 2500 fn ()
+        if let Some(_ifb149) = w.upgrade
+          m = _ifb149
+          if m.alive
+            worker_send m.watch_cmd
+            ()
+          else
+            ()
+        else
+          ()
+    if (not (worker_send me.watch_cmd)) and (not probe)
+      out (Dict { "type": "none", "key": key })
+    me
+
+  def watch_cmd self -> J
+    _wcb150 = fn (w)
+      w.owner = self.serial
+    _wcb150 WORKER
+    Dict { "cmd": "watch", "key": self.key, "title": self.title, "pid": self.pid, "window": self.window }
+
+  ## A message from the worker for this window. With no menu over
+  ## AT-SPI either, the app's tray icon menu (same process) stands in as
+  ## its app menu (Teams, Insync...); a real menu found later (Electron
+  ## builds its tree late) replaces it.
+  def from_worker me:AtspiMenu m:J -> ()
+    t = ((m.get_opt "type").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    if t == "none"
+      _blk151 = do
+        b = me
+        (b.tray.is_some, b.pid, b.key)
+      (has_tray, pid, key) = _blk151
+      if not has_tray
+        _ifl152 = tray_menu_for_pid pid
+        if (_ifl152.is_some)
+          mut s = ((_ifl152.unwrap)).0
+          mut p = ((_ifl152.unwrap)).1
+          _m153 = DbusMenu.new key s p true
+          match _m153
+            Ok(d) ->
+              me.tray = Some d
+              return ()
+            Err(e) ->
+              err e
+      if me.tray.is_some
+        return ()
+    elif t == "menu"
+      if let Some(_ifb154) = me.tray.take
+        tr = _ifb154
+        tr.stop
+    out m
+
+  def emit self -> ()
+    worker_send self.watch_cmd
+
+  def stop me:AtspiMenu -> ()
+    mut b = me
+    b.alive = false
+    if let Some(_ifb155) = b.tray
+      t = _ifb155
+      t.stop
+    _wcb156 = (fn (w) = w.owner == b.serial)
+    mine = _wcb156 WORKER
+    if (mine and true)
+      _wcb157 = fn (w)
+        w.owner = 0
+      _wcb157 WORKER
+      worker_send (Dict { "cmd": "unwatch" })
+
+  def open self nid:i64 -> ()
+    _m158 = self.tray
+    match _m158
+      Some(t) ->
+        DbusMenu.open t nid
+      None ->
+        worker_send (Dict { "cmd": "open", "id": nid })
+
+  def close self nid:i64 -> ()
+    if let Some(_ifb159) = self.tray
+      t = _ifb159
+      t.close nid
+
+  def click self nid:i64 -> ()
+    _m160 = self.tray
+    match _m160
+      Some(t) ->
+        t.click nid
+      None ->
+        worker_send (Dict { "cmd": "click", "id": nid })
+
+
+def unwatch -> ()
+  _wcb161 = (fn (c) = c.take)
+  _ifl162 = _wcb161 CURRENT
+  if (_ifl162.is_some)
+    mut c = (_ifl162.unwrap)
+    c.stop
+
+def sget c:J k:String -> String
+  ((c.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+
+def need c:J k:String -> Result[String, String]
+  _opt163 = (c.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)
+  _tv164 = if (_opt163.is_some) == true then Ok (_opt163.unwrap) else Err "'$k'"
+  _tv164
+
+def watch c:J -> Result[(), String]
+  kind = ((c.get_opt "kind").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "dbusmenu"
+  _mv168 = do
+    _m165 = ((c.get_opt "key").and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (k:String) = not k.is_empty)
+    match _m165
+      Some(k) -> k
+      None ->
+        _fmt166 = sget c "service"
+        _fmt167 = sget c "path"
+        "$_fmt166\n$_fmt167"
+  key = _mv168
+  _mv172 = do
+    match kind
+      "dbusmenu" -> Source.Dbus (((DbusMenu.new key ((need c "service")?) ((need c "path")?) false).map_err (fn (e) = e))?)
+      "gtk" -> Source.Gtk (((GtkMenu.new key ((need c "bus")?) (sget c "menubar") (sget c "appmenu") (sget c "app") (sget c "win")).map_err (fn (e) = e))?)
+      "x11" ->
+        if let Some(_ifb169) = current_x11
+          x = _ifb169
+          if (x.key == key) and x.alive
+            X11Window.resolve x
+            return Ok ()
+        _ca170 = do
+          mut k: String = "pid"
+          (util.as_int (c.get_opt k)) ?? 0
+        _ca171 = do
+          mut k: String = "window"
+          (util.as_int (c.get_opt k)) ?? 0
+        Source.X11 (X11Window.new key (sget c "title") _ca170 _ca171 (sget c "gbus", sget c "gapp", sget c "gwin") (sget c "appid"))
+      _ -> return Ok ()
+  new = _mv172
+  _mv178 = do
+    _ms173 = (current, new)
+    mut _mf174 = false
+    mut _mres175: Option[bool] = None
+    if not _mf174
+      match _ms173.0
+        Some(_np176) ->
+          match _np176
+            Source.Dbus(a) ->
+              match _ms173.1
+                Source.Dbus(b) ->
+                  _mf174 = true
+                  (x, y) = (a, b)
+                  _mres175 = Some (((x.service == y.service) and (x.path == y.path)) and (x.key == key))
+                _ -> ()
+            _ -> ()
+        _ -> ()
+    if not _mf174
+      match _ms173.0
+        Some(_np177) ->
+          match _np177
+            Source.Gtk(a) ->
+              match _ms173.1
+                Source.Gtk(b) ->
+                  _mf174 = true
+                  _mres175 = Some ((a.same b) and (a.key == key))
+                _ -> ()
+            _ -> ()
+        _ -> ()
+    if not _mf174
+      _mf174 = true
+      _mres175 = Some (false)
+    _mres175.unwrap
+  same = _mv178
+  if (same and true)
+    new.stop
+    mut _mf179 = false
+    if not _mf179
+      match current
+        Some(_vp180) ->
+          match _vp180
+            Source.Dbus(d) ->
+              _mf179 = true
+              DbusMenu.fetch d
+            _ -> ()
+        _ -> ()
+    if not _mf179
+      match current
+        Some(_vp181) ->
+          match _vp181
+            Source.Gtk(g) ->
+              _mf179 = true
+              GtkMenu.rebuild g
+            _ -> ()
+        _ -> ()
+    if not _mf179
+      match current
+        Some(_vp182) ->
+          match _vp182
+            Source.X11(x) ->
+              _mf179 = true
+              X11Window.resolve x
+            _ -> ()
+        _ -> ()
+    if not _mf179
+      if (current.is_none)
+        _mf179 = true
+        ()
+    return Ok ()
+  unwatch
+  CURRENT = Some new
+  Ok ()
+
+def handle line:String -> ()
+  _le184 = json.try_parse line
+  if _le184.is_err
+    return ()
+  mut c = (_le184.unwrap)
+  cmd = ((c.get "cmd").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  _tmp186 = fn ()
+    _opt185 = util.as_int (c.get "id")
+    if (_opt185.is_some) == true then Ok (_opt185.unwrap) else Err "'id'"
+  _tmp209 = fn ()
+    match cmd
+      "watch" ->
+        (watch c)?
+      "unwatch" ->
+        unwatch
+      "open" ->
+        _le187 = current
+        if _le187.is_none
+          return Ok ()
+        mut cur = (_le187.unwrap)
+        _ca189 = do
+          _opt188 = util.as_int (c.get "id")
+          if (_opt188.is_some) == true then Ok (_opt188.unwrap) else Err "'id'"
+        nid = _ca189?
+        _m190 = (cmd, cur)
+        mut _mf191 = false
+        if not _mf191
+          if (_m190.0 == "open")
+            match _m190.1
+              Source.Dbus(d) ->
+                _mf191 = true
+                DbusMenu.open d nid
+              _ -> ()
+        if not _mf191
+          if (_m190.0 == "open")
+            match _m190.1
+              Source.Gtk(g) ->
+                _mf191 = true
+                g.open nid
+              _ -> ()
+        if not _mf191
+          if (_m190.0 == "open")
+            match _m190.1
+              Source.X11(x) ->
+                _mf191 = true
+                i = x.inner
+                if let Some(_ifb192) = i
+                  mut i = _ifb192
+                  i.open nid
+              _ -> ()
+        if not _mf191
+          if (_m190.0 == "close")
+            match _m190.1
+              Source.Dbus(d) ->
+                _mf191 = true
+                d.close nid
+              _ -> ()
+        if not _mf191
+          if (_m190.0 == "close")
+            match _m190.1
+              Source.Gtk(g) ->
+                _mf191 = true
+                g.close nid
+              _ -> ()
+        if not _mf191
+          if (_m190.0 == "close")
+            match _m190.1
+              Source.X11(x) ->
+                _mf191 = true
+                i = x.inner
+                if let Some(_ifb193) = i
+                  mut i = _ifb193
+                  i.close nid
+              _ -> ()
+        if not _mf191
+          match _m190.1
+            Source.Dbus(d) ->
+              _mf191 = true
+              d.click nid
+            _ -> ()
+        if not _mf191
+          match _m190.1
+            Source.Gtk(g) ->
+              _mf191 = true
+              g.click nid
+            _ -> ()
+        if not _mf191
+          match _m190.1
+            Source.X11(x) ->
+              _mf191 = true
+              X11Window.click x nid
+            _ -> ()
+      "close" ->
+        _le194 = current
+        if _le194.is_none
+          return Ok ()
+        mut cur = (_le194.unwrap)
+        _ca196 = do
+          _opt195 = util.as_int (c.get "id")
+          if (_opt195.is_some) == true then Ok (_opt195.unwrap) else Err "'id'"
+        nid = _ca196?
+        _m197 = (cmd, cur)
+        mut _mf198 = false
+        if not _mf198
+          if (_m197.0 == "open")
+            match _m197.1
+              Source.Dbus(d) ->
+                _mf198 = true
+                DbusMenu.open d nid
+              _ -> ()
+        if not _mf198
+          if (_m197.0 == "open")
+            match _m197.1
+              Source.Gtk(g) ->
+                _mf198 = true
+                g.open nid
+              _ -> ()
+        if not _mf198
+          if (_m197.0 == "open")
+            match _m197.1
+              Source.X11(x) ->
+                _mf198 = true
+                i = x.inner
+                if let Some(_ifb199) = i
+                  mut i = _ifb199
+                  i.open nid
+              _ -> ()
+        if not _mf198
+          if (_m197.0 == "close")
+            match _m197.1
+              Source.Dbus(d) ->
+                _mf198 = true
+                d.close nid
+              _ -> ()
+        if not _mf198
+          if (_m197.0 == "close")
+            match _m197.1
+              Source.Gtk(g) ->
+                _mf198 = true
+                g.close nid
+              _ -> ()
+        if not _mf198
+          if (_m197.0 == "close")
+            match _m197.1
+              Source.X11(x) ->
+                _mf198 = true
+                i = x.inner
+                if let Some(_ifb200) = i
+                  mut i = _ifb200
+                  i.close nid
+              _ -> ()
+        if not _mf198
+          match _m197.1
+            Source.Dbus(d) ->
+              _mf198 = true
+              d.click nid
+            _ -> ()
+        if not _mf198
+          match _m197.1
+            Source.Gtk(g) ->
+              _mf198 = true
+              g.click nid
+            _ -> ()
+        if not _mf198
+          match _m197.1
+            Source.X11(x) ->
+              _mf198 = true
+              X11Window.click x nid
+            _ -> ()
+      "click" ->
+        _le201 = current
+        if _le201.is_none
+          return Ok ()
+        mut cur = (_le201.unwrap)
+        _ca203 = do
+          _opt202 = util.as_int (c.get "id")
+          if (_opt202.is_some) == true then Ok (_opt202.unwrap) else Err "'id'"
+        nid = _ca203?
+        _m204 = (cmd, cur)
+        mut _mf205 = false
+        if not _mf205
+          if (_m204.0 == "open")
+            match _m204.1
+              Source.Dbus(d) ->
+                _mf205 = true
+                DbusMenu.open d nid
+              _ -> ()
+        if not _mf205
+          if (_m204.0 == "open")
+            match _m204.1
+              Source.Gtk(g) ->
+                _mf205 = true
+                g.open nid
+              _ -> ()
+        if not _mf205
+          if (_m204.0 == "open")
+            match _m204.1
+              Source.X11(x) ->
+                _mf205 = true
+                i = x.inner
+                if let Some(_ifb206) = i
+                  mut i = _ifb206
+                  i.open nid
+              _ -> ()
+        if not _mf205
+          if (_m204.0 == "close")
+            match _m204.1
+              Source.Dbus(d) ->
+                _mf205 = true
+                d.close nid
+              _ -> ()
+        if not _mf205
+          if (_m204.0 == "close")
+            match _m204.1
+              Source.Gtk(g) ->
+                _mf205 = true
+                g.close nid
+              _ -> ()
+        if not _mf205
+          if (_m204.0 == "close")
+            match _m204.1
+              Source.X11(x) ->
+                _mf205 = true
+                i = x.inner
+                if let Some(_ifb207) = i
+                  mut i = _ifb207
+                  i.close nid
+              _ -> ()
+        if not _mf205
+          match _m204.1
+            Source.Dbus(d) ->
+              _mf205 = true
+              d.click nid
+            _ -> ()
+        if not _mf205
+          match _m204.1
+            Source.Gtk(g) ->
+              _mf205 = true
+              g.click nid
+            _ -> ()
+        if not _mf205
+          match _m204.1
+            Source.X11(x) ->
+              _mf205 = true
+              X11Window.click x nid
+            _ -> ()
+      "engaged" ->
+        ENGAGED_NOW.set (util.truthy (c.get "on"))
+        if (worker_alive and true)
+          worker_send (Dict { "cmd": "engaged", "on": util.truthy (c.get "on") })
+      _ ->
+        ()
+    Ok ()
+  r: Result[(), String] = _tmp209
+  if let Err(_ifb210) = r
+    e = _ifb210
+    err e
+
+## Minimal com.canonical.AppMenu.Registrar (X11 window id -> menu).
+static mut REG_RAW: Mutex[i64] = Mutex.new 0
+
+## Kept across restarts of this helper (every hearth restart, every
+## deploy): apps call RegisterWindow once, when their window opens, and
+## would lose their global menu until reopened.
+def state_file -> Path
+  _opt211 = (hearth_common.env "XDG_RUNTIME_DIR").map (fn (_p) = Path _p)
+  (_opt211 ?? "/tmp").join "hearth-appmenu-registrar.json"
+
+def save windows:Dict[u32, (String, String)] -> ()
+  f: Path = state_file
+  tmp: Path = f.with_extension "json.tmp"
+  _call212 = windows.map fn (_cp0)
+    mut k = _cp0.0
+    mut s = (_cp0.1).0
+    mut p = (_cp0.1).1
+    ("$k", json.from_array [json.from_str s, json.from_str p])
+  m: Map[String, J] = _call212
+  if (fs.write_text tmp.raw (json.stringify (json.from_map m))).is_ok
+    _ = fs.rename tmp.raw f.raw
+
+def registrar_register windows:Windows raw:i64 window_id:u32 sender:String menu_path:String -> ()
+  mut w = windows.raw_lock
+  w.insert window_id (sender, menu_path)
+  save w
+  windows.raw_store w
+  windows.unlock
+  _ = dbus.raw_emit_window_registered raw window_id sender menu_path
+  _ = rt.sender.send (Ev.Registered window_id)
+
+def registrar_unregister windows:Windows raw:i64 window_id:u32 -> ()
+  mut w = windows.raw_lock
+  removed = (w.remove window_id).is_some
+  if removed
+    save w
+  windows.raw_store w
+  windows.unlock
+  if removed
+    _ = dbus.raw_emit_window_unregistered raw window_id
+    _ = rt.sender.send (Ev.Registered window_id)
+
+def registrar_get_menu windows:Windows window_id:u32 -> (String, String)
+  mut w = windows.raw_lock
+  entry_opt = w.get window_id
+  windows.unlock
+  if entry_opt.is_none
+    return ("", "/")
+  e = entry_opt.unwrap
+  s = e.0
+  mut p = e.1
+  if not p.starts_with "/"
+    p = "/"
+  (s, p)
+
+def registrar_get_menus windows:Windows -> Array[(u32, String, String)]
+  mut w = windows.raw_lock
+  mut out: Array[(u32, String, String)] = []
+  for k in w.keys
+    e = w[k]
+    mut p = e.1
+    if not p.starts_with "/"
+      p = "/"
+    out.push (k, e.0, p)
+  windows.unlock
+  out
+
+def registrar_handle_call raw:i64 windows:Windows ptr:i64 -> ()
+  member = dbus.raw_msg_member ptr
+  sender = dbus.raw_msg_sender ptr
+  args = dbus.raw_msg_args ptr
+  if member == "RegisterWindow"
+    mut wid: u32 = 0
+    if args.length >= 1
+      wid = trunc_u32 (args[0].as_i64 ?? 0)
+    mut mp = "/"
+    if args.length >= 2
+      mp = args[1].as_str ?? "/"
+    registrar_register windows raw wid sender mp
+    _ = dbus.raw_send_reply raw ptr []
+  elif member == "UnregisterWindow"
+    mut wid: u32 = 0
+    if args.length >= 1
+      wid = trunc_u32 (args[0].as_i64 ?? 0)
+    registrar_unregister windows raw wid
+    _ = dbus.raw_send_reply raw ptr []
+  elif member == "GetMenuForWindow"
+    mut wid: u32 = 0
+    if args.length >= 1
+      wid = trunc_u32 (args[0].as_i64 ?? 0)
+    (s, p) = registrar_get_menu windows wid
+    _ = dbus.raw_send_reply raw ptr [json.from_str s, json.from_str p]
+  elif member == "GetMenus"
+    items = registrar_get_menus windows
+    _ = dbus.raw_reply_get_menus raw ptr items
+  else
+    _ = dbus.raw_send_error raw ptr "org.freedesktop.DBus.Error.UnknownMethod" "Unknown method $member"
+  dbus.raw_msg_unref ptr
+
+def registrar_serve raw:i64 windows:Windows -> ()
+  while true
+    m = dbus.raw_next_message raw 500
+    if m.is_some
+      ptr = m.unwrap
+      if (dbus.raw_msg_type ptr) == dbus.MSG_METHOD_CALL
+        registrar_handle_call raw windows ptr
+      else
+        dbus.raw_msg_unref ptr
+    else
+      ()
+
+## Forget windows whose app left the bus.
+def owner_changed windows:Windows old:String new:String -> ()
+  if old.is_empty or (not new.is_empty)
+    return ()
+  _call224 = windows.get.filter fn (_cp0)
+    mut s = (_cp0.1).0
+    s == old
+  gone: Array[u32] = _call224.map (fn (_cp0) = _cp0.0)
+  for w in gone
+    _blk227 = do
+      _mtx225 = windows
+      mut ws = _mtx225.raw_lock
+      mut _held226 = true
+      defer
+        if _held226
+          _mtx225.raw_store ws
+          _mtx225.unlock
+      r = (ws.remove w).is_some
+      if (r and true)
+        save ws
+      r
+    removed = _blk227
+    if (removed and true)
+      raw_r = REG_RAW.get
+      if raw_r != 0
+        _ = dbus.raw_emit_window_unregistered raw_r w
+      if let Some(_ifb229) = current_x11
+        x = _ifb229
+        X11Window.registered x w
+
+def load_registrations -> Dict[u32, (String, String)]
+  mut windows = Dict {}
+  _le230 = fs.read_text state_file
+  if _le230.is_err
+    return windows
+  mut text = (_le230.unwrap)
+  _le231 = json.try_parse text
+  mut saved_opt = None
+  mut _lem232 = false
+  if not _lem232
+    match _le231
+      Ok(_vp233) ->
+        if _vp233.is_object
+          _lem232 = true
+          saved_opt = Some (_vp233.as_object.unwrap)
+      _ -> ()
+  if not _lem232
+    return windows
+  mut saved = saved_opt.unwrap
+  for _for234 in saved
+    mut wid = _for234.0
+    mut v = _for234.1
+    _prs235 = wid.parse[u32]
+    _le236 = (if (_prs235.is_some) == true then Ok (_prs235.unwrap) else Err "parse error", (v.get 0).and_then (fn (_jv:json.Json) = _jv.as_str), (v.get 1).and_then (fn (_jv:json.Json) = _jv.as_str))
+    if not (((_le236.0.is_ok) and (_le236.1.is_some) and (_le236.2.is_some)))
+      continue
+    mut wid = (_le236.0.unwrap)
+    mut s = (_le236.1.unwrap)
+    mut p = (_le236.2.unwrap)
+    hres = rt.call_sync "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "NameHasOwner" (s,) (25 * 1000)
+    mut has = false
+    if hres.is_ok
+      hm = hres.unwrap
+      if not hm.body.items.is_empty
+        has = hm.body.items[0].as_bool ?? false
+    if (has and true)
+      windows.insert wid (s, p)
+  windows
+
+pub def main args:Array[String] -> Result[i32, String]
+  if ((args.get 1).map (fn (_x) = _x)) == (Some "--gresources")
+    extras.debug_gresources (((args.get 2).map (fn (_x) = _x)) ?? "")
+    return Ok 0
+  early = (args.skip 1).any (fn (a) = a == "--registrar-only")
+  conn = hearth_common.bus.session?
+  rx = rt.init conn
+  mut owned = false
+  desktops: Array[String] = (((env.var "XDG_CURRENT_DESKTOP") ?? "").split ":").map (fn (_x) = "$_x")
+  in_kde = (desktops.any (fn (d:String) = d == "KDE")) and (not (desktops.any (fn (d:String) = d == "arbor")))
+  if (not in_kde) and (((env.var "HEARTH_APPMENU_REGISTRAR") ?? "1") != "0")
+    raw = dbus.raw_connect 0
+    mut req_rc: i64 = -1
+    if raw != 0
+      flags_i: i64 = 4 + (if early then 1 else 2)
+      req_rc = dbus.raw_request_name raw REGISTRAR flags_i
+    if req_rc == 1 or req_rc == 4
+      windows: Windows = Mutex.new load_registrations
+      REG_RAW.set raw
+      WINDOWS = Some windows
+      _reg_thread = spawn (fn () = registrar_serve raw windows)
+      rt.subscribe (Rule.new "org.freedesktop.DBus" "NameOwnerChanged") fn (m)
+        if m.body.items.length >= 3
+          old = m.body.items[1].as_str ?? ""
+          new = m.body.items[2].as_str ?? ""
+          owner_changed windows old new
+      owned = true
+    elif raw != 0
+      dbus.raw_close raw
+  if (early and true)
+    if not owned
+      return Ok 0
+    rt.subscribe (Rule.new "org.freedesktop.DBus" "NameLost") fn (m)
+      if not m.body.items.is_empty and ((m.body.items[0].as_str ?? "") == REGISTRAR)
+        rt.quit
+    rt.run rx (fn (_) = ())
+    return Ok 0
+  out (Dict { "type": "registrar", "owned": owned })
+  accessibility_on
+  rt.subscribe (Rule.new "org.freedesktop.DBus" "NameOwnerChanged") fn (m)
+    if m.body.items.length >= 3
+      name = m.body.items[0].as_str ?? ""
+      new = m.body.items[2].as_str ?? ""
+      if (name == "org.a11y.Bus") and (not new.is_empty)
+        accessibility_on
+    else
+      ()
+  tx = rt.sender
+  _sp245 = fn ()
+    stdin = fs.stdin
+    mut lock = stdin
+    mut buf = []
+    while true
+      buf.clear
+      _m243 = lock.read_until 10 buf
+      mut _mf244 = false
+      if not _mf244
+        if (_m243.is_ok)
+          mut n = (_m243.unwrap)
+          if ((n > 0) and (buf.last == (Some 10)))
+            _mf244 = true
+            if (tx.send (Ev.Stdin (Some buf[:buf.length - 1]))).is_err
+              return ()
+      if not _mf244
+        _mf244 = true
+        break
+    tx.send (Ev.Stdin None)
+    ()
+  spawn _sp245
+  rt.run rx fn (ev)
+    _mv253 = do
+      _ms246 = ev
+      mut _mf247 = false
+      mut _mres248 = None
+      if not _mf247
+        match _ms246
+          Ev.Stdin(_vp249) ->
+            if (_vp249.is_some)
+              mut line = (_vp249.unwrap)
+              _mf247 = true
+              _mres248 = Some (handle line)
+          _ -> ()
+      if not _mf247
+        match _ms246
+          Ev.Stdin(_vp250) ->
+            if (_vp250.is_none)
+              _mf247 = true
+              _mres248 = Some (rt.quit)
+          _ -> ()
+      if not _mf247
+        match _ms246
+          Ev.Registered(xid) ->
+            _mf247 = true
+            _ifv252 = do
+              if let Some(_ifb251) = current_x11
+                x = _ifb251
+                X11Window.registered x xid
+                ()
+              else
+                ()
+            _mres248 = Some (_ifv252)
+          _ -> ()
+      if not _mf247
+        match _ms246
+          Ev.Worker(line) ->
+            _mf247 = true
+            _mres248 = Some (on_worker line)
+          _ -> ()
+      if not _mf247
+        _mf247 = true
+        _mres248 = Some ()
+      _mres248.unwrap
+    _mv253
+  Ok 0
+

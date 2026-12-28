@@ -1,0 +1,1411 @@
+## Retained BenUI QObject bridge for Hearth (Quickshell + Qt runtime types & singletons).
+import datetime
+import env
+import fs
+import json
+import math
+import path
+import process
+import string
+import sync
+import ui_core
+import ui_items
+import ui_js
+
+static mut G_REGISTERED: bool = false
+static mut G_SCREEN_W: f64 = 1440.0
+static mut G_SCREEN_H: f64 = 900.0
+static mut G_HEADLESS: bool = false
+static mut G_SHELL_DIR: String = ""
+static mut G_SELF_EXE: String = ""
+
+## Tracked live objects for layout sync / pumping
+static mut G_PANELS: Array[i64] = []
+static mut G_VARIANTS: Array[i64] = []
+static mut G_LAZY: Array[i64] = []
+static mut G_CLOCKS: Array[i64] = []
+static mut G_SHADERS: Array[i64] = []
+static mut G_FILE_TEXTS: Dict[i64, String] = Dict.new ()
+
+## Async process completions
+struct ProcResult
+  obj: i64
+  out: String
+  err: String
+  code: i64
+
+static mut G_PROC_CH: Option[Channel[ProcResult]] = None
+static mut G_PROC_INFLIGHT: i64 = 0
+
+## Cached icon theme roots and icon lookup table
+static mut G_ICON_CACHE: Dict[String, String] = Dict.new ()
+static mut G_DESKTOP_ENTRIES: Array[ui_js.Val] = []
+static mut G_DESKTOP_BY_ID: Dict[String, ui_js.Val] = Dict.new ()
+static mut G_DESKTOP_LOADED: bool = false
+
+def P name:String t:String d:ui_js.Val -> ui_core.PropDef = ui_core.prop name t d
+def S v:String -> ui_js.Val = ui_js.str v
+def N v:f64 -> ui_js.Val = ui_js.num v
+def B v:bool -> ui_js.Val = ui_js.bool v
+def NL -> ui_js.Val = ui_js.Val.Null
+def U -> ui_js.Val = ui_js.Val.Undef
+
+def _detect_shell_dir -> String
+  if let Some(d) = env.get "HEARTH_SHELL_DIR"
+    if not d.is_empty and (fs.path_exists d)
+      return d
+  if fs.path_exists "/home/ben/src/hearth-ben/shell"
+    return "/home/ben/src/hearth-ben/shell"
+  if fs.path_exists "shell"
+    return "shell"
+  "/home/ben/src/hearth-ben/shell"
+
+def _detect_self_exe -> String
+  if let Ok(p) = fs.read_link "/proc/self/exe"
+    return p.raw
+  args = env.args
+  if args.length > 0
+    return args[0]
+  ""
+
+def _is_compiled_helper name:String -> bool
+  for nm in ["hearth-open", "hearth-indexer", "hearth-recover-lock", "hearth-camera-users", "hearth-calendar", "hearth-color-scheme", "hearth-greeter-info", "hearth-network", "hearth-drives", "hearth-benos", "hearth-session", "hearth-search", "hearth-launch", "hearth-user", "hearth-tray-pids", "hearth-llama-server", "hearth-accounts", "hearth-askpass", "hearth-badges", "hearth-bt-agent", "hearth-clipboard", "hearth-file-chooser", "hearth-fprint-watch", "hearth-keyring", "hearth-keyring-prompter", "hearth-kokoro", "hearth-portal", "hearth-printers", "hearth-rclone", "hearth-voice", "hearth-wallpaper", "hearth-sys", "hearth-screenshot", "hearth-record", "hearth-gamma", "hearth-idle", "hearth-ai", "hearth-appmenu", "hearth-atspi-menu", "hearth-sysinfo"]
+    if name == nm
+      return true
+  false
+
+def _should_skip_proc cmd:Array[String] -> bool
+  if cmd.is_empty
+    return true
+  if not G_HEADLESS
+    return false
+  exe = cmd[0]
+  ## In headless screenshot/probe mode, only allow fast one-shot telemetry/info commands.
+  if exe == "hearth-sys"
+    if cmd.length >= 2 and (cmd[1] == "hw" or cmd[1] == "info")
+      return false
+    return true
+  if exe == "hearth-sysinfo"
+    return false
+  if exe == "hearth-wallpaper"
+    if cmd.length >= 2 and (cmd[1] == "status" or cmd[1] == "info")
+      return false
+    return true
+  true
+
+## ── Icon path resolver ──────────────────────────────────────────────────────
+
+def _icon_roots -> Array[String]
+  mut roots: Array[String] = []
+  home = env.get "HOME" ?? "/tmp"
+  xdg = env.get "XDG_DATA_HOME" ?? "$home/.local/share"
+  roots.push "$xdg/icons"
+  roots.push "/run/current-system/sw/share/icons"
+  roots.push "/ben/profiles/system/sw/share/icons"
+  roots.push "/usr/share/icons"
+  roots.push "/nix/var/nix/profiles/default/share/icons"
+  roots
+
+def _resolve_icon_path name:String -> String
+  if name.is_empty
+    return ""
+  if name.starts_with "file://" or name.starts_with "qrc:" or name.starts_with "http"
+    return name
+  if name.starts_with "/"
+    if fs.path_exists name
+      return "file://$name"
+    return ""
+  if G_ICON_CACHE.contains name
+    return G_ICON_CACHE[name]
+  ## Check shell/assets first
+  for ext in [".svg", ".png"]
+    p = "$G_SHELL_DIR/assets/$name$ext"
+    if fs.path_exists p
+      res = "file://$p"
+      G_ICON_CACHE[name] = res
+      return res
+  ## Check standard icon themes (prefer breeze-dark, breeze, hicolor, Adwaita)
+  roots = _icon_roots ()
+  themes = ["breeze-dark", "breeze", "hicolor", "Adwaita", "Papirus-Dark", "Papirus"]
+  sizes = ["scalable", "64x64", "48x48", "32x32", "24x24", "22x22", "16x16", "128x128", "256x256", "48", "32", "24", "22", "16"]
+  cats = ["apps", "status", "actions", "devices", "places", "categories", "mimetypes", "applets", "preferences", "emblems"]
+  for root in roots
+    if not (fs.path_exists root)
+      continue
+    for th in themes
+      tdir = "$root/$th"
+      if not (fs.path_exists tdir)
+        continue
+      for cat in cats
+        for sz in sizes
+          for ext in [".svg", ".png"]
+            p1 = "$tdir/$cat/$sz/$name$ext"
+            if fs.path_exists p1
+              res = "file://$p1"
+              G_ICON_CACHE[name] = res
+              return res
+            p2 = "$tdir/$sz/$cat/$name$ext"
+            if fs.path_exists p2
+              res = "file://$p2"
+              G_ICON_CACHE[name] = res
+              return res
+  ## Check /usr/share/pixmaps and /run/current-system/sw/share/pixmaps
+  for pdir in ["/run/current-system/sw/share/pixmaps", "/usr/share/pixmaps"]
+    for ext in [".svg", ".png", ".xpm"]
+      p = "$pdir/$name$ext"
+      if fs.path_exists p
+        res = "file://$p"
+        G_ICON_CACHE[name] = res
+        return res
+  G_ICON_CACHE[name] = ""
+  ""
+
+## ── DesktopEntries scanner ──────────────────────────────────────────────────
+
+def _desktop_dirs -> Array[String]
+  mut out: Array[String] = []
+  home = env.get "HOME" ?? "/tmp"
+  xdg = env.get "XDG_DATA_HOME" ?? "$home/.local/share"
+  out.push "$xdg/applications"
+  dirs_env = env.get "XDG_DATA_DIRS" ?? "/usr/local/share:/usr/share"
+  for d in dirs_env.split ":"
+    dd = d.trim
+    if not dd.is_empty
+      out.push "$dd/applications"
+  out.push "/run/current-system/sw/share/applications"
+  out.push "/ben/profiles/system/sw/share/applications"
+  out.push "/usr/share/applications"
+  mut uniq: Array[String] = []
+  for x in out
+    if not (uniq.contains x)
+      uniq.push x
+  uniq
+
+def _strip_exec_codes raw:String -> String
+  mut parts: Array[String] = []
+  for tok in raw.split " "
+    if tok.is_empty
+      continue
+    if tok == "%f" or tok == "%F" or tok == "%u" or tok == "%U" or tok == "%i" or tok == "%c" or tok == "%k" or tok == "%d" or tok == "%D" or tok == "%n" or tok == "%N" or tok == "%v" or tok == "%m"
+      continue
+    parts.push tok
+  string.join parts " "
+
+def _exec_desktop_cmd clean_exec:String -> ()
+  if not G_HEADLESS and not clean_exec.is_empty
+    mut cmd = process.Command.new "sh"
+    cmd = cmd.arg "-c"
+    cmd = cmd.arg clean_exec
+    _ = cmd.spawn
+
+def _make_desktop_entry fpath:String fname:String -> ui_js.Val
+  txt_r = fs.read_text fpath
+  if txt_r.is_err
+    return NL ()
+  body = txt_r.value_or ""
+  mut in_entry = false
+  mut name = ""
+  mut generic = ""
+  mut comment = ""
+  mut icon = ""
+  mut exec_s = ""
+  mut cats = ""
+  mut keywords = ""
+  mut no_display = false
+  mut hidden = false
+  mut startup_class = ""
+  mut terminal = false
+  mut ty = "Application"
+  mut path_wd = ""
+  for raw_ln in body.split "\n"
+    t = raw_ln.trim
+    if t.starts_with "["
+      in_entry = t == "[Desktop Entry]"
+      continue
+    if not in_entry or t.is_empty or t.starts_with "#"
+      continue
+    eq = str_index_of t "="
+    if eq <= 0
+      continue
+    k = t[0:eq].trim
+    v = t[(eq + 1):].trim
+    if k == "Name" and name.is_empty
+      name = v
+    elif k == "GenericName" and generic.is_empty
+      generic = v
+    elif k == "Comment" and comment.is_empty
+      comment = v
+    elif k == "Icon" and icon.is_empty
+      icon = v
+    elif k == "Exec" and exec_s.is_empty
+      exec_s = v
+    elif k == "Categories" and cats.is_empty
+      cats = v
+    elif k == "Keywords" and keywords.is_empty
+      keywords = v
+    elif k == "NoDisplay"
+      no_display = v == "true"
+    elif k == "Hidden"
+      hidden = v == "true"
+    elif k == "StartupWMClass" and startup_class.is_empty
+      startup_class = v
+    elif k == "Terminal"
+      terminal = v == "true"
+    elif k == "Type"
+      ty = v
+    elif k == "Path" and path_wd.is_empty
+      path_wd = v
+  if ty != "Application" or hidden or name.is_empty
+    return NL ()
+  id = if fname.ends_with ".desktop" then fname[0:(fname.length - 8)] else fname
+  clean_exec = _strip_exec_codes exec_s
+  mut cmd_vals: Array[ui_js.Val] = []
+  for tok in clean_exec.split " "
+    if not tok.is_empty
+      cmd_vals.push (S tok)
+  mut cat_vals: Array[ui_js.Val] = []
+  for c in cats.split ";"
+    tc = c.trim
+    if not tc.is_empty
+      cat_vals.push (S tc)
+  mut kw_vals: Array[ui_js.Val] = []
+  for kw in keywords.split ";"
+    tk = kw.trim
+    if not tk.is_empty
+      kw_vals.push (S tk)
+  exec_fn = ui_js.fun "execute" (fn (_c:ui_js.Call) -> ui_js.Val
+    _exec_desktop_cmd clean_exec
+    U ()
+  )
+  ui_js.obj_of [
+    "id", "name", "genericName", "comment", "icon",
+    "categories", "keywords", "execString", "command",
+    "workingDirectory", "noDisplay", "runInTerminal", "startupClass", "execute"
+  ] [
+    (S id), (S name), (S generic), (S comment), (S icon),
+    (ui_js.arr cat_vals), (ui_js.arr kw_vals), (S clean_exec), (ui_js.arr cmd_vals),
+    (S path_wd), (B no_display), (B terminal), (S startup_class), exec_fn
+  ]
+
+def _load_desktop_entries -> ()
+  if G_DESKTOP_LOADED
+    return ()
+  G_DESKTOP_LOADED = true
+  for dir in _desktop_dirs ()
+    if not (fs.path_exists dir)
+      continue
+    if let Ok(ents) = fs.read_dir dir
+      for ent in ents
+        if let Ok(de) = ent
+          fnm = de.entry_name
+          if not (fnm.ends_with ".desktop")
+            continue
+          id = fnm[0:(fnm.length - 8)]
+          if G_DESKTOP_BY_ID.contains id
+            continue
+          v = _make_desktop_entry "$dir/$fnm" fnm
+          if not (ui_js.is_null v)
+            G_DESKTOP_BY_ID[id] = v
+            G_DESKTOP_ENTRIES.push v
+
+def de_by_id r:ui_js.HostReq -> ui_js.Val
+  _load_desktop_entries ()
+  id = ui_js.to_str (ui_js.arg r.args 0)
+  if G_DESKTOP_BY_ID.contains id
+    return G_DESKTOP_BY_ID[id]
+  if id.ends_with ".desktop"
+    short = id[0:(id.length - 8)]
+    if G_DESKTOP_BY_ID.contains short
+      return G_DESKTOP_BY_ID[short]
+  NL ()
+
+def de_heuristic r:ui_js.HostReq -> ui_js.Val
+  _load_desktop_entries ()
+  q = (ui_js.to_str (ui_js.arg r.args 0)).to_lower
+  if q.is_empty
+    return NL ()
+  if G_DESKTOP_BY_ID.contains q
+    return G_DESKTOP_BY_ID[q]
+  for ent in G_DESKTOP_ENTRIES
+    eid = (ui_js.to_str (ui_js.get ent "id")).to_lower
+    sc = (ui_js.to_str (ui_js.get ent "startupClass")).to_lower
+    nm = (ui_js.to_str (ui_js.get ent "name")).to_lower
+    if eid == q or sc == q or nm == q
+      return ent
+  for ent in G_DESKTOP_ENTRIES
+    eid = (ui_js.to_str (ui_js.get ent "id")).to_lower
+    if eid.ends_with ".$q" or eid.contains q
+      return ent
+  NL ()
+
+## ── Quickshell singleton methods ────────────────────────────────────────────
+
+def qs_env r:ui_js.HostReq -> ui_js.Val
+  k = ui_js.to_str (ui_js.arg r.args 0)
+  S (env.get k ?? "")
+
+def qs_state_path r:ui_js.HostReq -> ui_js.Val
+  rel = ui_js.to_str (ui_js.arg r.args 0)
+  home = env.get "HOME" ?? "/tmp"
+  base = env.get "XDG_STATE_HOME" ?? "$home/.local/state"
+  if rel.is_empty
+    return S "$base/hearth"
+  S "$base/hearth/$rel"
+
+def qs_cache_path r:ui_js.HostReq -> ui_js.Val
+  rel = ui_js.to_str (ui_js.arg r.args 0)
+  home = env.get "HOME" ?? "/tmp"
+  base = env.get "XDG_CACHE_HOME" ?? "$home/.cache"
+  if rel.is_empty
+    return S "$base/hearth"
+  S "$base/hearth/$rel"
+
+def qs_icon_path r:ui_js.HostReq -> ui_js.Val
+  name = ui_js.to_str (ui_js.arg r.args 0)
+  p = _resolve_icon_path name
+  if not p.is_empty
+    return S p
+  fb = ui_js.arg r.args 1
+  if ui_js.is_str fb
+    fb_s = ui_js.to_str fb
+    if not fb_s.is_empty
+      p2 = _resolve_icon_path fb_s
+      if not p2.is_empty
+        return S p2
+      return S fb_s
+  S ""
+
+def qs_exec_detached r:ui_js.HostReq -> ui_js.Val
+  if G_HEADLESS
+    return U ()
+  a0 = ui_js.arg r.args 0
+  if ui_js.is_arr a0
+    elems = (ui_js.arr_ptr a0).items
+    if elems.length > 0
+      exe = ui_js.to_str elems[0]
+      mut c = process.Command.new exe
+      mut i: i64 = 1
+      while i < elems.length
+        c = c.arg (ui_js.to_str elems[i])
+        i += 1
+      _ = c.spawn
+  U ()
+
+## ── FileView ────────────────────────────────────────────────────────────────
+
+def _fileview_load obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  p = ui_core.peek_str obj "path"
+  if p.is_empty
+    return ()
+  r = fs.read_text p
+  if r.is_ok
+    G_FILE_TEXTS[obj] = r.value_or ""
+    ui_core.emit obj "loaded" []
+  else
+    if p.ends_with "/hearth/wallpaper.json"
+      home = env.get "HOME" ?? "/tmp"
+      cdir = env.get "XDG_CACHE_HOME" ?? "$home/.cache"
+      wp1 = "$cdir/hearth/wallpaper"
+      wp2 = "/home/ben/.cache/hearth/wallpaper"
+      wp = if fs.path_exists wp1 then wp1 else (if fs.path_exists wp2 then wp2 else "")
+      if not wp.is_empty
+        fallback = "{\"mode\":\"image\",\"image\":\"$wp\"}"
+        G_FILE_TEXTS[obj] = fallback
+        ui_core.emit obj "loaded" []
+        return ()
+    G_FILE_TEXTS[obj] = ""
+    ui_core.emit obj "loadFailed" [(N 1.0)]
+
+def fv_text r:ui_js.HostReq -> ui_js.Val
+  if not (G_FILE_TEXTS.contains r.h)
+    _fileview_load r.h
+  if G_FILE_TEXTS.contains r.h
+    return S G_FILE_TEXTS[r.h]
+  S ""
+
+def fv_set_text r:ui_js.HostReq -> ui_js.Val
+  s = ui_js.to_str (ui_js.arg r.args 0)
+  G_FILE_TEXTS[r.h] = s
+  p = ui_core.peek_str r.h "path"
+  if not p.is_empty
+    _ = fs.mkdir_p (fs.parent_dir p)
+    _ = fs.write_text p s
+  U ()
+
+def fv_reload r:ui_js.HostReq -> ui_js.Val
+  _fileview_load r.h
+  U ()
+
+def fv_complete obj:i64 -> ()
+  _ = ui_core.connect obj "pathChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _fileview_load obj
+    U ()
+  ) false
+  _fileview_load obj
+
+## ── Process / StdioCollector / SplitParser ──────────────────────────────────
+
+def _run_proc_worker ch:Channel[ProcResult] obj:i64 cmd:Array[String] self_exe:String -> ()
+  exe0 = cmd[0]
+  mut c = process.Command.new (if (_is_compiled_helper exe0) and not self_exe.is_empty then self_exe else exe0)
+  if (_is_compiled_helper exe0) and not self_exe.is_empty
+    c = c.arg "hearth-helpers"
+    c = c.arg exe0
+  mut ci: i64 = 1
+  while ci < cmd.length
+    c = c.arg cmd[ci]
+    ci += 1
+  res = c.output
+  match res
+    Ok out ->
+      ec = if out.status.success then 0 else 1
+      ch.send (ProcResult { obj, out: out.stdout, err: out.stderr, code: ec })
+    Err _ ->
+      ch.send (ProcResult { obj, out: "", err: "", code: 127 })
+
+def _spawn_process obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  cmd_v = ui_core.peek obj "command"
+  if not (ui_js.is_arr cmd_v)
+    ui_core.write_raw obj "running" (B false)
+    return ()
+  elems = (ui_js.arr_ptr cmd_v).items
+  if elems.length == 0
+    ui_core.write_raw obj "running" (B false)
+    return ()
+  mut cmd: Array[String] = []
+  mut i: i64 = 0
+  while i < elems.length
+    cmd.push (ui_js.to_str elems[i])
+    i += 1
+  if _should_skip_proc cmd
+    ui_core.write_raw obj "running" (B false)
+    return ()
+  if G_PROC_CH.is_none
+    G_PROC_CH = Some (make_chan[ProcResult] 64)
+  ch = G_PROC_CH.unwrap
+  self_exe = G_SELF_EXE
+  cmd_ro = cmd
+  G_PROC_INFLIGHT += 1
+  _ = spawn (fn () -> () = _run_proc_worker ch obj cmd_ro self_exe)
+
+def proc_exec r:ui_js.HostReq -> ui_js.Val
+  if r.args.length > 0
+    ui_core.set_value r.h "command" r.args[0]
+  ui_core.set_value r.h "running" (B true)
+  U ()
+
+def proc_write _r:ui_js.HostReq -> ui_js.Val = U ()
+def proc_signal r:ui_js.HostReq -> ui_js.Val
+  ui_core.set_value r.h "running" (B false)
+  U ()
+
+def proc_complete obj:i64 -> ()
+  _ = ui_core.connect obj "runningChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    if ui_js.truthy (ui_core.peek obj "running")
+      _spawn_process obj
+    U ()
+  ) false
+  if ui_js.truthy (ui_core.peek obj "running")
+    _spawn_process obj
+
+def _deliver_proc_result pr:ProcResult -> ()
+  if pr.obj < 0 or not (ui_core.alive pr.obj)
+    return ()
+  ## Deliver stdout
+  so = ui_core.peek pr.obj "stdout"
+  if ui_js.is_ref so
+    so_h = ui_js.raw_ref so
+    if so_h >= 0 and (ui_core.alive so_h)
+      if ui_core.inherits so_h "StdioCollector"
+        ui_core.set_value so_h "text" (S pr.out)
+        ui_core.emit so_h "streamFinished" []
+      elif ui_core.inherits so_h "SplitParser"
+        for ln in pr.out.split "\n"
+          if not ln.is_empty
+            ui_core.emit so_h "read" [(S ln)]
+  ## Deliver stderr
+  se = ui_core.peek pr.obj "stderr"
+  if ui_js.is_ref se
+    se_h = ui_js.raw_ref se
+    if se_h >= 0 and (ui_core.alive se_h)
+      if ui_core.inherits se_h "StdioCollector"
+        ui_core.set_value se_h "text" (S pr.err)
+        ui_core.emit se_h "streamFinished" []
+      elif ui_core.inherits se_h "SplitParser"
+        for ln in pr.err.split "\n"
+          if not ln.is_empty
+            ui_core.emit se_h "read" [(S ln)]
+  ui_core.write_raw pr.obj "running" (B false)
+  ui_core.emit pr.obj "exited" [(N (pr.code as f64)), (N 0.0)]
+
+## ── Variants / LazyLoader / PanelWindow layout sync ─────────────────────────
+
+def _sync_variant obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  mv = ui_core.peek obj "model"
+  mut count: i64 = 0
+  mut first_val: ui_js.Val = U ()
+  if ui_js.is_arr mv
+    elems = (ui_js.arr_ptr mv).items
+    count = elems.length
+    if count > 0
+      first_val = elems[0]
+  elif ui_js.is_num mv
+    count = ui_js.to_i64 mv
+    first_val = N 0.0
+  shown = count > 0
+  ui_core.set_value obj "visible" (B shown)
+  ui_core.set_value obj "width" (N G_SCREEN_W)
+  ui_core.set_value obj "height" (N G_SCREEN_H)
+  if shown
+    for ch in ui_core.children_of obj
+      if ui_core.alive ch
+        if (ui_core.slot_of ch "modelData") >= 0
+          cur = ui_core.peek ch "modelData"
+          if ui_js.is_undef cur or ui_js.is_null cur
+            ui_core.set_value ch "modelData" first_val
+
+def _sync_lazy obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  act = ui_js.truthy (ui_core.peek obj "active")
+  ui_core.set_value obj "visible" (B act)
+  ui_core.set_value obj "width" (N G_SCREEN_W)
+  ui_core.set_value obj "height" (N G_SCREEN_H)
+  chs = ui_core.children_of obj
+  if act and chs.length > 0
+    ui_core.set_value obj "item" (ui_js.ref chs[0])
+  else
+    ui_core.set_value obj "item" (NL ())
+
+def _sync_panel obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  mut sw = G_SCREEN_W
+  mut sh = G_SCREEN_H
+  scr = ui_core.peek obj "screen"
+  if ui_js.is_obj scr
+    sw0 = ui_js.to_num (ui_js.get scr "width")
+    sh0 = ui_js.to_num (ui_js.get scr "height")
+    if sw0 > 0.0
+      sw = sw0
+    if sh0 > 0.0
+      sh = sh0
+  anc = ui_core.peek obj "anchors"
+  mut a_top = false
+  mut a_bot = false
+  mut a_left = false
+  mut a_right = false
+  if ui_js.is_ref anc
+    ah = ui_js.raw_ref anc
+    if ah >= 0 and (ui_core.alive ah)
+      a_top = ui_js.truthy (ui_core.peek ah "top")
+      a_bot = ui_js.truthy (ui_core.peek ah "bottom")
+      a_left = ui_js.truthy (ui_core.peek ah "left")
+      a_right = ui_js.truthy (ui_core.peek ah "right")
+  mobj = ui_core.peek obj "margins"
+  mut ml = 0.0
+  mut mr = 0.0
+  mut mt = 0.0
+  mut mb = 0.0
+  if ui_js.is_obj mobj
+    ml = ui_js.to_num (ui_js.get mobj "left")
+    mr = ui_js.to_num (ui_js.get mobj "right")
+    mt = ui_js.to_num (ui_js.get mobj "top")
+    mb = ui_js.to_num (ui_js.get mobj "bottom")
+  elif ui_js.is_ref mobj
+    mh = ui_js.raw_ref mobj
+    if mh >= 0 and (ui_core.alive mh)
+      ml = ui_core.peek_num mh "left"
+      mr = ui_core.peek_num mh "right"
+      mt = ui_core.peek_num mh "top"
+      mb = ui_core.peek_num mh "bottom"
+  iw = ui_core.peek_num obj "implicitWidth"
+  ih = ui_core.peek_num obj "implicitHeight"
+  mut x = 0.0
+  mut y = 0.0
+  mut w = if iw > 0.0 then iw else sw
+  mut h = if ih > 0.0 then ih else sh
+  if a_left and a_right
+    x = ml
+    w = sw - ml - mr
+  elif a_left
+    x = ml
+  elif a_right
+    x = sw - mr - w
+  else
+    x = (sw - w) / 2.0
+  if a_top and a_bot
+    y = mt
+    h = sh - mt - mb
+  elif a_top
+    y = mt
+  elif a_bot
+    y = sh - mb - h
+  else
+    y = (sh - h) / 2.0
+  ui_core.write_raw obj "x" (N x)
+  ui_core.write_raw obj "y" (N y)
+  ui_core.write_raw obj "width" (N w)
+  ui_core.write_raw obj "height" (N h)
+  ## Keep closed BarPopups hidden and detached from parent layouts
+  if ui_core.inherits obj "BarPopup"
+    if not (ui_js.truthy (ui_core.peek obj "open"))
+      ui_core.write_raw obj "visible" (B false)
+      ui_core.set_parent_item obj -1
+  ## Z-order from WlrLayershell.layer + namespace
+  att = ui_core.attached_opt obj "WlrLayershell"
+  mut z = 50.0
+  if att >= 0
+    layer = ui_core.peek_num att "layer"
+    ns = ui_core.peek_str att "namespace"
+    if layer == 0.0
+      z = 0.0
+    elif layer == 1.0
+      z = 10.0
+    elif layer == 3.0
+      z = 200.0
+    else
+      z = 100.0
+    if ns == "hearth-menubar"
+      z = 120.0
+    elif ns == "hearth-dock"
+      z = 110.0
+  ui_core.set_value obj "z" (N z)
+
+def variants_complete obj:i64 -> ()
+  G_VARIANTS.push obj
+  _ = ui_core.connect obj "modelChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _sync_variant obj
+    U ()
+  ) false
+  _sync_variant obj
+
+def lazy_complete obj:i64 -> ()
+  G_LAZY.push obj
+  _ = ui_core.connect obj "activeChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _sync_lazy obj
+    U ()
+  ) false
+  _sync_lazy obj
+
+static mut G_PRIMARY_SCREEN: ui_js.Val = ui_js.Val.Null
+
+def panel_init obj:i64 -> ()
+  G_PANELS.push obj
+  m = ui_js.obj_of ["left", "right", "top", "bottom"] [(N 0.0), (N 0.0), (N 0.0), (N 0.0)]
+  ui_core.write_raw obj "margins" m
+  ui_core.write_raw obj "width" (N G_SCREEN_W)
+  if not (ui_js.is_null G_PRIMARY_SCREEN)
+    ui_core.write_raw obj "screen" G_PRIMARY_SCREEN
+
+def shader_init obj:i64 -> ()
+  G_SHADERS.push obj
+  ui_core.write_raw obj "color" (ui_js.color 0)
+
+def _sync_shader obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  p = ui_js.get (ui_js.ref obj) "parent"
+  if not (ui_js.is_ref p)
+    return ()
+  ph = ui_js.raw_ref p
+  if ph >= 0 and (ui_core.alive ph) and (ui_core.inherits ph "GlassFrame")
+    tint_v = ui_core.peek ph "tint"
+    rad = ui_core.peek_num obj "radius"
+    pw = ui_core.peek_num ph "width"
+    phh = ui_core.peek_num ph "height"
+    argb = ui_js.to_argb tint_v
+    a0 = ui_js.color_a argb
+    a = if a0 < 120 then 168 else a0
+    r = ui_js.color_r argb
+    g = ui_js.color_g argb
+    b = ui_js.color_b argb
+    col = (a * 16777216) + (r * 65536) + (g * 256) + b
+    ui_core.write_raw obj "x" (N 0.0)
+    ui_core.write_raw obj "y" (N 0.0)
+    ui_core.write_raw obj "width" (N pw)
+    ui_core.write_raw obj "height" (N phh)
+    ui_core.write_raw obj "color" (ui_js.color col)
+    ui_core.write_raw obj "radius" (N rad)
+    bdr = ui_core.peek_ref obj "border"
+    if bdr >= 0
+      ui_core.write_raw bdr "color" (ui_js.color (ui_js.parse_color "#38ffffff"))
+      ui_core.write_raw bdr "width" (N 1.0)
+
+def _sync_script_model obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  v = ui_core.peek obj "values"
+  if ui_js.is_arr v
+    cnt = (ui_js.arr_ptr v).items.length
+    ui_core.set_value obj "@rows" v
+    ui_core.set_value obj "count" (N (cnt as f64))
+  else
+    ui_core.set_value obj "@rows" (ui_js.arr [])
+    ui_core.set_value obj "count" (N 0.0)
+
+def script_model_complete obj:i64 -> ()
+  _ = ui_core.connect obj "valuesChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _sync_script_model obj
+    U ()
+  ) false
+  _sync_script_model obj
+
+def _detach_indicator_popups -> ()
+  mut i: i64 = 0
+  while i < ui_core.OBJS.length
+    if ui_core.alive i
+      if ui_core.inherits i "Indicator"
+        pc = ui_core.peek i "popupContent"
+        if ui_js.is_ref pc
+          pch = ui_js.raw_ref pc
+          if pch >= 0 and (ui_core.alive pch)
+            ui_core.set_parent_item pch -1
+            ui_core.write_raw pch "visible" (B false)
+      elif ui_core.inherits i "ScriptModel"
+        _sync_script_model i
+      elif ui_core.inherits i "QsWindow.Attached"
+        owner = ui_core.peek_ref i "@target"
+        w = _enclosing_window owner
+        if w >= 0
+          cur = ui_core.peek_ref i "window"
+          if cur != w
+            ui_core.set_value i "window" (ui_js.ref w)
+      elif ui_core.inherits i "Icon"
+        sc = ui_core.peek_num i "scale"
+        if sc > 0.05 and sc < 0.995
+          ow = ui_core.peek_num i "width"
+          oh = ui_core.peek_num i "height"
+          ox = ui_core.peek_num i "x"
+          oy = ui_core.peek_num i "y"
+          if ow > 1.0 and oh > 1.0
+            nw = ow * sc
+            nh = oh * sc
+            ui_core.write_raw i "implicitSize" (N nw)
+            ui_core.write_raw i "implicitWidth" (N nw)
+            ui_core.write_raw i "implicitHeight" (N nh)
+            ui_items.mark_explicit_w i
+            ui_items.mark_explicit_h i
+            ui_core.write_raw i "x" (N (ox + (ow - nw) / 2.0))
+            ui_core.write_raw i "y" (N (oy + (oh - nh) / 2.0))
+            ui_core.write_raw i "width" (N nw)
+            ui_core.write_raw i "height" (N nh)
+            ui_core.write_raw i "scale" (N 1.0)
+      if ui_core.OBJS[i].is_item
+        pp = ui_core.peek_ref i "parent"
+        if pp >= 0 and (ui_core.alive pp) and ui_core.OBJS[pp].is_item and ui_core.OBJS[i].vparent != pp
+          if ui_core.inherits pp "Clock"
+            ui_core.set_parent_item i pp
+    i += 1
+
+def panel_complete obj:i64 -> ()
+  _sync_panel obj
+
+def clip_rect_init obj:i64 -> ()
+  ui_core.write_raw obj "clip" (B true)
+
+def floating_init obj:i64 -> ()
+  ui_core.write_raw obj "visible" (B false)
+  ui_core.write_raw obj "z" (N 300.0)
+
+def popup_init obj:i64 -> ()
+  ui_core.write_raw obj "visible" (B false)
+  ui_core.write_raw obj "z" (N 350.0)
+  anc = ui_js.obj_of ["window", "edges", "gravity", "adjustment", "rect"] [
+    (NL ()), (N 0.0), (N 0.0), (N 0.0),
+    (ui_js.obj_of ["x", "y", "width", "height"] [(N 0.0), (N 0.0), (N 0.0), (N 0.0)])
+  ]
+  ui_core.write_raw obj "anchor" anc
+
+## ── SystemClock ─────────────────────────────────────────────────────────────
+
+def _make_now_date -> ui_js.Val
+  sn = datetime.now_unix_secs_nanos ()
+  ms = if sn.length >= 2 then (sn[0] * 1000) + (sn[1] / 1000000) else 0
+  ui_js.new_date (ms as f64)
+
+def clock_init obj:i64 -> ()
+  G_CLOCKS.push obj
+  ui_core.write_raw obj "date" (_make_now_date ())
+
+## ── Public pump / sync API ──────────────────────────────────────────────────
+
+pub def sync_layout -> ()
+  _detach_indicator_popups ()
+  for v in G_VARIANTS
+    _sync_variant v
+  for l in G_LAZY
+    _sync_lazy l
+  for p in G_PANELS
+    _sync_panel p
+  for s in G_SHADERS
+    _sync_shader s
+
+pub def pump -> bool
+  mut changed = false
+  if let Some(ch) = G_PROC_CH
+    while true
+      match ch.try_recv
+        Some pr ->
+          if G_PROC_INFLIGHT > 0
+            G_PROC_INFLIGHT -= 1
+          _deliver_proc_result pr
+          changed = true
+        None -> break
+  now = _make_now_date ()
+  for c in G_CLOCKS
+    if ui_core.alive c
+      ui_core.set_value c "date" now
+  sync_layout ()
+  changed
+
+pub def pump_tick -> ()
+  _ = pump ()
+  ()
+
+pub def wait_procs timeout_ms:i64 -> ()
+  mut elapsed: i64 = 0
+  while G_PROC_INFLIGHT > 0 and elapsed < timeout_ms
+    _ = pump ()
+    if G_PROC_INFLIGHT <= 0
+      break
+    sync.sleep_ms 20
+    elapsed += 20
+  _ = pump ()
+
+def _enclosing_window obj:i64 -> i64
+  mut cur = obj
+  mut guard: i64 = 0
+  while cur >= 0 and (ui_core.alive cur) and guard < 64
+    if (ui_core.inherits cur "PanelWindow") or (ui_core.inherits cur "PopupWindow") or (ui_core.inherits cur "FloatingWindow") or (ui_core.inherits cur "ShellRoot") or (ui_core.inherits cur "Window")
+      return cur
+    vp = ui_core.OBJS[cur].vparent
+    p = if vp >= 0 then vp else ui_core.OBJS[cur].parent
+    if p < 0 or p == cur
+      break
+    cur = p
+    guard += 1
+  -1
+
+def item_get_qswindow obj:i64 -> ui_js.Val
+  ui_js.ref (ui_core.attached obj "QsWindow")
+
+def item_get_screen _obj:i64 -> ui_js.Val
+  G_PRIMARY_SCREEN
+
+def _pad2 n:i64 -> String = if n < 10 then "0$n" else "$n"
+
+def _fmt_qt_dt _d:ui_js.Val fmt:String -> String
+  dt = datetime.now_local ()
+  wds = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+  wdf = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+  mos = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+  mof = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+  wd = dt.weekday.iso
+  wi = if wd >= 1 and wd <= 7 then wd - 1 else 0
+  mi = if dt.month >= 1 and dt.month <= 12 then dt.month - 1 else 0
+  h12 = if dt.hour % 12 == 0 then 12 else dt.hour % 12
+  ap = if dt.hour >= 12 then "PM" else "AM"
+  mut s = fmt
+  s = s.replace "yyyy" "${dt.year}"
+  s = s.replace "MMMM" mof[mi]
+  s = s.replace "MMM" mos[mi]
+  s = s.replace "MM" (_pad2 dt.month)
+  s = s.replace "dddd" wdf[wi]
+  s = s.replace "ddd" wds[wi]
+  s = s.replace "dd" (_pad2 dt.day)
+  s = s.replace "HH" (_pad2 dt.hour)
+  s = s.replace "hh" (_pad2 h12)
+  s = s.replace "mm" (_pad2 dt.minute)
+  s = s.replace "ss" (_pad2 dt.second)
+  s = s.replace "AP" ap
+  s = s.replace "ap" (ap.to_lower)
+  ## Single-letter d / h / M / t when standalone
+  if s == "d"
+    return "${dt.day}"
+  if s == "t"
+    return "PST"
+  s = s.replace " d" " ${dt.day}"
+  if s.starts_with "d "
+    s = "${dt.day}" + s[1:]
+  s = s.replace "h:" "${h12}:"
+  s
+
+def _patch_qt_global -> ()
+  qt = ui_js.global "Qt"
+  if ui_js.is_obj qt
+    qto = ui_js.obj_ptr qt
+    ui_js.obj_put qto "formatDate" (ui_js.fun "formatDate" (fn (c:ui_js.Call) -> ui_js.Val
+      S (_fmt_qt_dt (ui_js.arg c.args 0) (ui_js.to_str (ui_js.arg c.args 1)))
+    ))
+    ui_js.obj_put qto "formatTime" (ui_js.fun "formatTime" (fn (c:ui_js.Call) -> ui_js.Val
+      S (_fmt_qt_dt (ui_js.arg c.args 0) (ui_js.to_str (ui_js.arg c.args 1)))
+    ))
+    ui_js.obj_put qto "formatDateTime" (ui_js.fun "formatDateTime" (fn (c:ui_js.Call) -> ui_js.Val
+      S (_fmt_qt_dt (ui_js.arg c.args 0) (ui_js.to_str (ui_js.arg c.args 1)))
+    ))
+    ui_js.obj_put qto "locale" (ui_js.fun "locale" (fn (_c:ui_js.Call) -> ui_js.Val
+      ui_js.obj_of ["name", "dateFormat", "timeFormat"] [
+        (S "en_US"),
+        (ui_js.fun "dateFormat" (fn (_c2:ui_js.Call) -> ui_js.Val = S "M/d/yy")),
+        (ui_js.fun "timeFormat" (fn (_c2:ui_js.Call) -> ui_js.Val = S "HH:mm"))
+      ]
+    ))
+
+def qswindow_get_window att_obj:i64 -> ui_js.Val
+  owner = ui_core.peek_ref att_obj "@target"
+  w = _enclosing_window owner
+  if w >= 0
+    return ui_js.ref w
+  NL ()
+
+def inst_object_at r:ui_js.HostReq -> ui_js.Val
+  idx = ui_js.to_i64 (ui_js.arg r.args 0)
+  chs = ui_core.children_of r.h
+  if idx >= 0 and idx < chs.length
+    return ui_js.ref chs[idx]
+  NL ()
+
+## ── Registration ────────────────────────────────────────────────────────────
+
+def _reg_enum name:String pairs:Array[(String, ui_js.Val)] -> ()
+  mut ks: Array[String] = []
+  mut vs: Array[ui_js.Val] = []
+  mut props: Array[ui_core.PropDef] = []
+  for (k, v) in pairs
+    ks.push k
+    vs.push v
+    props.push (P k "var" v)
+  ui_core.register_type name "QtObject" false props
+  ui_core.native_method name "toString" (fn (r:ui_js.HostReq) -> ui_js.Val
+    S "${ui_js.to_i64 (ui_js.arg r.args 0)}"
+  )
+  obj = ui_core.create name (ui_core.root_ctx ()) -1
+  ui_core.register_singleton name obj
+
+pub def register_hearth w:f64 h:f64 headless:bool -> ()
+  if G_REGISTERED
+    return ()
+  G_REGISTERED = true
+  G_SCREEN_W = w
+  G_SCREEN_H = h
+  G_HEADLESS = headless
+  G_SHELL_DIR = _detect_shell_dir ()
+  G_SELF_EXE = _detect_self_exe ()
+
+  ## 1. Enums & Attached properties
+  _reg_enum "WlrLayer" [("Background", N 0.0), ("Bottom", N 1.0), ("Top", N 2.0), ("Overlay", N 3.0)]
+  _reg_enum "WlrKeyboardFocus" [("None", N 0.0), ("Exclusive", N 1.0), ("OnDemand", N 2.0)]
+  _reg_enum "Edges" [("None", N 0.0), ("Top", N 1.0), ("Bottom", N 2.0), ("Left", N 4.0), ("Right", N 8.0)]
+  _reg_enum "ExclusionMode" [("Normal", N 0.0), ("Ignore", N 1.0), ("Auto", N 2.0)]
+  _reg_enum "Intersection" [("Combine", N 0.0), ("Subtract", N 1.0), ("Intersect", N 2.0), ("Xor", N 3.0)]
+  _reg_enum "UPowerDeviceState" [("Unknown", N 0.0), ("Charging", N 1.0), ("Discharging", N 2.0), ("Empty", N 3.0), ("FullyCharged", N 4.0), ("PendingCharge", N 5.0), ("PendingDischarge", N 6.0)]
+  _reg_enum "UPowerDeviceType" [("Unknown", N 0.0), ("LinePower", N 1.0), ("Battery", N 2.0), ("Ups", N 3.0), ("Mouse", N 5.0), ("Keyboard", N 6.0), ("Phone", N 8.0), ("Tablet", N 10.0), ("GamingInput", N 12.0), ("Pen", N 13.0), ("Touchpad", N 14.0), ("Headset", N 17.0), ("Speakers", N 18.0), ("Headphones", N 19.0), ("OtherAudio", N 21.0)]
+  _reg_enum "PowerProfile" [("PowerSaver", N 0.0), ("Balanced", N 1.0), ("Performance", N 2.0)]
+  _reg_enum "PerformanceDegradationReason" [("None", N 0.0), ("LapDetected", N 1.0), ("HighOperatingTemperature", N 2.0)]
+  _reg_enum "PwNodeType" [("Unknown", N 0.0), ("AudioInStream", N 1.0), ("AudioOutStream", N 2.0), ("AudioSource", N 3.0), ("AudioSink", N 4.0), ("VideoSource", N 5.0)]
+  _reg_enum "MprisPlaybackState" [("Stopped", N 0.0), ("Playing", N 1.0), ("Paused", N 2.0)]
+  _reg_enum "Status" [("Passive", N 0.0), ("Active", N 1.0), ("NeedsAttention", N 2.0)]
+  _reg_enum "BluetoothDeviceState" [("Disconnected", N 0.0), ("Connected", N 1.0), ("Disconnecting", N 2.0), ("Connecting", N 3.0)]
+  _reg_enum "NetworkBackendType" [("None", N 0.0), ("NetworkManager", N 1.0)]
+  _reg_enum "NetworkConnectivity" [("Unknown", N 0.0), ("None", N 1.0), ("Portal", N 2.0), ("Limited", N 3.0), ("Full", N 4.0)]
+  _reg_enum "DeviceType" [("Unknown", N 0.0), ("Wired", N 1.0), ("Wifi", N 2.0)]
+  _reg_enum "ConnectionState" [("Disconnected", N 0.0), ("Connecting", N 1.0), ("Connected", N 2.0), ("Disconnecting", N 3.0)]
+  _reg_enum "ConnectionFailReason" [("Unknown", N 0.0), ("NoSecrets", N 7.0)]
+  _reg_enum "WifiSecurityType" [("Unknown", N 0.0), ("Open", N 1.0), ("Owe", N 2.0), ("StaticWep", N 3.0), ("WpaPsk", N 4.0), ("Wpa2Psk", N 5.0), ("Sae", N 6.0)]
+  _reg_enum "GreetdState" [("Inactive", N 0.0), ("Launching", N 1.0), ("Launched", N 2.0)]
+  _reg_enum "QsMenuButtonType" [("None", N 0.0), ("CheckBox", N 1.0), ("RadioButton", N 2.0)]
+
+  ui_core.register_type "WlrLayershell.Attached" "QtObject" false [
+    P "layer" "int" (N 2.0),
+    P "namespace" "string" (S ""),
+    P "keyboardFocus" "int" (N 0.0),
+    P "exclusionMode" "int" (N 0.0),
+    P "exclusiveZone" "int" (N 0.0),
+    P "surface" "var" (NL ())
+  ]
+  ui_core.register_type "WlrLayershell" "QtObject" false []
+  ui_core.type_attached "WlrLayershell" "WlrLayershell.Attached"
+
+  ui_core.register_type "QsWindow.Attached" "QtObject" false [
+    P "window" "var" (NL ()),
+    P "contentItem" "var" (NL ())
+  ]
+  ui_core.native_getter "QsWindow.Attached" "window" qswindow_get_window
+  ui_core.register_type "QsWindow" "QtObject" false []
+  ui_core.type_attached "QsWindow" "QsWindow.Attached"
+  ui_core.native_getter "Item" "QsWindow" item_get_qswindow
+  ui_core.native_getter "Item" "Screen" item_get_screen
+  _reg_enum "Locale" [("LongFormat", N 0.0), ("ShortFormat", N 1.0), ("NarrowFormat", N 2.0)]
+  _patch_qt_global ()
+
+  ui_core.native_method "Instantiator" "objectAt" inst_object_at
+
+  ## 2. Core Quickshell singletons
+  scr = ui_js.obj_of [
+    "name", "width", "height", "x", "y", "devicePixelRatio", "model", "manufacturer", "serialNumber"
+  ] [
+    (S "DP-1"), (N w), (N h), (N 0.0), (N 0.0), (N 1.0), (S "Display"), (S ""), (S "")
+  ]
+  G_PRIMARY_SCREEN = scr
+  ui_core.set_extra (ui_core.root_ctx ()) "modelData" scr
+  ui_core.register_type "QuickshellSingleton" "QtObject" false [
+    P "screens" "var" (ui_js.arr [scr]),
+    P "shellDir" "string" (S G_SHELL_DIR)
+  ]
+  ui_core.native_method "QuickshellSingleton" "env" qs_env
+  ui_core.native_method "QuickshellSingleton" "statePath" qs_state_path
+  ui_core.native_method "QuickshellSingleton" "cachePath" qs_cache_path
+  ui_core.native_method "QuickshellSingleton" "iconPath" qs_icon_path
+  ui_core.native_method "QuickshellSingleton" "execDetached" qs_exec_detached
+  qs_obj = ui_core.create "QuickshellSingleton" (ui_core.root_ctx ()) -1
+  ui_core.register_singleton "Quickshell" qs_obj
+
+  _load_desktop_entries ()
+  ui_core.register_type "DesktopEntriesSingleton" "QtObject" false [
+    P "applications" "var" (ui_js.obj_of ["values"] [(ui_js.arr G_DESKTOP_ENTRIES)])
+  ]
+  ui_core.native_method "DesktopEntriesSingleton" "byId" de_by_id
+  ui_core.native_method "DesktopEntriesSingleton" "heuristicLookup" de_heuristic
+  de_obj = ui_core.create "DesktopEntriesSingleton" (ui_core.root_ctx ()) -1
+  ui_core.register_singleton "DesktopEntries" de_obj
+
+  disp_dev = ui_js.obj_of [
+    "ready", "isLaptopBattery", "isPresent", "percentage", "state", "type",
+    "timeToEmpty", "timeToFull", "changeRate", "energy", "energyCapacity", "healthPercentage"
+  ] [
+    (B true), (B false), (B false), (N 1.0), (N 4.0), (N 2.0),
+    (N 0.0), (N 0.0), (N 0.0), (N 0.0), (N 0.0), (N 100.0)
+  ]
+  ui_core.register_type "UPowerSingleton" "QtObject" false [
+    P "devices" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])]),
+    P "displayDevice" "var" disp_dev,
+    P "onBattery" "bool" (B false)
+  ]
+  ui_core.register_singleton "UPower" (ui_core.create "UPowerSingleton" (ui_core.root_ctx ()) -1)
+
+  ui_core.register_type "PowerProfilesSingleton" "QtObject" false [
+    P "profile" "int" (N 1.0),
+    P "hasPerformanceProfile" "bool" (B false),
+    P "degradationReason" "int" (N 0.0)
+  ]
+  ui_core.register_singleton "PowerProfiles" (ui_core.create "PowerProfilesSingleton" (ui_core.root_ctx ()) -1)
+
+  def_sink = ui_js.obj_of ["id", "name", "description", "nickname", "isSink", "isStream", "ready", "audio"] [
+    (N 1.0), (S "default-sink"), (S "Audio Output"), (S "Speakers"), (B true), (B false), (B true),
+    (ui_js.obj_of ["volume", "muted"] [(N 0.75), (B false)])
+  ]
+  def_src = ui_js.obj_of ["id", "name", "description", "nickname", "isSink", "isStream", "ready", "audio"] [
+    (N 2.0), (S "default-source"), (S "Microphone"), (S "Microphone"), (B false), (B false), (B true),
+    (ui_js.obj_of ["volume", "muted"] [(N 0.8), (B false)])
+  ]
+  ui_core.register_type "PipewireSingleton" "QtObject" false [
+    P "defaultAudioSink" "var" def_sink,
+    P "defaultAudioSource" "var" def_src,
+    P "preferredDefaultAudioSink" "var" def_sink,
+    P "preferredDefaultAudioSource" "var" def_src,
+    P "nodes" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])]),
+    P "links" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
+  ]
+  ui_core.register_singleton "Pipewire" (ui_core.create "PipewireSingleton" (ui_core.root_ctx ()) -1)
+
+  ui_core.register_type "MprisSingleton" "QtObject" false [
+    P "players" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
+  ]
+  ui_core.register_singleton "Mpris" (ui_core.create "MprisSingleton" (ui_core.root_ctx ()) -1)
+
+  ui_core.register_type "SystemTraySingleton" "QtObject" false [
+    P "items" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
+  ]
+  ui_core.register_singleton "SystemTray" (ui_core.create "SystemTraySingleton" (ui_core.root_ctx ()) -1)
+
+  ui_core.register_type "BluetoothSingleton" "QtObject" false [
+    P "defaultAdapter" "var" (ui_js.obj_of ["enabled", "discovering", "state", "name"] [(B true), (B false), (N 1.0), (S "Bluetooth")]),
+    P "devices" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
+  ]
+  ui_core.register_singleton "Bluetooth" (ui_core.create "BluetoothSingleton" (ui_core.root_ctx ()) -1)
+
+  ui_core.register_type "NetworkingSingleton" "QtObject" false [
+    P "backend" "int" (N 1.0),
+    P "connectivity" "int" (N 4.0),
+    P "devices" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])]),
+    P "wifiEnabled" "bool" (B true),
+    P "wifiHardwareEnabled" "bool" (B true)
+  ]
+  ui_core.register_singleton "Networking" (ui_core.create "NetworkingSingleton" (ui_core.root_ctx ()) -1)
+
+  ui_core.register_type "ToplevelManagerSingleton" "QtObject" false [
+    P "activeToplevel" "var" (NL ()),
+    P "toplevels" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
+  ]
+  ui_core.register_singleton "ToplevelManager" (ui_core.create "ToplevelManagerSingleton" (ui_core.root_ctx ()) -1)
+
+  ui_core.register_type "GreetdSingleton" "QtObject" false [
+    P "available" "bool" (B false),
+    P "state" "int" (N 0.0)
+  ]
+  ui_core.native_method "GreetdSingleton" "createSession" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+  ui_core.native_method "GreetdSingleton" "respond" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+  ui_core.native_method "GreetdSingleton" "launch" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+  ui_core.native_method "GreetdSingleton" "cancelSession" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+  ui_core.register_singleton "Greetd" (ui_core.create "GreetdSingleton" (ui_core.root_ctx ()) -1)
+
+  ## 3. Quickshell & Qt Component Types
+  ui_core.register_type "ShellRoot" "Window" false [
+    P "width" "real" (N w),
+    P "height" "real" (N h),
+    P "visible" "bool" (B true),
+    P "screen" "var" scr,
+    P "color" "color" (ui_js.color (ui_js.parse_color "#101216"))
+  ]
+
+  ui_core.register_type "PanelWindow" "Item" true [
+    P "screen" "var" (NL ()),
+    P "color" "color" (ui_js.color 0),
+    P "exclusionMode" "int" (N 0.0),
+    P "exclusiveZone" "int" (N 0.0),
+    P "aboveWindows" "bool" (B true),
+    P "mask" "var" (NL ()),
+    P "margins" "var" (NL ()),
+    P "focusable" "bool" (B false)
+  ]
+  ui_core.type_init "PanelWindow" panel_init
+  ui_core.type_complete "PanelWindow" panel_complete
+
+  ui_core.register_type "FloatingWindow" "Item" true [
+    P "title" "string" (S ""),
+    P "color" "color" (ui_js.color 0),
+    P "minimumSize" "var" (NL ()),
+    P "maximumSize" "var" (NL ())
+  ]
+  ui_core.type_init "FloatingWindow" floating_init
+
+  ui_core.register_type "PopupWindow" "Item" true [
+    P "color" "color" (ui_js.color 0),
+    P "anchor" "var" (NL ()),
+    P "mask" "var" (NL ()),
+    P "grabFocus" "bool" (B false)
+  ]
+  ui_core.type_init "PopupWindow" popup_init
+
+  ui_core.register_type "Variants" "Item" true [
+    P "model" "var" (ui_js.arr []),
+    P "delegate" "var" (NL ())
+  ]
+  ui_core.type_complete "Variants" variants_complete
+
+  ui_core.register_type "LazyLoader" "Item" true [
+    P "active" "bool" (B false),
+    P "loading" "bool" (B false),
+    P "item" "var" (NL ()),
+    P "component" "var" (NL ())
+  ]
+  ui_core.type_complete "LazyLoader" lazy_complete
+
+  ui_core.register_type "Scope" "QtObject" false []
+  ui_core.register_type "Singleton" "QtObject" false []
+  ui_core.register_type "PersistentProperties" "QtObject" false [
+    P "reloadableId" "string" (S "")
+  ]
+  ui_core.register_type "ScriptModel" "ListModel" false [
+    P "values" "var" (ui_js.arr []),
+    P "objectProp" "string" (S "")
+  ]
+  ui_core.type_complete "ScriptModel" script_model_complete
+
+  ui_core.register_type "ClippingRectangle" "Rectangle" true [
+    P "contentUnderBorder" "bool" (B false)
+  ]
+  ui_core.type_init "ClippingRectangle" clip_rect_init
+
+  ui_core.register_type "Region" "QtObject" false [
+    P "item" "var" (NL ()),
+    P "x" "real" (N 0.0),
+    P "y" "real" (N 0.0),
+    P "width" "real" (N 0.0),
+    P "height" "real" (N 0.0),
+    P "regions" "var" (ui_js.arr []),
+    P "intersection" "int" (N 0.0)
+  ]
+
+  ui_core.register_type "SystemClock" "QtObject" false [
+    P "precision" "int" (N 2.0),
+    P "enabled" "bool" (B true),
+    P "date" "var" (_make_now_date ())
+  ]
+  ui_core.type_enum "SystemClock" "Seconds" (N 1.0)
+  ui_core.type_enum "SystemClock" "Minutes" (N 2.0)
+  ui_core.type_enum "SystemClock" "Hours" (N 3.0)
+  ui_core.type_init "SystemClock" clock_init
+
+  ui_core.register_type "FileView" "QtObject" false [
+    P "path" "string" (S ""),
+    P "blockLoading" "bool" (B false),
+    P "watchChanges" "bool" (B false),
+    P "printErrors" "bool" (B true),
+    P "atomicWrites" "bool" (B true)
+  ]
+  ui_core.type_signal "FileView" "loaded" []
+  ui_core.type_signal "FileView" "loadFailed" ["error"]
+  ui_core.type_signal "FileView" "fileChanged" []
+  ui_core.type_complete "FileView" fv_complete
+  ui_core.native_method "FileView" "text" fv_text
+  ui_core.native_method "FileView" "setText" fv_set_text
+  ui_core.native_method "FileView" "reload" fv_reload
+
+  ui_core.register_type "StdioCollector" "QtObject" false [
+    P "text" "string" (S ""),
+    P "waitForEnd" "bool" (B true)
+  ]
+  ui_core.type_signal "StdioCollector" "streamFinished" []
+
+  ui_core.register_type "SplitParser" "QtObject" false [
+    P "splitMarker" "string" (S "\n")
+  ]
+  ui_core.type_signal "SplitParser" "read" ["data"]
+
+  ui_core.register_type "Process" "QtObject" false [
+    P "command" "var" (ui_js.arr []),
+    P "running" "bool" (B false),
+    P "environment" "var" (NL ()),
+    P "workingDirectory" "string" (S ""),
+    P "stdinEnabled" "bool" (B false),
+    P "stdout" "var" (NL ()),
+    P "stderr" "var" (NL ())
+  ]
+  ui_core.type_signal "Process" "exited" ["exitCode", "exitStatus"]
+  ui_core.type_complete "Process" proc_complete
+  ui_core.native_method "Process" "exec" proc_exec
+  ui_core.native_method "Process" "write" proc_write
+  ui_core.native_method "Process" "signal" proc_signal
+
+  ui_core.register_type "IpcHandler" "QtObject" false [
+    P "target" "string" (S ""),
+    P "enabled" "bool" (B true)
+  ]
+  ui_core.register_type "Socket" "QtObject" false [
+    P "path" "string" (S ""),
+    P "connected" "bool" (B false),
+    P "parser" "var" (NL ())
+  ]
+  ui_core.native_method "Socket" "write" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+
+  ## Desktop / multimedia / calendar supporting types
+  ui_core.register_type "NotificationServer" "QtObject" false [
+    P "keepOnReload" "bool" (B true),
+    P "actionsSupported" "bool" (B true),
+    P "actionIconsSupported" "bool" (B true),
+    P "bodySupported" "bool" (B true),
+    P "bodyHyperlinksSupported" "bool" (B true),
+    P "bodyImagesSupported" "bool" (B true),
+    P "bodyMarkupSupported" "bool" (B true),
+    P "imageSupported" "bool" (B true),
+    P "inlineReplySupported" "bool" (B true),
+    P "persistenceSupported" "bool" (B true),
+    P "trackedNotifications" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
+  ]
+  ui_core.type_signal "NotificationServer" "notification" ["notification"]
+
+  ui_core.register_type "PamContext" "QtObject" false [
+    P "configDirectory" "string" (S ""),
+    P "config" "string" (S ""),
+    P "user" "string" (S ""),
+    P "active" "bool" (B false),
+    P "responseRequired" "bool" (B false),
+    P "message" "string" (S ""),
+    P "messageIsError" "bool" (B false)
+  ]
+  ui_core.type_signal "PamContext" "completed" ["result"]
+  ui_core.type_signal "PamContext" "error" ["error"]
+  ui_core.native_method "PamContext" "start" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+  ui_core.native_method "PamContext" "respond" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+  ui_core.native_method "PamContext" "abort" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+
+  ui_core.register_type "PolkitAgent" "QtObject" false [
+    P "flow" "var" (NL ())
+  ]
+  ui_core.register_type "PwObjectTracker" "QtObject" false [
+    P "objects" "var" (ui_js.arr [])
+  ]
+  ui_core.register_type "QsMenuOpener" "QtObject" false [
+    P "menu" "var" (NL ()),
+    P "children" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
+  ]
+  ui_core.register_type "ScreencopyView" "Item" true [
+    P "captureSource" "var" (NL ()),
+    P "live" "bool" (B false),
+    P "hasContent" "bool" (B false),
+    P "paintCursor" "bool" (B false)
+  ]
+  ui_core.register_type "IdleMonitor" "QtObject" false [
+    P "timeout" "real" (N 0.0),
+    P "respectInhibitors" "bool" (B true),
+    P "isIdle" "bool" (B false),
+    P "enabled" "bool" (B true)
+  ]
+  ui_core.register_type "ShortcutInhibitor" "QtObject" false [
+    P "enabled" "bool" (B false),
+    P "window" "var" (NL ())
+  ]
+  ui_core.register_type "WlSessionLock" "QtObject" false [
+    P "locked" "bool" (B false)
+  ]
+  ui_core.register_type "WlSessionLockSurface" "Item" true [
+    P "color" "color" (ui_js.color 0)
+  ]
+  ui_core.register_type "FontLoader" "QtObject" false [
+    P "source" "string" (S ""),
+    P "name" "string" (S ""),
+    P "status" "int" (N 1.0)
+  ]
+  ui_core.register_type "ShaderEffect" "Rectangle" true [
+    P "fragmentShader" "string" (S ""),
+    P "vertexShader" "string" (S "")
+  ]
+  ui_core.type_init "ShaderEffect" shader_init
+  ui_core.register_type "PathPolyline" "QtObject" false [
+    P "path" "var" (ui_js.arr [])
+  ]
+  ui_core.register_type "WorkerScript" "QtObject" false [
+    P "source" "string" (S "")
+  ]
+  ui_core.type_signal "WorkerScript" "message" ["messageObject"]
+  ui_core.native_method "WorkerScript" "sendMessage" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+
+  ui_core.register_type "DayOfWeekRow" "Item" true [
+    P "locale" "var" (NL ()),
+    P "delegate" "var" (NL ())
+  ]
+  ui_core.register_type "MonthGrid" "Item" true [
+    P "month" "int" (N 0.0),
+    P "year" "int" (N 2026.0),
+    P "locale" "var" (NL ()),
+    P "delegate" "var" (NL ())
+  ]
+  ui_core.register_type "CaptureSession" "QtObject" false [
+    P "camera" "var" (NL ()),
+    P "imageCapture" "var" (NL ()),
+    P "videoOutput" "var" (NL ())
+  ]
+  ui_core.register_type "ImageCapture" "QtObject" false []
+  ui_core.register_type "MediaDevices" "QtObject" false [
+    P "videoInputs" "var" (ui_js.arr [])
+  ]
+  ui_core.register_type "MediaPlayer" "QtObject" false [
+    P "source" "string" (S ""),
+    P "loops" "int" (N 1.0),
+    P "videoOutput" "var" (NL ()),
+    P "playbackState" "int" (N 0.0)
+  ]
+  ui_core.native_method "MediaPlayer" "play" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+  ui_core.native_method "MediaPlayer" "pause" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+  ui_core.native_method "MediaPlayer" "stop" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+  ui_core.register_type "VideoOutput" "Item" true [
+    P "fillMode" "int" (N 0.0)
+  ]

@@ -1,0 +1,337 @@
+## Hearth desktop shell — pure BenLang + retained BenUI (qmlc-dir + ui_core/ui_items/ui_scene).
+import bridge
+import env
+import fs
+import json
+import process
+import qml.qml_registry
+import ui_controls_basic
+import ui_core
+import ui_items
+import ui_js
+import ui_scene
+import helpers.open as h_open
+import helpers.indexer as h_indexer
+import helpers.recover_lock as h_recover_lock
+import helpers.camera_users as h_camera_users
+import helpers.calendar as h_calendar
+import helpers.color_scheme as h_color_scheme
+import helpers.greeter_info as h_greeter_info
+import helpers.network as h_network
+import helpers.drives as h_drives
+import helpers.benos as h_benos
+import helpers.session as h_session
+import helpers.search as h_search
+import helpers.launch as h_launch
+import helpers.user as h_user
+import helpers.tray_pids as h_tray_pids
+import helpers.accounts as h_accounts
+import helpers.askpass as h_askpass
+import helpers.badges as h_badges
+import helpers.bt_agent as h_bt_agent
+import helpers.clipboard as h_clipboard
+import helpers.file_chooser as h_file_chooser
+import helpers.fprint_watch as h_fprint_watch
+import helpers.ipp as h_ipp
+import helpers.keyring as h_keyring
+import helpers.keyring_prompter as h_keyring_prompter
+import helpers.kokoro as h_kokoro
+import helpers.portal as h_portal
+import helpers.printers as h_printers
+import helpers.pw_audio as h_pw_audio
+import helpers.rclone as h_rclone
+import helpers.sys as h_sys
+import helpers.voice as h_voice
+import helpers.wallpaper as h_wallpaper
+import helpers.wl as h_wl
+import helpers.llama_server as h_llama_server
+import helpers.sysinfo as h_sysinfo
+import hearth_ai
+import hearth_appmenu.appmenu
+import hearth_appmenu.atspi_menu
+
+const W: f64 = 1440.0
+const H: f64 = 900.0
+
+def has_arg args:Array[String] name:String -> bool
+  mut i = 0
+  while i < args.length
+    if args[i] == name
+      return true
+    i += 1
+  false
+
+def print_helpers_list -> ()
+  print "hearth-accounts"
+  print "hearth-ai"
+  print "hearth-appmenu"
+  print "hearth-clipboard"
+  print "hearth-network"
+  print "hearth-sysinfo"
+  print "hearth-wallpaper"
+  print "hearth-atspi-menu"
+  print "hearth-badges"
+  print "hearth-bt-agent"
+  print "hearth-calendar"
+  print "hearth-file-chooser"
+  print "hearth-fprint-watch"
+  print "hearth-greeter-info"
+  print "hearth-keyring"
+  print "hearth-keyring-prompter"
+  print "hearth-kokoro"
+  print "hearth-search"
+  print "hearth-askpass"
+  print "hearth-color-scheme"
+  print "hearth-portal"
+  print "hearth-printers"
+  print "hearth-rclone"
+  print "hearth-camera-users"
+  print "hearth-tray-pids"
+  print "hearth-user"
+  print "hearth-indexer"
+  print "hearth-llama-server"
+  print "hearth-open"
+  print "hearth-recover-lock"
+  print "hearth-session"
+  print "hearth-launch"
+  print "hearth-voice"
+  print "hearth-sys"
+  print "hearth-drives"
+  print "hearth-screenshot"
+  print "hearth-record"
+  print "hearth-gamma"
+  print "hearth-idle"
+  print "hearth-benos"
+
+def print_version -> ()
+  print "hearth 0.1.0"
+
+def print_help -> ()
+  print "hearth — desktop shell built with BenLang + BenUI"
+  print "usage: hearth [--version] [--help] [--greeter] [--bar] [--dock] [--popup NAME] [--with-dock]"
+  print "       hearth-helpers --list | hearth-helpers NAME [ARGS...]"
+  print "components: bar, dock, desktop background, popup windows, lock screen, greeter"
+  print "multicall helpers: hearth-helpers --list (hearth-accounts, hearth-sysinfo, hearth-ai, ...)"
+
+def helper_done name:String r:Result[i32, String] -> i32
+  match r
+    Ok(code) -> code
+    Err(e) ->
+      eprint "$name: $e"
+      1
+
+def run_compiled_helper name:String args:Array[String] -> i32
+  if name == "hearth-open"
+    return helper_done name (h_open.main args)
+  if name == "hearth-indexer"
+    return helper_done name (h_indexer.main args)
+  if name == "hearth-recover-lock"
+    return helper_done name (h_recover_lock.main args)
+  if name == "hearth-camera-users"
+    return helper_done name (h_camera_users.main args)
+  if name == "hearth-calendar"
+    return helper_done name (h_calendar.main args)
+  if name == "hearth-color-scheme"
+    return helper_done name (h_color_scheme.main args)
+  if name == "hearth-greeter-info"
+    return helper_done name (h_greeter_info.main args)
+  if name == "hearth-network"
+    return helper_done name (h_network.main args)
+  if name == "hearth-drives"
+    return helper_done name (h_drives.main args)
+  if name == "hearth-benos"
+    return helper_done name (h_benos.main args)
+  if name == "hearth-session"
+    return helper_done name (h_session.main args)
+  if name == "hearth-search"
+    return helper_done name (h_search.main args)
+  if name == "hearth-launch"
+    return helper_done name (h_launch.main args)
+  if name == "hearth-user"
+    return helper_done name (h_user.main args)
+  if name == "hearth-tray-pids"
+    return helper_done name (h_tray_pids.main args)
+  if name == "hearth-accounts"
+    return helper_done name (h_accounts.main args)
+  if name == "hearth-askpass"
+    return helper_done name (h_askpass.main args)
+  if name == "hearth-badges"
+    return helper_done name (h_badges.main args)
+  if name == "hearth-bt-agent"
+    return helper_done name (h_bt_agent.main args)
+  if name == "hearth-clipboard"
+    return helper_done name (h_clipboard.main args)
+  if name == "hearth-file-chooser"
+    return helper_done name (h_file_chooser.main args)
+  if name == "hearth-fprint-watch"
+    return helper_done name (h_fprint_watch.main args)
+  if name == "hearth-keyring"
+    return helper_done name (h_keyring.main args)
+  if name == "hearth-keyring-prompter"
+    return helper_done name (h_keyring_prompter.main args)
+  if name == "hearth-kokoro"
+    return helper_done name (h_kokoro.main args)
+  if name == "hearth-portal"
+    return helper_done name (h_portal.main args)
+  if name == "hearth-printers"
+    return helper_done name (h_printers.main args)
+  if name == "hearth-rclone"
+    return helper_done name (h_rclone.main args)
+  if name == "hearth-voice"
+    return helper_done name (h_voice.main args)
+  if name == "hearth-wallpaper"
+    return helper_done name (h_wallpaper.main args)
+  if name == "hearth-sys"
+    return helper_done name (h_sys.main args)
+  if name == "hearth-screenshot"
+    return helper_done name (h_wl.screenshot_main args)
+  if name == "hearth-record"
+    return helper_done name (h_wl.record_main args)
+  if name == "hearth-gamma"
+    return helper_done name (h_wl.gamma_main args)
+  if name == "hearth-idle"
+    return helper_done name (h_wl.idle_main args)
+  if name == "hearth-llama-server"
+    return helper_done name (h_llama_server.main args)
+  if name == "hearth-ai"
+    return helper_done name (hearth_ai.main args)
+  if name == "hearth-appmenu"
+    return helper_done name (hearth_appmenu.appmenu.main args)
+  if name == "hearth-atspi-menu"
+    return helper_done name (hearth_appmenu.atspi_menu.main args)
+  if name == "hearth-sysinfo"
+    return helper_done name (h_sysinfo.main args)
+  -2
+
+def compiled_helper_argv0 argv0:String -> String
+  for nm in ["hearth-open", "hearth-indexer", "hearth-recover-lock", "hearth-camera-users", "hearth-calendar", "hearth-color-scheme", "hearth-greeter-info", "hearth-network", "hearth-drives", "hearth-benos", "hearth-session", "hearth-search", "hearth-launch", "hearth-user", "hearth-tray-pids", "hearth-llama-server", "hearth-accounts", "hearth-askpass", "hearth-badges", "hearth-bt-agent", "hearth-clipboard", "hearth-file-chooser", "hearth-fprint-watch", "hearth-keyring", "hearth-keyring-prompter", "hearth-kokoro", "hearth-portal", "hearth-printers", "hearth-rclone", "hearth-voice", "hearth-wallpaper", "hearth-sys", "hearth-screenshot", "hearth-record", "hearth-gamma", "hearth-idle", "hearth-ai", "hearth-appmenu", "hearth-atspi-menu", "hearth-sysinfo"]
+    if argv0 == nm or argv0.ends_with "/$nm"
+      return nm
+  ""
+
+def run_shell_cli args:Array[String] -> i32
+  argv_all = env.args
+  if not argv_all.is_empty
+    mut hname = compiled_helper_argv0 argv_all[0]
+    if not hname.is_empty
+      return run_compiled_helper hname argv_all
+  if not args.is_empty and (args[0] == "--version" or args[0] == "-V")
+    print_version
+    return 0
+  if not args.is_empty and (args[0] == "--help" or args[0] == "-h")
+    print_help
+    return 0
+  if not args.is_empty
+    if args[0] == "hearth-helpers"
+      if args.length < 2 or args[1] == "--list"
+        print_helpers_list
+        return if args.length < 2 then 2 else 0
+      mut h_args: Array[String] = [args[1]]
+      mut hi = 2
+      while hi < args.length
+        h_args.push args[hi]
+        hi += 1
+      hc = run_compiled_helper args[1] h_args
+      if hc != -2
+        return hc
+      print "hearth-helpers: no helper named ${args[1]}"
+      return 127
+    if args[0].ends_with "hearth-helpers"
+      if args.length >= 2 and args[1] == "--list"
+        print_helpers_list
+        return 0
+      if args.length >= 2
+        mut h_args2: Array[String] = [args[1]]
+        mut hi2 = 2
+        while hi2 < args.length
+          h_args2.push args[hi2]
+          hi2 += 1
+        hc2 = run_compiled_helper args[1] h_args2
+        if hc2 != -2
+          return hc2
+  return -1
+
+def _find_child_by_type root_obj:i64 type_name:String -> i64
+  if root_obj < 0 or not (ui_core.alive root_obj)
+    return -1
+  if ui_core.inherits root_obj type_name
+    return root_obj
+  for ch in ui_core.children_of root_obj
+    found = _find_child_by_type ch type_name
+    if found >= 0
+      return found
+  -1
+
+def main -> ()
+  args = env.args
+  mut cli: Array[String] = []
+  mut ai = 1
+  while ai < args.length
+    cli.push args[ai]
+    ai += 1
+  code = run_shell_cli cli
+  if code >= 0
+    process.exit (code as i32)
+
+  shot = env.get "BENUI_SCREENSHOT" ?? ""
+  is_probe = not (env.get "UIPROBE_SCRIPT" ?? "").is_empty
+  headless = (not shot.is_empty) or is_probe
+
+  mut win_w = W
+  mut win_h = H
+  if let Some(bw) = (env.get "BENUI_WIDTH").and_then (fn (s) = s.parse[i64].ok)
+    if bw >= 320
+      win_w = bw as f64
+  if let Some(bh) = (env.get "BENUI_HEIGHT").and_then (fn (s) = s.parse[i64].ok)
+    if bh >= 240
+      win_h = bh as f64
+
+  ui_controls_basic.init ()
+  bridge.register_hearth win_w win_h headless
+  ui_core.begin_create ()
+  qml.qml_registry.register_all ()
+  ui_core.end_create ()
+
+  root_type = if has_arg cli "--greeter" then "greeter" else "shell"
+  win = ui_core.create root_type (ui_core.root_ctx ()) -1
+  if win < 0
+    eprint "hearth: failed to create $root_type root"
+    process.exit 1
+
+  ui_core.write_raw win "width" (ui_js.num win_w)
+  ui_core.write_raw win "height" (ui_js.num win_h)
+  ci = ui_core.peek_ref win "contentItem"
+  if ci >= 0
+    ui_core.write_raw ci "width" (ui_js.num win_w)
+    ui_core.write_raw ci "height" (ui_js.num win_h)
+    for ch in ui_core.OBJS[win].data
+      if ui_core.alive ch and ui_core.OBJS[ch].is_item
+        ui_core.set_parent_item ch ci
+
+  if has_arg cli "--with-dock"
+    dock_obj = _find_child_by_type win "Dock"
+    if dock_obj >= 0
+      ui_core.set_value dock_obj "held" (ui_js.bool true)
+
+  bridge.sync_layout ()
+  bridge.wait_procs 1200
+  ui_items.polish_all ()
+  if headless
+    ui_items.advance_clock 500
+    _ = ui_items.step_timers ()
+    _ = ui_items.step_animations 1000.0
+    bridge.sync_layout ()
+    ui_items.polish_all ()
+    bridge.sync_layout ()
+
+  pump_timer = ui_core.create "Timer" (ui_core.root_ctx ()) win
+  ui_core.write_raw pump_timer "interval" (ui_js.num 100.0)
+  ui_core.write_raw pump_timer "repeat" (ui_js.bool true)
+  ui_core.write_raw pump_timer "running" (ui_js.bool true)
+  _ = ui_core.connect pump_timer "triggered" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    bridge.pump_tick ()
+    ui_js.Val.Undef
+  ) false
+
+  rc = ui_scene.run win
+  process.exit (rc as i32)
