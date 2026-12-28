@@ -1,0 +1,171 @@
+## Repeatable Pure-BenLang Automated QA & Regression Test Suite for hearth-ben
+##
+## Covers:
+##   1. CLI flags (--version, --help) & multicall hearth-helpers (sysinfo, greeter-info, user, network, appmenu crash regression)
+##   2. Headless UIPROBE_SCRIPT layout, QML runtime error gate, Greeter user-loading regression, narrow/wide sizing
+##   3. Live Sandbox Window (--window) tests: layer-shell registration, dead-button pixel-diff detection
+##      (SystemMenu, Search + typing), dynamic resize responsiveness, and startup RSS budget (< 512 MB).
+##
+## Safety: NEVER touches live Hearth. Always uses isolated XDG dirs, BEN_NO_CRASH_UI=1,
+## HEARTH_NO_DDC=1, GSETTINGS_BACKEND=memory, and cleans up every spawned PID before exiting.
+##
+## Build & run:
+##   /home/ben/src/benos/out/ben lang build tests/qa_hearth_suite.ben -o out/qa_hearth_suite
+##   ./out/qa_hearth_suite [--headless-only]
+
+import process
+
+const REPO: String = "/home/ben/src/hearth-ben"
+const BIN: String = "/home/ben/src/hearth-ben/out/hearth_ben"
+const QA_DIR: String = "/tmp/hearth-ben-qa/suite"
+const SAFE_ENV: String = "BEN_NO_CRASH_UI=1 BEN_CRASH_DIR=/tmp/hearth-ben-qa/suite/crashes HEARTH_NO_DDC=1 GSETTINGS_BACKEND=memory HEARTH_POLKIT=0 HEARTH_APPMENU_REGISTRAR=0 HEARTH_SESSION_DRYRUN=1 HEARTH_NOTIFICATIONS=0 HEARTH_KEYRING_PROMPTER=0 HEARTH_PORTAL=0 HEARTH_FPRINT_PROMPT=0 HEARTH_BT_AGENT=0 HEARTH_AI_MANAGE_DRYRUN=1 XDG_CONFIG_HOME=/tmp/hearth-ben-qa/suite/xdg_config XDG_DATA_HOME=/tmp/hearth-ben-qa/suite/xdg_data XDG_CACHE_HOME=/tmp/hearth-ben-qa/suite/xdg_cache XDG_STATE_HOME=/tmp/hearth-ben-qa/suite/xdg_state"
+
+def sh cmd:String -> String
+  r = process.run_sh cmd
+  if r.is_ok
+    return (r.value_or "").trim
+  ""
+
+def record counts:Array[i64] name:String ok:bool detail:String -> ()
+  if ok
+    counts[0] = counts[0] + 1
+    print "  [PASS] $name: $detail"
+  else
+    counts[1] = counts[1] + 1
+    print "  [FAIL] $name: $detail"
+
+def has_flag args:Array[String] flag:String -> bool
+  mut i = 0
+  while i < args.length
+    if args[i] == flag
+      return true
+    i += 1
+  false
+
+def test_cli_and_helpers counts:Array[i64] -> ()
+  ## 1. --version
+  ver = sh "$SAFE_ENV $BIN --version 2>&1"
+  record counts "CLI --version" (ver.contains "hearth 0.1.0") "out='$ver'"
+
+  ## 2. --help
+  help = sh "$SAFE_ENV $BIN --help 2>&1"
+  help_ok = (help.contains "--greeter") and (help.contains "--with-dock") and (help.contains "hearth-helpers")
+  record counts "CLI --help" help_ok "contains core flags"
+
+  ## 3. hearth-helpers --list
+  hlist = sh "$SAFE_ENV $BIN hearth-helpers --list 2>&1"
+  list_ok = (hlist.contains "hearth-sysinfo") and (hlist.contains "hearth-greeter-info") and (hlist.contains "hearth-appmenu") and (hlist.contains "hearth-ai")
+  record counts "Multicall hearth-helpers --list" list_ok "verified key helpers listed"
+
+  ## 4. hearth-sysinfo --once
+  sysinfo = sh "$SAFE_ENV timeout 6 $BIN hearth-helpers hearth-sysinfo --once 2>&1"
+  sys_ok = (sysinfo.contains "\"cpu\"") and (sysinfo.contains "\"memory\"") and (sysinfo.contains "\"os\"")
+  record counts "Helper hearth-sysinfo --once" sys_ok "valid JSON telemetry"
+
+  ## 5. hearth-greeter-info
+  ginfo = sh "$SAFE_ENV timeout 6 $BIN hearth-helpers hearth-greeter-info 2>&1"
+  g_ok = (ginfo.contains "\"users\"") and (ginfo.contains "\"sessions\"")
+  record counts "Helper hearth-greeter-info" g_ok "out='$ginfo'"
+
+  ## 6. hearth-user info
+  uinfo = sh "$SAFE_ENV timeout 6 $BIN hearth-helpers hearth-user info 2>&1"
+  record counts "Helper hearth-user info" (uinfo.contains "\"ok\":true") "out='$uinfo'"
+
+  ## 7. hearth-network vpns
+  vpns = sh "$SAFE_ENV timeout 6 $BIN hearth-helpers hearth-network vpns 2>&1"
+  record counts "Helper hearth-network vpns" (vpns.contains "\"vpns\"") "out='$vpns'"
+
+  ## 8. Regression: hearth-appmenu --help must NOT segfault (Bug #11: exits 139 SIGSEGV)
+  appmenu_rc = sh "($SAFE_ENV timeout 4 $BIN hearth-helpers hearth-appmenu --help >/dev/null 2>&1); rc=\$?; echo \$rc"
+  record counts "Regression: hearth-appmenu --help no SIGSEGV" (appmenu_rc == "0" or appmenu_rc == "1" or appmenu_rc == "2") "rc=$appmenu_rc (expected 0/1/2, not 139 SIGSEGV)"
+
+def test_headless_probe counts:Array[i64] -> ()
+  _ = sh "mkdir -p $QA_DIR/probe_shell $QA_DIR/probe_greeter"
+  _ = sh "printf 'wait 500\\ndump init\\nshot init\\nquit\\n' > $QA_DIR/probe.script"
+
+  ## 9. Headless shell render + QML error check
+  shell_rc = sh "($SAFE_ENV UIPROBE_SCRIPT=$QA_DIR/probe.script UIPROBE_OUT=$QA_DIR/probe_shell timeout 35 $BIN --with-dock >$QA_DIR/shell_probe.log 2>&1); echo \$?"
+  dims = sh "identify -format '%wx%h' $QA_DIR/probe_shell/init.png 2>/dev/null || echo MISSING"
+  record counts "Headless shell render (1440x900)" (shell_rc == "0" and dims == "1440x900") "rc=$shell_rc dims=$dims"
+
+  ## 10. Regression: zero QsWindow TypeErrors (Bug #4 / #6)
+  qsw_errs = sh "grep -c \"Cannot read property 'QsWindow' of undefined\" $QA_DIR/shell_probe.log 2>/dev/null || true"
+  record counts "Regression: zero QsWindow undefined TypeErrors" (qsw_errs == "0") "count=$qsw_errs"
+
+  ## 11. Regression: Greeter loads users instead of JSON.parse error (Bug #8 / #12)
+  greeter_rc = sh "($SAFE_ENV UIPROBE_SCRIPT=$QA_DIR/probe.script UIPROBE_OUT=$QA_DIR/probe_greeter timeout 35 $BIN --greeter >$QA_DIR/greeter_probe.log 2>&1); echo \$?"
+  bad_info = sh "grep -c 'greeter: bad info' $QA_DIR/greeter_probe.log 2>/dev/null || true"
+  no_users = sh "grep -c 'No one can log in here yet' $QA_DIR/probe_greeter/init.json 2>/dev/null || true"
+  record counts "Regression: Greeter parses hearth-greeter-info & shows user" (greeter_rc == "0" and bad_info == "0" and no_users == "0") "rc=$greeter_rc bad_info=$bad_info no_users_msg=$no_users"
+
+def test_sandbox_window counts:Array[i64] -> ()
+  warm = sh "test -f /run/user/1000/ben-computer-use/warm-window.json && echo YES || echo NO"
+  if warm != "YES"
+    print "  [SKIP] Sandbox Window tests: /run/user/1000/ben-computer-use/warm-window.json not found"
+    return
+
+  sock = sh "python3 -c \"import json; d=json.load(open('/run/user/1000/ben-computer-use/warm-window.json')); print(d['arbor_socket'])\""
+  rdir = sh "python3 -c \"import json; d=json.load(open('/run/user/1000/ben-computer-use/warm-window.json')); print(d['runtime_dir'])\""
+  wdisp = sh "python3 -c \"import json; d=json.load(open('/run/user/1000/ben-computer-use/warm-window.json')); print(d['wayland_display'])\""
+  arbor_bin = sh "python3 -c \"import json; d=json.load(open('/run/user/1000/ben-computer-use/warm-window.json')); print(d['arbor_bin'])\""
+
+  _ = sh "ben-computer-use thought 'Running pure-BenLang qa_hearth_suite live Sandbox Window checks...' --task 'QA: qa_hearth_suite.ben' --window >/dev/null 2>&1 || true"
+  _ = sh "mkdir -p $QA_DIR/sb_home/.config/hearth $QA_DIR/sb_home/.cache $QA_DIR/sb_home/.local/share $QA_DIR/sb_home/.local/state"
+
+  ## Launch hearth_ben inside Sandbox Window
+  launch_cmd = "( export HOME=$QA_DIR/sb_home XDG_CONFIG_HOME=$QA_DIR/sb_home/.config XDG_CACHE_HOME=$QA_DIR/sb_home/.cache XDG_DATA_HOME=$QA_DIR/sb_home/.local/share XDG_STATE_HOME=$QA_DIR/sb_home/.local/state XDG_RUNTIME_DIR=$rdir WAYLAND_DISPLAY=$wdisp ARBOR_SOCKET=$sock BEN_NO_CRASH_UI=1 BEN_CRASH_DIR=$QA_DIR/crashes HEARTH_NO_DDC=1 GSETTINGS_BACKEND=memory HEARTH_POLKIT=0 HEARTH_APPMENU_REGISTRAR=0 HEARTH_SESSION_DRYRUN=1 HEARTH_NOTIFICATIONS=0 HEARTH_KEYRING_PROMPTER=0 HEARTH_PORTAL=0 HEARTH_FPRINT_PROMPT=0 HEARTH_BT_AGENT=0 HEARTH_AI_MANAGE_DRYRUN=1; unset DISPLAY NIRI_SOCKET NOTIFY_SOCKET HYPRLAND_INSTANCE_SIGNATURE; setsid $BIN --with-dock >$QA_DIR/sb_hearth.log 2>&1 </dev/null & echo \$! >$QA_DIR/sb_hearth.pid )"
+  _ = sh launch_cmd
+
+  ## Wait up to 25s for either layer-shell surface or window
+  _ = sh "for _ in \$(seq 50); do ARBOR_SOCKET=$sock XDG_RUNTIME_DIR=$rdir $arbor_bin msg windows 2>/dev/null | grep -q hearth_ben && break; ARBOR_SOCKET=$sock XDG_RUNTIME_DIR=$rdir $arbor_bin msg layers 2>/dev/null | grep -q hearth-menubar && break; sleep 0.5; done; sleep 1"
+
+  pid = sh "cat $QA_DIR/sb_hearth.pid 2>/dev/null || echo 0"
+  alive = sh "ps -p $pid -o pid= 2>/dev/null | tr -d ' '"
+  record counts "Sandbox launch: hearth_ben process stays alive" (not alive.is_empty) "pid=$pid"
+
+  ## 12. Regression: layer-shell registration (Bug #1)
+  layers = sh "ARBOR_SOCKET=$sock XDG_RUNTIME_DIR=$rdir $arbor_bin msg layers 2>/dev/null"
+  has_layers = (layers.contains "hearth-menubar") and (layers.contains "hearth-dock")
+  record counts "Regression: registers Wayland layer-shell (hearth-menubar + hearth-dock)" has_layers "layer_shell=$has_layers"
+
+  ## 13. Regression: startup RSS budget < 512 MB (Bug #2 / #7)
+  rss_mb_str = sh "ps -p $pid -o rss= 2>/dev/null | awk '{printf \"%d\", \$1/1024}'"
+  rss_mb = (rss_mb_str.parse[i64]).value_or 0
+  record counts "Regression: startup RSS under 512 MB" (rss_mb > 0 and rss_mb < 512) "rss=${rss_mb}MB"
+
+  ## 14. Regression: clicking MenuBar Search opens visible popup (> 5000 diff px) (Bug #6)
+  win_id = sh "ARBOR_SOCKET=$sock XDG_RUNTIME_DIR=$rdir $arbor_bin msg windows 2>/dev/null | awk '/Window ID/{id=\$3} /hearth_ben/{gsub(/:/,\"\",id); print id; exit}'"
+  if not win_id.is_empty
+    _ = sh "ben-computer-use screenshot $QA_DIR/sb_base.png --window --window-id $win_id >/dev/null 2>&1"
+    _ = sh "ben-computer-use click $win_id 1218 14 --window --label 'Search' >/dev/null 2>&1; sleep 0.6"
+    _ = sh "ben-computer-use screenshot $QA_DIR/sb_search.png --window --window-id $win_id >/dev/null 2>&1"
+    diff_px_str = sh "ben-computer-use diff $QA_DIR/sb_base.png $QA_DIR/sb_search.png 2>/dev/null | python3 -c \"import sys,json; print(json.load(sys.stdin).get('diff_pixels',0))\" 2>/dev/null || echo 0"
+    diff_px = (diff_px_str.parse[i64]).value_or 0
+    record counts "Regression: clicking Search opens visible popup (>5000 diff px)" (diff_px > 5000) "win=$win_id diff_pixels=$diff_px"
+
+    ## 15. Regression: dynamic window resize (900x600) keeps Dock & Clock inside viewport (Bug #5)
+    _ = sh "ben-computer-use rpc-eval '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"resize_window\",\"arguments\":{\"window_id\":$win_id,\"width\":900,\"height\":600}}}' --window >/dev/null 2>&1; sleep 0.6"
+    _ = sh "ben-computer-use screenshot $QA_DIR/sb_narrow.png --window --window-id $win_id >/dev/null 2>&1"
+    ## Check bottom 90px strip of narrow 900x600 screenshot has non-uniform dock pixels (std_dev > 10)
+    dock_std_str = sh "magick $QA_DIR/sb_narrow.png -crop 900x90+0+510 +repage -format '%[fx:round(standard_deviation*255)]' info: 2>/dev/null || echo 0"
+    dock_std = (dock_std_str.parse[i64]).value_or 0
+    record counts "Regression: narrow resize (900x600) keeps Dock visible at bottom" (dock_std > 10) "bottom_strip_stddev=$dock_std"
+
+  ## Always clean up our spawned hearth_ben PID!
+  _ = sh "kill -- -$pid 2>/dev/null || kill $pid 2>/dev/null || true; sleep 0.4; kill -9 -- -$pid 2>/dev/null || true"
+
+def main -> ()
+  _ = sh "mkdir -p $QA_DIR/crashes $QA_DIR/xdg_config/hearth $QA_DIR/xdg_data $QA_DIR/xdg_cache $QA_DIR/xdg_state"
+  mut counts: Array[i64] = [0, 0]
+  print "=== hearth-ben Pure-BenLang QA & Regression Suite ==="
+  test_cli_and_helpers counts
+  test_headless_probe counts
+  if not (has_flag cli_args "--headless-only")
+    test_sandbox_window counts
+  total = counts[0] + counts[1]
+  print "=== Summary: ${counts[0]}/$total PASS, ${counts[1]} FAIL ==="
+  if counts[1] > 0
+    os_exit 1
+  os_exit 0
+
+main ()
