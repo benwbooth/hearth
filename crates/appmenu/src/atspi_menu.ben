@@ -1,0 +1,3161 @@
+def pop_front[T] v:Array[T] -> Option[T]
+  if v.is_empty
+    return None
+  Some (v.remove 0)
+
+## Auto-ported from atspi_menu.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import path
+import libc
+import sync
+import process
+import atspi
+import atspi as R
+import atspi as S
+import ocr
+import regex
+import util
+import hearth_common
+import hearth_common.arbor
+from atspi import Acc
+from atspi import ShowingListener
+from util import err
+from util import out
+from util import item
+from util import set
+from util import submenu
+from util import separator
+from util import truthy
+from util import upper_if_one
+from indexmap import IndexMap
+from regex import Regex
+from ocr import Session
+
+
+static mut OCR_NONE: Set[String] = Set {}
+static mut ENGAGED: Mutex[bool] = Mutex.new false
+static mut WEB_CACHE: Dict[(i64, Array[String]), Dict[Path, Array[(Path, json.Json)]]] = Dict {}
+
+def _ben_fmt_float val:f64 prec:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0.0
+    neg = true
+    v = -v
+  mut scale: f64 = 1.0
+  mut p: i64 = 0
+  while p < prec
+    scale = scale * 10.0
+    p += 1
+  whole = trunc_i64 (math_floor v)
+  iscale = trunc_i64 scale
+  mut frac = trunc_i64 ((v - (whole as f64)) * scale + 0.5)
+  mut w_out = whole
+  if iscale > 0 and frac >= iscale
+    w_out += 1
+    frac -= iscale
+  sgn = if neg == true then "-" else ""
+  if prec <= 0
+    return "$sgn$w_out"
+  mut fs = "$frac"
+  while fs.length < prec
+    fs = "0$fs"
+  "$sgn$w_out.$fs"
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+type Path = Array[i64]
+def sleep s:f64 -> ()
+  sync.sleep_ms (trunc_i64 (s * 1000.0))
+
+## An entry pressed by its accessible name later: shown without the
+## shortcut GTK 4 appends after a newline ("Zoom out\nCtrl + Minus"),
+## the name kept for the lookup.
+def named_item nid:i64 name:String -> json.Json
+  PLUS: Regex = (Regex.new r"\s*\+\s*").unwrap
+  _mv6 = do
+    _so0 = name
+    _dlm1 = "\n"
+    _soi2 = str_index_of _so0 _dlm1
+    _ms3 = if _soi2 >= 0 then Some (_so0[0:_soi2], _so0[(_soi2 + _dlm1.length):]) else None
+    mut _mf4 = false
+    mut _mres5: Option[(String, String)] = None
+    if not _mf4
+      if (_ms3.is_some)
+        mut l = ((_ms3.unwrap)).0
+        mut s = ((_ms3.unwrap)).1
+        _mf4 = true
+        _mres5 = Some ((l, s))
+    if not _mf4
+      if (_ms3.is_none)
+        _mf4 = true
+        _mres5 = Some ((name, ""))
+    _mres5.unwrap
+  mut (label, sc) = _mv6
+  if sc.is_empty
+    (label, sc) = split_shortcut name
+  first = ((sc.split ",").next ?? "").trim
+  _sc7 = PLUS.replace_all first "+"
+  mut it = item nid label.trim
+  set it "shortcut" _sc7
+  set it "name" name
+  it
+
+## '<Primary><Shift>z' -> 'Ctrl+Shift+Z'; GTK 4's 'Control+?' -> 'Ctrl+?'.
+pub def gtk_accel_text accel:String -> String
+  _ss8 = accel.length
+  _ss9 = ((_ben_utf8_chars accel).last.map char.len_utf8) ?? 0
+  body: String = (accel.get 0..(if (_ss8 > _ss9) == true then (_ss8 - _ss9) else 0)) ?? ""
+  if (not (accel.contains "<")) and (body.contains "+")
+    _ifv17 = do
+      if accel.ends_with "++"
+        (accel[:accel.length - 2], "+")
+      else
+        _rso13 = accel
+        _dlm14 = "+"
+        _rsoi15 = str_rfind _rso13 _dlm14
+        _tv16 = (if _rsoi15 >= 0 then Some (_rso13[0:_rsoi15], _rso13[(_rsoi15 + _dlm14.length):]) else None).unwrap
+        _tv16
+    (mods, key) = _ifv17
+    _call19 = ((mods.split "+").filter (fn (m) = not m.is_empty)).map fn (m)
+      _m18 = m.to_lower
+      match _m18
+        "control" ->
+          "Ctrl"
+        "ctrl" ->
+          "Ctrl"
+        "primary" ->
+          "Ctrl"
+        "super" ->
+          "Meta"
+        "meta" ->
+          "Meta"
+        "shift" ->
+          "Shift"
+        "alt" ->
+          "Alt"
+        _ ->
+          m
+    mut parts: Array[String] = _call19
+    _opt20 = (util.gtk_key key).map (fn (_x) = "$_x")
+    parts.push (_opt20 ?? (upper_if_one key))
+    return parts.join "+"
+  util.gtk_accel_text accel
+
+static mut SHORTCUT_RE: Regex = (Regex.new r"^(.*?\\S)\\s+(\\[[^\\]]+\\]|(?:(?:Ctrl|Shift|Alt|Super|Meta|Cmd|Command|Option|AltGr)\\+)+(?:(?:Left|Right|Up|Down) Arrow|Page (?:Up|Down)|\\S+)|F\\d{1,2}|Del|Ins|Esc|PgUp|PgDn|Backspace|Space|(?:Left|Right|Up|Down) Arrow)$").unwrap
+## Electron appends the shortcut to the label: 'Save As... Ctrl+Shift+S',
+## 'Open Folder... [Ctrl+K Ctrl+O]'.
+pub def split_shortcut label:String -> (String, String)
+  ARROW: Regex = (Regex.new r"(Left|Right|Up|Down) Arrow").unwrap
+  _le22 = SHORTCUT_RE.captures label
+  if _le22.is_none
+    return (label, "")
+  mut m = (_le22.unwrap)
+  mut sc = ((ARROW.replace_all m[2] "\$1").replace "Page Up" "PgUp").replace "Page Down" "PgDn"
+  if sc.starts_with "["
+    sc = sc[1:sc.length - 1].replace " " ", "
+  (m[1], sc.replace "Super+" "Meta+")
+
+def cache_file -> path.Path
+  (hearth_common.cache_home.join "hearth").join "atspi-menus.json"
+
+## Buttons a ☰ can be: push and toggle buttons, and the "push button
+## menu" role newer AT-SPI gives a button that opens a menu (Qt Quick /
+## Kirigami overflow menus).
+const BUTTON_ROLES: Array[u32] = [R.PUSH_BUTTON, R.TOGGLE_BUTTON, R.PUSH_BUTTON_MENU]
+const BURGER_NAMES: Array[String] = ["menu", "main menu", "application menu", "app menu", "open menu", "open application menu", "open main menu", "show menu", "menu button", "hamburger menu", "more options", "options menu", "more actions", "primary menu", "main menu button", "application menu button", "...", "…", "⋮", "☰", "open drawer", "show drawer"]
+const POPUP_MENU_NAMES: Array[String] = ["menu", "main menu", "options", "settings", "help", "help & about", "help and about", "more", "tools", "preferences", "app menu", "application menu"]
+## Python's str.title().
+def title_case s:String -> String
+  mut out = ""
+  mut prev_cased = false
+  for c in _ben_utf8_chars s
+    if c.is_alphabetic
+      if prev_cased
+        out += c.to_lower
+      else
+        out += c.to_upper
+      prev_cased = true
+    else
+      out += c
+      prev_cased = false
+  out
+
+## A ☰ button's name as a menu title: without its shortcut ("Main Menu
+## (F10)" -> "Main Menu", "Settings\nCtrl + G" -> "Settings").
+def menu_title button:Option[Acc] -> String
+  n = ((button.and_then (fn (b:Acc) = b.name.ok)).map (fn (n) = button_menu_name n)) ?? ""
+  if n.is_empty
+    "Menu"
+  else
+    title_case n
+
+## A button's name without its shortcut ("Settings\nCtrl + G",
+## "Main menu (F10)", "Menu Alt+M"), lowercased.
+def button_menu_name name:String -> String
+  PAREN: Regex = (Regex.new r"(?i)\s*\((?:F\d{1,2}|(?:Ctrl|Alt|Shift|Super)\s*\+[^)]*)\)$").unwrap
+  n = ((name.trim.split "\n").next ?? "").trim
+  _n23 = PAREN.replace n ""
+  (split_shortcut _n23).0.trim.to_lower
+
+def load_cache -> Map[String, json.Json]
+  _call28 = ((fs.read_bytes cache_file).ok.and_then (fn (b:Array[u8]) = (json.try_parse b).ok)).and_then fn (v)
+    _mv27 = do
+      _ms24 = v
+      mut _mf25 = false
+      mut _mres26: Option[Result[Map[String, json.Json], String]] = None
+      if not _mf25
+        if (_ms24.as_object.is_some)
+          mut m = (_ms24.as_object.unwrap)
+          _mf25 = true
+          _mres26 = Some (Some m)
+      if not _mf25
+        _mf25 = true
+        _mres26 = Some (None)
+      _mres26.unwrap
+    _mv27
+  _call28 ?? Dict {}
+
+def save_cache c:Map[String, json.Json] -> ()
+  f: path.Path = cache_file
+  fp: path.Path = f.parent
+  _ = fs.mkdir_p fp.raw
+  tmp: path.Path = f.with_extension "json.tmp"
+  _ = fs.write_text tmp.raw (json.stringify (json.from_map c))
+  _ = fs.rename tmp.raw f.raw
+  ()
+
+## An arbor action, written as `arbor msg action` takes it (ClickWindow,
+## ClosePopups, ProbeWindow, SendKeys), over arbor's socket in process.
+def arbor args:Array[String] -> bool
+  (hearth_common.arbor.action_args args).is_ok
+
+const SKIP_ROLES: Array[u32] = [R.DOCUMENT_WEB, R.DOCUMENT_FRAME, R.TERMINAL, R.TABLE, R.TREE_TABLE, R.TREE, R.LIST, R.LIST_BOX, R.TEXT, R.ENTRY, R.PAGE_TAB_LIST, R.SCROLL_PANE, R.EMBEDDED]
+const STD_TITLES: Array[String] = ["file", "edit", "view", "help", "tools", "go", "bookmarks", "history", "window", "message", "insert", "format", "options", "settings"]
+const NOT_ACTIONS: Array[String] = ["close", "minimize", "maximize", "restore", "back", "search", "clear", "menu", "open drawer", "close drawer", "show drawer"]
+const ACTIVATE: Array[String] = ["press", "click", "activate", "toggle", "showmenu", "open", "jump"]
+const RETRY: Array[f64] = [0.3, 0.6, 1.0, 1.5, 2.0, 3.0, 4.0, 4.0, 4.0]
+const OCR_RETRY: Array[f64] = [3.0, 8.0]
+@derive(Eq, Debug)
+enum Kind
+  Kept
+  Live
+  Web
+  Burger
+  OcrBar
+
+impl Kind
+  def as_str self -> String
+    match self
+      Kind.Kept ->
+        "kept"
+      Kind.Live ->
+        "live"
+      Kind.Web ->
+        "web"
+      Kind.Burger ->
+        "burger"
+      Kind.OcrBar ->
+        "ocrbar"
+
+
+## What `search` stops at: the test's answer for a node.
+type Test = fn (Acc, u32) -> Result[bool, String]
+## Breadth-first search under `root` for test(o, role); `web`: also
+## into web pages. Bounded in nodes and time: each call to a busy app
+## can take a while.
+def search root:Acc inout test:Test web:bool skip:Option[Array[u32]] -> Option[Acc]
+  _skip30 = skip ?? SKIP_ROLES
+  mut todo = [(root, 0)]
+  mut seen = 0
+  until = (os_monotonic_ms ()) + (trunc_i64 (1.5 * 1000.0))
+  while true
+    _wl31 = pop_front todo
+    if not ((_wl31.is_some))
+      break
+    mut o = ((_wl31.unwrap)).0
+    mut d = ((_wl31.unwrap)).1
+    if (seen >= 5000) or ((os_monotonic_ms ()) >= until)
+      break
+    seen += 1
+    _mv33 = do
+      _m32 = o.role
+      match _m32
+        Ok(r) -> r
+        Err(_) -> continue
+    r = _mv33
+    _m34 = test o r
+    mut _mf35 = false
+    if not _mf35
+      if ((_m34.is_ok) and ((_m34.unwrap) == true))
+        _mf35 = true
+        return Some o
+    if not _mf35
+      if ((_m34.is_ok) and ((_m34.unwrap) == false))
+        _mf35 = true
+        ()
+    if not _mf35
+      match _m34
+        Err(_) ->
+          _mf35 = true
+          continue
+        _ -> ()
+    if d >= (if (web) == true then 30 else 14)
+      continue
+    if (_skip30.contains r) and (not (web and ((r == R.DOCUMENT_WEB) or (r == R.DOCUMENT_FRAME) or (r == R.EMBEDDED) or (r == R.SCROLL_PANE))))
+      continue
+    _le36 = o.children 200
+    if _le36.is_err
+      continue
+    mut kids = (_le36.unwrap)
+    for c in kids.flatten
+      todo.push (c, d + 1)
+  None
+
+def name_of o:Acc -> String
+  o.name ?? ""
+
+def showing o:Acc -> bool
+  (o.states.map (fn (s) = s.contains S.SHOWING)) ?? false
+
+## Showing, with a size: Kirigami keeps a hidden "Open drawer"
+## button (0x0 at 0,0) beside the ☰ it really shows (Kalk).
+def on_screen o:Acc -> bool
+  _tmp37 = fn () -> Result[bool, String]
+    e = o.extents?
+    Ok (((e.width > 0) and (e.height > 0)) and ((o.states?).contains S.SHOWING))
+  _tmp37 ?? false
+
+## A real menu title: GTK 3 parks its widgets' popup menus in an
+## invisible menu bar, named "Popup menu", "Menu Popup HeaderBar"...
+## (Remmina): never a title.
+def is_title name:String -> bool
+  (not name.is_empty) and (not (name.to_lower.contains "popup"))
+
+## A Qt Widgets menu bar title: a menu item whose popup menu keeps
+## its items while closed (DoomRunner's Menu), read as it is.
+def holds_closed_popup o:Acc -> bool
+  _tmp41 = fn () -> Result[bool, String]
+    if (o.role?) != R.MENU_ITEM
+      return Ok false
+    n = o.child_count?
+    _mn38 = 3
+    for i in 0..(if (n < _mn38) == true then n else _mn38)
+      if let Some(_ifb39) = (o.child i)?
+        c = _ifb39
+        _ms40 = c.role?
+        if ((_ms40 == R.POPUP_MENU) or (_ms40 == R.MENU)) and ((c.child_count?) > 0)
+          return Ok true
+    Ok false
+  _tmp41 ?? false
+
+## A GTK 3 menu button keeps its menu's items as its own children,
+## built while closed (Remmina's "Actions").
+def holds_items o:Acc -> bool
+  _tmp45 = fn () -> Result[bool, String]
+    n = o.child_count?
+    if n < 2
+      return Ok false
+    mut k = 0
+    _mn42 = 40
+    for i in 0..(if (n < _mn42) == true then n else _mn42)
+      _opt43 = (o.child i)?
+      c = (if (_opt43.is_some) == true then Ok (_opt43.unwrap) else Err "no child")?
+      _ms44 = c.role?
+      if (_ms44 == R.MENU_ITEM) or (_ms44 == R.CHECK_MENU_ITEM) or (_ms44 == R.RADIO_MENU_ITEM)
+        k += 1
+    Ok (k >= 2)
+  _tmp45 ?? false
+
+## The text of the label an item names as its own (GTK 4 menu items
+## have no name, only a labelled-by relation).
+def labelled_by o:Acc -> String
+  _le46 = o.relations
+  if _le46.is_err
+    return ""
+  mut rels = (_le46.unwrap)
+  for _for47 in rels
+    mut t = _for47.0
+    mut targets = _for47.1
+    if t != atspi.RELATION_LABELLED_BY
+      continue
+    for tg in targets
+      mut n = tg.name ?? ""
+      if n.is_empty
+        n = tg.text ?? ""
+      if not n.is_empty
+        return n
+  ""
+
+## The ARIA-style keyshortcuts attribute (GTK 4: "Control+? Alt+k"):
+## the first one that isn't the Alt+letter mnemonic.
+def key_shortcut o:Acc -> String
+  _le48 = o.attributes
+  if _le48.is_err
+    return ""
+  mut attrs = (_le48.unwrap)
+  ks = (attrs.get "keyshortcuts") ?? ""
+  for k in ks.split_whitespace
+    parts: Array[String] = k.split "+"
+    if ((parts.length == 2) and (parts[0] == "Alt")) and ((_ben_utf8_chars parts[1]).length == 1)
+      continue
+    _call49 = parts.map fn (x:String)
+      match x
+        "Control" -> "Ctrl"
+        "Super" -> "Meta"
+        "Meta" -> "Meta"
+        _ -> upper_if_one x
+    return _call49.join "+"
+  ""
+
+## An item's own text, from its labels when it has no name (GTK 4:
+## the label, then the shortcut).
+def label_texts o:Acc -> Array[String]
+  mut texts = []
+  mut todo = [(o, 0)]
+  while true
+    _wl50 = pop_front todo
+    if not ((_wl50.is_some))
+      break
+    mut x = ((_wl50.unwrap)).0
+    mut d = ((_wl50.unwrap)).1
+    if texts.length >= 4
+      break
+    _tmp53 = fn () -> Result[(), String]
+      n = if (x != o) == true then (x.name?) else ""
+      mut _sc52 = (not n.is_empty)
+      if _sc52
+        _ms51 = x.role?
+        _sc52 = ((_ms51 == R.LABEL) or (_ms51 == R.STATIC) or (_ms51 == R.TEXT) or (_ms51 == R.ACCELERATOR_LABEL))
+      if (_sc52 and true)
+        texts.push n
+      if d < 4
+        for c in ((x.children 10)?).flatten
+          todo.push (c, d + 1)
+      Ok ()
+    r = _tmp53
+    r
+  texts
+
+## An unnamed row's text: its first label within two levels (GTK 3
+## popover rows: list item > filler > label "Preferences").
+def inner_label o:Acc -> String
+  mut todo = [(o, 0)]
+  while true
+    _wl54 = pop_front todo
+    if not ((_wl54.is_some))
+      break
+    mut x = ((_wl54.unwrap)).0
+    mut d = ((_wl54.unwrap)).1
+    _le55 = x.children 8
+    if _le55.is_err
+      continue
+    mut kids = (_le55.unwrap)
+    for c in kids.flatten
+      if c.role.ok == (Some R.LABEL)
+        n = name_of c
+        if not n.trim.is_empty
+          return n.trim
+      if d < 2
+        todo.push (c, d + 1)
+  ""
+
+## A drawn menu bar read off the screen.
+struct OcrBar
+  titles: Array[(String, (f64, f64))]
+  title_enabled: Array[bool]
+  items: Dict[i64, Array[ocr.Found]]
+  enabled: Dict[i64, Array[bool]]
+  ## Its titles ignore a synthetic click (Java on X11): menus open with
+  ## F10 and Right, items are chosen with Down and Enter.
+  keyboard: bool
+
+## One window's menus over AT-SPI. Kinds:
+##
+## kept    a menu bar of menus whose items stay once built (Gecko, GTK):
+## read directly, clicked through accessible actions.
+## live    Chromium/Electron's native menu bar: buttons whose menus exist
+## only while their popup is open (opened with the accessible
+## press, closed by pressing again).
+## web     a menu bar drawn in the page (VS Code/Cursor's custom title
+## bar): titles clicked through arbor (ClickWindow), the menus
+## appear in the page.
+## burger  no menu bar, a ☰ button (clicked through arbor, or pressed when
+## it is a native widget): its popup's submenus become the menus of
+## the menu bar; a flat popup becomes one menu. Its titles are kept
+## in ~/.cache/hearth/atspi-menus.json, so they show without
+## opening anything; the very first time, a "Menu" placeholder.
+## ocrbar  a menu bar the app draws itself, read off the screen.
+pub struct AtspiMenu
+  serial: u64
+  key: String
+  title: String
+  pid: i64
+  window: i64
+  refreshed: Option[i64]
+  alive: bool
+  busy: bool
+  lazy: bool
+  app: Option[Acc]
+  mb: Option[Acc]
+  frame: Option[Acc]
+  trigger: Option[Acc]
+  toolkit: String
+  gtk4: bool
+  kind: Option[Kind]
+  burger: Option[Map[String, json.Json]]
+  reset_burger: bool
+  burger_open: bool
+  tree_read: bool
+  learn_pending: bool
+  ids: Dict[Path, i64]
+  paths: Dict[i64, Path]
+  cache: Dict[Path, Array[json.Json]]
+  ocrbar: Option[OcrBar]
+  listener: Option[ShowingListener]
+  shown: Array[Acc]
+
+enum Timer
+  Find(i64)
+  TryOcr(i64, bool)
+  Open(i64)
+
+impl AtspiMenu
+  def new serial:u64 key:String title:String pid:i64 window:i64 inout timers:Timers -> AtspiMenu
+    mut me = AtspiMenu { serial: serial, key: key, title: title, pid: pid, window: window, refreshed: None, alive: true, busy: false, lazy: false, app: None, mb: None, frame: None, trigger: None, toolkit: "", gtk4: false, kind: None, burger: None, reset_burger: false, burger_open: false, tree_read: false, learn_pending: false, ids: Dict {}, paths: Dict {}, cache: Dict {}, ocrbar: None, listener: None, shown: [] }
+    me.find 0 timers
+    me
+
+  def burger self -> Option[Map[String, json.Json]]
+    self.burger.filter (fn (b:Map[String, json.Json]) = not b.is_empty)
+
+  def bflag self k:String -> bool
+    truthy (self.burger.and_then (fn (b) = b.get k))
+
+  def since_refreshed self -> f64
+    (self.refreshed.map (fn (t) = ((trunc_i64 ((os_monotonic_ms ()) - t)) as f64) / 1000.0)) ?? (1.0 / 0.0)
+
+  def find inout self attempt:i64 inout timers:Timers -> ()
+    if not self.alive
+      return ()
+    mut found = false
+    if atspi.available
+      _m56 = self.locate
+      match _m56
+        Ok(f) ->
+          found = f
+        Err(e) ->
+          err "AT-SPI: $e"
+    if (found and true)
+      if ((self.kind == (Some Kind.Burger)) and self.burger.is_none) and (not self.tree_read)
+        if ENGAGED.get
+          self.learn_now
+        else
+          self.learn_pending = true
+      if self.kind == (Some Kind.Web)
+        if not self.restore_web_cache
+          if ENGAGED.get
+            self.learn_web
+          else
+            self.learn_pending = true
+      self.emit
+      if ((self.kind == (Some Kind.Burger)) and (self.window != 0)) and self.only_actions
+        timers.add 0.8 self.serial (Timer.TryOcr 0 true)
+      return ()
+    if attempt == 0
+      out (Dict { "type": "none", "key": self.key })
+    if self.lazy and (attempt < RETRY.length)
+      timers.add RETRY[attempt] self.serial (Timer.Find (attempt + 1))
+    elif (attempt == 0) and (self.window != 0)
+      timers.add 0.8 self.serial (Timer.TryOcr 0 false)
+
+  ## The menu found is only a toolbar's or a page's buttons.
+  def only_actions self -> bool
+    if (self.bflag "toolbar") or (self.trigger.is_some and (self.trigger == self.frame))
+      return true
+    self.trigger.is_some_and (fn (t:Acc) = t.role.ok == (Some R.TOOL_BAR))
+
+  def try_ocr_bar inout self attempt:i64 upgrade:bool inout timers:Timers -> ()
+    if (not self.alive) or (self.kind.is_some and (not (upgrade and (self.kind == (Some Kind.Burger)))))
+      return ()
+    last = attempt >= OCR_RETRY.length
+    _m57 = self.ocr_detect last
+    mut _mf58 = false
+    if not _mf58
+      if ((_m57.is_ok) and ((_m57.unwrap).is_some))
+        mut bar = ((_m57.unwrap).unwrap)
+        if ((not upgrade) or (bar.titles.length >= 3))
+          _mf58 = true
+          self.ocrbar = Some bar
+          self.kind = Some Kind.OcrBar
+          self.emit
+          return ()
+    if not _mf58
+      if (_m57.is_ok)
+        _mf58 = true
+        ()
+    if not _mf58
+      match _m57
+        Err(e) ->
+          _mf58 = true
+          err "ocr menu bar: $e"
+        _ -> ()
+    if not last
+      prev = if (attempt > 0) == true then OCR_RETRY[attempt - 1] else 0.8
+      timers.add (OCR_RETRY[attempt] - prev) self.serial (Timer.TryOcr (attempt + 1) upgrade)
+
+  def ocr_detect self remember:bool -> Result[Option[OcrBar], String]
+    exe = "${self.exe}\0${self.window}"
+    _wcb59 = (fn (n) = n.contains exe)
+    if _wcb59 OCR_NONE
+      return Ok None
+    mut ses = (Session.new self.window)?
+    (bar, k) = ses.bar
+    title_enabled = ses.last_enabled
+    _call60 = bar.map fn (_cp0)
+      mut t = _cp0.0
+      mut x = (_cp0.1).0
+      mut y = (_cp0.1).1
+      (t, (x / k, y / k))
+    titles: Array[(String, (f64, f64))] = _call60
+    if titles.is_empty
+      if (remember and true)
+        _wcb61 = (fn (n) = n.insert exe)
+        _wcb61 OCR_NONE
+      return Ok None
+    Ok (Some OcrBar)
+
+  def apps self -> Result[Array[Acc], String]
+    desk = atspi.desktop
+    mut chain = util.ancestors self.pid
+    chain.extend (util.flatpak_proxies self.pid)
+    kids = (desk.children 9223372036854775807)?
+    mut apps: Array[Acc] = []
+    for a in kids.flatten
+      _le62 = a.process_id
+      if _le62.is_err
+        continue
+      mut p = (_le62.unwrap)
+      _p63 = trunc_i64 p
+      if _p63 == self.pid
+        apps.insert 0 a
+      elif chain.contains _p63
+        apps.push a
+    if apps.is_empty and (not self.title.is_empty)
+      mut byname = []
+      for a in kids.flatten
+        _tmp64 = fn () -> Result[bool, String]
+          for f in ((a.children 20)?).flatten
+            if (f.name?) == self.title
+              return Ok true
+          Ok false
+        hit = _tmp64
+        if hit ?? false
+          byname.push a
+      if byname.length == 1
+        apps = byname
+      elif byname.is_empty
+        _tmp65 = fn (t:String) -> String
+          (((t.replace ["–", "—"] "-").split " - ").next ?? "").trim.to_lower
+        _ca66 = do
+          mut t: String = self.title
+          (((t.replace ["–", "—"] "-").split " - ").next ?? "").trim.to_lower
+        want = _ca66
+        if want.length >= 4
+          mut byhead = []
+          for a in kids.flatten
+            _call69 = (a.children 20).map fn (fs)
+              fs.flatten.any fn (f)
+                _call68 = f.name.map fn (n)
+                  _ca67 = do
+                    mut t: String = n
+                    (((t.replace ["–", "—"] "-").split " - ").next ?? "").trim.to_lower
+                  _ca67 == want
+                _call68 ?? false
+            hit = _call69 ?? false
+            if (hit and true)
+              byhead.push a
+          if byhead.length == 1
+            apps = byhead
+    Ok apps
+
+  def frames self app:Acc -> Result[Array[Acc], String]
+    frames: Array[Acc] = ((app.children 9223372036854775807)?).flatten
+    _call72 = frames.map fn (f:Acc)
+      _tmp71 = fn () -> Result[u8, String]
+        n = f.name?
+        active = (f.states?).contains S.ACTIVE
+        _ifv70 = do
+          if n == self.title
+            0
+          elif (active and true)
+            1
+          else
+            2
+        Ok _ifv70
+      rank = _tmp71 ?? 9
+      (rank, f)
+    mut ranked: Array[(u8, Acc)] = _call72
+    ranked.sort_by_key (fn (_cp0) = _cp0.0)
+    Ok (ranked.map (fn (_cp0) = _cp0.1))
+
+  def locate inout self -> Result[bool, String]
+    apps = self.apps?
+    _call74 = apps.any fn (a)
+      _ca73 = do
+        mut a: Acc = a
+        a.toolkit_name ?? ""
+      _ca73 == "Chromium"
+    self.lazy = _call74
+    for app in apps
+      for f in (self.frames app)?
+        mut mb = search f (fn (_, r) = Ok (r == R.MENU_BAR)) false None
+        mut kind = None
+        if mb.is_some_and has_titles
+          _opt75 = (mb.unwrap.child 0)?
+          first = (if (_opt75.is_some) == true then Ok (_opt75.unwrap) else Err "no first menu")?
+          kind = Some (if (((first.role?) == R.MENU) or (holds_closed_popup first)) == true then Kind.Kept else Kind.Live)
+        else
+          mb = search f (fn (o, r) = Ok ((r == R.MENU_BAR) and (has_titles o))) true None
+          if mb.is_some
+            kind = Some Kind.Web
+          else
+            mb = search f (fn (o, r) = Ok (is_menu_row o r)) false None
+            if mb.is_some
+              kind = Some Kind.Kept
+            else
+              mb = search f (fn (o, r) = Ok (is_button_menu_row o r)) false None
+              if mb.is_some
+                kind = Some Kind.Web
+              else
+                mb = search f (fn (o, r) = Ok (is_web_button_menu_row o r)) true None
+                if mb.is_some
+                  kind = Some Kind.Web
+        mut trigger = None
+        mut toolbar = None
+        if kind.is_none
+          trigger = (search f (fn (o, r) = Ok (self.is_burger o r)) true None).or_else (fn () = self.unnamed_burger f)
+          if trigger.is_none
+            toolbar = search f (fn (o, r) = Ok ((r == R.TOOL_BAR) and ((self.toolbar_buttons o).length >= 2))) false None
+            if toolbar.is_none and ((self.page_actions f).length >= 2)
+              toolbar = Some f
+            if toolbar.is_none
+              continue
+            trigger = toolbar
+          kind = Some Kind.Burger
+        self.app = Some app
+        self.frame = Some f
+        self.mb = mb
+        self.trigger = trigger
+        self.kind = kind
+        _ca76 = do
+          mut a: Acc = app
+          a.toolkit_name ?? ""
+        self.toolkit = _ca76
+        self.gtk4 = (self.toolkit == "GTK") and ((app.toolkit_version ?? "").starts_with "4")
+        if toolbar.is_some
+          self.read_toolbar
+        elif (kind == (Some Kind.Burger)) and (holds_items trigger.unwrap)
+          t = trigger.unwrap
+          n = name_of t
+          label = title_case (if (n.is_empty) == true then "Menu" else n).trim
+          self.burger = Some (json_map (Dict { "flat": true, "labels": [label] }))
+          self.read t [-1]
+          self.tree_read = true
+        elif kind == (Some Kind.Burger)
+          _mv80 = do
+            _ms77 = load_cache.get self.burger_key
+            mut _mf78 = false
+            mut _mres79: Option[Option[Map[String, json.Json]]] = None
+            if not _mf78
+              if ((_ms77.is_some) and ((_ms77.unwrap).as_object.is_some))
+                mut m = ((_ms77.unwrap).as_object.unwrap)
+                _mf78 = true
+                _mres79 = Some (Some m)
+            if not _mf78
+              if ((_ms77.is_some) and ((_ms77.unwrap).is_null))
+                _mf78 = true
+                _mres79 = Some (None)
+            if not _mf78
+              if (_ms77.is_none)
+                _mf78 = true
+                _mres79 = Some (None)
+            if not _mf78
+              if (_ms77.is_some)
+                _mf78 = true
+                _mres79 = Some (Some (Dict {}))
+            _mres79.unwrap
+          self.burger = _mv80
+          self.load_tree
+        return Ok true
+    Ok false
+
+  ## {label: accessible} of a page's commands outside any menu or
+  ## toolbar: menu items not in a menu (a Kirigami sidebar drawer) and
+  ## named buttons in the window's top 120 px (its page header).
+  def page_actions self frame:Acc -> Dict[String, Acc]
+    mut found: Dict[String, Acc] = Dict {}
+    _tmp84 = fn (o:Acc, r:u32) -> Result[bool, String]
+      _tmp83 = fn () -> Result[(), String]
+        if (not (BUTTON_ROLES.contains r)) and (r != R.MENU_ITEM)
+          return Ok ()
+        name = (o.name?).trim
+        short = (split_shortcut ((name.split "\n").next ?? "")).0.trim.to_lower
+        if ((name.is_empty or (NOT_ACTIONS.contains short)) or (found.contains_key name)) or ((name.matches "\n").length > 1)
+          return Ok ()
+        if not ((o.states?).contains S.SHOWING)
+          return Ok ()
+        if r == R.MENU_ITEM
+          pr = o.parent
+          if pr.is_ok
+            par_opt = pr.unwrap
+            if par_opt.is_some
+              p = par_opt.unwrap
+              rr_opt = p.role.ok
+              if rr_opt.is_some and (rr_opt.unwrap == R.MENU or rr_opt.unwrap == R.MENU_BAR or rr_opt.unwrap == R.POPUP_MENU)
+                return Ok ()
+          found.insert name o
+          return Ok ()
+        e = o.extents?
+        if (self.to_surface o ((trunc_i64 e.x) as f64) ((trunc_i64 e.y) as f64)).1 < 120.0
+          found.insert name o
+        Ok ()
+      _tmp83
+      Ok false
+    mut test = _tmp84
+    search frame test false None
+    found
+
+  ## {label: button} of a toolbar's showing, named buttons (the page's
+  ## actions when the "toolbar" is the window itself).
+  def toolbar_buttons self tb:Acc -> Dict[String, Acc]
+    if ((Some tb) == self.frame) or (tb.role.ok == (Some R.FRAME))
+      return self.page_actions tb
+    mut found = Dict {}
+    _tmp86 = fn () -> Result[(), String]
+      for c in (tb.children 60)?
+        _le85 = c
+        if _le85.is_none
+          continue
+        mut c = (_le85.unwrap)
+        if not (BUTTON_ROLES.contains (c.role?))
+          continue
+        name = (c.name?).trim
+        if ((not name.is_empty) and (not (found.contains_key name))) and ((c.states?).contains S.SHOWING)
+          found.insert name c
+      Ok ()
+    _tmp86
+    found
+
+  ## The toolbar's buttons as one flat menu, pressed by name like a
+  ## drawer's entries (click_drawer); read again each time it opens.
+  def read_toolbar inout self -> ()
+    self.cache = Dict {}
+    _mv88 = do
+      _m87 = self.trigger
+      match _m87
+        Some(t) -> (self.toolbar_buttons t).keys.take 40
+        None -> []
+    labels: Array[String] = _mv88
+    items: Array[json.Json] = labels.enumerate.map (fn (_cp0) = named_item (self.nid [-1, trunc_i64 _cp0.0]) _cp0.1)
+    self.cache.insert [-1] items
+    self.tree_read = true
+    self.burger = Some (json_map (Dict { "flat": true, "drawer": true, "toolbar": true, "labels": ["Actions"] }))
+
+  def is_burger self o:Acc r:u32 -> bool
+    if (not (BUTTON_ROLES.contains r)) or (not (on_screen o))
+      return false
+    name = (name_of o).trim.to_lower
+    _tmp89 = fn () -> Option[bool]
+      Some (((o.states.ok?).contains S.HAS_POPUP) or ((o.role_name.ok?) == "push button menu"))
+    pops = _tmp89
+    if (not (BURGER_NAMES.contains name)) and (not (holds_items o))
+      if not (POPUP_MENU_NAMES.contains (button_menu_name name))
+        return false
+      return (pops ()) ?? false
+    if (name == "...") or (name == "…")
+      if not (((pops ()) ?? false) or (holds_items o))
+        return false
+    _m90 = o.extents
+    match _m90
+      Ok(e) ->
+        (self.to_surface o ((trunc_i64 e.x) as f64) ((trunc_i64 e.y) as f64)).1 < 120.0
+      Err(_) ->
+        true
+
+  ## A ☰ without a name: many GTK 4 apps give their icon-only menu
+  ## button no accessible name (GNOME Sound Recorder, Tweaks, 2048, Lights
+  ## Off, LACT). A button that opens a popup (HAS_POPUP) in the window's
+  ## top 120 px with no name; of several, the rightmost (where a header
+  ## bar keeps its ☰).
+  def unnamed_burger self frame:Acc -> Option[Acc]
+    mut found: Array[(i32, Acc)] = []
+    _tmp92 = fn (o:Acc, r:u32) -> Result[bool, String]
+      if ((not (BUTTON_ROLES.contains r)) or (not (o.name?).trim.is_empty)) or (not (on_screen o))
+        return Ok false
+      if (r != R.PUSH_BUTTON_MENU) and (not ((o.states?).contains S.HAS_POPUP))
+        return Ok false
+      if let Ok(_ifb91) = o.extents
+        e = _ifb91
+        if (self.to_surface o ((trunc_i64 e.x) as f64) ((trunc_i64 e.y) as f64)).1 < 120.0
+          found.push (e.x, o)
+      Ok false
+    mut test = _tmp92
+    search frame test true None
+    mut best: Option[(i32, Acc)] = None
+    for _for93 in found
+      mut x = _for93.0
+      mut o = _for93.1
+      if best.is_none_or (fn (b:(i32, Acc)) = x > b.0)
+        best = Some (x, o)
+    best.map (fn (b:(i32, Acc)) = b.1)
+
+  def burger_key self -> String
+    _tmp96 = fn () -> Result[String, String]
+      _opt94 = self.app
+      a = ((if (_opt94.is_some) == true then Ok (_opt94.unwrap) else Err "no app")?).name?
+      _opt95 = self.trigger
+      t = ((if (_opt95.is_some) == true then Ok (_opt95.unwrap) else Err "no trigger")?).name?
+      al = a.to_lower
+      generic = al.is_empty or ((al == "apprun") or (al == "apprun.wrapped") or (al == "python") or (al == "python3") or (al == "java") or (al == "electron") or (al == "main"))
+      if generic and (not self.title.is_empty)
+        Ok "$a:${self.title}|$t"
+      else
+        Ok "$a|$t"
+    r = _tmp96
+    r ?? ""
+
+  def nid inout self path:Array[i64] -> i64
+    if let Some(_ifb97) = self.ids.get path
+      id = _ifb97
+      return id
+    _id98 = (trunc_i64 self.ids.length) + 1
+    self.ids.insert path.to_vec _id98
+    self.paths.insert _id98 path.to_vec
+    _id98
+
+  def node self path:Array[i64] -> Option[Acc]
+    mut o = self.mb
+    for _for99 in path.enumerate
+      mut depth = _for99.0
+      mut i = _for99.1
+      o = o.and_then (fn (x:Acc) = (x.child (trunc_i32 i)).ok.flatten)
+      if (depth == 0) and (self.kind == (Some Kind.Web))
+        o = o.map (fn (x:Acc) = (unwrap_title_btn x) ?? x)
+    o
+
+  ## A menu's items in order. Usually its children; GTK 4 puts them
+  ## some ten levels down (boxes and stack pages), so there they're its
+  ## item descendants (without going into an item).
+  def items_of self menu:Acc -> Array[Acc]
+    ROLES: Array[u32] = [R.MENU_ITEM, R.CHECK_MENU_ITEM, R.RADIO_MENU_ITEM, R.MENU]
+    _le100 = menu.children 300
+    if _le100.is_err
+      return []
+    mut kids = (_le100.unwrap)
+    _kids101: Array[Acc] = kids.flatten
+    roles: Array[Option[u32]] = _kids101.map (fn (k:Acc) = k.role.ok)
+    mut _sc103 = _kids101.is_empty
+    if not _sc103
+      _call102 = roles.any fn (r:Option[u32])
+        r.is_some_and (fn (r:u32) = (ROLES.contains r) or (r == R.SEPARATOR))
+      _sc103 = _call102
+    if (_sc103 and true)
+      return _kids101
+    _ms104 = menu.role.ok
+    mut _sc107 = ((_ms104.is_some) and (((_ms104.unwrap) == R.MENU) or ((_ms104.unwrap) == R.SECTION) or ((_ms104.unwrap) == R.PANEL)))
+    if _sc107
+      _call106 = roles.all fn (r:Option[u32])
+        _ca105 = do
+          mut r: Option[u32] = r
+          (r.is_some) and (((r.unwrap) == R.PUSH_BUTTON) or ((r.unwrap) == R.TOGGLE_BUTTON) or ((r.unwrap) == R.CHECK_BOX))
+        (_ca105 or (r == (Some R.ENTRY))) or (r == (Some R.SEPARATOR))
+      _sc107 = _call106
+    mut _sc110 = _sc107
+    if _sc110
+      _call109 = roles.any fn (r:Option[u32])
+        _ca108 = do
+          mut r: Option[u32] = r
+          (r.is_some) and (((r.unwrap) == R.PUSH_BUTTON) or ((r.unwrap) == R.TOGGLE_BUTTON) or ((r.unwrap) == R.CHECK_BOX))
+        _ca108
+      _sc110 = _call109
+    if (_sc110 and true)
+      return ((_kids101.zip roles).filter (fn (_cp0) = _cp0.1 != (Some R.ENTRY))).map (fn (_cp0) = _cp0.0)
+    mut out = []
+    mut todo: Array[(Acc, u32)] = _kids101.rev.map (fn (k) = (k, 1))
+    while true
+      _wl111 = todo.pop_opt
+      if not ((_wl111.is_some))
+        break
+      mut o = ((_wl111.unwrap)).0
+      mut d = ((_wl111.unwrap)).1
+      if out.length >= 300
+        break
+      _le112 = o.role
+      if _le112.is_err
+        continue
+      mut r = (_le112.unwrap)
+      if (ROLES.contains r) or (r == R.SEPARATOR)
+        if (r == R.SEPARATOR) or (showing o)
+          out.push o
+        continue
+      if d < 20
+        if let Ok(_ifb113) = o.children 100
+          cs = _ifb113
+          for c in cs.rev.flatten
+            todo.push (c, d + 1)
+    out
+
+  def item_child self menu:Acc idx:i64 -> Option[Acc]
+    items = self.items_of menu
+    _tv114 = if (((0 <= idx) and ((trunc_i64 idx) < items.length))) == true then Some items[trunc_i64 idx] else None
+    _tv114
+
+  ## An item's label as convert() reads it.
+  def item_label self o:Acc -> String
+    _le115 = o.name
+    if _le115.is_err
+      return ""
+    mut n = (_le115.unwrap)
+    label = (split_shortcut n).0
+    if not label.is_empty
+      return label
+    l = labelled_by o
+    if not l.is_empty
+      return l
+    (label_texts o).next ?? ""
+
+  ## An accessible menu item as an item; `deep`: its submenu's items too
+  ## (kept menus, whose items exist while closed); `closed`: it sits in a
+  ## Qt popup that's closed (neither showing nor visible, still its
+  ## menu's item).
+  def convert inout self o:Acc path:Array[i64] depth:u32 deep:bool closed:bool -> Option[json.Json]
+    _tmp116 = fn () -> Result[_, String]
+      Ok (o.role?, o.name?, o.states?)
+    (role, name, st) = _tmp116.ok?
+    if role == R.SEPARATOR
+      return Some (separator (self.nid path))
+    if ((not closed) and (not (st.contains S.SHOWING))) and (not (st.contains S.VISIBLE))
+      return None
+    mut (label, shortcut) = split_shortcut name
+    if label.is_empty
+      label = labelled_by o
+    if label.is_empty
+      texts = label_texts o
+      if let Some(_ifb117) = texts.first
+        first = _ifb117
+        label = first
+        if (texts.length > 1) and (texts[texts.length - 1] != label)
+          shortcut = texts[texts.length - 1]
+    if shortcut.is_empty
+      shortcut = key_shortcut o
+    if let Ok(_ifb118) = o.n_actions
+      n = _ifb118
+      kb = if (n > 0) == true then ((o.key_binding 0) ?? "") else ""
+      parts: Array[String] = kb.split ";"
+      if (parts.length >= 3) and (not parts[2].is_empty)
+        shortcut = gtk_accel_text parts[2]
+    qt_popup = deep and (holds_closed_popup o)
+    sub = ((role == R.MENU) or (st.contains S.HAS_POPUP)) or qt_popup
+    mut kids = []
+    if (sub and deep) and (depth < 5)
+      cs = (o.children 300) ?? ""
+      for _for119 in cs.enumerate
+        mut i = _for119.0
+        mut c = _for119.1
+        _le120 = c
+        if _le120.is_none
+          continue
+        mut c = (_le120.unwrap)
+        mut _sc122 = qt_popup
+        if _sc122
+          _ms121 = c.role.ok
+          _sc122 = ((_ms121.is_some) and (((_ms121.unwrap) == R.POPUP_MENU) or ((_ms121.unwrap) == R.MENU)))
+        if (_sc122 and true)
+          for _for123 in ((c.children 300) ?? "").enumerate
+            mut j = _for123.0
+            mut cc = _for123.1
+            _le124 = cc
+            if _le124.is_none
+              continue
+            mut cc = (_le124.unwrap)
+            mut p = path.to_vec
+            p.extend [trunc_i64 i, trunc_i64 j]
+            if let Some(_ifb125) = self.convert cc p (depth + 1) deep true
+              k = _ifb125
+              kids.push k
+          continue
+        mut p = path.to_vec
+        p.push (trunc_i64 i)
+        if let Some(_ifb126) = self.convert c p (depth + 1) deep closed
+          k = _ifb126
+          kids.push k
+    _mv127 = do
+      match role
+        R.CHECK_MENU_ITEM -> "checkmark"
+        R.RADIO_MENU_ITEM -> "radio"
+        _ -> ""
+    toggle = _mv127
+    if label.is_empty and (not sub)
+      return None
+    mut it = item (self.nid path) label
+    set it "enabled" ((st.contains S.ENABLED) or (st.contains S.SENSITIVE))
+    set it "toggleType" toggle
+    _ifv128 = do
+      if toggle.is_empty
+        -1
+      elif st.contains S.CHECKED
+        1
+      else
+        0
+    set it "toggleState" _ifv128
+    set it "shortcut" shortcut
+    set it "submenu" sub
+    set it "children" kids
+    Some it
+
+  ## The items of an open `menu`, the container at `path`.
+  def read inout self menu:Acc path:Array[i64] -> Array[json.Json]
+    mut kids = []
+    for _for129 in (self.items_of menu).enumerate
+      mut i = _for129.0
+      mut c = _for129.1
+      mut p = path.to_vec
+      p.push (trunc_i64 i)
+      if let Some(_ifb130) = self.convert c p 0 false false
+        k = _ifb130
+        kids.push k
+    self.cache.insert path.to_vec kids
+    kids
+
+  ## Items with the submenus read so far put in.
+  def filled self items:Array[json.Json] -> Array[json.Json]
+    _call132 = items.map fn (it:json.Json)
+      mut it = it
+      p = ((it.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_i64)).and_then (fn (id) = self.paths.get id)
+      if let Some(_ifb131) = p.and_then (fn (p:Path) = self.cache.get p)
+        kids = _ifb131
+        set it "children" (self.filled kids)
+      it
+    _call132
+
+  def placeholder nid:i64 -> Array[json.Json]
+    mut it = item (-1000 - (if (nid < 0) == true then -nid else nid)) "…"
+    set it "enabled" false
+    [it]
+
+  ## [(path, label, kept accessible or None)] of the menu bar's menus.
+  def tops self -> Result[Array[(Path, String, Option[Acc])], String]
+    if self.kind == (Some Kind.Burger)
+      _le133 = self.burger
+      if _le133.is_none
+        return Ok [([-2], menu_title self.trigger, None)]
+      mut b = (_le133.unwrap)
+      if truthy (b.get "toolbar")
+        return Ok [([-1], "Actions", None)]
+      if truthy (b.get "flat")
+        return Ok [([-1], menu_title self.trigger, None)]
+      labels = ((b.get "labels").and_then (fn (_jv:json.Json) = _jv.as_array)) ?? []
+      _call135 = labels.enumerate.filter_map fn (_cp0)
+        mut i = _cp0.0
+        mut l = _cp0.1
+        l = l ?? ""
+        _tv134 = if ((not l.is_empty)) == true then Some ([trunc_i64 i], l, None) else None
+        _tv134
+      return Ok _call135
+    _opt136 = self.mb
+    mb = (if (_opt136.is_some) == true then Ok (_opt136.unwrap) else Err "no menu bar")?
+    mut res = []
+    n = mb.child_count?
+    for i in 0..n
+      if let Some(_ifb137) = (mb.child i)?
+        c = _ifb137
+        target = if (self.kind == (Some Kind.Web)) == true then ((unwrap_title_btn c) ?? c) else c
+        name = target.name?
+        if is_title name
+          kept = if ((self.kind == (Some Kind.Kept))) == true then Some target else None
+          res.push ([trunc_i64 i], (split_shortcut name).0, kept)
+    Ok res
+
+  def emit inout self -> ()
+    if (not self.alive) or self.kind.is_none
+      return ()
+    if self.kind == (Some Kind.OcrBar)
+      mut tops = []
+      _call138 = self.ocrbar.map fn (b:OcrBar)
+        b.titles.map (fn (t:(String, (f64, f64))) = t.0)
+      titles: Array[String] = _call138 ?? []
+      for _for139 in titles.enumerate
+        mut i = _for139.0
+        mut label = _for139.1
+        nid = self.nid [trunc_i64 i]
+        mut kids = self.ocr_menu_items (trunc_i64 i)
+        if kids.is_empty
+          kids = AtspiMenu.placeholder nid
+        tops.push (submenu nid label kids)
+      mut root = item 0 ""
+      set root "children" tops
+      out (Dict { "type": "menu", "key": self.key, "source": "atspi", "kind": "ocrbar", "menu": root })
+      return ()
+    mut tops = []
+    _tmp146 = fn () -> Result[(), String]
+      for _for140 in self.tops?
+        mut path = _for140.0
+        mut label = _for140.1
+        mut kept = _for140.2
+        nid = self.nid path
+        _ifv145 = do
+          if let Some(_ifb141) = kept
+            k = _ifb141
+            _opt142 = self.convert k path 0 true false
+            mut t = _opt142 ?? (item nid label)
+            set t "submenu" true
+            _call143 = ((t.get "children").and_then (fn (_jv:json.Json) = _jv.as_array)).is_some_and fn (c:Array[json.Json])
+              c.any fn (x:json.Json)
+                ((x.get_opt "label").and_then (fn (_jv:json.Json) = _jv.as_str)).is_some_and (fn (l:String) = not l.is_empty)
+            named = _call143
+            if not named
+              if let Some(_ifb144) = (self.cache.get path).filter (fn (c:Array[json.Json]) = not c.is_empty)
+                mut c = _ifb144
+                set t "children" (self.filled c)
+            t
+          else
+            mut kids = self.filled (((self.cache.get path).map (fn (_v) = _v)) ?? [])
+            submenu nid label kids
+        mut t = _ifv145
+        if ((t.get "children").and_then (fn (_jv:json.Json) = _jv.as_array)).is_none_or (fn (_x) = _x.is_empty)
+          set t "children" (AtspiMenu.placeholder nid)
+        tops.push t
+      Ok ()
+    r = _tmp146 ()
+    if let Err(_ifb147) = r
+      e = _ifb147
+      err "AT-SPI: $e"
+    mut root = item 0 ""
+    set root "children" tops
+    kind = (self.kind.map (fn (_x) = _x.as_str)) ?? ""
+    out (Dict { "type": "menu", "key": self.key, "source": "atspi", "kind": kind, "menu": root })
+
+  def ocr_menu_items inout self i:i64 -> Array[json.Json]
+    _call148 = (self.ocrbar.and_then (fn (b:OcrBar) = b.items.get i)).map fn (v:Array[ocr.Found])
+      v.map (fn (f:ocr.Found) = (f.0, f.1))
+    found: Array[(String, String)] = _call148 ?? []
+    enabled: Array[bool] = (self.ocrbar.and_then (fn (b:OcrBar) = b.enabled.get i)) ?? []
+    _call149 = found.enumerate.map fn (_cp0)
+      mut j = _cp0.0
+      mut label = (_cp0.1).0
+      mut sc = (_cp0.1).1
+      mut it = item (self.nid [i, trunc_i64 j]) label
+      set it "shortcut" sc
+      if (enabled.get j) == (Some false)
+        set it "enabled" false
+      it
+    _call149
+
+  ## The app's open popup menus (frames of their own), outermost first.
+  def popups inout self -> Array[Acc]
+    mut found = []
+    _tmp153 = fn () -> Result[(), String]
+      _opt150 = self.app
+      app = (if (_opt150.is_some) == true then Ok (_opt150.unwrap) else Err "no app")?
+      frame_name = self.frame.map name_of
+      for f in (app.children 9223372036854775807)?
+        _le151 = f
+        if _le151.is_none
+          continue
+        mut f = (_le151.unwrap)
+        if ((Some f) == self.frame) or ((Some (f.name?)) == (frame_name.map (fn (n) = if (n.is_empty) == true then "\0" else n)))
+          continue
+        mut todo = [(f, 0)]
+        while true
+          _wl152 = pop_front todo
+          if not ((_wl152.is_some))
+            break
+          mut o = ((_wl152.unwrap)).0
+          mut d = ((_wl152.unwrap)).1
+          r = o.role?
+          if (r == R.MENU) and ((o.child_count?) > 0)
+            found.push o
+            continue
+          if ((d < 12) and (r != R.DOCUMENT_WEB)) and (r != R.DOCUMENT_FRAME)
+            for c in ((o.children 50)?).flatten
+              todo.push (c, d + 1)
+      Ok ()
+    _tmp153
+    if found.is_empty
+      self.pump
+      found = self.shown_popups
+    if (found.is_empty and self.frame.is_some) and ((self.toolkit.starts_with "GTK") or (self.toolkit.starts_with "Qt"))
+      _tmp154 = fn (o:Acc, r:u32) -> Result[bool, String]
+        Ok ((((r == R.MENU) or (r == R.POPUP_MENU)) and ((o.child_count?) > 0)) and ((o.states?).contains S.SHOWING))
+      mut test = _tmp154
+      mut m = None
+      if let Some(_ifb155) = self.trigger
+        t = _ifb155
+        m = search t test true None
+      if m.is_none
+        m = search self.frame.unwrap test true None
+      if let Some(_ifb156) = m
+        mut m = _ifb156
+        found.push m
+    found
+
+  ## A menu shown in the page (web kind): first under `near` (VS Code
+  ## puts it in the title's element), else anywhere in its document.
+  def page_menu self near:Acc -> Option[Acc]
+    p_res = near.parent
+    if p_res.is_ok
+      p_opt = p_res.unwrap
+      if p_opt.is_some
+        p = p_opt.unwrap
+        if p.role.ok == (Some R.SECTION) or p.role.ok == (Some R.PANEL)
+          k_res = p.children 8
+          if k_res.is_ok
+            for c_opt in k_res.unwrap
+              if c_opt.is_none
+                continue
+              c = c_opt.unwrap
+              if c == near
+                continue
+              rr = c.role.ok
+              if rr.is_some and (rr.unwrap == R.SECTION or rr.unwrap == R.PANEL or rr.unwrap == R.MENU)
+                st_opt = c.states.ok
+                if st_opt.is_some and st_opt.unwrap.contains S.SHOWING and not (self.items_of c).is_empty
+                  return Some c
+          if near.role.ok == (Some R.PUSH_BUTTON)
+            return None
+    _tmp161 = fn (o:Acc, r:u32) -> Result[bool, String]
+      Ok (((r == R.MENU) and ((o.child_count?) > 0)) and ((o.states?).contains S.SHOWING))
+    mut test = _tmp161
+    found = search near test true None
+    if found.is_some
+      return found
+    doc = self.document near
+    if doc.is_none
+      return None
+    search doc.unwrap test true None
+
+  ## The outermost web document `o` is in, or None (a native widget).
+  def document self o:Acc -> Option[Acc]
+    mut doc = None
+    mut o = o
+    for _ in 0..60
+      _le162 = Some (o.parent)
+      if not (((_le162.is_ok) and ((_le162.unwrap).is_some)))
+        break
+      mut p = ((_le162.unwrap).unwrap)
+      o = p
+      _le163 = o.role
+      if _le163.is_err
+        break
+      mut r = (_le163.unwrap)
+      if (r == R.DOCUMENT_WEB) or (r == R.DOCUMENT_FRAME)
+        doc = Some o
+      elif (r == R.FRAME) or (r == R.APPLICATION)
+        break
+    doc
+
+  ## AT-SPI window coordinates -> the window surface's logical pixels.
+  ## Chromium reports its own widgets in logical pixels but web content in
+  ## device pixels (a 960x600 page is 1280x800 at 4/3): divide by the
+  ## page's size over its host's.
+  def to_surface self o:Acc x:f64 y:f64 -> (f64, f64)
+    r_opt = o.role.ok
+    is_doc = r_opt.is_some and (r_opt.unwrap == R.DOCUMENT_WEB or r_opt.unwrap == R.DOCUMENT_FRAME)
+    doc = if is_doc then Some o else self.document o
+    if doc.is_none
+      return (x, y)
+    d_a = doc.unwrap
+    dr = d_a.extents
+    if dr.is_err
+      return (x, y)
+    d = dr.unwrap
+    pr_root = d_a.parent
+    if pr_root.is_err
+      return (x, y)
+    if pr_root.unwrap.is_none
+      return (x, y)
+    pr = pr_root.unwrap.unwrap.extents
+    if pr.is_err
+      return (x, y)
+    p = pr.unwrap
+    mut k: f64 = 1.0
+    if p.width > 0 and d.width > 0
+      k = ((trunc_i64 d.width) as f64) / ((trunc_i64 p.width) as f64)
+    (x / k, y / k)
+
+  ## Open/activate `o`: a click through arbor for page elements (they
+  ## ignore the accessible press: they open on pointer-down), the
+  ## accessible action for native widgets.
+  def press self o:Acc -> bool
+    native = (self.document o).is_none
+    if ((native and (not self.gtk4)) and (self.toolkit != "AccessKit")) and (self.act o)
+      return true
+    self.real_click o (Some native)
+
+  ## A real left click on `o` through arbor (click-window).
+  def real_click self o:Acc native:Option[bool] -> bool
+    _native168 = native ?? (self.document o).is_none
+    if self.window == 0
+      return false
+    er = o.extents
+    if er.is_err
+      return false
+    e = er.unwrap
+    sr = o.states
+    if sr.is_err
+      return false
+    showing = sr.unwrap.contains S.SHOWING
+    if ((e.width <= 0) or (e.height <= 0)) or (not showing)
+      return false
+    (x, y) = self.to_surface o (((trunc_i64 e.x) as f64) + (((trunc_i64 e.width) as f64) / 2.0)) (((trunc_i64 e.y) as f64) + (((trunc_i64 e.height) as f64) / 2.0))
+    w = "${self.window}"
+    xs = "${_ben_fmt_float x 2}"
+    ys = "${_ben_fmt_float y 2}"
+    mut args = ["click-window", "--id", w, "--x", xs, "--y", ys]
+    if _native168 and (self.toolkit.starts_with "GTK")
+      args.push "--geometry"
+    arbor args
+
+  def act self o:Acc -> bool
+    _le171 = o.n_actions
+    if _le171.is_err
+      return false
+    mut n = (_le171.unwrap)
+    if n <= 0
+      return false
+    _tmp172 = fn () -> Result[(), String]
+      mut idx = 0
+      for i in 0..n
+        nm = (((o.action_name i) ?? "").replace " " "").to_lower
+        if ACTIVATE.contains nm
+          idx = i
+          break
+      (o.do_action idx)?
+      Ok ()
+    r = _tmp172 ()
+    _mv176 = do
+      _ms173 = r
+      mut _mf174 = false
+      mut _mres175: Option[bool] = None
+      if not _mf174
+        if ((_ms173.is_ok) and ((_ms173.unwrap) == ()))
+          _mf174 = true
+          _mres175 = Some (true)
+      if not _mf174
+        match _ms173
+          Err(e) ->
+            _mf174 = true
+            err "AT-SPI action: $e"
+            _mres175 = Some (false)
+          _ -> ()
+      _mres175.unwrap
+    _mv176
+
+  ## Poll test() every 40 ms (the app answers asynchronously).
+  def wait[T] inout self test_in:fn (inout AtspiMenu) -> Option[T] tries:i64 -> Option[T]
+    mut test = test_in
+    for _ in 0..tries
+      self.pump
+      if let Some(_ifb177) = test self
+        r = _ifb177
+        return Some r
+      sleep 0.04
+    None
+
+  def wait_acc inout self test_in:fn (inout AtspiMenu) -> Option[Acc] tries:i64 -> Option[Acc]
+    mut test = test_in
+    for _ in 0..tries
+      self.pump
+      if let Some(_ifb177) = test self
+        r = _ifb177
+        return Some r
+      sleep 0.04
+    None
+
+  def listen_popups inout self on:bool -> ()
+    if (on and self.listener.is_none) and (self.toolkit.starts_with "Qt")
+      self.shown = []
+      _m178 = ShowingListener.start
+      match _m178
+        Ok(l) ->
+          self.listener = Some l
+        Err(e) ->
+          err "AT-SPI listener: $e"
+    elif not on
+      if let Some(_ifb179) = self.listener.take
+        l = _ifb179
+        l.stop
+      self.shown = []
+
+  def pump inout self -> ()
+    _le180 = self.listener
+    if _le180.is_none
+      return ()
+    mut l = (_le180.unwrap)
+    events = l.drain
+    if events.is_empty
+      return ()
+    pid = ((self.app.and_then (fn (a:Acc) = a.process_id.ok)).map (fn (p) = trunc_i64 p)) ?? -1
+    for _for181 in events
+      mut o = _for181.0
+      mut detail1 = _for181.1
+      mut _sc183 = ((detail1 != 0) and ((o.process_id.map (fn (p) = (trunc_i64 p) == pid)) ?? false))
+      if _sc183
+        _ms182 = o.role.ok
+        _sc183 = ((_ms182.is_some) and (((_ms182.unwrap) == R.POPUP_MENU) or ((_ms182.unwrap) == R.MENU)))
+      ok = _sc183
+      if (ok and true)
+        self.shown.push o
+
+  ## Qt popups announced since listen_popups(true), still showing.
+  def shown_popups self -> Array[Acc]
+    mut res: Array[Acc] = []
+    for o in self.shown
+      _tmp184 = fn () -> Result[bool, String]
+        Ok (((o.states?).contains S.SHOWING) and ((o.child_count?) > 0))
+      ok = _tmp184 ?? false
+      if ok and (not (res.contains o))
+        res.push o
+    res
+
+  ## Read the whole ☰ now, unseen (see the focus-time read).
+  def learn_now inout self -> ()
+    self.learn_pending = false
+    self.busy = true
+    self.probe true
+    if let Err(_ifb185) = self.learn_burger
+      e = _ifb185
+      err "AT-SPI: reading the ☰: $e"
+    self.probe false
+    self.busy = false
+    self.refreshed = Some (os_monotonic_ms ())
+
+  ## Populate `self.cache` from `WEB_CACHE` if this process's web menu bar
+  ## was already read. Returns true on a cache hit.
+  def restore_web_cache inout self -> bool
+    _le186 = self.tops
+    if _le186.is_err
+      return false
+    mut tops = (_le186.unwrap)
+    if tops.is_empty
+      return false
+    titles: Array[String] = tops.map (fn (_cp0) = _cp0.1)
+    cache_key = (self.pid, titles)
+    _wcb187 = (fn (c) = c.get cache_key)
+    _le188 = _wcb187 WEB_CACHE
+    if _le188.is_none
+      return false
+    mut cached = (_le188.unwrap)
+    for _for189 in cached
+      mut parent = _for189.0
+      mut entries = _for189.1
+      _call190 = entries.map fn (_cp0)
+        mut p = _cp0.0
+        mut it = _cp0.1
+        nid = self.nid p
+        set it "id" nid
+        it
+      kids: Array[json.Json] = _call190
+      self.cache.insert parent kids
+    true
+
+  ## Pre-read all top-level menus of an HTML <button> web menu bar
+  ## (Antigravity) under one invisible ProbeWindow pass using AT-SPI press,
+  ## and remember them for the process lifetime so "…" never appears.
+  def learn_web inout self -> ()
+    if self.restore_web_cache
+      return ()
+    _le191 = self.tops
+    if _le191.is_err
+      return ()
+    mut tops = (_le191.unwrap)
+    if tops.is_empty
+      return ()
+    titles: Array[String] = tops.map (fn (_cp0) = _cp0.1)
+    cache_key = (self.pid, titles)
+    _call192 = tops.all fn (_cp0)
+      mut p = _cp0.0
+      (self.node p).is_some_and (fn (n) = n.role.ok == (Some R.PUSH_BUTTON))
+    all_buttons = _call192
+    if not all_buttons
+      return ()
+    self.busy = true
+    self.probe true
+    mut saved: Dict[Path, Array[(Path, json.Json)]] = Dict {}
+    for _for193 in tops
+      mut path = _for193.0
+      self.probe true
+      if let Some(_ifb194) = self.node path
+        top = _ifb194
+        if self.act top
+          if let Some(_ifb195) = self.wait_acc (fn (s) = s.page_menu top) 8
+            menu = _ifb195
+            kids = self.read menu path
+            _call196 = kids.filter_map fn (it)
+              id = ((it.get "id").and_then (fn (_jv:json.Json) = _jv.as_i64))?
+              p = (self.paths.get id)?
+              Some (p, it)
+            entries: Array[(Path, json.Json)] = _call196
+            if not entries.is_empty
+              saved.insert path entries
+          if (self.page_menu top).is_some
+            self.act top
+            self.wait (fn (s) = if ((s.page_menu top).is_none) == true then Some () else None) 10
+    self.probe false
+    self.busy = false
+    if not saved.is_empty
+      _wcb197 = fn (c)
+        c.insert cache_key saved
+        ()
+      _wcb197 WEB_CACHE
+
+  ## The user is in the global menu: a read that waited for it runs.
+  def engaged inout self -> ()
+    if (self.learn_pending and (not self.busy)) and self.alive
+      if self.kind == (Some Kind.Web)
+        self.learn_pending = false
+        self.learn_web
+      else
+        self.learn_now
+      self.emit
+
+  ## Click the ☰ and wait for its popup. A button that keeps its own
+  ## open/closed state (Claude Desktop's) still thinks it is open after
+  ## its menu was closed from outside (ClosePopups): the first click
+  ## then only "closes" it, so click again when nothing opened.
+  def open_burger inout self -> Option[Array[Acc]]
+    trigger = self.trigger?
+    if self.reset_burger
+      self.reset_burger = false
+      self.press trigger
+      sleep 0.12
+    for tries in [15, 25]
+      if not (self.press trigger)
+        return None
+      _cb198 = fn (s:AtspiMenu)
+        (Some (s.popups)).filter (fn (m:Array[Acc]) = not m.is_empty)
+      _ifl199 = self.wait _cb198 tries
+      if (_ifl199.is_some)
+        mut menus = (_ifl199.unwrap)
+        self.burger_open = true
+        return Some menus
+    None
+
+  ## Open the app's menus down to the container at `path` (a top menu,
+  ## then submenus in it); returns its accessible, None on failure. Close
+  ## with close_all().
+  def open_chain inout self path:Array[i64] -> Option[Acc]
+    if path.is_empty
+      return None
+    mut menu: Option[Acc] = None
+    mut rest: Array[i64] = []
+    if self.kind == (Some Kind.Burger)
+      menus = self.open_burger?
+      menu = menus.first
+      rest = if path[0] < 0 then path[1:].to_vec else path.to_vec
+    else
+      top = (self.node path[:1])?
+      if self.kind == (Some Kind.Web)
+        if (top.role.ok == Some R.PUSH_BUTTON) and (self.act top)
+          menu = self.wait_acc (fn (s:AtspiMenu) = s.page_menu top) 8
+        if menu.is_none
+          for tries in [8, 25]
+            if not (self.press top)
+              return None
+            w = self.wait_acc (fn (s:AtspiMenu) = s.page_menu top) tries
+            if w.is_some
+              menu = w
+              break
+      else
+        if not (self.press top)
+          return None
+        pu = self.wait (fn (s:AtspiMenu) = if s.popups.is_empty then None else Some s.popups) 30
+        if pu.is_some
+          menu = Some pu.unwrap[0]
+      rest = path[1:].to_vec
+    for idx in rest
+      if menu.is_none
+        return None
+      m = menu.unwrap
+      c = (self.item_child m idx)?
+      if self.kind == (Some Kind.Web)
+        if not (self.press c)
+          return None
+        menu = self.wait_acc (fn (s:AtspiMenu) = s.page_menu c) 30
+      else
+        n = self.popups.length
+        label = self.item_label c
+        of_m = self.items_of m
+        mut labels0: Array[String] = []
+        mut li: i64 = 0
+        while li < of_m.length and li < 4
+          labels0.push (self.item_label of_m[li])
+          li += 1
+        if not (self.act c)
+          return None
+        cur = m
+        _cb203 = fn (s:AtspiMenu) -> Option[Array[Acc]]
+          p_ = s.popups
+          if p_.length > n
+            return Some p_
+          if s.gtk4 and (s.slid cur label labels0)
+            return Some [cur]
+          None
+        menus = self.wait _cb203 30
+        menu = menus.and_then (fn (m:Array[Acc]) = m.last)
+    menu
+
+  def close_all inout self path:Array[i64] -> ()
+    _m204 = self.kind
+    mut _mf205 = false
+    if not _mf205
+      if ((_m204.is_some) and ((_m204.unwrap) == Kind.Web))
+        _mf205 = true
+        if let Some(_ifb206) = self.node path[:1]
+          top = _ifb206
+          if (self.page_menu top).is_some
+            if (top.role.ok != (Some R.PUSH_BUTTON)) or (not (self.act top))
+              self.press top
+            self.wait (fn (s) = if ((s.page_menu top).is_none) == true then Some () else None) 10
+    if not _mf205
+      if ((_m204.is_some) and ((_m204.unwrap) == Kind.Live))
+        _mf205 = true
+        top = self.node path[:1]
+        if not self.popups.is_empty
+          if let Some(_ifb207) = top
+            mut top = _ifb207
+            self.act top
+    if not _mf205
+      _mf205 = true
+      if self.burger_open or (not self.popups.is_empty)
+        self.burger_open = false
+        arbor ["close-popups", "--id", "${self.window}"]
+        self.reset_burger = self.trigger.is_some_and (fn (t:Acc) = (self.document t).is_some)
+
+  def open inout self nid:i64 inout timers:Timers -> ()
+    if (hearth_common.env "HEARTH_OCR_DEBUG").is_some
+      err "open $nid: path ${self.paths.get nid}, kind ${self.kind}, busy ${self.busy}, alive ${self.alive}"
+    _le208 = self.paths.get nid
+    if _le208.is_none
+      return ()
+    mut path = (_le208.unwrap)
+    if (not self.alive) or self.kind.is_none
+      return ()
+    if self.busy
+      timers.add 0.3 self.serial (Timer.Open nid)
+      return ()
+    if self.kind == (Some Kind.OcrBar)
+      self.busy = true
+      self.probe true
+      if (path.length == 1) and ((trunc_i64 path[0]) < ((self.ocrbar.map (fn (b:OcrBar) = b.titles.length)) ?? 0))
+        self.ocr_read path[0]
+      self.probe false
+      self.busy = false
+      self.emit
+      return ()
+    if self.kind == (Some Kind.Kept)
+      _le209 = self.node path
+      if _le209.is_none
+        return ()
+      mut o = (_le209.unwrap)
+      _tmp210 = fn (o:Acc)
+        ((o.child_count ?? 0) == 1) and ((o.child 0).ok.flatten.is_some_and (fn (c) = (c.name ?? "").is_empty and ((c.child_count ?? 0) <= 1)))
+      mut _sc212 = ((o.child_count ?? 0) > 0)
+      if _sc212
+        _ca211 = do
+          mut o: Acc = o
+          ((o.child_count ?? 0) == 1) and ((o.child 0).ok.flatten.is_some_and (fn (c) = (c.name ?? "").is_empty and ((c.child_count ?? 0) <= 1)))
+        _sc212 = (not _ca211)
+      if (_sc212 and true)
+        self.emit
+        return ()
+      self.probe true
+      if not (self.act o)
+        self.probe false
+        return ()
+      _cb215 = fn (_)
+        mut _sc214 = ((o.child_count ?? 0) > 0)
+        if _sc214
+          _ca213 = do
+            mut o: Acc = o
+            ((o.child_count ?? 0) == 1) and ((o.child 0).ok.flatten.is_some_and (fn (c) = (c.name ?? "").is_empty and ((c.child_count ?? 0) <= 1)))
+          _sc214 = (not _ca213)
+        if (_sc214) == true then Some () else None
+      self.wait _cb215 30
+      _ca216 = do
+        mut o: Acc = o
+        ((o.child_count ?? 0) == 1) and ((o.child 0).ok.flatten.is_some_and (fn (c) = (c.name ?? "").is_empty and ((c.child_count ?? 0) <= 1)))
+      if not _ca216
+        self.read o path
+      if (o.states.map (fn (s) = s.contains S.EXPANDED)) ?? false
+        self.act o
+      self.probe false
+      self.emit
+      return ()
+    if (self.kind == (Some Kind.Burger)) and (self.bflag "toolbar")
+      self.read_toolbar
+      self.emit
+      return ()
+    if (self.kind == (Some Kind.Burger)) and (self.trigger.is_some_and holds_items)
+      self.burger = Some (json_map (Dict { "flat": true, "labels": [menu_title self.trigger] }))
+      self.tree_read = true
+      t = self.trigger.unwrap
+      self.read t [-1]
+      self.emit
+      return ()
+    if self.kind == (Some Kind.Burger)
+      if self.cache.contains_key path
+        self.emit
+        if self.since_refreshed > 10.0
+          self.refreshed = Some (os_monotonic_ms ())
+          self.busy = true
+          self.probe true
+          r = self.learn_burger
+          self.probe false
+          self.busy = false
+          if let Err(_ifb217) = r
+            e = _ifb217
+            return err e
+          self.emit
+        return ()
+      if not self.tree_read
+        self.busy = true
+        self.probe true
+        r = self.learn_burger
+        self.probe false
+        self.busy = false
+        if let Err(_ifb218) = r
+          e = _ifb218
+          return err e
+        self.refreshed = Some (os_monotonic_ms ())
+        self.emit
+        return ()
+    if (self.kind == (Some Kind.Web)) and ((self.cache.get path).is_some_and (fn (c:Array[json.Json]) = not c.is_empty))
+      self.emit
+      return ()
+    self.busy = true
+    self.probe true
+    _ifv220 = do
+      if path == [-2]
+        self.learn_burger
+      else
+        if let Some(_ifb219) = self.open_chain path
+          menu = _ifb219
+          self.read menu path
+        self.close_all path
+        Ok ()
+    r = _ifv220
+    self.probe false
+    self.busy = false
+    if let Err(_ifb221) = r
+      e = _ifb221
+      return err e
+    self.emit
+
+  ## arbor ProbeWindow around a read that opens the app's menu: the
+  ## screen shows the window frozen as it was, without its popups, and
+  ## they don't take the keyboard, so the read is unseen. Kept short:
+  ## only while the user is in the global menu, ended as soon as the read
+  ## or the click is done. (An older arbor ignores it: the menu flashes.)
+  def probe self on:bool -> ()
+    if self.window != 0
+      arbor ["probe-window", "--id", "${self.window}", "--seconds", if (on) == true then "3" else "0"]
+
+  ## Named things the user can press that are showing in the window:
+  ## {label: accessible}.
+  def visible_actions self -> Dict[String, Acc]
+    ROLES: Array[u32] = [R.PUSH_BUTTON, R.TOGGLE_BUTTON, R.LIST_ITEM, R.MENU_ITEM, R.PAGE_TAB, R.LINK, R.CHECK_BOX, R.RADIO_BUTTON, R.PUSH_BUTTON_MENU, R.SWITCH]
+    mut found: Dict[String, Acc] = Dict {}
+    trigger = self.trigger
+    _tmp223 = fn (o:Acc, r:u32) -> Result[bool, String]
+      if (ROLES.contains r) and ((Some o) != trigger)
+        _tmp222 = fn () -> Result[(), String]
+          mut name = (o.name?).trim
+          if name.is_empty and (r == R.LIST_ITEM)
+            name = inner_label o
+          if ((name.matches "\n").length > 1) or ((_ben_utf8_chars name).length > 80)
+            return Ok ()
+          if ((not name.is_empty) and (not (found.contains_key name))) and ((o.states?).contains S.SHOWING)
+            found.insert name o
+          Ok ()
+        _tmp222
+      Ok false
+    mut test = _tmp223
+    skip: Array[u32] = SKIP_ROLES.filter (fn (r) = (r != R.LIST) and (r != R.LIST_BOX))
+    if let Some(_ifb224) = self.frame
+      f = _ifb224
+      search f test true (Some skip)
+    found
+
+  ## The ☰ opened no menu: a drawer or panel (Kirigami's global
+  ## drawer). Its items are what became visible when it opened; they're
+  ## read as one flat menu and pressed by name later (click_drawer).
+  def learn_drawer inout self before:Dict[String, Acc] -> ()
+    mut new = self.drawer_items
+    if new.is_empty
+      new = self.drawer_open_and_read before
+    if new.is_empty
+      return ()
+    self.store_drawer new.keys
+
+  def drawer_open_and_read inout self before:Dict[String, Acc] -> Dict[String, Acc]
+    _le225 = self.trigger
+    if _le225.is_none
+      return Dict {}
+    mut trigger = (_le225.unwrap)
+    mut new = Dict {}
+    mut clicked = false
+    for real in [false, true]
+      ok = if (real) == true then (self.real_click trigger None) else (self.press trigger)
+      if not ok
+        continue
+      clicked = real
+      for _ in 0..12
+        sleep 0.1
+        new = self.visible_actions.filter (fn (_cp0) = not (before.contains_key _cp0.0))
+        if not new.is_empty
+          sleep 0.25
+          new = self.visible_actions.filter (fn (_cp0) = not (before.contains_key _cp0.0))
+          break
+      if not new.is_empty
+        break
+    if not new.is_empty
+      if (clicked and true)
+        self.real_click trigger None
+      else
+        self.press trigger
+    new
+
+  ## The drawer's entries (KClock: Time, Timers, Stopwatch, Alarms,
+  ## Settings; Discover: Home, Installed, Updates, the categories) as
+  ## one flat menu, pressed by name later (click_drawer).
+  def store_drawer inout self labels:Array[String] -> ()
+    self.cache = Dict {}
+    items: Array[json.Json] = (_ben_arr_take_str labels (40 as i64)).enumerate.map (fn (_cp0) = named_item (self.nid [-1, trunc_i64 _cp0.0]) _cp0.1)
+    saved: Array[json.Json] = items.map (fn (it:json.Json) = self.saved it)
+    self.cache.insert [-1] items
+    self.tree_read = true
+    self.burger = Some (json_map (Dict { "flat": true, "drawer": true, "labels": [menu_title self.trigger], "exe": self.exe, "tree": Dict { "-1": saved } }))
+    mut c = load_cache
+    c.insert self.burger_key (json.from_map self.burger.unwrap)
+    save_cache c
+
+  ## Capture pixels per logical pixel (the output's scale).
+  def ocr_scale self size:Option[(i64, i64)] -> f64
+    fw = ((self.frame.and_then (fn (f:Acc) = f.extents.ok)).map (fn (e) = e.width)) ?? 0
+    _mv229 = do
+      _ms226 = size
+      mut _mf227 = false
+      mut _mres228: Option[f64] = None
+      if not _mf227
+        if (_ms226.is_some)
+          mut w = ((_ms226.unwrap)).0
+          if (fw > 0)
+            _mf227 = true
+            _mres228 = Some (((trunc_i64 w) as f64) / ((trunc_i64 fw) as f64))
+      if not _mf227
+        _mf227 = true
+        _mres228 = Some (1.0)
+      _mres228.unwrap
+    _mv229
+
+  ## Where real_click would click `o`: [x, y, geometry flag] or None.
+  def point_of self o:Acc -> Option[(f64, f64, bool)]
+    e = o.extents.ok?
+    if ((e.width <= 0) or (e.height <= 0)) or (not (showing o))
+      return None
+    (x, y) = self.to_surface o (((trunc_i64 e.x) as f64) + (((trunc_i64 e.width) as f64) / 2.0)) (((trunc_i64 e.y) as f64) + (((trunc_i64 e.height) as f64) / 2.0))
+    native = (self.document o).is_none
+    Some (round1 x, round1 y, native and (self.toolkit.starts_with "GTK"))
+
+  def click_point self pt:(f64, f64, bool) -> bool
+    (w, xs, ys) = ("${self.window}", "${_ben_fmt_float pt.0 1}", "${_ben_fmt_float pt.1 1}")
+    mut args = ["click-window", "--id", w, "--x", xs, "--y", ys]
+    if pt.2
+      args.push "--geometry"
+    arbor args
+
+  ## The ☰ and the other showing buttons with its name (Qt Quick apps
+  ## can expose two "Show menu" buttons; one of them opens nothing).
+  def twins self -> Array[(f64, f64, bool)]
+    _le230 = self.trigger
+    if _le230.is_none
+      return []
+    mut trigger = (_le230.unwrap)
+    want = button_menu_name (name_of trigger)
+    mut found = [trigger]
+    if not want.is_empty
+      _tmp231 = fn (o:Acc, r:u32) -> Result[bool, String]
+        if (((BUTTON_ROLES.contains r) and (o != trigger)) and ((button_menu_name (name_of o)) == want)) and (showing o)
+          found.push o
+        Ok false
+      mut test = _tmp231
+      if let Some(_ifb232) = self.frame
+        f = _ifb232
+        search f test false None
+    mut pts: Array[(f64, f64)] = []
+    mut res = []
+    for o in found
+      if let Some(_ifb233) = self.point_of o
+        pt = _ifb233
+        if not (pts.contains (pt.0, pt.1))
+          pts.push (pt.0, pt.1)
+          res.push pt
+    res.truncate 4
+    res
+
+  def burger_at self -> Option[(f64, f64, bool)]
+    at = ((self.burger.and_then (fn (b) = b.get "at"))?).as_array?
+    Some ((at.first?).as_f64?, ((at.get 1)?).as_f64?, ((at.get 2).and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false)
+
+  ## Open the ☰ with a real click and read the popup off a capture of
+  ## the window (OCR): one flat menu, each item clicked at where it was
+  ## read (click_ocr).
+  def learn_ocr inout self -> bool
+    if self.window == 0
+      return false
+    _mv235 = do
+      _m234 = Session.new self.window
+      match _m234
+        Ok(s) -> s
+        Err(e) ->
+          err "ocr menus: $e"
+          return false
+          ()
+    mut ses = _mv235
+    mut found = []
+    mut size = None
+    mut at = None
+    _le236 = ses.rows None
+    if _le236.is_none
+      return false
+    mut before = ((_le236.unwrap)).0
+    mut pts = self.twins
+    _ifl237 = ses.drawn_burger
+    if (_ifl237.is_some)
+      mut x = ((_ifl237.unwrap)).0
+      mut y = ((_ifl237.unwrap)).1
+      d = (round1 x, round1 y, true)
+      if not (pts.any (fn (q) = ((math_fabs (q.0 - d.0)) < 3.0) and ((math_fabs (q.1 - d.1)) < 3.0)))
+        pts.push d
+    if let Some(_ifb238) = self.burger_at
+      last = _ifb238
+      if pts.any (fn (q) = (q.0, q.1) == (last.0, last.1))
+        pts.sort_by_key (fn (q) = (q.0, q.1) != (last.0, last.1))
+    for pt in pts
+      if not (self.click_point pt)
+        continue
+      sleep 0.6
+      (f, s) = ses.read_popup before
+      found = f
+      size = s
+      if (hearth_common.env "HEARTH_OCR_DEBUG").is_some
+        err "ocr: ☰ at $pt: $found"
+      if not found.is_empty
+        self.click_point pt
+        at = Some pt
+        break
+      arbor ["close-popups", "--id", "${self.window}"]
+    if found.is_empty
+      return false
+    k = self.ocr_scale size
+    self.cache = Dict {}
+    mut items = []
+    for _for239 in (found.take 40).enumerate
+      mut i = _for239.0
+      mut label = (_for239.1).0
+      mut sc = (_for239.1).1
+      mut x = ((_for239.1).2).0
+      mut y = ((_for239.1).2).1
+      mut it = item (self.nid [-1, trunc_i64 i]) label
+      set it "shortcut" sc
+      set it "pos" [round1 (x / k), round1 (y / k)]
+      items.push it
+    saved: Array[json.Json] = items.map (fn (it) = self.saved it)
+    self.cache.insert [-1] items
+    self.tree_read = true
+    mut at = (at.map (fn (p) = [p.0, p.1, p.2])) ?? json.null_val
+    self.burger = Some (json_map (Dict { "flat": true, "ocr": true, "at": at, "labels": [menu_title self.trigger], "exe": self.exe, "tree": Dict { "-1": saved } }))
+    mut c = load_cache
+    c.insert self.burger_key (json.from_map self.burger.unwrap)
+    save_cache c
+    true
+
+  ## Open the ☰, check the item is still where it was read (the same
+  ## text on that line), click it there.
+  def click_ocr inout self nid:i64 -> bool
+    _call240 = (self.cache.get [-1]).and_then fn (v:Array[json.Json])
+      v.find fn (k:json.Json)
+        ((k.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_i64)) == (Some nid)
+    it = _call240
+    if (hearth_common.env "HEARTH_OCR_DEBUG").is_some
+      err "ocr click $nid: $it window ${self.window} at ${self.burger_at}"
+    _le241 = it
+    if _le241.is_none
+      return false
+    mut it = (_le241.unwrap)
+    _le242 = ((it.get_opt "pos").and_then (fn (_jv:json.Json) = _jv.as_array)).filter (fn (p:Array[json.Json]) = p.length >= 2)
+    if _le242.is_none
+      return false
+    mut pos = (_le242.unwrap)
+    (x, y) = (pos[0].as_f64 ?? 0.0, pos[1].as_f64 ?? 0.0)
+    if self.window == 0
+      return false
+    _le243 = Session.new self.window
+    if _le243.is_err
+      return false
+    mut ses = (_le243.unwrap)
+    at = self.burger_at
+    trigger = self.trigger
+    _tmp244 = fn (me:AtspiMenu)
+      match at
+        Some(a) -> me.click_point a
+        None -> trigger.is_some_and (fn (t:Acc) = me.real_click t None)
+    _ca245 = do
+      mut me: AtspiMenu = self
+      match at
+        Some(a) -> me.click_point a
+        None -> trigger.is_some_and (fn (t:Acc) = me.real_click t None)
+    if not _ca245
+      return false
+    sleep 0.5
+    mut ok = false
+    label = ((it.get_opt "label").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    if let Some(_ifb246) = ses.shot
+      mut p = _ifb246
+      _m247 = ocr.read_png p
+      match _m247
+        Ok(g) ->
+          k = self.ocr_scale (Some (g.w, g.h))
+          _mx248 = 0.0
+          _mx249 = (x - 260.0) * k
+          _mx250 = 0.0
+          _mx251 = (y - 14.0) * k
+          _mn252 = (trunc_i64 g.w) as f64
+          _mn253 = (x + 260.0) * k
+          _mn254 = (trunc_i64 g.h) as f64
+          _mn255 = (y + 14.0) * k
+          bx = ((trunc_i32 (if (_mx248 > _mx249) == true then _mx248 else _mx249)) as i64, (trunc_i32 (if (_mx250 > _mx251) == true then _mx250 else _mx251)) as i64, (trunc_i32 (if (_mn252 < _mn253) == true then _mn252 else _mn253)) as i64, (trunc_i32 (if (_mn254 < _mn255) == true then _mn254 else _mn255)) as i64)
+          _m256 = ocr.ocr_rows p (Some bx)
+          match _m256
+            Ok(rows) ->
+              ok = rows.any (fn (r) = ocr.same_text label r.text)
+              if (hearth_common.env "HEARTH_OCR_DEBUG").is_some
+                err "ocr click $label at $x,$y (x${_ben_fmt_float k 2}): $ok ${rows.map (fn (r) = r.text)}"
+            Err(e) ->
+              err "ocr menus: $e"
+        Err(e) ->
+          err "ocr menus: $e"
+    if not ok
+      _ca257 = do
+        mut me: AtspiMenu = self
+        match at
+          Some(a) -> me.click_point a
+          None -> trigger.is_some_and (fn (t:Acc) = me.real_click t None)
+      _ca257
+      self.forget_tree
+      return false
+    arbor ["click-window", "--id", "${self.window}", "--x", "${_ben_fmt_float x 1}", "--y", "${_ben_fmt_float y 1}", "--geometry"]
+
+  def drawer_items self -> Dict[String, Acc]
+    mut found = Dict {}
+    _le258 = self.frame
+    if _le258.is_none
+      return found
+    mut frame = (_le258.unwrap)
+    _le259 = frame.children 30
+    if _le259.is_err
+      return found
+    mut kids = (_le259.unwrap)
+    for d in kids.flatten
+      _tmp260 = fn () -> Result[bool, String]
+        Ok (((d.role?) == R.DIALOG) and ((d.states?).contains S.SHOWING))
+      is_dialog = _tmp260 ?? false
+      if not is_dialog
+        continue
+      mut todo = [(d, 0)]
+      while true
+        _wl261 = pop_front todo
+        if not ((_wl261.is_some))
+          break
+        mut o = ((_wl261.unwrap)).0
+        mut depth = ((_wl261.unwrap)).1
+        if found.length >= 40
+          break
+        _tmp262 = fn () -> Result[(), String]
+          r = o.role?
+          name = (o.name?).trim
+          if ((r == R.PAGE_TAB) or (r == R.LIST_ITEM)) and (not name.is_empty)
+            if (not (found.contains_key name)) and ((o.states?).contains S.SHOWING)
+              found.insert name o
+            return Ok ()
+          if depth < 6
+            for c in ((o.children 80)?).flatten
+              todo.push (c, depth + 1)
+          Ok ()
+        _tmp262
+    found
+
+  ## Open the drawer, press the item called `label`.
+  def click_drawer inout self label:String -> bool
+    before = self.visible_actions
+    if let Some(_ifb263) = before.get label
+      o = _ifb263
+      self.press o
+      return true
+    _le264 = self.trigger
+    if _le264.is_none
+      return false
+    mut trigger = (_le264.unwrap)
+    if not (self.press trigger)
+      return false
+    for _ in 0..15
+      sleep 0.1
+      now = self.visible_actions
+      if let Some(_ifb265) = now.get label
+        mut o = _ifb265
+        sleep 0.2
+        again = self.visible_actions
+        self.press ((again.get label) ?? o)
+        return true
+    self.press trigger
+    false
+
+  def learn_burger inout self -> Result[(), String]
+    self.listen_popups true
+    r = self.learn_burger_inner
+    self.listen_popups false
+    r?
+    if (self.burger.is_none and self.trigger.is_some) and (self.trigger != self.frame)
+      _opt266 = self.frame
+      frame = (if (_opt266.is_some) == true then Ok (_opt266.unwrap) else Err "no frame")?
+      mut acts = self.page_actions frame
+      _ = acts.remove (name_of self.trigger.unwrap).trim
+      if acts.length >= 2
+        self.trigger = self.frame
+        self.read_toolbar
+    Ok ()
+
+  ## Read the whole ☰ in one look: are its items submenus (they
+  ## become the menu bar's menus) or commands (one menu), and every
+  ## submenu's items (three levels), kept in the cache file with the
+  ## app's binary, so the menu bar shows them without opening the ☰ again
+  ## (Claude Desktop: each look flashes its menu and takes a second).
+  def learn_burger_inner inout self -> Result[(), String]
+    DRAWER: Regex = (Regex.new r"(?i)\b(open|show) drawer\b").unwrap
+    before = self.visible_actions
+    _opt267 = self.trigger
+    trigger = (if (_opt267.is_some) == true then Ok (_opt267.unwrap) else Err "no ☰")?
+    drawer = DRAWER.is_match (name_of trigger)
+    menus = if (drawer) == true then None else self.open_burger
+    _le268 = menus
+    if _le268.is_none
+      if (not drawer) and self.learn_ocr
+        return Ok ()
+      self.learn_drawer before
+      return Ok ()
+    mut menus = (_le268.unwrap)
+    root = menus[0]
+    mut labels: Array[String] = []
+    mut subs = 0
+    for c in (self.items_of root).take 60
+      _tmp269 = fn () -> Result[(String, bool), String]
+        st = c.states?
+        if (not (st.contains S.SHOWING)) and (not (st.contains S.VISIBLE))
+          return Ok ("", false)
+        mut l = (split_shortcut (c.name?)).0
+        if l.is_empty
+          l = labelled_by c
+        if l.is_empty
+          l = (label_texts c).next ?? ""
+        sub = ((c.role?) == R.MENU) or ((c.states?).contains S.HAS_POPUP)
+        Ok (l, sub)
+      r = _tmp269 ()
+      mut _mf270 = false
+      if not _mf270
+        if (r.is_ok)
+          mut l = ((r.unwrap)).0
+          mut sub = ((r.unwrap)).1
+          _mf270 = true
+          labels.push l
+          if (sub and true)
+            subs += 1
+      if not _mf270
+        match r
+          Err(_) ->
+            _mf270 = true
+            labels.push ""
+          _ -> ()
+    named = (labels.filter (fn (l:String) = not l.is_empty)).length
+    if (named == 0) and (not self.cache.is_empty)
+      self.close_all [-1]
+      return Ok ()
+    _mx271 = 1
+    _mx272 = named / 2
+    flat = subs < (if (_mx271 > _mx272) == true then _mx271 else _mx272)
+    old = self.cache
+    start: Path = if (flat) == true then [-1] else []
+    mut seen = []
+    self.read_open root start 0 seen None
+    self.close_all [-1]
+    prev_flat = ((self.burger.and_then (fn (b) = b.get "flat")).map (fn (f) = truthy (Some f))) ?? flat
+    if prev_flat == flat
+      for _for273 in old
+        mut p = _for273.0
+        mut items = _for273.1
+        if (not (self.cache.contains_key p)) and (not items.is_empty)
+          self.cache.insert p items
+    self.tree_read = true
+    _ifv275 = do
+      if named > 0
+        labels
+      else
+        _opt274 = self.burger.and_then (fn (b) = b.get "labels")
+        _opt274 ?? labels
+    labels_v: json.Json = _ifv275
+    mut tree = Dict {}
+    entries: Array[(Path, Array[json.Json])] = self.cache.map (fn (_cp0) = (_cp0.0, _cp0.1))
+    for _for276 in entries
+      mut p = _for276.0
+      mut items = _for276.1
+      key = (p.map (fn (x) = "$x")).join ","
+      tree.insert key (json.from_array (items.map (fn (it) = self.saved it)))
+    self.burger = Some (json_map (Dict { "flat": flat, "labels": labels_v, "exe": self.exe, "tree": tree }))
+    mut c = load_cache
+    c.insert self.burger_key (json.from_map self.burger.unwrap)
+    save_cache c
+    Ok ()
+
+  ## GTK 4's popover menus open a submenu in place: the same popover
+  ## slides to a page whose first item is a header with the submenu's
+  ## label (pressing it slides back).
+  def slid self menu:Acc label:String before:Array[String] -> bool
+    items = self.items_of menu
+    mut head: Array[String] = []
+    mut hi: i64 = 0
+    while hi < items.length and hi < 4
+      head.push (self.item_label items[hi])
+      hi += 1
+    ((not items.is_empty) and ((self.item_label items[0]) == label)) and (head != before)
+
+  def sig self m:Acc -> Array[String]
+    items = self.items_of m
+    mut head: Array[String] = []
+    mut hi: i64 = 0
+    while hi < items.length and hi < 4
+      head.push (name_of items[hi])
+      hi += 1
+    head
+
+  ## Read an open menu and, through it, its submenus (opened one after
+  ## the other: opening a sibling closes the one before). A submenu counts
+  ## as opened once a popup shows that wasn't read yet, by object and by
+  ## its first items (Chromium may reuse one, and two submenus can have
+  ## the same items: Claude's Go and View > Split View).
+  def read_open inout self menu:Acc path:Array[i64] level:u32 inout seen:Array[(Acc, Array[String])] r_header:Option[String] -> ()
+    s = self.sig menu
+    seen.push (menu, s)
+    mut kids = self.read menu path
+    if let Some(_ifb277) = r_header
+      h = _ifb277
+      kids.retain fn (k)
+        last = (((k.get "id").and_then (fn (_jv:json.Json) = _jv.as_i64)).and_then (fn (id) = self.paths.get id)).and_then (fn (p:Path) = p.last)
+        not ((last == (Some 0)) and (((k.get "label").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some h)))
+      self.cache.insert path.to_vec kids
+    if level >= 2
+      return ()
+    for it in kids
+      if not (truthy (it.get "submenu"))
+        continue
+      _le278 = ((it.get "id").and_then (fn (_jv:json.Json) = _jv.as_i64)).and_then (fn (id) = self.paths.get id)
+      if _le278.is_none
+        continue
+      mut cpath = (_le278.unwrap)
+      _le279 = self.item_child menu cpath.last.unwrap
+      if _le279.is_none
+        continue
+      mut c = (_le279.unwrap)
+      label = self.item_label c
+      of_menu = self.items_of menu
+      mut labels0: Array[String] = []
+      mut li2: i64 = 0
+      while li2 < of_menu.length and li2 < 4
+        labels0.push (self.item_label of_menu[li2])
+        li2 += 1
+      _call281 = self.popups.map fn (m)
+        _s280 = self.sig m
+        (m, _s280)
+      before: Array[(Acc, Array[String])] = _call281
+      menu_c = menu
+      _tmp282 = fn (s:AtspiMenu) -> Option[Acc]
+        for m in s.popups.rev
+          if m == menu_c
+            if s.gtk4 and (s.slid menu_c label labels0)
+              return Some menu_c
+            continue
+          sm = s.sig m
+          if not (before.any (fn (_cp0) = (m == _cp0.0) and (sm == _cp0.1)))
+            return Some m
+        None
+      test = _tmp282
+      mut sub = None
+      for _ in 0..(if (self.gtk4) == true then 1 else 2)
+        if not (self.act c)
+          break
+        sub = self.wait test (if (self.gtk4) == true then 12 else 25)
+        if sub.is_some
+          break
+      mut _mf283 = false
+      if not _mf283
+        if (sub.is_some)
+          mut s = (sub.unwrap)
+          if (s == menu)
+            _mf283 = true
+            self.read_open menu cpath (level + 1) seen (Some label)
+            if let Some(_ifb284) = self.item_child menu 0
+              back = _ifb284
+              self.act back
+              m = menu
+              _cb285 = fn (s:AtspiMenu)
+                its = s.items_of m
+                mut lbls: Array[String] = []
+                mut ki: i64 = 0
+                while ki < its.length and ki < 4
+                  lbls.push (s.item_label its[ki])
+                  ki += 1
+                if lbls == labels0 then Some () else None
+              self.wait _cb285 12
+      if not _mf283
+        if (sub.is_some)
+          mut s = (sub.unwrap)
+          _mf283 = true
+          self.read_open s cpath (level + 1) seen None
+      if not _mf283
+        if (sub.is_none)
+          _mf283 = true
+          ()
+
+  def saved self it:json.Json -> json.Json
+    mut it = it
+    path: Array[i64] = (((it.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_i64)).and_then (fn (id) = self.paths.get id)) ?? []
+    set it "path" path
+    if let Some(_ifb286) = it.as_object_mut
+      mut m = _ifb286
+      m.remove "id"
+    set it "children" []
+    it
+
+  ## The cached ☰ tree, if it was read from this same app binary.
+  def load_tree inout self -> ()
+    _le287 = (self.burger.and_then (fn (b) = b.get "tree")).filter (fn (t) = truthy (Some t))
+    if _le287.is_none
+      return ()
+    mut tree = (_le287.unwrap)
+    _ifl288 = tree
+    if (_ifl288.as_object.is_some)
+      mut tree = (_ifl288.as_object.unwrap)
+      for _for289 in tree
+        mut key = _for289.0
+        mut items = _for289.1
+        _ifv292 = do
+          if key.is_empty
+            []
+          else
+            _call291 = (key.split ",").map fn (x)
+              _prs290 = x.trim.parse[i64]
+              (if (_prs290.is_some) == true then Ok (_prs290.unwrap) else Err "parse error") ?? 0
+            _call291
+        path: Path = _ifv292
+        _call294 = (items.as_array ?? []).map fn (it_in:json.Json)
+          mut it = it_in
+          _call293 = ((it.get_opt "path").and_then (fn (_jv:json.Json) = _jv.as_array)).map fn (a:Array[json.Json])
+            a.filter_map (fn (_jv:json.Json) = _jv.as_i64)
+          p: Path = _call293 ?? Path ""
+          id = self.nid p
+          set it "id" id
+          it
+        items: Array[json.Json] = _call294
+        self.cache.insert path items
+    self.tree_read = ((self.burger.and_then (fn (b) = b.get "exe")).and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some self.exe)
+    if not self.tree_read
+      self.refreshed = None
+
+  ## A click found the cache out of date: read again on the next
+  ## open. What's known stays shown (and on disk) until then: never a
+  ## "…" in its place.
+  def forget_tree inout self -> ()
+    self.refreshed = None
+
+  def exe self -> String
+    ((fs.read_link "/proc/${self.pid}/exe").map (fn (p) = p)) ?? ""
+
+  def click inout self nid:i64 -> ()
+    path = self.paths.get nid
+    if ((self.kind == (Some Kind.OcrBar)) and path.is_some) and (not self.busy)
+      self.busy = true
+      self.probe true
+      self.ocr_click path.unwrap
+      self.probe false
+      self.busy = false
+      return ()
+    if (hearth_common.env "HEARTH_OCR_DEBUG").is_some
+      err "click $nid: path $path, kind ${self.kind}, busy ${self.busy}"
+    _le295 = path.filter (fn (p) = not p.is_empty)
+    if _le295.is_none
+      return ()
+    mut path = (_le295.unwrap)
+    _le296 = self.kind
+    if _le296.is_none
+      return ()
+    mut kind = (_le296.unwrap)
+    if (path.length < 2) and (kind != Kind.Kept)
+      return ()
+    if kind == Kind.Kept
+      if let Some(_ifb297) = (self.node path).filter (fn (o) = (path.length < 2) or (not (o.name ?? "").is_empty))
+        o = _ifb297
+        self.act o
+        return ()
+      if path.length >= 2
+        if let Some(_ifb298) = self.node path[:1]
+          top = _ifb298
+          self.act top
+          p2 = path
+          _cb299 = fn (me:AtspiMenu)
+            (me.node p2).filter (fn (o:Acc) = not (o.name ?? "").is_empty)
+          _ifl300 = self.wait _cb299 75
+          if (_ifl300.is_some)
+            mut it = (_ifl300.unwrap)
+            self.act it
+      return ()
+    if ((kind == Kind.Burger) and (self.trigger.is_some_and holds_items)) and (path[:1] == [-1])
+      t = self.trigger.unwrap
+      if let Some(_ifb301) = self.item_child t path.last.unwrap
+        c = _ifb301
+        self.act c
+      return ()
+    if self.busy
+      return ()
+    if (kind == Kind.Burger) and (self.bflag "ocr")
+      self.busy = true
+      self.probe true
+      self.click_ocr nid
+      self.probe false
+      self.busy = false
+      return ()
+    parent: Path = path[:path.length - 1].to_vec
+    if (kind == Kind.Burger) and (self.bflag "drawer")
+      _call302 = (self.cache.get parent).and_then fn (v:Array[json.Json])
+        v.find fn (k:json.Json)
+          ((k.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_i64)) == (Some nid)
+      _call305 = _call302.map fn (k:json.Json)
+        _mv304 = do
+          _m303 = ((k.get_opt "name").and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (n:String) = not n.is_empty)
+          match _m303
+            Some(n) -> n
+            None -> ((k.get_opt "label").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+        _mv304
+      mut want: Option[String] = _call305
+      if want.is_some and not want.unwrap.is_empty
+        mut want_s = want.unwrap
+        self.busy = true
+        self.probe true
+        if not (self.click_drawer want_s)
+          self.forget_tree
+        self.probe false
+        self.busy = false
+      return ()
+    self.busy = true
+    self.probe true
+    mut want: Option[String] = None
+    for k in ((self.cache.get parent).map (fn (_v) = _v)) ?? []
+      if ((k.get "id").and_then (fn (_jv:json.Json) = _jv.as_i64)) == (Some nid)
+        want = ((k.get "label").and_then (fn (_jv:json.Json) = _jv.as_str)).map (fn (_x) = "$_x")
+    menu = self.open_chain parent
+    c = menu.and_then (fn (m) = self.item_child m path.last.unwrap)
+    name = (c.map (fn (c) = self.item_label c)) ?? ""
+    if (hearth_common.env "HEARTH_OCR_DEBUG").is_some
+      err "click $nid path $path: menu ${menu.is_some}, item $name, want $want"
+    mut _mf307 = false
+    if not _mf307
+      if (c.is_some)
+        mut c = (c.unwrap)
+        if (want.is_none_or (fn (w:String) = w == name))
+          _mf307 = true
+          if self.toolkit == "AccessKit"
+            sleep 0.4
+          if ((kind == Kind.Web) and (c.role.ok == (Some R.PUSH_BUTTON))) and (self.act c)
+            ()
+          else
+            self.press c
+          self.burger_open = false
+    if not _mf307
+      _mf307 = true
+      self.close_all path
+      if kind == Kind.Burger
+        self.forget_tree
+    self.probe false
+    self.busy = false
+
+  def ocr_click_at self x:f64 y:f64 -> bool
+    arbor ["click-window", "--id", "${self.window}", "--x", "${_ben_fmt_float x 1}", "--y", "${_ben_fmt_float y 1}", "--geometry"]
+
+  ## Open title i, read its menu, close it again.
+  def ocr_keys self keys:String -> bool
+    _mv314 = do
+      _so308 = keys
+      _dlm309 = " "
+      _soi310 = str_index_of _so308 _dlm309
+      _ms311 = if _soi310 >= 0 then Some (_so308[0:_soi310], _so308[(_soi310 + _dlm309.length):]) else None
+      mut _mf312 = false
+      mut _mres313 = None
+      if not _mf312
+        if (_ms311.is_some)
+          mut f = ((_ms311.unwrap)).0
+          mut r = ((_ms311.unwrap)).1
+          if (f == "F10")
+            _mf312 = true
+            _mres313 = Some ((f, Some r))
+      if not _mf312
+        _mf312 = true
+        _mres313 = Some ((keys, None))
+      _mres313.unwrap
+    (first, rest) = _mv314
+    w = "${self.window}"
+    if not (arbor ["send-keys", "--id", w, "--keys", first])
+      return false
+    match rest
+      Some(r) ->
+        sleep 0.5
+        (r.split " ").all fn (k)
+          ok = arbor ["send-keys", "--id", w, "--keys", k]
+          sleep 0.12
+          ok
+      None ->
+        true
+
+  ## The keys that open title i's menu from the keyboard: F10 opens the
+  ## first menu (Swing, WinForms, GTK, Qt), Right moves along the bar.
+  def ocr_menu_keys self i:i64 -> String
+    en = (self.ocrbar.map (fn (b:OcrBar) = b.title_enabled)) ?? []
+    rights = ((0..(trunc_i64 i)).filter (fn (m) = (en.get m) != (Some false))).length
+    (["F10"].chain ((0..rights).map (fn (_) = "Right"))).join " "
+
+  ## Open title i, read its menu, close it again.
+  def ocr_read inout self i:i64 -> ()
+    debug = (hearth_common.env "HEARTH_OCR_DEBUG").is_some
+    lres = Session.new self.window
+    if lres.is_err
+      return ()
+    mut ses = lres.unwrap
+    rres = ses.rows None
+    if rres.is_none
+      return ()
+    mut before = rres.unwrap.0
+    t_opt = self.ocrbar.map (fn (b:OcrBar) = b.titles[trunc_i64 i].1)
+    if t_opt.is_none
+      return ()
+    mut (x, y) = t_opt.unwrap
+    keyboard = self.ocrbar.is_some_and (fn (b:OcrBar) = b.keyboard)
+    mut found: Array[ocr.Found] = []
+    mut size: Option[(i64, i64)] = None
+    mut rr: (Array[ocr.Found], Option[(i64, i64)]) = ([], None)
+    if not keyboard
+      if not (self.ocr_click_at x y)
+        if debug
+          err "ocr: click on title $i at ($x, $y) failed"
+        return ()
+      sleep 0.6
+      rr = ses.read_popup_below before (Some (y + 10.0)) (Some (x - 40.0))
+      found = rr.0
+      size = rr.1
+      if found.is_empty
+        sleep 1.0
+        rr = ses.read_popup_below before (Some (y + 10.0)) (Some (x - 40.0))
+        found = rr.0
+        size = rr.1
+    mut by_keys = false
+    if found.is_empty
+      if not keyboard
+        self.ocr_keys "Escape"
+        sleep 0.3
+      greyed = self.ocrbar.is_some_and (fn (b:OcrBar) = (b.title_enabled.get (trunc_i64 i)) == (Some false))
+      if (not greyed) and (self.ocr_keys (self.ocr_menu_keys i))
+        by_keys = true
+        sleep 0.8
+        rr = ses.read_popup_below before (Some (y + 10.0)) (Some (x - 40.0))
+        found = rr.0
+        size = rr.1
+        if found.is_empty
+          sleep 1.0
+          rr = ses.read_popup_below before (Some (y + 10.0)) (Some (x - 40.0))
+          found = rr.0
+          size = rr.1
+    looks = ses.last_enabled
+    if debug
+      _fmt318 = if by_keys then " by keys" else ""
+      err "ocr: title $i at ($x, $y)$_fmt318: $found enabled $looks"
+    mut k: f64 = 1.0
+    if size.is_some
+      ws_opt = ocr.window_size self.window
+      if ws_opt.is_some
+        sz = size.unwrap
+        ws = ws_opt.unwrap
+        if ws.0 != 0.0
+          k = (sz.0 as f64) / ws.0
+    if self.ocrbar.is_some
+      mut bar = self.ocrbar.unwrap
+      names: Set[String] = bar.titles.map (fn (_cp0) = ocr.norm _cp0.0)
+      call324 = found.enumerate.filter fn (_cp0)
+        l = _cp0.1.0
+        (not (names.contains (ocr.norm l))) and ((l.split_whitespace.filter (fn (w:String) = names.contains (ocr.norm w))).length < 2)
+      mut items: Array[(String, String, (f64, f64))] = []
+      mut enabled: Array[bool] = []
+      for cp in call324
+        n = cp.0
+        f = cp.1
+        items.push (f.0, f.1, (f.2.0 / k, f.2.1 / k))
+        enabled.push ((looks.get n) ?? true)
+      if by_keys and (not items.is_empty)
+        bar.keyboard = true
+      bar.items.insert i items
+      bar.enabled.insert i enabled
+    if by_keys
+      self.ocr_keys "Escape Escape"
+    else
+      self.ocr_click_at x y
+
+  def ocr_click inout self path:Array[i64] -> ()
+    if path.length != 2
+      return ()
+    (i, j) = (path[0], path[1])
+    _le326 = self.ocrbar
+    if _le326.is_none
+      return ()
+    mut bar = (_le326.unwrap)
+    if bar.keyboard
+      en = (bar.enabled.get i) ?? []
+      n = ((bar.items.get i).map (fn (_x) = _x.length)) ?? 0
+      if ((trunc_i64 j) >= n) or ((en.get (trunc_i64 j)) == (Some false))
+        return ()
+      downs = ((0..=(trunc_i64 j)).filter (fn (m) = (en.get m) != (Some false))).length
+      _fmt327 = ["Down"; downs].join " "
+      keys = "${self.ocr_menu_keys i} $_fmt327 Return"
+      self.ocr_keys keys
+      return ()
+    _le328 = (bar.items.get i).and_then (fn (its:Array[ocr.Found]) = its.get (trunc_i64 j))
+    if _le328.is_none
+      return ()
+    mut label = ((_le328.unwrap)).0
+    mut ix = (((_le328.unwrap)).2).0
+    mut iy = (((_le328.unwrap)).2).1
+    _le329 = (bar.titles.get (trunc_i64 i)).map (fn (t:(String, (f64, f64))) = t.1)
+    if _le329.is_none
+      return ()
+    mut x = ((_le329.unwrap)).0
+    mut y = ((_le329.unwrap)).1
+    _le330 = Session.new self.window
+    if _le330.is_err
+      return ()
+    mut ses = (_le330.unwrap)
+    if not (self.ocr_click_at x y)
+      return ()
+    sleep 0.5
+    mut ok = false
+    if let Some(_ifb331) = ses.shot
+      p = _ifb331
+      if let Ok(_ifb332) = ocr.read_png p
+        g = _ifb332
+        _mv336 = do
+          _ms333 = ocr.window_size self.window
+          mut _mf334 = false
+          mut _mres335: Option[f64] = None
+          if not _mf334
+            if (_ms333.is_some)
+              mut ww = ((_ms333.unwrap)).0
+              if (ww != 0.0)
+                _mf334 = true
+                _mres335 = Some (((trunc_i64 g.w) as f64) / ww)
+          if not _mf334
+            _mf334 = true
+            _mres335 = Some (1.0)
+          _mres335.unwrap
+        k = _mv336
+        _mx337 = 0.0
+        _mx338 = (ix - 260.0) * k
+        _mx339 = 0.0
+        _mx340 = (iy - 14.0) * k
+        _mn341 = (trunc_i64 g.w) as f64
+        _mn342 = (ix + 260.0) * k
+        _mn343 = (trunc_i64 g.h) as f64
+        _mn344 = (iy + 14.0) * k
+        bx = ((trunc_i32 (if (_mx337 > _mx338) == true then _mx337 else _mx338)) as i64, (trunc_i32 (if (_mx339 > _mx340) == true then _mx339 else _mx340)) as i64, (trunc_i32 (if (_mn341 < _mn342) == true then _mn341 else _mn342)) as i64, (trunc_i32 (if (_mn343 < _mn344) == true then _mn343 else _mn344)) as i64)
+        ok = ((ocr.ocr_rows p (Some bx)) ?? "").any (fn (r) = ocr.same_text label r.text)
+    if not ok
+      self.ocr_click_at x y
+      if let Some(_ifb345) = self.ocrbar
+        mut b = _ifb345
+        _ = b.items.remove i
+      return ()
+    self.ocr_click_at ix iy
+
+
+def round1 x:f64 -> f64
+  (math_round (x * 10.0)) / 10.0
+
+def json_map v:json.Json -> Map[String, json.Json]
+  _mv349 = do
+    _ms346 = v
+    mut _mf347 = false
+    mut _mres348: Option[Map[String, json.Json]] = None
+    if not _mf347
+      if (_ms346.as_object.is_some)
+        mut m = (_ms346.as_object.unwrap)
+        _mf347 = true
+        _mres348 = Some (m)
+    if not _mf347
+      _mf347 = true
+      _mres348 = Some (Dict {})
+    _mres348.unwrap
+  _mv349
+
+## Titles that open something. Enpass keeps a hidden Qt menu bar of empty
+## shells (File… Help, each a childless "menu bar" with no action): shown,
+## every title opened onto the "…" placeholder.
+def has_titles mb:Acc -> bool
+  _tmp352 = fn () -> Result[bool, String]
+    n = mb.child_count?
+    _mn350 = 30
+    for i in 0..(if (n < _mn350) == true then n else _mn350)
+      _le351 = (mb.child i)?
+      if _le351.is_none
+        continue
+      mut c = (_le351.unwrap)
+      if (is_title (c.name?)) and (openable c)
+        return Ok true
+    Ok false
+  _tmp352 ?? false
+
+## A menu, a menu item, something with children or with an action.
+## Unknown (an error asking): openable, as before.
+def openable o:Acc -> bool
+  _tmp353 = fn () -> Result[bool, String]
+    r = o.role?
+    if ((r == R.MENU) or (r == R.MENU_ITEM)) or ((o.child_count?) > 0)
+      return Ok true
+    Ok ((o.n_actions ?? 0) > 0)
+  _tmp353 ?? true
+
+## A container whose children are mostly titled menus, one of them a
+## standard title (File, Edit, View...): a menu bar in all but role.
+def is_menu_row o:Acc r:u32 -> bool
+  if (r == R.MENU) or (r == R.MENU_BAR) or (r == R.MENU_ITEM)
+    return false
+  _tmp354 = fn () -> Result[Option[(i64, Array[String])], String]
+    n = o.child_count?
+    if not ((n >= 3) and (n <= 30))
+      return Ok None
+    mut names = []
+    for c in ((o.children (trunc_i64 n))?).flatten
+      if (c.role?) == R.MENU
+        nm = c.name?
+        if is_title nm
+          names.push nm
+    Ok (Some (trunc_i64 n, names))
+  menus = _tmp354
+  _le355 = menus
+  if not (((_le355.is_ok) and ((_le355.unwrap).is_some)))
+    return false
+  mut n = (((_le355.unwrap).unwrap)).0
+  mut names = (((_le355.unwrap).unwrap)).1
+  std = names.any (fn (x) = STD_TITLES.contains (x.trim.to_lower.replace "_" ""))
+  ((names.length >= 3) and ((names.length * 2) >= n)) and std
+
+## A menu bar of buttons: a "menu" container (not inside another
+## menu) of mostly titled buttons, one a standard title (File, Edit,
+## View...). AccessKit's egui menu bar looks like this.
+def is_button_menu_row o:Acc r:u32 -> bool
+  if r != R.MENU
+    return false
+  _tmp358 = fn () -> Result[Option[(i64, Array[String])], String]
+    if let Some(_ifb356) = o.parent?
+      p = _ifb356
+      _ms357 = p.role?
+      if (_ms357 == R.MENU) or (_ms357 == R.MENU_ITEM) or (_ms357 == R.PUSH_BUTTON)
+        return Ok None
+    n = o.child_count?
+    if not ((n >= 3) and (n <= 30))
+      return Ok None
+    mut names = []
+    for c in ((o.children (trunc_i64 n))?).flatten
+      if (c.role?) == R.PUSH_BUTTON
+        nm = c.name?
+        if is_title nm
+          names.push nm
+    Ok (Some (trunc_i64 n, names))
+  btns = _tmp358
+  _le359 = btns
+  if not (((_le359.is_ok) and ((_le359.unwrap).is_some)))
+    return false
+  mut n = (((_le359.unwrap).unwrap)).0
+  mut names = (((_le359.unwrap).unwrap)).1
+  std = names.any (fn (x) = STD_TITLES.contains x.trim.to_lower)
+  ((names.length >= 3) and ((names.length * 2) >= n)) and std
+
+## Unwrap a title button directly or inside a single-button section/panel
+## wrapper (HTML custom menu bars where each menu button sits in its own <div>).
+def unwrap_title_btn o:Acc -> Option[Acc]
+  r = o.role.ok?
+  if r == R.PUSH_BUTTON
+    return Some o
+  if (r == R.SECTION) or (r == R.PANEL)
+    n = o.child_count.ok?
+    if (n >= 1) and (n <= 2)
+      _ifl360 = o.child 0
+      if ((_ifl360.is_ok) and ((_ifl360.unwrap).is_some))
+        mut c = ((_ifl360.unwrap).unwrap)
+        if c.role.ok == (Some R.PUSH_BUTTON)
+          return Some c
+  None
+
+## A custom HTML/React top menu bar inside a web document (Antigravity):
+## a section/panel container near the top of the window whose children are
+## titled buttons (or single-button section wrappers) on one horizontal row,
+## with at least one standard menu title (View, Window, File, Edit, Help...).
+def is_web_button_menu_row o:Acc r:u32 -> bool
+  if not ((r == R.SECTION) or (r == R.PANEL))
+    return false
+  _tmp363 = fn () -> Result[Option[(i64, Array[String])], String]
+    n = o.child_count?
+    if not ((n >= 3) and (n <= 12))
+      return Ok None
+    mut names = []
+    mut ys = []
+    for c in ((o.children (trunc_i64 n))?).flatten
+      if let Some(_ifb361) = unwrap_title_btn c
+        btn = _ifb361
+        if not ((btn.states?).contains S.SHOWING)
+          continue
+        nm = btn.name?
+        if is_title nm
+          if let Ok(_ifb362) = btn.extents
+            e = _ifb362
+            if (((e.y >= 0) and (e.y < 100)) and (e.height > 8)) and (e.height < 60)
+              ys.push e.y
+              names.push nm
+    if ys.length < 3
+      return Ok None
+    min_y = ys.min.unwrap
+    max_y = ys.max.unwrap
+    if (max_y - min_y) > 12
+      return Ok None
+    Ok (Some (trunc_i64 n, names))
+  btns = _tmp363
+  _le364 = btns
+  if not (((_le364.is_ok) and ((_le364.unwrap).is_some)))
+    return false
+  mut n = (((_le364.unwrap).unwrap)).0
+  mut names = (((_le364.unwrap).unwrap)).1
+  std = names.any (fn (x) = STD_TITLES.contains (x.trim.to_lower.replace "_" ""))
+  ((names.length >= 3) and ((names.length * 2) >= n)) and std
+
+struct Timers
+  _0: Array[(i64, u64, Timer)]
+
+def Timers _0:Array[(i64, u64, Timer)] -> Timers
+  Timers { _0 }
+
+impl Timers
+  def add inout self delay:f64 serial:u64 t:Timer -> ()
+    _mx365 = 0.0
+    self._0.push ((os_monotonic_ms ()) + (trunc_i64 ((if (delay > _mx365) == true then delay else _mx365) * 1000.0)), serial, t)
+
+
+def int_of v:Option[json.Json] -> i64
+  (util.as_int v) ?? 0
+
+struct State
+  current: Option[AtspiMenu]
+  timers: Timers
+  serial: u64
+
+def handle inout st:State line:String -> ()
+  _le366 = json.try_parse line
+  if _le366.is_err
+    return ()
+  mut c = (_le366.unwrap)
+  cmd = ((c.get "cmd").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  _tmp367 = fn (k:String)
+    ((c.get k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  mut _mf368 = false
+  if not _mf368
+    if (cmd == "watch")
+      _mf368 = true
+      if let Some(_ifb369) = st.current
+        mut cur = _ifb369
+        _ca370 = do
+          mut k: String = "key"
+          ((c.get k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+        if (cur.key == _ca370) and cur.kind.is_some
+          cur.emit
+          return ()
+        cur.alive = false
+      st.serial += 1
+      _ca371 = do
+        mut k: String = "key"
+        ((c.get k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+      _ca372 = do
+        mut k: String = "title"
+        ((c.get k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+      st.current = Some (AtspiMenu.new st.serial _ca371 _ca372 (int_of (c.get "pid")) (int_of (c.get "window")) st.timers)
+  if not _mf368
+    if (cmd == "unwatch")
+      _mf368 = true
+      if let Some(_ifb373) = st.current
+        mut cur = _ifb373
+        cur.alive = false
+      st.current = None
+  if not _mf368
+    if (cmd == "open")
+      if (st.current.is_some)
+        _mf368 = true
+        if let Some(_ifb374) = util.as_int (c.get "id")
+          id = _ifb374
+          _let375 = st
+          mut current = _let375.current
+          mut timers = _let375.timers
+          current.unwrap.open id timers
+        else
+          err "'id'"
+  if not _mf368
+    if (cmd == "click")
+      if (st.current.is_some)
+        _mf368 = true
+        if let Some(_ifb376) = util.as_int (c.get "id")
+          id = _ifb376
+          st.current.unwrap.click id
+        else
+          err "'id'"
+  if not _mf368
+    if (cmd == "engaged")
+      _mf368 = true
+      ENGAGED.set (truthy (c.get "on"))
+      if ENGAGED.get
+        if let Some(_ifb377) = st.current
+          cur = _ifb377
+          cur.engaged
+  if not _mf368
+    _mf368 = true
+    ()
+
+pub def main _args:Array[String] -> Result[i32, String]
+  _ = libc.prctl libc.PR_SET_PDEATHSIG libc.SIGTERM 0 0 0
+  _ch378 = make_chan[Option[String]] 0
+  (tx, rx) = (_ch378, _ch378)
+  _sp381 = fn ()
+    stdin = fs.stdin
+    mut lock = stdin
+    mut buf = []
+    while true
+      buf.clear
+      _m379 = lock.read_until 10 buf
+      mut _mf380 = false
+      if not _mf380
+        if ((_m379.is_ok) and ((_m379.unwrap) == 0))
+          _mf380 = true
+          break
+      if not _mf380
+        match _m379
+          Err(_) ->
+            _mf380 = true
+            break
+          _ -> ()
+      if not _mf380
+        if (_m379.is_ok)
+          if (buf.last == (Some 10))
+            _mf380 = true
+            if (tx.send (Some buf[:buf.length - 1])).is_err
+              return ()
+      if not _mf380
+        if (_m379.is_ok)
+          _mf380 = true
+          break
+    tx.send None
+    ()
+  spawn _sp381
+  mut st = State { current: None, timers: Timers [], serial: 0 }
+  while true
+    now = os_monotonic_ms ()
+    due: Array[(u64, Timer)] = (st.timers._0.filter (fn (t:(i64, u64, Timer)) = t.0 <= now)).map (fn (t:(i64, u64, Timer)) = (t.1, t.2))
+    st.timers._0.retain (fn (t) = t.0 > now)
+    for _for382 in due
+      mut serial = _for382.0
+      mut t = _for382.1
+      guarded fn ()
+        _let383 = st
+        mut current = _let383.current
+        mut timers = _let383.timers
+        if let Some(_ifb384) = current.filter (fn (c) = c.serial == serial)
+          mut cur = _ifb384
+          match t
+            Timer.Find(a) ->
+              cur.find a timers
+            Timer.TryOcr(a, u) ->
+              cur.try_ocr_bar a u timers
+            Timer.Open(nid) ->
+              cur.open nid timers
+        else
+          ()
+    now2 = os_monotonic_ms ()
+    mut next_t: Option[i64] = None
+    for t in st.timers._0
+      if next_t.is_none or t.0 < next_t.unwrap
+        next_t = Some t.0
+    mut msg_opt: Option[Option[String]] = None
+    if next_t.is_some
+      mut w = next_t.unwrap - now2
+      if w < 0
+        w = 0
+      msg_opt = rx.recv_timeout w
+      if msg_opt.is_none
+        continue
+    else
+      rc_v = rx.recv
+      if rc_v.is_none
+        break
+      msg_opt = Some rc_v
+    msg = msg_opt.unwrap
+    _le394 = msg
+    if _le394.is_none
+      return Ok 0
+    mut line = (_le394.unwrap)
+    guarded (fn () = handle st line)
+  ()
+
+## A command or timer that fails is reported, not the end of the reader.
+def guarded f:fn () -> () -> ()
+  f ()
