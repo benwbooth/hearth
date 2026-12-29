@@ -211,11 +211,13 @@ Scope {
                                 width: parent.width
                                 height: hitCol.implicitHeight + 12
                                 hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
                                 onClicked: root.openResult(modelData)
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: Theme.radius
                                     color: hit.containsMouse ? Theme.hover : "transparent"
+                                    Behavior on color { ColorAnimation { duration: 90 } }
                                 }
                                 Column {
                                     id: hitCol
@@ -240,12 +242,14 @@ Scope {
                                 width: parent.width
                                 height: 34
                                 hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
                                 onClicked: root.pane = modelData.id
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: Theme.radius
                                     color: root.pane === navItem.modelData.id ? Theme.accent
                                          : navItem.containsMouse ? Theme.hover : "transparent"
+                                    Behavior on color { ColorAnimation { duration: 90 } }
                                 }
                                 Row {
                                     x: 10
@@ -386,13 +390,15 @@ Scope {
                                 required property var modelData
                                 width: 22
                                 height: 22
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
                                 onClicked: Settings.set("appearance.accent", modelData)
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 11
                                     color: sw.modelData
-                                    border.width: Settings.appearance.accent === sw.modelData ? 3 : 0
-                                    border.color: Theme.fg
+                                    border.width: Settings.appearance.accent === sw.modelData ? 3 : sw.containsMouse ? 2 : 0
+                                    border.color: Settings.appearance.accent === sw.modelData ? Theme.fg : Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0.65)
                                 }
                             }
                         }

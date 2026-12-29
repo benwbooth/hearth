@@ -32,8 +32,9 @@ MouseArea {
     Rectangle {
         anchors.fill: parent
         radius: Theme.radius
-        color: root.listening ? Theme.accentDim : root.containsMouse ? Theme.hover : Theme.bgRaised
-        border.color: root.listening ? Theme.accent : Theme.border
+        color: root.listening ? Theme.accentDim : root.containsMouse ? Theme.buttonHover : Theme.bgRaised
+        border.color: root.listening ? Theme.accent : (root.containsMouse ? Theme.buttonHoverBorder : Theme.border)
+        Behavior on color { ColorAnimation { duration: 90 } }
     }
     Label {
         id: lbl

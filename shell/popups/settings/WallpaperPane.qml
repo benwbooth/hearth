@@ -183,8 +183,8 @@ ColumnLayout {
                 anchors.fill: parent
                 radius: 6
                 color: Theme.bgAlt
-                border.width: pane.view && pane.view.meta && pane.view.meta.item && pane.view.meta.item.id === hd.modelData.id ? 2 : 0
-                border.color: Theme.accent
+                border.width: pane.view && pane.view.meta && pane.view.meta.item && pane.view.meta.item.id === hd.modelData.id ? 2 : hd.containsMouse ? 1 : 0
+                border.color: pane.view && pane.view.meta && pane.view.meta.item && pane.view.meta.item.id === hd.modelData.id ? Theme.accent : Theme.buttonHoverBorder
                 clip: true
                 Image {
                     anchors.fill: parent
@@ -460,9 +460,9 @@ ColumnLayout {
             width: parent.width
             height: 84
             radius: 9
-            color: tile.action ? "transparent" : Theme.bgAlt
-            border.width: tile.tspec && pane.isCurrent(tile.tspec) ? 3 : 1
-            border.color: tile.tspec && pane.isCurrent(tile.tspec) ? Theme.accent : tile.action ? Theme.fgDim : Theme.border
+            color: tile.action ? (tile.containsMouse ? Theme.hover : "transparent") : Theme.bgAlt
+            border.width: tile.tspec && pane.isCurrent(tile.tspec) ? 3 : tile.containsMouse ? 2 : 1
+            border.color: tile.tspec && pane.isCurrent(tile.tspec) ? Theme.accent : tile.containsMouse ? Theme.buttonHoverBorder : tile.action ? Theme.fgDim : Theme.border
             clip: true
             Image {
                 anchors.fill: parent
@@ -493,11 +493,14 @@ ColumnLayout {
                 name: tile.icon || "preferences-desktop-wallpaper"
             }
             MouseArea {
+                id: rmBtn
                 visible: tile.removable && tile.containsMouse
                 anchors { top: parent.top; right: parent.right; margins: 4 }
                 width: 20; height: 20
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
                 onClicked: tile.removeRequested()
-                Rectangle { anchors.fill: parent; radius: 10; color: Qt.rgba(0, 0, 0, 0.6) }
+                Rectangle { anchors.fill: parent; radius: 10; color: rmBtn.containsMouse ? Theme.bad : Qt.rgba(0, 0, 0, 0.6) }
                 Label { anchors.centerIn: parent; text: "×"; color: "white" }
             }
         }

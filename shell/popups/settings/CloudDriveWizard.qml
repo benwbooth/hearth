@@ -347,16 +347,25 @@ ColumnLayout {
             }
         }
         MouseArea {
+            id: advBtn
             visible: wiz.advancedOptions.length > 0
             Layout.fillWidth: true
             implicitHeight: 26
+            hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: wiz.showAdvanced = !wiz.showAdvanced
+            Rectangle {
+                anchors.fill: parent
+                radius: Theme.radius
+                color: advBtn.containsMouse ? Theme.hover : "transparent"
+                Behavior on color { ColorAnimation { duration: 90 } }
+            }
             Row {
+                x: 6
                 spacing: 6
                 anchors.verticalCenter: parent.verticalCenter
                 Icon { implicitSize: 12; name: wiz.showAdvanced ? "arrow-down" : "arrow-right"; anchors.verticalCenter: parent.verticalCenter }
-                Label { text: "Advanced settings (" + wiz.advancedOptions.length + "): leave them as they are unless you know you need one"; color: Theme.fgDim }
+                Label { text: "Advanced settings (" + wiz.advancedOptions.length + "): leave them as they are unless you know you need one"; color: advBtn.containsMouse ? Theme.fg : Theme.fgDim }
             }
         }
         SettingsGroup {

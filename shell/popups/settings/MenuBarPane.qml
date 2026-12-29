@@ -349,8 +349,17 @@ ColumnLayout {
                 width: 26
                 height: parent.height
                 hoverEnabled: true
+                cursorShape: row.hasOptions ? Qt.PointingHandCursor : Qt.ArrowCursor
                 enabled: row.hasOptions
                 onClicked: row.expanded = !row.expanded
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 24
+                    height: 24
+                    radius: Theme.radius
+                    color: row.hasOptions && more.containsMouse ? Theme.hover : "transparent"
+                    Behavior on color { ColorAnimation { duration: 90 } }
+                }
                 Label {
                     anchors.centerIn: parent
                     visible: row.hasOptions
