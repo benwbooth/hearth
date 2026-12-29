@@ -45,14 +45,19 @@ IconImage {
         const d = w && w.screen ? w.screen.devicePixelRatio : root.Screen.devicePixelRatio;
         return d > 0 ? d : 1;
     }
-    readonly property bool themeName: name !== "" && !name.startsWith("data:") && !name.startsWith("/") && !name.includes("://")
+    readonly property string resolvedName: (
+        name === "help-contents" || name === "help-contents-symbolic" ||
+        name === "help-browser" || name === "help-browser-symbolic" ||
+        name === "system-help" || name === "system-help-symbolic"
+    ) ? "help-about" : name
+    readonly property bool themeName: resolvedName !== "" && !resolvedName.startsWith("data:") && !resolvedName.startsWith("/") && !resolvedName.includes("://")
     // The Breeze design size whose points are whole, nearest to the wanted
     // size (0: none; then the nearest design size through Qt's lookup).
     readonly property int filePx: {
         if (crispSize <= 0 || !themeName || !IconIndex.loaded) return 0;
         const px = crispSize * dpr;
         let best = 0;
-        for (const d of IconIndex.sizes(name, Theme.dark)) {
+        for (const d of IconIndex.sizes(resolvedName, Theme.dark)) {
             const pt = d / dpr;
             if (Math.abs(pt - Math.round(pt)) > 0.01) continue;
             if (!best || Math.abs(d - px) < Math.abs(best - px)) best = d;
@@ -94,7 +99,7 @@ IconImage {
     onVisibleChanged: if (crispPx > 0) Qt.callLater(snap)
     Component.onCompleted: if (crispPx > 0) Qt.callLater(snap)
     source: {
-        const n = root.name;
+        const n = root.resolvedName;
         if (!n) return Quickshell.iconPath(root.fallback, true);
         if (n.startsWith("data:")) return n;
         if (n.startsWith("/") || n.includes("://")) return n.startsWith("/") ? "file://" + n : n;
