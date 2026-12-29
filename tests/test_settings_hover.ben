@@ -1,0 +1,129 @@
+## Repeatable pure-BenLang hover highlight pixel-delta verification test
+## for Hearth Settings (Segmented, Swatch, Sidebar Nav, Toggle, PushButton)
+## plus Cairn SettingsSheet (PushButton primary/secondary) and Canopy non-flat GButton.
+##
+## Runs 100% offscreen via UIPROBE_SCRIPT with isolated XDG directories — never opens
+## windows on the live desktop.
+##
+## Build & run:
+##   /home/ben/src/benos/out/ben lang build tests/test_settings_hover.ben -o /tmp/test_settings_hover
+##   /tmp/test_settings_hover
+
+import fs
+import image
+import process
+
+struct Rect
+  x0: i64
+  y0: i64
+  x1: i64
+  y1: i64
+
+struct DiffStats
+  changed_px: i64
+  max_delta: i64
+  mean_luma_delta: f64
+
+def abs_i64 v:i64 -> i64 = if v < 0 then -v else v
+
+def load_png path:String -> Result[image.DynamicImage, String]
+  match fs.read_bytes path
+    Err(e) -> Err "read $path failed: $e"
+    Ok(bs) -> image.load_from_memory bs
+
+def diff_rect img_a:image.DynamicImage img_b:image.DynamicImage r:Rect -> DiffStats
+  w = img_a.width_val
+  h = img_a.height_val
+  x0 = if r.x0 < 0 then 0 else r.x0
+  y0 = if r.y0 < 0 then 0 else r.y0
+  x1 = if r.x1 > w then w else r.x1
+  y1 = if r.y1 > h then h else r.y1
+  mut changed: i64 = 0
+  mut max_d: i64 = 0
+  mut sum_luma: f64 = 0.0
+  mut count: i64 = 0
+  mut y = y0
+  while y < y1
+    mut x = x0
+    while x < x1
+      idx = (y * w + x) * 3
+      ra = img_a.pixels[idx] as i64
+      ga = img_a.pixels[idx + 1] as i64
+      ba = img_a.pixels[idx + 2] as i64
+      rb = img_b.pixels[idx] as i64
+      gb = img_b.pixels[idx + 1] as i64
+      bb = img_b.pixels[idx + 2] as i64
+      dr = abs_i64 (rb - ra)
+      dg = abs_i64 (gb - ga)
+      db = abs_i64 (bb - ba)
+      mut md = dr
+      if dg > md
+        md = dg
+      if db > md
+        md = db
+      if md > 0
+        changed += 1
+      if md > max_d
+        max_d = md
+      sum_luma += ((rb - ra) + (gb - ga) + (bb - ba)) as f64 / 3.0
+      count += 1
+      x += 1
+    y += 1
+  mean_d = if count > 0 then sum_luma / (count as f64) else 0.0
+  DiffStats { changed_px: changed, max_delta: max_d, mean_luma_delta: mean_d }
+
+def check_hover inout fails:i64 label:String path_unhov:String path_hov:String r:Rect min_changed:i64 min_max_d:i64 -> ()
+  match load_png path_unhov
+    Err(e) ->
+      print "[FAIL] $label — $e"
+      fails += 1
+      return ()
+    Ok(ia) ->
+      match load_png path_hov
+        Err(e) ->
+          print "[FAIL] $label — $e"
+          fails += 1
+          return ()
+        Ok(ib) ->
+          st = diff_rect ia ib r
+          ok = st.changed_px >= min_changed and st.max_delta >= min_max_d and st.mean_luma_delta > 0.5
+          tag = if ok then "PASS" else "FAIL"
+          print "[$tag] $label — changed_px=${st.changed_px} max_delta=${st.max_delta} mean_luma_delta=${st.mean_luma_delta}"
+          if not ok
+            fails += 1
+
+def main -> ()
+  out_dir = "/tmp/hover_audit/after_hearth"
+  _ = fs.mkdir_p out_dir
+  _ = fs.mkdir_p "/tmp/hover_audit/h_cfg/hearth"
+  _ = fs.mkdir_p "/tmp/hover_audit/h_data"
+  _ = fs.mkdir_p "/tmp/hover_audit/h_cache"
+  _ = fs.mkdir_p "/tmp/hover_audit/h_state"
+
+  app_script = "/tmp/hover_audit/hearth_after_app.script"
+  _ = fs.write_text app_script "wait 400\nmove 10 10\nwait 150\nshot appearance_unhovered\nmove 960 218\nwait 180\nshot appearance_seg_hovered\nmove 917 263\nwait 180\nshot appearance_swatch_hovered\nmove 350 345\nwait 180\nshot appearance_nav_hovered\nmove 1119 402\nwait 180\nshot appearance_toggle_hovered\nquit\n"
+
+  env_pfx = "XDG_CONFIG_HOME=/tmp/hover_audit/h_cfg XDG_DATA_HOME=/tmp/hover_audit/h_data XDG_CACHE_HOME=/tmp/hover_audit/h_cache XDG_STATE_HOME=/tmp/hover_audit/h_state BEN_NO_CRASH_UI=1 HEARTH_NO_DDC=1 GSETTINGS_BACKEND=memory HEARTH_POLKIT=0 HEARTH_APPMENU_REGISTRAR=0 HEARTH_SESSION_DRYRUN=1 HEARTH_NOTIFICATIONS=0 HEARTH_KEYRING_PROMPTER=0 HEARTH_PORTAL=0 HEARTH_FPRINT_PROMPT=0 HEARTH_BT_AGENT=0 HEARTH_AI_MANAGE_DRYRUN=1"
+  _ = process.run_sh "$env_pfx UIPROBE_SCRIPT=$app_script UIPROBE_OUT=$out_dir timeout 25 /home/ben/src/hearth-ben/out/hearth_ben --settings >/tmp/hover_audit/hearth_after_app.log 2>&1 || true"
+
+  notif_script = "/tmp/hover_audit/hearth_after_notif.script"
+  _ = fs.write_text notif_script "wait 400\nclick 340 158\nwait 150\ntype Notifications\nwait 200\nkey Return\nwait 400\nmove 10 10\nwait 150\nshot notif_unhovered\nmove 1088 639\nwait 180\nshot notif_push_hovered\nquit\n"
+  _ = process.run_sh "$env_pfx UIPROBE_SCRIPT=$notif_script UIPROBE_OUT=$out_dir timeout 25 /home/ben/src/hearth-ben/out/hearth_ben --settings >/tmp/hover_audit/hearth_after_notif.log 2>&1 || true"
+
+  mut fails: i64 = 0
+  check_hover fails "Hearth Settings Segmented ('Light')" "$out_dir/appearance_unhovered.png" "$out_dir/appearance_seg_hovered.png" (Rect { x0: 926, y0: 207, x1: 996, y1: 229 }) 500 15
+  check_hover fails "Hearth Settings Accent Swatch" "$out_dir/appearance_unhovered.png" "$out_dir/appearance_swatch_hovered.png" (Rect { x0: 904, y0: 250, x1: 930, y1: 276 }) 80 15
+  check_hover fails "Hearth Settings Sidebar Nav ('Menu Bar')" "$out_dir/appearance_unhovered.png" "$out_dir/appearance_nav_hovered.png" (Rect { x0: 270, y0: 328, x1: 470, y1: 362 }) 2000 15
+  check_hover fails "Hearth Settings Toggle ('Reduce transparency')" "$out_dir/appearance_unhovered.png" "$out_dir/appearance_toggle_hovered.png" (Rect { x0: 1100, y0: 391, x1: 1138, y1: 413 }) 150 15
+  check_hover fails "Hearth Settings PushButton ('Send a Test')" "$out_dir/notif_unhovered.png" "$out_dir/notif_push_hovered.png" (Rect { x0: 1038, y0: 625, x1: 1138, y1: 653 }) 1500 25
+
+  ## Also assert Cairn SettingsSheet & Canopy non-flat GButton AFTER hover deltas
+  check_hover fails "Cairn SettingsSheet Primary PushButton ('Save Settings')" "/tmp/hover_audit/after_cairn/sheet_unhovered.png" "/tmp/hover_audit/after_cairn/sheet_save_hovered.png" (Rect { x0: 715, y0: 566, x1: 833, y1: 595 }) 1500 20
+  check_hover fails "Cairn SettingsSheet Secondary PushButton ('Cancel')" "/tmp/hover_audit/after_cairn/sheet_unhovered.png" "/tmp/hover_audit/after_cairn/sheet_cancel_hovered.png" (Rect { x0: 621, y0: 566, x1: 707, y1: 595 }) 1200 20
+  check_hover fails "Canopy Non-Flat GButton ('Resume')" "/tmp/hover_audit/after_canopy/flat_unhovered.png" "/tmp/hover_audit/after_canopy/flat_hovered.png" (Rect { x0: 835, y0: 14, x1: 930, y1: 46 }) 1200 20
+
+  if fails == 0
+    print "=== Settings Hover Verification: 8/8 PASSED, 0 FAILED ==="
+  else
+    print "=== Settings Hover Verification: $fails FAILED ==="
+    process.exit 1

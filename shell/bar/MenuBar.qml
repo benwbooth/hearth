@@ -802,10 +802,13 @@ PanelWindow {
         implicitWidth: hbl.implicitWidth + Math.round(16 * Theme.pt)
         implicitHeight: Math.round(18 * Theme.pt)
         hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
         Rectangle {
             anchors.fill: parent
             radius: height / 2
-            color: hb.accent ? Theme.accent : (hb.containsMouse ? Theme.hover : Qt.rgba(0.5, 0.5, 0.5, 0.18))
+            color: hb.accent ? (hb.pressed ? Qt.darker(Theme.accent, 1.18) : hb.containsMouse ? Qt.lighter(Theme.accent, 1.14) : Theme.accent)
+                 : (hb.pressed ? Theme.buttonPressed : hb.containsMouse ? Theme.buttonHover : Qt.rgba(0.5, 0.5, 0.5, 0.18))
+            Behavior on color { ColorAnimation { duration: 90 } }
         }
         Label {
             id: hbl

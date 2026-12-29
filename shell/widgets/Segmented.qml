@@ -24,11 +24,16 @@ Rectangle {
                 readonly property bool on: root.value === modelData.value
                 width: Math.max(70, label.implicitWidth + 24)
                 height: root.height - 4
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
                 onClicked: root.picked(modelData.value)
                 Rectangle {
                     anchors.fill: parent
                     radius: Theme.radius - 1
-                    color: seg.on ? (Theme.dark ? Qt.rgba(1, 1, 1, 0.22) : "#ffffff") : "transparent"
+                    color: seg.on ? (Theme.dark ? Qt.rgba(1, 1, 1, 0.22) : "#ffffff")
+                         : seg.pressed ? Theme.pressed
+                         : seg.containsMouse ? Theme.hover : "transparent"
+                    Behavior on color { ColorAnimation { duration: 90 } }
                 }
                 Label {
                     id: label

@@ -589,12 +589,29 @@ def _sync_lazy obj:i64 -> ()
   if obj < 0 or not (ui_core.alive obj)
     return ()
   act = ui_js.truthy (ui_core.peek obj "active")
+  if act and G_ROOT_CONTENT >= 0 and ui_core.OBJS[obj].vparent < 0
+    ui_core.set_parent_item obj G_ROOT_CONTENT
+    ui_core.set_value obj "z" (N 280.0)
   ui_core.set_value obj "visible" (B act)
   ui_core.set_value obj "width" (N G_SCREEN_W)
   ui_core.set_value obj "height" (N G_SCREEN_H)
   chs = ui_core.children_of obj
   if act and chs.length > 0
-    ui_core.set_value obj "item" (ui_js.ref chs[0])
+    fw = chs[0]
+    ui_core.set_value obj "item" (ui_js.ref fw)
+    if ui_core.alive fw and ui_core.inherits fw "FloatingWindow"
+      iw = ui_core.peek_num fw "implicitWidth"
+      ih = ui_core.peek_num fw "implicitHeight"
+      cur_w = ui_core.peek_num fw "width"
+      cur_h = ui_core.peek_num fw "height"
+      tw = if cur_w > 1.0 then cur_w else (if iw > 1.0 then iw else 920.0)
+      th = if cur_h > 1.0 then cur_h else (if ih > 1.0 then ih else 640.0)
+      ui_core.set_value fw "width" (N tw)
+      ui_core.set_value fw "height" (N th)
+      ui_core.set_value fw "x" (N ((G_SCREEN_W - tw) * 0.5))
+      ui_core.set_value fw "y" (N ((G_SCREEN_H - th) * 0.5))
+      ui_core.set_value fw "visible" (B true)
+      ui_core.mark_layout_dirty ()
   else
     ui_core.set_value obj "item" (NL ())
 
@@ -1355,9 +1372,8 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.type_init "PanelWindow" panel_init
   ui_core.type_complete "PanelWindow" panel_complete
 
-  ui_core.register_type "FloatingWindow" "Item" true [
+  ui_core.register_type "FloatingWindow" "Rectangle" true [
     P "title" "string" (S ""),
-    P "color" "color" (ui_js.color 0),
     P "minimumSize" "var" (NL ()),
     P "maximumSize" "var" (NL ())
   ]

@@ -40,8 +40,10 @@ MouseArea {
     Rectangle {
         anchors.fill: parent
         radius: Theme.radius
-        color: root.pressed ? Theme.pressed : root.containsMouse ? Theme.hover : (Theme.dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.05))
-        border.color: Theme.border
+        color: root.pressed ? Theme.buttonPressed : root.containsMouse ? Theme.buttonHover : Theme.buttonBg
+        border.color: root.containsMouse ? Theme.buttonHoverBorder : Theme.border
+        Behavior on color { ColorAnimation { duration: 90 } }
+        Behavior on border.color { ColorAnimation { duration: 90 } }
     }
     Label {
         id: lbl

@@ -113,6 +113,7 @@ ColumnLayout {
                         width: zoneCol.width
                         height: 28
                         hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
                         onClicked: pane.choose(modelData)
                         Rectangle { anchors.fill: parent; radius: Theme.radius; color: zr.containsMouse ? Theme.hover : "transparent" }
                         Label {

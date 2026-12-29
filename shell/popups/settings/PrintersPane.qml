@@ -187,11 +187,19 @@ ColumnLayout {
                     width: parent ? parent.width : 0
                     SettingsDivider { visible: pr.index > 0 }
                     MouseArea {
+                        id: prArea
                         width: parent.width
                         implicitHeight: row.implicitHeight
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: pane.openPrinter(pr.modelData.name)
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: -4
+                            radius: Theme.radius
+                            color: prArea.containsMouse ? Theme.hover : "transparent"
+                            Behavior on color { ColorAnimation { duration: 90 } }
+                        }
                         SettingsRow {
                             id: row
                             width: parent.width
