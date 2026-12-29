@@ -1,0 +1,342 @@
+## Pure-BenLang port of shell/services/emoji-worker.js
+##
+## Search's emoji picker (Search.qml, "emoji " mode): parses Unicode's
+## emoji-test.txt (every fully-qualified emoji, its name and group) and CLDR's
+## English annotations (the words people search for: "laugh" finds 😂), then
+## filters and ranks matches as you type.
+##
+## Messages in:  { cmd: "load", tests: TEXT, names: XML }
+##               { cmd: "find", id, q, recent: [EMOJI...] }
+## Messages out: { type: "loaded", count }
+##               { type: "found", id, items: [{ e, name, group, words }] }
+
+import string
+import ui_js
+
+struct EmojiEntry
+  e: String
+  name: String
+  group: String
+  words: String
+  tone: bool
+
+static mut G_ALL_EMOJIS: Array[EmojiEntry] = []
+
+def _find_from s:String needle:String start:i64 -> i64
+  if start >= s.length
+    return -1
+  rel = string.index_of s[start:] needle
+  if rel < 0
+    return -1
+  start + rel
+
+## Parses `<annotation cp="([^"]+)"(?: type="tts")?>([^<]*)</annotation>`
+def _parse_annotations names:String -> Dict[String, String]
+  mut words: Dict[String, String] = Dict.new ()
+  if names.is_empty
+    return words
+  mut pos: i64 = 0
+  n = names.length
+  while pos < n
+    tag_idx = _find_from names "<annotation cp=\"" pos
+    if tag_idx < 0
+      break
+    cp_start = tag_idx + 16
+    cp_end = _find_from names "\"" cp_start
+    if cp_end < 0
+      break
+    if cp_end == cp_start
+      pos = cp_end + 1
+      continue
+    cp = names[cp_start:cp_end]
+    mut after_attr = cp_end + 1
+    mut matched_open = false
+    if after_attr < n and (str_byte_at names after_attr) == 62
+      after_attr += 1
+      matched_open = true
+    elif after_attr + 12 <= n and names[after_attr:(after_attr + 12)] == " type=\"tts\">"
+      after_attr += 12
+      matched_open = true
+    if not matched_open
+      pos = cp_end + 1
+      continue
+    close_lt = _find_from names "<" after_attr
+    if close_lt < 0
+      break
+    if close_lt + 13 <= n and names[close_lt:(close_lt + 13)] == "</annotation>"
+      val = names[after_attr:close_lt]
+      if words.contains cp and (not words[cp].is_empty)
+        words[cp] = "${words[cp]} | $val"
+      else
+        words[cp] = val
+      pos = close_lt + 13
+    else
+      pos = close_lt + 1
+  words
+
+## Strips leading `^E\d+\.\d+\s+` from an emoji-test.txt name field.
+def _strip_emoji_version s:String -> String
+  n = s.length
+  if n < 5 or (str_byte_at s 0) != 69
+    return s
+  mut i: i64 = 1
+  mut d1: i64 = 0
+  while i < n and (string.is_digit_byte (str_byte_at s i))
+    i += 1
+    d1 += 1
+  if d1 == 0 or i >= n or (str_byte_at s i) != 46
+    return s
+  i += 1
+  mut d2: i64 = 0
+  while i < n and (string.is_digit_byte (str_byte_at s i))
+    i += 1
+    d2 += 1
+  if d2 == 0 or i >= n or (not (string.is_space_byte (str_byte_at s i)))
+    return s
+  while i < n and (string.is_space_byte (str_byte_at s i))
+    i += 1
+  s[i:]
+
+## Strips skin-tone modifiers U+1F3FB..U+1F3FF (UTF-8: F0 9F 8F BB..BF).
+def _strip_skin_tones s:String -> String
+  n = s.length
+  mut parts: Array[String] = []
+  mut run_start: i64 = 0
+  mut i: i64 = 0
+  while i < n
+    if i + 4 <= n
+      b0 = str_byte_at s i
+      b1 = str_byte_at s (i + 1)
+      b2 = str_byte_at s (i + 2)
+      b3 = str_byte_at s (i + 3)
+      if b0 == 240 and b1 == 159 and b2 == 143 and b3 >= 187 and b3 <= 191
+        if i > run_start
+          parts.push s[run_start:i]
+        i += 4
+        run_start = i
+        continue
+    i += 1
+  if parts.is_empty
+    return s
+  if n > run_start
+    parts.push s[run_start:n]
+  parts.join ""
+
+## Strips variation selector-16 U+FE0F (UTF-8: EF B8 8F).
+def _strip_fe0f s:String -> String
+  n = s.length
+  mut parts: Array[String] = []
+  mut run_start: i64 = 0
+  mut i: i64 = 0
+  while i < n
+    if i + 3 <= n
+      b0 = str_byte_at s i
+      b1 = str_byte_at s (i + 1)
+      b2 = str_byte_at s (i + 2)
+      if b0 == 239 and b1 == 184 and b2 == 143
+        if i > run_start
+          parts.push s[run_start:i]
+        i += 3
+        run_start = i
+        continue
+    i += 1
+  if parts.is_empty
+    return s
+  if n > run_start
+    parts.push s[run_start:n]
+  parts.join ""
+
+pub def load tests:String names:String -> i64
+  words = _parse_annotations names
+  mut out: Array[EmojiEntry] = []
+  mut group = ""
+  for line in tests.split "\n"
+    if line.starts_with "# group:"
+      group = line[8:].trim
+      continue
+    if line.is_empty or (str_byte_at line 0) == 35
+      continue
+    fq = string.index_of line "; fully-qualified"
+    if fq < 0
+      continue
+    hash = _find_from line "#" fq
+    if hash < 0
+      continue
+    ## "# 😀 E1.0 grinning face"
+    rest = line[(hash + 1):].trim
+    sp = string.index_of rest " "
+    if sp < 0
+      continue
+    e = rest[0:sp]
+    name = _strip_emoji_version rest[(sp + 1):]
+    ## Skin-tone variants share the base emoji's words.
+    base = _strip_skin_tones e
+    mut w_raw = ""
+    if words.contains e and (not words[e].is_empty)
+      w_raw = words[e]
+    elif words.contains base and (not words[base].is_empty)
+      w_raw = words[base]
+    else
+      no_vs = _strip_fe0f e
+      if words.contains no_vs and (not words[no_vs].is_empty)
+        w_raw = words[no_vs]
+    w = string.to_ascii_lower w_raw
+    out.push (EmojiEntry { e, name, group, words: w, tone: base != e })
+  G_ALL_EMOJIS = out
+  out.length
+
+def _is_name_sep b:i64 -> bool
+  (string.is_space_byte b) or b == 58 or b == 44 or b == 45
+
+def _any_name_token_starts_with s:String q:String -> bool
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    while i < n and (_is_name_sep (str_byte_at s i))
+      i += 1
+    if i >= n
+      break
+    start = i
+    while i < n and (not (_is_name_sep (str_byte_at s i)))
+      i += 1
+    if s[start:i].starts_with q
+      return true
+  false
+
+def _any_pipe_word_equals words:String q:String -> bool
+  if words.is_empty
+    return false
+  for w in words.split " | "
+    if w == q
+      return true
+  false
+
+def _is_word_sep b:i64 -> bool
+  (string.is_space_byte b) or b == 124
+
+def _any_word_token_starts_with words:String q:String -> bool
+  n = words.length
+  mut i: i64 = 0
+  while i < n
+    while i < n and (_is_word_sep (str_byte_at words i))
+      i += 1
+    if i >= n
+      break
+    start = i
+    while i < n and (not (_is_word_sep (str_byte_at words i)))
+      i += 1
+    if words[start:i].starts_with q
+      return true
+  false
+
+pub def find q_in:String recent:Array[String] -> Array[EmojiEntry]
+  q = string.to_ascii_lower q_in.trim
+  if q.is_empty
+    mut recent_items: Array[EmojiEntry] = []
+    mut rec_set: Dict[String, bool] = Dict.new ()
+    for re in recent
+      for x in G_ALL_EMOJIS
+        if x.e == re
+          recent_items.push x
+          rec_set[x.e] = true
+          break
+    mut out: Array[EmojiEntry] = []
+    for x in recent_items
+      if out.length >= 400
+        break
+      out.push x
+    for x in G_ALL_EMOJIS
+      if out.length >= 400
+        break
+      if (not x.tone) and (not (rec_set.contains x.e))
+        out.push x
+    return out
+
+  mut recent_set: Dict[String, bool] = Dict.new ()
+  for re in recent
+    recent_set[re] = true
+  allow_tone = (q.contains "skin") or (q.contains "tone")
+
+  ## Bucket sort over exact possible scores (40..115), preserving original order on ties.
+  mut buckets: Array[Array[i64]] = []
+  mut bi: i64 = 0
+  while bi <= 115
+    buckets.push []
+    bi += 1
+
+  mut idx: i64 = 0
+  while idx < G_ALL_EMOJIS.length
+    x = G_ALL_EMOJIS[idx]
+    if x.tone and (not allow_tone)
+      idx += 1
+      continue
+    n = string.to_ascii_lower x.name
+    mut s: i64 = 0
+    if n == q
+      s = 100
+    elif n.starts_with q
+      s = 90
+    elif _any_name_token_starts_with n q
+      s = 75
+    elif _any_pipe_word_equals x.words q
+      s = 70
+    elif _any_word_token_starts_with x.words q
+      s = 55
+    elif n.contains q
+      s = 40
+    if s > 0
+      if recent_set.contains x.e
+        s += 15
+      buckets[s].push idx
+    idx += 1
+
+  mut result: Array[EmojiEntry] = []
+  mut score: i64 = 115
+  while score > 0 and result.length < 200
+    for ei in buckets[score]
+      if result.length >= 200
+        break
+      result.push G_ALL_EMOJIS[ei]
+    score -= 1
+  result
+
+def _opt_str v:ui_js.Val -> String
+  if not (ui_js.truthy v)
+    return ""
+  ui_js.to_str v
+
+def _extract_recent v:ui_js.Val -> Array[String]
+  mut out: Array[String] = []
+  if not (ui_js.is_arr v)
+    return out
+  for item in ui_js.items v
+    out.push (ui_js.to_str item)
+  out
+
+def _entry_to_js x:EmojiEntry -> ui_js.Val
+  ui_js.obj_of ["e", "name", "group", "words"] [
+    (ui_js.str x.e),
+    (ui_js.str x.name),
+    (ui_js.str x.group),
+    (ui_js.str x.words)
+  ]
+
+pub def handle_message msg:ui_js.Val -> ui_js.Val
+  if ui_js.is_nullish msg
+    return ui_js.Val.Undef
+  cmd = _opt_str (ui_js.get msg "cmd")
+  if cmd == "load"
+    tests = _opt_str (ui_js.get msg "tests")
+    names = _opt_str (ui_js.get msg "names")
+    cnt = load tests names
+    return ui_js.obj_of ["type", "count"] [(ui_js.str "loaded"), (ui_js.int cnt)]
+  if cmd == "find"
+    id = ui_js.get msg "id"
+    q = _opt_str (ui_js.get msg "q")
+    recent = _extract_recent (ui_js.get msg "recent")
+    found = find q recent
+    mut items: Array[ui_js.Val] = []
+    for x in found
+      items.push (_entry_to_js x)
+    return ui_js.obj_of ["type", "id", "items"] [(ui_js.str "found"), id, (ui_js.arr items)]
+  ui_js.Val.Undef

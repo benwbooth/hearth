@@ -1,11 +1,15 @@
 ## Retained BenUI QObject bridge for Hearth (Quickshell + Qt runtime types & singletons).
+import account_setups
+import cloud_icons
 import datetime
+import emoji_worker
 import env
 import fs
 import json
 import math
 import path
 import process
+import rclone_guides
 import string
 import sync
 import ui_core
@@ -1141,6 +1145,19 @@ def _reg_enum name:String pairs:Array[(String, ui_js.Val)] -> ()
   obj = ui_core.create name (ui_core.root_ctx ()) -1
   ui_core.register_singleton name obj
 
+def worker_send_message r:ui_js.HostReq -> ui_js.Val
+  ws_src = ui_core.peek_str r.h "source"
+  if ws_src == "emoji-worker" or ws_src == "emoji-worker.js" or (ws_src.ends_with "/emoji-worker") or (ws_src.ends_with "/emoji-worker.js")
+    resp = emoji_worker.handle_message (ui_js.arg r.args 0)
+    if not (ui_js.is_undef resp)
+      ui_core.emit r.h "message" [resp]
+  U ()
+
+def _register_native_js_modules -> ()
+  account_setups.register ()
+  cloud_icons.register ()
+  rclone_guides.register ()
+
 pub def register_hearth w:f64 h:f64 headless:bool -> ()
   if G_REGISTERED
     return ()
@@ -1536,7 +1553,10 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "source" "string" (S "")
   ]
   ui_core.type_signal "WorkerScript" "message" ["messageObject"]
-  ui_core.native_method "WorkerScript" "sendMessage" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+  ui_core.native_method "WorkerScript" "sendMessage" worker_send_message
+
+  ## Pure-BenLang ports of AccountSetups, CloudIcons, and RcloneGuides
+  _register_native_js_modules ()
 
   ui_core.register_type "DayOfWeekRow" "Item" true [
     P "locale" "var" (NL ()),

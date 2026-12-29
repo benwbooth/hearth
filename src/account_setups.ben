@@ -1,0 +1,264 @@
+## Pure-BenLang port of shell/popups/settings/AccountSetups.js
+##
+## The one-time setup each sign-in provider needs before it lets your apps
+## sign in (Settings > Accounts): every big provider only lets an app sign
+## people in with an "app registration" its owner made on the provider's
+## developer site.
+##
+## steps(provider, project) -> [{ url, say, address, heading, rows }]
+## fields(provider)         -> [{ key, label, "placeholder", secret, optional }]
+## valid(provider, v)       -> bool
+
+import string
+import ui_core
+import ui_js
+
+def _u path:String project:String -> String
+  if project.is_empty
+    return "https://console.cloud.google.com/$path"
+  sep = if path.contains "?" then "&" else "?"
+  "https://console.cloud.google.com/$path${sep}project=$project"
+
+def _row_text label:String -> ui_js.Val
+  ui_js.obj_of ["kind", "label"] [(ui_js.str "text"), (ui_js.str label)]
+
+def _row_field label:String value:String hot:bool -> ui_js.Val
+  o = ui_js.new_obj ()
+  ui_js.obj_put o "kind" (ui_js.str "field")
+  ui_js.obj_put o "label" (ui_js.str label)
+  ui_js.obj_put o "value" (ui_js.str value)
+  if hot
+    ui_js.obj_put o "hot" (ui_js.bool true)
+  ui_js.Val.Obj o
+
+def _row_choice label:String value:bool hot:bool -> ui_js.Val
+  o = ui_js.new_obj ()
+  ui_js.obj_put o "kind" (ui_js.str "choice")
+  ui_js.obj_put o "label" (ui_js.str label)
+  ui_js.obj_put o "value" (ui_js.bool value)
+  if hot
+    ui_js.obj_put o "hot" (ui_js.bool true)
+  ui_js.Val.Obj o
+
+def _row_button label:String hot:bool -> ui_js.Val
+  o = ui_js.new_obj ()
+  ui_js.obj_put o "kind" (ui_js.str "button")
+  ui_js.obj_put o "label" (ui_js.str label)
+  if hot
+    ui_js.obj_put o "hot" (ui_js.bool true)
+  ui_js.Val.Obj o
+
+def _row_link label:String -> ui_js.Val
+  ui_js.obj_of ["kind", "label"] [(ui_js.str "link"), (ui_js.str label)]
+
+def _step url:String say:String address:String heading:String rows:Array[ui_js.Val] -> ui_js.Val
+  ui_js.obj_of ["url", "say", "address", "heading", "rows"] [
+    (ui_js.str url),
+    (ui_js.str say),
+    (ui_js.str address),
+    (ui_js.str heading),
+    (ui_js.arr rows)
+  ]
+
+def _api id:String name:String what:String why:String project:String -> ui_js.Val
+  _step (_u "apis/library/$id" project) "$why Check your project is picked at the top of the page, then click Enable. (Says Manage or API Enabled instead? It's already on: press Next.)" "console.cloud.google.com/apis/library/$id" name [
+    _row_text "Google Enterprise API · $what",
+    _row_button "ENABLE" true
+  ]
+
+def _field key:String label:String hint_text:String secret:bool optional:bool -> ui_js.Val
+  o = ui_js.new_obj ()
+  ui_js.obj_put o "key" (ui_js.str key)
+  ui_js.obj_put o "label" (ui_js.str label)
+  ui_js.obj_put o "placeholder" (ui_js.str hint_text)
+  if secret
+    ui_js.obj_put o "secret" (ui_js.bool true)
+  if optional
+    ui_js.obj_put o "optional" (ui_js.bool true)
+  ui_js.Val.Obj o
+
+pub def steps provider:String project:String -> ui_js.Val
+  if provider == "google"
+    return ui_js.arr [
+      _step "https://console.cloud.google.com/projectcreate" "Make a Google Cloud project for your apps: type a name (hearth is fine), then click Create. It's free. If Google asks you to agree to its terms first, tick the box and continue. Made one before? Skip this and pick it at the top of the next pages." "console.cloud.google.com/projectcreate" "New Project" [
+        _row_field "Project name *" "hearth" true,
+        _row_field "Location" "No organization" false,
+        _row_button "CREATE" true
+      ],
+      _api "gmail.googleapis.com" "Gmail API" "View and manage Gmail mailbox data." "Turn on Gmail, so your mail app can read and send your mail." project,
+      _api "calendar-json.googleapis.com" "Google Calendar API" "Integrate with Google Calendar." "Turn on Google Calendar, so your calendars show up." project,
+      _api "people.googleapis.com" "People API" "Read and manage the user's contacts." "Turn on Contacts (Google calls it the People API)." project,
+      _api "drive.googleapis.com" "Google Drive API" "Create and manage resources in Google Drive." "Turn on Google Drive: canopy keeps your Drive in sync with a folder, the file manager shows what's in your Google Docs, Sheets and Slides, and mail can send big attachments as links." project,
+      _step (_u "auth/overview/create" project) "Set up the sign-in screen. It has four parts, each ending with Next: fill in what's ringed. Your email comes twice (support email, then contact email). At the end tick the agreement, then Continue and Create. (Shows an Overview instead? It's done already: press Next.)" "console.cloud.google.com/auth/overview/create" "Project configuration" [
+        _row_field "1 · App Information: App name *" "hearth" true,
+        _row_field "1 · User support email *" "you@gmail.com" true,
+        _row_choice "2 · Audience: External" true true,
+        _row_field "3 · Contact Information: Email addresses *" "you@gmail.com" true,
+        _row_choice "4 · Finish: I agree to the Google API Services: User Data Policy" true true
+      ],
+      _step (_u "auth/audience" project) "Let your Google account use it: under Test users click Add users, type your Gmail address (more than one account? add each), then Save. Leave it in Testing: don't press Publish app (publishing needs a website and privacy policy on your own domain). In Testing Google signs you out every 7 days; Settings and your apps then show Sign In Again (one click, nothing is lost)." "console.cloud.google.com/auth/audience" "Audience" [
+        _row_text "Publishing status: Testing",
+        _row_text "Test users",
+        _row_button "+ ADD USERS" true,
+        _row_field "Add users" "you@gmail.com" true,
+        _row_button "SAVE" true
+      ],
+      _step (_u "auth/clients/create" project) "Make the sign-in key: Application type Desktop app, name hearth, then Create. A box shows its Client ID and Client secret: keep it open for the next step." "console.cloud.google.com/auth/clients/create" "Create OAuth client ID" [
+        _row_field "Application type *" "Desktop app" true,
+        _row_field "Name *" "hearth" false,
+        _row_button "CREATE" true
+      ],
+      _step (_u "auth/clients" project) "Copy the Client ID and the Client secret from that box (or from the client's page under Clients) into the boxes below, then Save and Sign In. Or press Download JSON in the box and load that file here." "console.cloud.google.com/auth/clients" "OAuth client created" [
+        _row_field "Client ID" "123456789-abc….apps.googleusercontent.com" true,
+        _row_field "Client secret" "GOCSPX-…" true,
+        _row_link "Download JSON",
+        _row_button "OK" false
+      ]
+    ]
+  if provider == "microsoft"
+    return ui_js.arr [
+      _step "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade" "Register your apps with Microsoft (free): sign in with your Microsoft account (your Outlook one is fine; if it asks you to set up a free directory first, follow its steps). Name it hearth, pick the account type that includes personal Microsoft accounts, set the Redirect URI's platform to Public client/native and type http://localhost, then Register." "entra.microsoft.com › App registrations › Register an application" "Register an application" [
+        _row_field "Name *" "hearth" true,
+        _row_choice "Accounts in any organizational directory and personal Microsoft accounts" true true,
+        _row_field "Redirect URI: Public client/native (mobile & desktop)" "http://localhost" true,
+        _row_button "Register" true
+      ],
+      _step "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" "Allow desktop sign-in: on hearth's page (All applications › hearth if you closed it) click Authentication on the left, scroll to Advanced settings, set Allow public client flows to Yes, then Save." "entra.microsoft.com › App registrations › hearth › Authentication" "Authentication" [
+        _row_text "Advanced settings",
+        _row_choice "Allow public client flows: Yes" true true,
+        _row_button "Save" true
+      ],
+      _step "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" "Click Overview on the left and copy the Application (client) ID into the box below, then Save and Sign In. (Work or school account whose organization limits apps? Its Directory (tenant) ID goes in the second box; otherwise leave it empty.)" "entra.microsoft.com › App registrations › hearth › Overview" "hearth" [
+        _row_field "Application (client) ID" "3f2504e0-4f89-11d3-9a0c-0305e82c3301" true,
+        _row_field "Directory (tenant) ID" "…" false
+      ]
+    ]
+  if provider == "yahoo" or provider == "aol"
+    site = if provider == "yahoo" then "developer.yahoo.com/apps/create/" else "developer.aol.com/apps/create/"
+    base_site = if provider == "yahoo" then "developer.yahoo.com/apps/" else "developer.aol.com/apps/"
+    name = if provider == "yahoo" then "Yahoo" else "AOL"
+    return ui_js.arr [
+      _step "https://$site" "Register your apps with $name (free): sign in, then fill in what's ringed. Application type Installed Application, Redirect URI oob, and under API Permissions tick Mail (Read/Write) and OpenID Connect's Email. Then Create App." site "Create Application" [
+        _row_field "Application Name *" "hearth" true,
+        _row_choice "Installed Application" true true,
+        _row_field "Redirect URI(s) *" "oob" true,
+        _row_choice "Mail: Read/Write" true true,
+        _row_choice "OpenID Connect Permissions: Email" true true,
+        _row_button "Create App" true
+      ],
+      _step "https://$base_site" "Copy the Client ID and the Client Secret into the boxes below, then Save and Sign In. $name's page then shows a short code: paste it where Settings asks." base_site "hearth" [
+        _row_field "Client ID (Consumer Key)" "dj0yJmk9…" true,
+        _row_field "Client Secret (Consumer Secret)" "…" true
+      ]
+    ]
+  if provider == "dropbox"
+    return ui_js.arr [
+      _step "https://www.dropbox.com/developers/apps/create" "Register your apps with Dropbox (free): choose Scoped access and App folder (your apps then only see their own folder), name it (it must be unique, e.g. hearth-yourname), then Create app." "dropbox.com/developers/apps/create" "Create a new app" [
+        _row_choice "1. Choose an API: Scoped access" true true,
+        _row_choice "2. Choose the type of access: App folder" true true,
+        _row_field "3. Name your app" "hearth-yourname" true,
+        _row_button "Create app" true
+      ],
+      _step "https://www.dropbox.com/developers/apps" "On the app's Permissions tab tick files.content.write, files.content.read, sharing.write and sharing.read, then Submit." "dropbox.com/developers/apps › hearth › Permissions" "Permissions" [
+        _row_choice "files.content.write" true true,
+        _row_choice "files.content.read" true true,
+        _row_choice "sharing.write" true true,
+        _row_choice "sharing.read" true true,
+        _row_button "Submit" true
+      ],
+      _step "https://www.dropbox.com/developers/apps" "On the Settings tab, under OAuth 2 › Redirect URIs, type http://127.0.0.1:53682 and press Add. Then copy the App key and App secret (press Show) into the boxes below and Save and Sign In." "dropbox.com/developers/apps › hearth › Settings" "Settings" [
+        _row_field "App key" "abc123…" true,
+        _row_field "App secret" "•••• Show" true,
+        _row_field "Redirect URIs" "http://127.0.0.1:53682" true,
+        _row_button "Add" true
+      ]
+    ]
+  if provider == "box"
+    return ui_js.arr [
+      _step "https://app.box.com/developers/console/newapp" "Register your apps with Box (free): choose Custom App, then User Authentication (OAuth 2.0), name it hearth, then Create App." "app.box.com/developers/console/newapp" "Create a Custom App" [
+        _row_choice "Custom App" true true,
+        _row_field "App Name" "hearth" true,
+        _row_choice "User Authentication (OAuth 2.0)" true true,
+        _row_button "Create App" true
+      ],
+      _step "https://app.box.com/developers/console" "On the app's Configuration tab: under OAuth 2.0 Redirect URIs type http://127.0.0.1:53682 and Add, under Application Scopes tick Write all files and folders, then Save Changes. Copy the Client ID and Client Secret into the boxes below and Save and Sign In." "app.box.com/developers/console › hearth › Configuration" "Configuration" [
+        _row_field "Client ID" "abc123…" true,
+        _row_field "Client Secret" "•••• Fetch Client Secret" true,
+        _row_field "OAuth 2.0 Redirect URIs" "http://127.0.0.1:53682" true,
+        _row_choice "Write all files and folders stored in Box" true true,
+        _row_button "Save Changes" true
+      ]
+    ]
+  ui_js.arr []
+
+pub def fields provider:String -> ui_js.Val
+  if provider == "google"
+    return ui_js.arr [
+      _field "client_id" "Client ID" "…apps.googleusercontent.com" false false,
+      _field "client_secret" "Client secret" "GOCSPX-…" true false
+    ]
+  if provider == "microsoft"
+    return ui_js.arr [
+      _field "client_id" "Application ID" "3f2504e0-4f89-…" false false,
+      _field "tenant" "Tenant (optional)" "leave empty for personal accounts" false true
+    ]
+  if provider == "dropbox"
+    return ui_js.arr [
+      _field "client_id" "App key" "" false false,
+      _field "client_secret" "App secret" "" true false
+    ]
+  ui_js.arr [
+    _field "client_id" "Client ID" "" false false,
+    _field "client_secret" "Client secret" "" true false
+  ]
+
+def _get_trimmed v:ui_js.Val key:String -> String
+  if ui_js.is_nullish v
+    return ""
+  val = ui_js.get v key
+  if not (ui_js.truthy val)
+    return ""
+  (ui_js.to_str val).trim
+
+def _is_ms_uuid s:String -> bool
+  if s.length != 36
+    return false
+  mut i: i64 = 0
+  while i < 36
+    b = str_byte_at s i
+    if not ((string.is_hex_byte b) or b == 45)
+      return false
+    i += 1
+  true
+
+pub def valid provider:String v:ui_js.Val -> bool
+  id = _get_trimmed v "client_id"
+  sec = _get_trimmed v "client_secret"
+  if provider == "google"
+    return (string.index_of id ".apps.googleusercontent.com") > 0 and (not sec.is_empty)
+  if provider == "microsoft"
+    return _is_ms_uuid id
+  (not id.is_empty) and (not sec.is_empty)
+
+def _opt_arg_str args:Array[ui_js.Val] idx:i64 -> String
+  v = ui_js.arg args idx
+  if not (ui_js.truthy v)
+    return ""
+  ui_js.to_str v
+
+def _m_steps r:ui_js.HostReq -> ui_js.Val
+  steps (_opt_arg_str r.args 0) (_opt_arg_str r.args 1)
+
+def _m_fields r:ui_js.HostReq -> ui_js.Val
+  fields (_opt_arg_str r.args 0)
+
+def _m_valid r:ui_js.HostReq -> ui_js.Val
+  ui_js.bool (valid (_opt_arg_str r.args 0) (ui_js.arg r.args 1))
+
+pub def register -> ()
+  ui_core.register_type "AccountSetupsSingleton" "QtObject" false []
+  ui_core.native_method "AccountSetupsSingleton" "steps" _m_steps
+  ui_core.native_method "AccountSetupsSingleton" "fields" _m_fields
+  ui_core.native_method "AccountSetupsSingleton" "valid" _m_valid
+  obj = ui_core.create "AccountSetupsSingleton" (ui_core.root_ctx ()) -1
+  ui_core.register_singleton "Setups" obj
