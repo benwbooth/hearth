@@ -33,6 +33,11 @@ Singleton {
             // Through ArborConfig.write: checked with `arbor validate` before it
             // replaces the file, so a bad line can never break arbor's config
             // (it once wrote `natural-scroll true`; arbor wants a bare flag).
+            const cursorBlock = root.themeChecked ? `cursor {
+    xcursor-theme "${root.cursorTheme}"
+    xcursor-size ${root.cursorSize}
+}
+` : "";
             ArborConfig.write("arbor-input.kdl", `// Written by hearth (Settings > Mouse & Touchpad). Edits here are replaced.
 input {
     mouse {
@@ -44,11 +49,7 @@ input {
         accel-profile "${profile}"
 ${root.tapToClick ? "        tap\n" : ""}${root.naturalScroll ? "        natural-scroll\n" : ""}    }
 }
-cursor {
-    xcursor-theme "${root.cursorTheme}"
-    xcursor-size ${root.cursorSize}
-}
-`, (ok, err) => { if (!ok) console.warn("hearth: arbor-input.kdl not written:", err); });
+${cursorBlock}`, (ok, err) => { if (!ok) console.warn("hearth: arbor-input.kdl not written:", err); });
         }
     }
 
@@ -60,28 +61,41 @@ cursor {
     // theme is installed; otherwise the compositor keeps its own.
     readonly property string cursorChoice: Settings.appearance.cursor || "adwaita"
     readonly property string cursorTheme: cursorChoice === "macos" && macInstalled ? "macOS"
-                                        : cursorChoice === "adwaita" && adwaitaInstalled ? "Adwaita"
-                                        : "breeze_cursors"
+                                        : cursorChoice === "breeze" && breezeInstalled ? "breeze_cursors"
+                                        : adwaitaInstalled ? "Adwaita"
+                                        : macInstalled ? "macOS"
+                                        : breezeInstalled ? "breeze_cursors"
+                                        : "Adwaita"
     readonly property int cursorSize: cursorTheme === "macOS" ? 28 : 24
+    property bool themeChecked: false
     property bool macInstalled: false
     property bool adwaitaInstalled: false
+    property bool breezeInstalled: false
     Process {
         id: findTheme
         running: true
-        command: ["hearth-sys", "check", "icons:macOS/cursors", "icons:Adwaita/cursors"]
+        command: ["hearth-sys", "check", "icons:macOS/cursors", "icons:Adwaita/cursors", "icons:breeze_cursors/cursors"]
         stdout: StdioCollector {
             onStreamFinished: {
                 let c = {};
                 try { c = JSON.parse(text); } catch (e) {}
                 root.macInstalled = !!c["icons:macOS/cursors"];
                 root.adwaitaInstalled = !!c["icons:Adwaita/cursors"];
+                root.breezeInstalled = !!c["icons:breeze_cursors/cursors"];
+                root.themeChecked = true;
+                root.applyCursor();
+            }
+        }
+        onExited: {
+            if (!root.themeChecked) {
+                root.themeChecked = true;
                 root.applyCursor();
             }
         }
     }
-    onCursorThemeChanged: applyCursor()
+    onCursorThemeChanged: Qt.callLater(applyCursor)
     function applyCursor() {
-        if (findTheme.running) return;
+        if (!root.themeChecked) return;
         if (Compositor.isArbor) apply();
         // Apps draw their own pointer from these: GTK 4 / libadwaita and the
         // settings portal (dconf), GTK 3 (settings.ini), X11 apps (xrdb), and
