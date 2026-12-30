@@ -1,0 +1,2686 @@
+## Real Linux / D-Bus / PipeWire / Wayland / Arbor system singletons & services for Hearth.
+## Every D-Bus call, sysfs/procfs scan, PipeWire/wpctl query, Arbor IPC query, and Wayland
+## protocol session runs strictly OFF the UI thread and delivers snapshots via channels
+## drained non-blockingly in `pump()`.
+
+import dbus
+import env
+import ffi
+import fs
+import json
+import libc
+import math
+import net
+import process
+import string
+import sync
+import ui_core
+import ui_js
+import wayland
+
+def P name:String t:String d:ui_js.Val -> ui_core.PropDef = ui_core.prop name t d
+def S v:String -> ui_js.Val = ui_js.str v
+def N v:f64 -> ui_js.Val = ui_js.num v
+def B v:bool -> ui_js.Val = ui_js.bool v
+def NL -> ui_js.Val = ui_js.Val.Null
+def U -> ui_js.Val = ui_js.Val.Undef
+
+## ── Small pure helpers ──────────────────────────────────────────────────────
+
+def _j_str j:json.Json defv:String -> String
+  j.as_str ?? defv
+
+def _j_i64 j:json.Json defv:i64 -> i64
+  j.as_i64 ?? defv
+
+def _j_bool j:json.Json defv:bool -> bool
+  j.as_bool ?? defv
+
+def _m_str m:Dict[String, json.Json] k:String defv:String -> String
+  if m.contains k
+    return _j_str m[k] defv
+  defv
+
+def _m_i64 m:Dict[String, json.Json] k:String defv:i64 -> i64
+  if m.contains k
+    return _j_i64 m[k] defv
+  defv
+
+def _m_bool m:Dict[String, json.Json] k:String defv:bool -> bool
+  if m.contains k
+    return _j_bool m[k] defv
+  defv
+
+def _bytes_json_to_str j:json.Json -> String
+  match j.as_array
+    Some arr ->
+      mut out = ""
+      for b in arr
+        v = _j_i64 b 0
+        if v > 0 and v < 256
+          out += str_from_byte v
+      out
+    None ->
+      _j_str j ""
+
+def _run_out prog:String args:Array[String] -> Option[String]
+  mut c = process.Command.new prog
+  c = c.args args
+  c = c.env "LC_ALL" "C"
+  match c.output
+    Ok o ->
+      if o.status.success
+        return Some o.stdout
+      None
+    Err _ -> None
+
+def _dbus_set_prop_str bus_type:i64 dest:String path:String iface:String prop:String val:String -> bool
+  conn = dbus.connect bus_type
+  if conn == 0
+    return false
+  mut msg = dbus.new_method_call dest path "org.freedesktop.DBus.Properties" "Set"
+  if msg.ptr == 0
+    return false
+  mut it = dbus.iter_init_append msg
+  _ = it.append_string iface
+  _ = it.append_string prop
+  _ = it.append_variant_string val
+  it.free
+  res = dbus.send_and_block conn msg 3000
+  dbus.msg_unref msg
+  match res
+    Ok r ->
+      mut rep = r
+      dbus.msg_unref rep
+      true
+    Err _ -> false
+
+def _dbus_set_prop_bool bus_type:i64 dest:String path:String iface:String prop:String val:bool -> bool
+  conn = dbus.connect bus_type
+  if conn == 0
+    return false
+  mut msg = dbus.new_method_call dest path "org.freedesktop.DBus.Properties" "Set"
+  if msg.ptr == 0
+    return false
+  mut it = dbus.iter_init_append msg
+  _ = it.append_string iface
+  _ = it.append_string prop
+  mut v = it.open_container dbus.TYPE_VARIANT "b" true
+  _ = v.append_bool val
+  _ = it.close_container v
+  it.free
+  res = dbus.send_and_block conn msg 3000
+  dbus.msg_unref msg
+  match res
+    Ok r ->
+      mut rep = r
+      dbus.msg_unref rep
+      true
+    Err _ -> false
+
+def _dbus_get_prop_f64 bus_type:i64 dest:String path:String iface:String prop:String defv:f64 -> f64
+  conn = dbus.connect bus_type
+  if conn == 0
+    return defv
+  mut msg = dbus.new_method_call dest path "org.freedesktop.DBus.Properties" "Get"
+  if msg.ptr == 0
+    return defv
+  mut it = dbus.iter_init_append msg
+  _ = it.append_string iface
+  _ = it.append_string prop
+  it.free
+  res = dbus.send_and_block conn msg 1500
+  dbus.msg_unref msg
+  match res
+    Err _ -> defv
+    Ok r ->
+      mut rep = r
+      mut out = defv
+      if let Some(rit0) = dbus.iter_init_read rep
+        mut rit = rit0
+        if rit.arg_type == dbus.TYPE_VARIANT
+          mut sub = rit.recurse
+          if sub.arg_type == 100
+            out = math.from_bits (sub.read_i64)
+          elif sub.arg_type == 105 or sub.arg_type == 117
+            out = (sub.read_i32) as f64
+          elif sub.arg_type == 120 or sub.arg_type == 116
+            out = (sub.read_i64) as f64
+          sub.free
+        rit.free
+      dbus.msg_unref rep
+      out
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 1. UPower Snapshot (`/sys/class/power_supply/*` + `org.freedesktop.UPower`)
+## ═══════════════════════════════════════════════════════════════════════════
+
+pub struct UPowerDevData
+  model: String
+  icon_name: String
+  dev_type: i64
+  state: i64
+  percentage: f64
+  is_present: bool
+  is_laptop: bool
+  time_to_empty: f64
+  time_to_full: f64
+  change_rate: f64
+  energy: f64
+  energy_cap: f64
+  health_pct: f64
+
+pub struct UPowerSnap
+  on_battery: bool
+  display: UPowerDevData
+  devices: Array[UPowerDevData]
+
+def _default_upower_dev -> UPowerDevData
+  UPowerDevData {
+    model: "",
+    icon_name: "battery",
+    dev_type: 2,
+    state: 4,
+    percentage: 1.0,
+    is_present: false,
+    is_laptop: false,
+    time_to_empty: 0.0,
+    time_to_full: 0.0,
+    change_rate: 0.0,
+    energy: 0.0,
+    energy_cap: 0.0,
+    health_pct: 100.0
+  }
+
+def _sysfs_read p:String -> String
+  ((fs.read_text p).value_or "").trim
+
+def _sysfs_battery_icon pct:f64 charging:bool -> String
+  p100 = (pct * 100.0) as i64
+  mut step: i64 = 10
+  if p100 >= 95
+    step = 100
+  elif p100 >= 80
+    step = 80
+  elif p100 >= 60
+    step = 60
+  elif p100 >= 40
+    step = 40
+  elif p100 >= 20
+    step = 20
+  if charging
+    return "battery-level-$step-charging-symbolic"
+  "battery-level-$step-symbolic"
+
+def _sysfs_status_code st:String -> i64
+  if st == "Charging"
+    return 1
+  if st == "Discharging"
+    return 2
+  if st == "Empty"
+    return 3
+  if st == "Full"
+    return 4
+  if st == "Not charging"
+    return 5
+  0
+
+def _sysfs_guess_type name:String model:String -> i64
+  lo = (name + " " + model).to_lower
+  if lo.contains "trackpad" or lo.contains "touchpad"
+    return 14
+  if lo.contains "mouse"
+    return 5
+  if lo.contains "keyboard" or lo.contains "kbd"
+    return 6
+  if lo.contains "headset"
+    return 17
+  if lo.contains "headphone"
+    return 19
+  if lo.contains "gamepad" or lo.contains "controller" or lo.contains "dualsense" or lo.contains "xbox"
+    return 12
+  if lo.contains "ups"
+    return 3
+  2
+
+pub def query_upower -> UPowerSnap
+  mut devs: Array[UPowerDevData] = []
+  mut on_bat = false
+  mut disp = _default_upower_dev ()
+  mut got_dbus = false
+
+  ## Primary: system D-Bus `org.freedesktop.UPower`
+  if let Ok(ob_j) = dbus.get_property_json dbus.BUS_SYSTEM "org.freedesktop.UPower" "/org/freedesktop/UPower" "org.freedesktop.UPower" "OnBattery" 1500
+    on_bat = _j_bool ob_j false
+    got_dbus = true
+  if got_dbus
+    if let Ok(paths) = dbus.call_method dbus.BUS_SYSTEM "org.freedesktop.UPower" "/org/freedesktop/UPower" "org.freedesktop.UPower" "EnumerateDevices" [] 1500
+      for dp in paths
+        if dp.is_empty
+          continue
+        if let Ok(pm) = dbus.properties_get_all dbus.BUS_SYSTEM "org.freedesktop.UPower" dp "org.freedesktop.UPower.Device" 1500
+          dty = _m_i64 pm "Type" 0
+          dst = _m_i64 pm "State" 0
+          pres = _m_bool pm "IsPresent" false
+          ps = _m_bool pm "PowerSupply" false
+          mdl = _m_str pm "Model" ""
+          icn = _m_str pm "IconName" ""
+          pct100 = _dbus_get_prop_f64 dbus.BUS_SYSTEM "org.freedesktop.UPower" dp "org.freedesktop.UPower.Device" "Percentage" 0.0
+          pct = pct100 / 100.0
+          tte = (_m_i64 pm "TimeToEmpty" 0) as f64
+          ttf = (_m_i64 pm "TimeToFull" 0) as f64
+          en = _dbus_get_prop_f64 dbus.BUS_SYSTEM "org.freedesktop.UPower" dp "org.freedesktop.UPower.Device" "Energy" 0.0
+          ef = _dbus_get_prop_f64 dbus.BUS_SYSTEM "org.freedesktop.UPower" dp "org.freedesktop.UPower.Device" "EnergyFull" 0.0
+          er = _dbus_get_prop_f64 dbus.BUS_SYSTEM "org.freedesktop.UPower" dp "org.freedesktop.UPower.Device" "EnergyRate" 0.0
+          cap = _dbus_get_prop_f64 dbus.BUS_SYSTEM "org.freedesktop.UPower" dp "org.freedesktop.UPower.Device" "Capacity" 100.0
+          is_lap = dty == 2 and ps
+          icon_use = if not icn.is_empty then icn else (_sysfs_battery_icon pct (dst == 1))
+          d = UPowerDevData {
+            model: mdl,
+            icon_name: icon_use,
+            dev_type: dty,
+            state: dst,
+            percentage: pct,
+            is_present: pres,
+            is_laptop: is_lap,
+            time_to_empty: tte,
+            time_to_full: ttf,
+            change_rate: er,
+            energy: en,
+            energy_cap: ef,
+            health_pct: cap
+          }
+          devs.push d
+          if is_lap and not disp.is_present
+            disp = d
+    ## Also read DisplayDevice if present
+    if let Ok(dpm) = dbus.properties_get_all dbus.BUS_SYSTEM "org.freedesktop.UPower" "/org/freedesktop/UPower/devices/DisplayDevice" "org.freedesktop.UPower.Device" 1500
+      dty = _m_i64 dpm "Type" 0
+      pres = _m_bool dpm "IsPresent" false
+      if pres or dty == 2
+        dst = _m_i64 dpm "State" 0
+        pct = (_dbus_get_prop_f64 dbus.BUS_SYSTEM "org.freedesktop.UPower" "/org/freedesktop/UPower/devices/DisplayDevice" "org.freedesktop.UPower.Device" "Percentage" 0.0) / 100.0
+        disp = UPowerDevData {
+          model: _m_str dpm "Model" "",
+          icon_name: _m_str dpm "IconName" (_sysfs_battery_icon pct (dst == 1)),
+          dev_type: dty,
+          state: dst,
+          percentage: pct,
+          is_present: pres,
+          is_laptop: dty == 2 and pres,
+          time_to_empty: (_m_i64 dpm "TimeToEmpty" 0) as f64,
+          time_to_full: (_m_i64 dpm "TimeToFull" 0) as f64,
+          change_rate: _dbus_get_prop_f64 dbus.BUS_SYSTEM "org.freedesktop.UPower" "/org/freedesktop/UPower/devices/DisplayDevice" "org.freedesktop.UPower.Device" "EnergyRate" 0.0,
+          energy: _dbus_get_prop_f64 dbus.BUS_SYSTEM "org.freedesktop.UPower" "/org/freedesktop/UPower/devices/DisplayDevice" "org.freedesktop.UPower.Device" "Energy" 0.0,
+          energy_cap: _dbus_get_prop_f64 dbus.BUS_SYSTEM "org.freedesktop.UPower" "/org/freedesktop/UPower/devices/DisplayDevice" "org.freedesktop.UPower.Device" "EnergyFull" 0.0,
+          health_pct: 100.0
+        }
+
+  ## Fallback / supplement from `/sys/class/power_supply/*` if D-Bus returned no devices
+  if devs.is_empty and (fs.path_exists "/sys/class/power_supply")
+    if let Ok(ents) = fs.read_dir "/sys/class/power_supply"
+      for ent in ents
+        if let Ok(e) = ent
+          nm = e.entry_name
+          base = "/sys/class/power_supply/$nm"
+          ty_s = _sysfs_read "$base/type"
+          if ty_s == "Mains"
+            devs.push (UPowerDevData {
+              model: nm, icon_name: "ac-adapter", dev_type: 1, state: 0,
+              percentage: 0.0, is_present: (_sysfs_read "$base/online") == "1",
+              is_laptop: false, time_to_empty: 0.0, time_to_full: 0.0,
+              change_rate: 0.0, energy: 0.0, energy_cap: 0.0, health_pct: 100.0
+            })
+            continue
+          cap_s = _sysfs_read "$base/capacity"
+          if cap_s.is_empty
+            continue
+          cap_i = string.parse_i64 cap_s 0
+          pct = (cap_i as f64) / 100.0
+          st_s = _sysfs_read "$base/status"
+          st_code = _sysfs_status_code st_s
+          mdl = _sysfs_read "$base/model_name"
+          scope = _sysfs_read "$base/scope"
+          is_lap = (scope != "Device") and (nm.starts_with "BAT")
+          dty = if is_lap then 2 else (_sysfs_guess_type nm mdl)
+          en_now = (string.parse_i64 (_sysfs_read "$base/energy_now") 0) as f64 / 1000000.0
+          en_full = (string.parse_i64 (_sysfs_read "$base/energy_full") 0) as f64 / 1000000.0
+          en_des = (string.parse_i64 (_sysfs_read "$base/energy_full_design") 0) as f64 / 1000000.0
+          pwr = (string.parse_i64 (_sysfs_read "$base/power_now") 0) as f64 / 1000000.0
+          health = if en_des > 0.01 then (en_full / en_des) * 100.0 else 100.0
+          tte = if st_code == 2 and pwr > 0.01 then (en_now / pwr) * 3600.0 else 0.0
+          ttf = if st_code == 1 and pwr > 0.01 and en_full > en_now then ((en_full - en_now) / pwr) * 3600.0 else 0.0
+          if is_lap and st_code == 2
+            on_bat = true
+          d = UPowerDevData {
+            model: (if not mdl.is_empty then mdl else nm),
+            icon_name: _sysfs_battery_icon pct (st_code == 1),
+            dev_type: dty,
+            state: st_code,
+            percentage: pct,
+            is_present: true,
+            is_laptop: is_lap,
+            time_to_empty: tte,
+            time_to_full: ttf,
+            change_rate: pwr,
+            energy: en_now,
+            energy_cap: en_full,
+            health_pct: health
+          }
+          devs.push d
+          if is_lap and not disp.is_present
+            disp = d
+  UPowerSnap { on_battery: on_bat, display: disp, devices: devs }
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 2. PowerProfiles (`org.freedesktop.UPower.PowerProfiles` / `net.hadess`)
+## ═══════════════════════════════════════════════════════════════════════════
+
+pub struct PowerProfilesSnap
+  profile: i64
+  has_performance: bool
+  degradation: i64
+
+def _profile_str_to_int s:String -> i64
+  if s == "power-saver"
+    return 0
+  if s == "performance"
+    return 2
+  1
+
+def _profile_int_to_str p:i64 -> String
+  if p == 0
+    return "power-saver"
+  if p == 2
+    return "performance"
+  "balanced"
+
+def _degrad_str_to_int s:String -> i64
+  if s == "lap-detected"
+    return 1
+  if s == "high-operating-temperature"
+    return 2
+  0
+
+pub def query_power_profiles -> PowerProfilesSnap
+  mut prof: i64 = 1
+  mut has_perf = false
+  mut deg: i64 = 0
+  mut got = false
+  for pair in [
+    ("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"),
+    ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles")
+  ]
+    if got
+      break
+    if let Ok(pm) = dbus.properties_get_all dbus.BUS_SYSTEM pair.0 pair.1 pair.0 1500
+      got = true
+      prof = _profile_str_to_int (_m_str pm "ActiveProfile" "balanced")
+      deg = _degrad_str_to_int (_m_str pm "PerformanceDegradationReason" "")
+      if pm.contains "Profiles"
+        if let Some(arr) = pm["Profiles"].as_array
+          for item in arr
+            if let Some(obj) = item.as_object
+              if (_m_str obj "Profile" "") == "performance"
+                has_perf = true
+  PowerProfilesSnap { profile: prof, has_performance: has_perf, degradation: deg }
+
+pub def set_power_profile p:i64 -> bool
+  s = _profile_int_to_str p
+  if _dbus_set_prop_str dbus.BUS_SYSTEM "org.freedesktop.UPower.PowerProfiles" "/org/freedesktop/UPower/PowerProfiles" "org.freedesktop.UPower.PowerProfiles" "ActiveProfile" s
+    return true
+  _dbus_set_prop_str dbus.BUS_SYSTEM "net.hadess.PowerProfiles" "/net/hadess/PowerProfiles" "net.hadess.PowerProfiles" "ActiveProfile" s
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 3. PipeWire (`wpctl status` + `wpctl get-volume` off-thread)
+## ═══════════════════════════════════════════════════════════════════════════
+
+pub struct PwNodeData
+  id: i64
+  name: String
+  description: String
+  nickname: String
+  is_sink: bool
+  is_stream: bool
+  node_type: i64
+  volume: f64
+  muted: bool
+  is_default: bool
+  app_name: String
+  media_name: String
+
+pub struct PipewireSnap
+  nodes: Array[PwNodeData]
+  default_sink_id: i64
+  default_source_id: i64
+
+def _parse_wpctl_vol txt:String -> (f64, bool)
+  mut vol = 0.0
+  mut muted = false
+  for ln in txt.split "\n"
+    idx = str_index_of ln "Volume:"
+    if idx >= 0
+      rest = ln[(idx + 7):].trim
+      if ln.contains "[MUTED]"
+        muted = true
+      mut tok = ""
+      mut i: i64 = 0
+      while i < rest.length
+        b = str_byte_at rest i
+        if b == 32 or b == 9
+          break
+        tok += str_from_byte b
+        i += 1
+      if let Some(v) = tok.parse[f64]
+        vol = v
+  (vol, muted)
+
+def _parse_inline_vol line:String -> (f64, bool)
+  mut vol = 1.0
+  mut muted = line.contains "MUTED"
+  idx = str_index_of line "[vol:"
+  if idx >= 0
+    rest = line[(idx + 5):].trim
+    mut tok = ""
+    mut i: i64 = 0
+    while i < rest.length
+      b = str_byte_at rest i
+      if (b >= 48 and b <= 57) or b == 46
+        tok += str_from_byte b
+      elif not tok.is_empty
+        break
+      i += 1
+    if let Some(v) = tok.parse[f64]
+      vol = v
+  (vol, muted)
+
+pub def query_pipewire -> PipewireSnap
+  mut nodes: Array[PwNodeData] = []
+  mut def_sink: i64 = -1
+  mut def_src: i64 = -1
+  status_opt = _run_out "wpctl" ["status"]
+  if status_opt.is_none
+    return PipewireSnap { nodes, default_sink_id: -1, default_source_id: -1 }
+  status = status_opt.unwrap
+  ## section: 0=none, 1=audio-sinks, 2=audio-sources, 3=audio-streams, 4=video-sources
+  mut in_video = false
+  mut section: i64 = 0
+  for raw_ln in status.split "\n"
+    ln = raw_ln.trim
+    if ln == "Audio"
+      in_video = false
+      section = 0
+      continue
+    if ln == "Video"
+      in_video = true
+      section = 0
+      continue
+    if ln == "Settings"
+      section = 0
+      continue
+    if ln.contains "Sinks:"
+      section = if in_video then 0 else 1
+      continue
+    if ln.contains "Sources:"
+      section = if in_video then 4 else 2
+      continue
+    if ln.contains "Streams:"
+      section = if in_video then 0 else 3
+      continue
+    if ln.contains "Devices:" or ln.contains "Filters:" or ln.contains "Clients:" or ln.contains "Default Configured"
+      section = 0
+      continue
+    if section == 0
+      continue
+    star_pos = str_index_of ln "*"
+    is_def = star_pos >= 0 and star_pos < 20
+    mut id_start: i64 = -1
+    mut i: i64 = 0
+    while i < ln.length
+      b = str_byte_at ln i
+      if b >= 48 and b <= 57
+        id_start = i
+        break
+      i += 1
+    if id_start < 0
+      continue
+    mut j = id_start
+    while j < ln.length
+      b = str_byte_at ln j
+      if b < 48 or b > 57
+        break
+      j += 1
+    if j >= ln.length or (str_byte_at ln j) != 46
+      continue
+    nid = string.parse_i64 ln[id_start:j] -1
+    if nid < 0
+      continue
+    mut name = ln[(j + 1):].trim
+    br = str_index_of name "[vol:"
+    if br >= 0
+      name = name[0:br].trim
+    if name.is_empty
+      continue
+    (vol0, muted0) = _parse_inline_vol ln
+    mut vol = vol0
+    mut muted = muted0
+    if is_def and (section == 1 or section == 2)
+      if let Some(vt) = _run_out "wpctl" ["get-volume", "$nid"]
+        (v2, m2) = _parse_wpctl_vol vt
+        vol = v2
+        muted = m2
+    is_sink = section == 1
+    is_stream = section == 3
+    ## PwNodeType: AudioInStream=1, AudioOutStream=2, AudioSource=3, AudioSink=4, VideoSource=5
+    mut nty: i64 = 5
+    if section == 1
+      nty = 4
+    elif section == 2
+      nty = 3
+    elif section == 3
+      nty = 2
+    if is_def and section == 1
+      def_sink = nid
+    elif is_def and section == 2
+      def_src = nid
+    nodes.push (PwNodeData {
+      id: nid,
+      name,
+      description: name,
+      nickname: name,
+      is_sink,
+      is_stream,
+      node_type: nty,
+      volume: vol,
+      muted,
+      is_default: is_def,
+      app_name: (if is_stream then name else ""),
+      media_name: ""
+    })
+  PipewireSnap { nodes, default_sink_id: def_sink, default_source_id: def_src }
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 4. MPRIS2 (`org.mpris.MediaPlayer2.*` via session D-Bus)
+## ═══════════════════════════════════════════════════════════════════════════
+
+pub struct MprisPlayerData
+  bus_name: String
+  identity: String
+  desktop_entry: String
+  playback_state: i64
+  is_playing: bool
+  track_title: String
+  track_artist: String
+  track_album: String
+  track_art_url: String
+  length_s: f64
+  position_s: f64
+  can_control: bool
+  can_play: bool
+  can_pause: bool
+  can_next: bool
+  can_prev: bool
+  can_seek: bool
+  volume: f64
+
+pub def query_mpris -> Array[MprisPlayerData]
+  mut out: Array[MprisPlayerData] = []
+  names_res = dbus.call_method dbus.BUS_SESSION "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "ListNames" [] 1500
+  if names_res.is_err
+    return out
+  for bus in names_res.value_or []
+    if not (bus.starts_with "org.mpris.MediaPlayer2.")
+      continue
+    if bus == "org.mpris.MediaPlayer2.playerctld"
+      continue
+    mut ident = bus[23:]
+    mut desktop = ""
+    if let Ok(rm) = dbus.properties_get_all dbus.BUS_SESSION bus "/org/mpris/MediaPlayer2" "org.mpris.MediaPlayer2" 1200
+      id2 = _m_str rm "Identity" ""
+      if not id2.is_empty
+        ident = id2
+      desktop = _m_str rm "DesktopEntry" ""
+    mut st_i: i64 = 0
+    mut title = ""
+    mut artist = ""
+    mut album = ""
+    mut art_url = ""
+    mut len_s = 0.0
+    mut pos_s = 0.0
+    mut can_ctrl = true
+    mut can_play = true
+    mut can_pause = true
+    mut can_next = false
+    mut can_prev = false
+    mut can_seek = false
+    if let Ok(pm) = dbus.properties_get_all dbus.BUS_SESSION bus "/org/mpris/MediaPlayer2" "org.mpris.MediaPlayer2.Player" 1200
+      pst = _m_str pm "PlaybackStatus" "Stopped"
+      if pst == "Playing"
+        st_i = 1
+      elif pst == "Paused"
+        st_i = 2
+      else
+        st_i = 0
+      can_ctrl = _m_bool pm "CanControl" true
+      can_play = _m_bool pm "CanPlay" true
+      can_pause = _m_bool pm "CanPause" true
+      can_next = _m_bool pm "CanGoNext" false
+      can_prev = _m_bool pm "CanGoPrevious" false
+      can_seek = _m_bool pm "CanSeek" false
+      pos_us = _m_i64 pm "Position" 0
+      pos_s = (pos_us as f64) / 1000000.0
+      if pm.contains "Metadata"
+        if let Some(meta) = pm["Metadata"].as_object
+          title = _m_str meta "xesam:title" ""
+          album = _m_str meta "xesam:album" ""
+          art_url = _m_str meta "mpris:artUrl" ""
+          len_us = _m_i64 meta "mpris:length" 0
+          if len_us > 0
+            len_s = (len_us as f64) / 1000000.0
+          if meta.contains "xesam:artist"
+            if let Some(aa) = meta["xesam:artist"].as_array
+              mut arts: Array[String] = []
+              for a in aa
+                s = _j_str a ""
+                if not s.is_empty
+                  arts.push s
+              artist = string.join arts ", "
+            else
+              artist = _j_str meta["xesam:artist"] ""
+    vol = _dbus_get_prop_f64 dbus.BUS_SESSION bus "/org/mpris/MediaPlayer2" "org.mpris.MediaPlayer2.Player" "Volume" 1.0
+    out.push (MprisPlayerData {
+      bus_name: bus,
+      identity: ident,
+      desktop_entry: desktop,
+      playback_state: st_i,
+      is_playing: st_i == 1,
+      track_title: title,
+      track_artist: artist,
+      track_album: album,
+      track_art_url: art_url,
+      length_s: len_s,
+      position_s: pos_s,
+      can_control: can_ctrl,
+      can_play,
+      can_pause,
+      can_next,
+      can_prev,
+      can_seek,
+      volume: vol
+    })
+  out
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 5. SystemTray (`org.kde.StatusNotifierWatcher` / SNI over session D-Bus)
+## ═══════════════════════════════════════════════════════════════════════════
+
+pub struct TrayItemData
+  bus_name: String
+  obj_path: String
+  id: String
+  title: String
+  icon: String
+  tooltip_title: String
+  tooltip_desc: String
+  status: i64
+  only_menu: bool
+  has_menu: bool
+  menu_path: String
+
+pub def query_system_tray -> Array[TrayItemData]
+  mut out: Array[TrayItemData] = []
+  mut entries: Array[String] = []
+  if let Ok(rj) = dbus.get_property_json dbus.BUS_SESSION "org.kde.StatusNotifierWatcher" "/StatusNotifierWatcher" "org.kde.StatusNotifierWatcher" "RegisteredStatusNotifierItems" 1200
+    if let Some(arr) = rj.as_array
+      for it in arr
+        s = _j_str it ""
+        if not s.is_empty
+          entries.push s
+  ## Fallback: discover SNI bus names directly if no watcher answered
+  if entries.is_empty
+    if let Ok(names) = dbus.call_method dbus.BUS_SESSION "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "ListNames" [] 1200
+      for nm in names
+        if nm.starts_with "org.kde.StatusNotifierItem-" or nm.starts_with "org.freedesktop.StatusNotifierItem-"
+          entries.push "$nm/StatusNotifierItem"
+  for raw in entries
+    slash = str_index_of raw "/"
+    mut bname = raw
+    mut opath = "/StatusNotifierItem"
+    if slash > 0
+      bname = raw[0:slash]
+      opath = raw[slash:]
+    elif raw.starts_with "/"
+      continue
+    if bname.is_empty
+      continue
+    mut id = bname
+    mut title = ""
+    mut icon = ""
+    mut tt_title = ""
+    mut tt_desc = ""
+    mut st: i64 = 1
+    mut only_menu = false
+    mut menu_path = ""
+    if let Ok(pm) = dbus.properties_get_all dbus.BUS_SESSION bname opath "org.kde.StatusNotifierItem" 1000
+      id2 = _m_str pm "Id" ""
+      if not id2.is_empty
+        id = id2
+      title = _m_str pm "Title" id
+      icon = _m_str pm "IconName" ""
+      only_menu = _m_bool pm "ItemIsMenu" false
+      menu_path = _m_str pm "Menu" ""
+      st_s = _m_str pm "Status" "Active"
+      if st_s == "Passive"
+        st = 0
+      elif st_s == "NeedsAttention"
+        st = 2
+      else
+        st = 1
+      if pm.contains "ToolTip"
+        if let Some(tta) = pm["ToolTip"].as_array
+          if tta.length >= 3
+            tt_title = _j_str tta[2] ""
+          if tta.length >= 4
+            tt_desc = _j_str tta[3] ""
+    out.push (TrayItemData {
+      bus_name: bname,
+      obj_path: opath,
+      id,
+      title: (if title.is_empty then id else title),
+      icon: (if icon.is_empty then "application-x-executable" else icon),
+      tooltip_title: tt_title,
+      tooltip_desc: tt_desc,
+      status: st,
+      only_menu,
+      has_menu: (not menu_path.is_empty and menu_path != "/"),
+      menu_path
+    })
+  out
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 6. Bluetooth (`org.bluez` ObjectManager via system D-Bus)
+## ═══════════════════════════════════════════════════════════════════════════
+
+pub struct BtDevData
+  path: String
+  address: String
+  name: String
+  icon: String
+  paired: bool
+  bonded: bool
+  trusted: bool
+  connected: bool
+  state: i64
+  battery_avail: bool
+  battery: f64
+
+pub struct BtSnap
+  has_adapter: bool
+  adapter_path: String
+  adapter_name: String
+  adapter_addr: String
+  enabled: bool
+  discovering: bool
+  state: i64
+  devices: Array[BtDevData]
+
+pub def query_bluetooth -> BtSnap
+  mut has_ad = false
+  mut ad_path = ""
+  mut ad_name = ""
+  mut ad_addr = ""
+  mut enabled = false
+  mut discovering = false
+  mut state: i64 = 0
+  mut devs: Array[BtDevData] = []
+  if let Ok(managed) = dbus.call_method_json dbus.BUS_SYSTEM "org.bluez" "/" "org.freedesktop.DBus.ObjectManager" "GetManagedObjects" [] 2000
+    if let Some(root_map) = managed.as_object
+      for obj_path in root_map.keys
+        if let Some(ifaces) = root_map[obj_path].as_object
+          if ifaces.contains "org.bluez.Adapter1" and not has_ad
+            if let Some(am) = ifaces["org.bluez.Adapter1"].as_object
+              has_ad = true
+              ad_path = obj_path
+              ad_name = _m_str am "Alias" (_m_str am "Name" "Bluetooth")
+              ad_addr = _m_str am "Address" ""
+              enabled = _m_bool am "Powered" false
+              discovering = _m_bool am "Discovering" false
+              state = if enabled then 1 else 0
+          if ifaces.contains "org.bluez.Device1"
+            if let Some(dm) = ifaces["org.bluez.Device1"].as_object
+              addr = _m_str dm "Address" ""
+              nm = _m_str dm "Alias" (_m_str dm "Name" addr)
+              icn = _m_str dm "Icon" "preferences-system-bluetooth"
+              paired = _m_bool dm "Paired" false
+              bonded = _m_bool dm "Bonded" paired
+              trusted = _m_bool dm "Trusted" false
+              conn = _m_bool dm "Connected" false
+              mut bat_av = false
+              mut bat_v = 0.0
+              if ifaces.contains "org.bluez.Battery1"
+                if let Some(bm) = ifaces["org.bluez.Battery1"].as_object
+                  if bm.contains "Percentage"
+                    bat_av = true
+                    bat_v = (_m_i64 bm "Percentage" 0) as f64 / 100.0
+              devs.push (BtDevData {
+                path: obj_path,
+                address: addr,
+                name: nm,
+                icon: icn,
+                paired,
+                bonded,
+                trusted,
+                connected: conn,
+                state: (if conn then 1 else 0),
+                battery_avail: bat_av,
+                battery: bat_v
+              })
+  ## Check rfkill blocked state if adapter is off
+  if has_ad and not enabled and (fs.path_exists "/sys/class/rfkill")
+    if let Ok(ents) = fs.read_dir "/sys/class/rfkill"
+      for ent in ents
+        if let Ok(e) = ent
+          rf = e.entry_name
+          if (_sysfs_read "/sys/class/rfkill/$rf/type") == "bluetooth"
+            if (_sysfs_read "/sys/class/rfkill/$rf/hard") == "1"
+              state = 4
+  BtSnap { has_adapter: has_ad, adapter_path: ad_path, adapter_name: ad_name, adapter_addr: ad_addr, enabled, discovering, state, devices: devs }
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 7. Networking (`org.freedesktop.NetworkManager` D-Bus + `/sys/class/net`)
+## ═══════════════════════════════════════════════════════════════════════════
+
+pub struct WifiNetData
+  ap_path: String
+  dev_path: String
+  ifname: String
+  name: String
+  signal_strength: f64
+  security: i64
+  connected: bool
+  known: bool
+
+pub struct NetDevData
+  path: String
+  name: String
+  dev_type: i64
+  state: i64
+  connected: bool
+  has_link: bool
+  link_speed: i64
+  address: String
+  nm_managed: bool
+  networks: Array[WifiNetData]
+
+pub struct NetSnap
+  backend: i64
+  connectivity: i64
+  wifi_enabled: bool
+  wifi_hw_enabled: bool
+  devices: Array[NetDevData]
+
+def _nm_state_to_conn_state s:i64 -> i64
+  if s == 100
+    return 2
+  if s >= 40 and s <= 90
+    return 1
+  if s == 110
+    return 3
+  0
+
+def _wifi_sec_type flags:i64 wpa:i64 rsn:i64 -> i64
+  ## WifiSecurityType: Unknown=0, Open=1, Owe=2, StaticWep=3, WpaPsk=4, Wpa2Psk=5, Sae=6
+  if flags == 0 and wpa == 0 and rsn == 0
+    return 1
+  if (rsn & 1024) != 0
+    return 6
+  if rsn != 0
+    return 5
+  if wpa != 0
+    return 4
+  if flags != 0
+    return 3
+  1
+
+def _ip4_u32_to_str v:i64 -> String
+  if v == 0
+    return ""
+  b0 = v & 255
+  b1 = (v >> 8) & 255
+  b2 = (v >> 16) & 255
+  b3 = (v >> 24) & 255
+  "$b0.$b1.$b2.$b3"
+
+pub def query_networking -> NetSnap
+  mut backend: i64 = 0
+  mut connectivity: i64 = 0
+  mut wifi_en = false
+  mut wifi_hw = false
+  mut devs: Array[NetDevData] = []
+
+  if let Ok(nm_props) = dbus.properties_get_all dbus.BUS_SYSTEM "org.freedesktop.NetworkManager" "/org/freedesktop/NetworkManager" "org.freedesktop.NetworkManager" 1500
+    backend = 1
+    connectivity = _m_i64 nm_props "Connectivity" 4
+    wifi_en = _m_bool nm_props "WirelessEnabled" false
+    wifi_hw = _m_bool nm_props "WirelessHardwareEnabled" false
+
+    if let Ok(dev_paths) = dbus.call_method dbus.BUS_SYSTEM "org.freedesktop.NetworkManager" "/org/freedesktop/NetworkManager" "org.freedesktop.NetworkManager" "GetDevices" [] 1500
+      for dp in dev_paths
+        if dp.is_empty
+          continue
+        if let Ok(dm) = dbus.properties_get_all dbus.BUS_SYSTEM "org.freedesktop.NetworkManager" dp "org.freedesktop.NetworkManager.Device" 1200
+          nm_dt = _m_i64 dm "DeviceType" 0
+          ## Only Ethernet (1) and Wi-Fi (2)
+          if nm_dt != 1 and nm_dt != 2
+            continue
+          ifname = _m_str dm "Interface" ""
+          nm_st = _m_i64 dm "State" 0
+          managed = _m_bool dm "Managed" true
+          ip4 = _ip4_u32_to_str (_m_i64 dm "Ip4Address" 0)
+          cs = _nm_state_to_conn_state nm_st
+          conn = cs == 2
+          mut has_link = conn
+          mut speed: i64 = 0
+          mut nets: Array[WifiNetData] = []
+          if nm_dt == 1
+            if let Ok(wm) = dbus.properties_get_all dbus.BUS_SYSTEM "org.freedesktop.NetworkManager" dp "org.freedesktop.NetworkManager.Device.Wired" 1000
+              has_link = _m_bool wm "Carrier" conn
+              speed = _m_i64 wm "Speed" 0
+          elif nm_dt == 2
+            mut active_ap = ""
+            if let Ok(wlm) = dbus.properties_get_all dbus.BUS_SYSTEM "org.freedesktop.NetworkManager" dp "org.freedesktop.NetworkManager.Device.Wireless" 1000
+              active_ap = _m_str wlm "ActiveAccessPoint" ""
+            if let Ok(aps) = dbus.call_method dbus.BUS_SYSTEM "org.freedesktop.NetworkManager" dp "org.freedesktop.NetworkManager.Device.Wireless" "GetAllAccessPoints" [] 1200
+              mut seen: Dict[String, bool] = Dict.new ()
+              for ap in aps
+                if ap.is_empty or ap == "/"
+                  continue
+                if let Ok(apm) = dbus.properties_get_all dbus.BUS_SYSTEM "org.freedesktop.NetworkManager" ap "org.freedesktop.NetworkManager.AccessPoint" 800
+                  ssid = if apm.contains "Ssid" then (_bytes_json_to_str apm["Ssid"]) else ""
+                  if ssid.is_empty
+                    continue
+                  is_act = ap == active_ap
+                  if (seen.contains ssid) and not is_act
+                    continue
+                  seen[ssid] = true
+                  str_pct = _m_i64 apm "Strength" 0
+                  sec = _wifi_sec_type (_m_i64 apm "Flags" 0) (_m_i64 apm "WpaFlags" 0) (_m_i64 apm "RsnFlags" 0)
+                  nets.push (WifiNetData {
+                    ap_path: ap,
+                    dev_path: dp,
+                    ifname,
+                    name: ssid,
+                    signal_strength: (str_pct as f64) / 100.0,
+                    security: sec,
+                    connected: is_act and conn,
+                    known: is_act
+                  })
+          devs.push (NetDevData {
+            path: dp,
+            name: ifname,
+            dev_type: nm_dt,
+            state: cs,
+            connected: conn,
+            has_link,
+            link_speed: speed,
+            address: ip4,
+            nm_managed: managed,
+            networks: nets
+          })
+
+  ## Fallback to `/sys/class/net/*` if NetworkManager D-Bus unavailable
+  if devs.is_empty and (fs.path_exists "/sys/class/net")
+    if let Ok(ents) = fs.read_dir "/sys/class/net"
+      for ent in ents
+        if let Ok(e) = ent
+          ifn = e.entry_name
+          if ifn == "lo" or ifn.starts_with "veth" or ifn.starts_with "docker" or ifn.starts_with "br-"
+            continue
+          op = _sysfs_read "/sys/class/net/$ifn/operstate"
+          car = _sysfs_read "/sys/class/net/$ifn/carrier"
+          spd = string.parse_i64 (_sysfs_read "/sys/class/net/$ifn/speed") 0
+          is_wifi = fs.path_exists "/sys/class/net/$ifn/wireless"
+          up = op == "up" or car == "1"
+          if up and connectivity < 4
+            connectivity = 4
+          if is_wifi and up
+            wifi_en = true
+            wifi_hw = true
+          devs.push (NetDevData {
+            path: "/sys/class/net/$ifn",
+            name: ifn,
+            dev_type: (if is_wifi then 2 else 1),
+            state: (if up then 2 else 0),
+            connected: up,
+            has_link: up,
+            link_speed: (if spd > 0 then spd else 0),
+            address: "",
+            nm_managed: true,
+            networks: []
+          })
+    if not devs.is_empty and backend == 0
+      backend = 1
+
+  NetSnap { backend, connectivity, wifi_enabled: wifi_en, wifi_hw_enabled: wifi_hw, devices: devs }
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 8. ToplevelManager (Arbor IPC `"Windows"` off-thread)
+## ═══════════════════════════════════════════════════════════════════════════
+
+pub struct ToplevelData
+  id: i64
+  app_id: String
+  title: String
+  activated: bool
+  minimized: bool
+  maximized: bool
+  fullscreen: bool
+
+def _arbor_socket_path -> String
+  s1 = env.get "ARBOR_SOCKET" ?? ""
+  if not s1.is_empty
+    return s1
+  env.get "NIRI_SOCKET" ?? ""
+
+def _arbor_ipc_once req_line:String -> String
+  sock = _arbor_socket_path ()
+  if sock.is_empty or not (fs.path_exists sock)
+    return ""
+  fd = net.unix_connect sock 1500
+  if fd < 0
+    return ""
+  _ = net.net_write fd (req_line + "\n")
+  mut out = ""
+  unsafe
+    h = ffi.dlopen ""
+    fn_rd = ffi.dlsym h "read"
+    buf = ffi.alloc 65536
+    if fn_rd != 0 and buf != 0
+      while true
+        n = ffi.call3 fn_rd fd buf 65535
+        if n <= 0
+          break
+        mut i: i64 = 0
+        while i < n
+          b = ffi.read_u8 buf i
+          out += str_from_byte b
+          if b == 10
+            i = n
+            break
+          i += 1
+        if out.ends_with "\n"
+          break
+    if buf != 0
+      ffi.free buf
+  net.net_close fd
+  out.trim
+
+pub def query_toplevels -> Array[ToplevelData]
+  mut out: Array[ToplevelData] = []
+  raw = _arbor_ipc_once "\"Windows\""
+  if raw.is_empty
+    return out
+  if let Ok(j) = json.try_parse raw
+    if let Some(ok_v) = j["Ok"].as_object
+      if ok_v.contains "Windows"
+        if let Some(arr) = ok_v["Windows"].as_array
+          for w in arr
+            if let Some(wm) = w.as_object
+              wid = _m_i64 wm "id" -1
+              if wid < 0
+                continue
+              out.push (ToplevelData {
+                id: wid,
+                app_id: _m_str wm "app_id" "",
+                title: _m_str wm "title" "",
+                activated: _m_bool wm "is_focused" false,
+                minimized: _m_bool wm "is_minimized" false,
+                maximized: _m_bool wm "is_maximized" false,
+                fullscreen: _m_bool wm "is_fullscreen" false
+              })
+  out
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 9. NotificationServer (`org.freedesktop.Notifications` D-Bus service)
+## ═══════════════════════════════════════════════════════════════════════════
+
+struct NotifEvent
+  ## 1=notify, 2=close
+  kind: i64
+  id: i64
+  replaces_id: i64
+  app_name: String
+  app_icon: String
+  summary: String
+  body: String
+  urgency: i64
+  desktop_entry: String
+  category: String
+  image_path: String
+  expire_timeout: i64
+  actions: Array[String]
+
+static mut G_NOTIF_SERVERS: Array[i64] = []
+static mut G_NOTIF_EV_CH: Option[Channel[NotifEvent]] = None
+static mut G_NOTIF_STARTED: bool = false
+static mut G_NOTIF_NEXT_ID: i64 = 1
+static mut G_NOTIF_OBJS: Dict[i64, i64] = Dict.new ()
+
+def _notif_dbus_worker ev_ch:Channel[NotifEvent] -> ()
+  raw = dbus.raw_connect dbus.BUS_SESSION
+  if raw == 0
+    return ()
+  _ = dbus.raw_request_name raw "org.freedesktop.Notifications" 0
+  mut seq: i64 = 1
+  while true
+    match dbus.raw_next_message raw 500
+      None -> ()
+      Some mp ->
+        mtype = dbus.raw_msg_type mp
+        if mtype == dbus.MSG_METHOD_CALL
+          iface = dbus.raw_msg_interface mp
+          member = dbus.raw_msg_member mp
+          if iface == "org.freedesktop.Notifications" or iface.is_empty
+            if member == "GetServerInformation"
+              _ = dbus.raw_send_reply raw mp [
+                json.from_str "hearth",
+                json.from_str "hearth",
+                json.from_str "0.1.0",
+                json.from_str "1.2"
+              ]
+            elif member == "GetCapabilities"
+              _ = dbus.raw_send_reply raw mp [
+                json.from_array [
+                  json.from_str "actions",
+                  json.from_str "body",
+                  json.from_str "body-hyperlinks",
+                  json.from_str "body-markup",
+                  json.from_str "icon-static",
+                  json.from_str "persistence",
+                  json.from_str "inline-reply"
+                ]
+              ]
+            elif member == "Notify"
+              args = dbus.raw_msg_args mp
+              app_name = if args.length > 0 then (_j_str args[0] "") else ""
+              rep_id = if args.length > 1 then (_j_i64 args[1] 0) else 0
+              app_icon = if args.length > 2 then (_j_str args[2] "") else ""
+              summary = if args.length > 3 then (_j_str args[3] "") else ""
+              body = if args.length > 4 then (_j_str args[4] "") else ""
+              mut acts: Array[String] = []
+              if args.length > 5
+                if let Some(aa) = args[5].as_array
+                  for a in aa
+                    acts.push (_j_str a "")
+              mut urg: i64 = 1
+              mut de = ""
+              mut cat = ""
+              mut img = ""
+              if args.length > 6
+                if let Some(hm) = args[6].as_object
+                  urg = _m_i64 hm "urgency" 1
+                  de = _m_str hm "desktop-entry" ""
+                  cat = _m_str hm "category" ""
+                  img = _m_str hm "image-path" (_m_str hm "image_path" "")
+              exp = if args.length > 7 then (_j_i64 args[7] -1) else -1
+              nid = if rep_id > 0 then rep_id else seq
+              if rep_id <= 0
+                seq += 1
+              ## Reply with u32 notification id
+              rptr = dbus.raw_reply_new mp
+              if rptr != 0
+                mut ait = dbus.iter_append_ptr rptr
+                _ = ait.append_u32 nid
+                ait.free
+                _ = dbus.raw_send_msg raw rptr
+                dbus.raw_msg_unref rptr
+              ev_ch.send (NotifEvent {
+                kind: 1, id: nid, replaces_id: rep_id, app_name, app_icon, summary, body,
+                urgency: urg, desktop_entry: de, category: cat, image_path: img,
+                expire_timeout: exp, actions: acts
+              })
+            elif member == "CloseNotification"
+              args = dbus.raw_msg_args mp
+              cid = if args.length > 0 then (_j_i64 args[0] 0) else 0
+              _ = dbus.raw_send_reply raw mp []
+              if cid > 0
+                ev_ch.send (NotifEvent {
+                  kind: 2, id: cid, replaces_id: 0, app_name: "", app_icon: "", summary: "", body: "",
+                  urgency: 1, desktop_entry: "", category: "", image_path: "", expire_timeout: 0, actions: []
+                })
+        dbus.raw_msg_unref mp
+
+def _rebuild_tracked_notifications -> ()
+  mut arr: Array[ui_js.Val] = []
+  for nid in G_NOTIF_OBJS.keys
+    nh = G_NOTIF_OBJS[nid]
+    if nh >= 0 and (ui_core.alive nh) and (ui_js.truthy (ui_core.peek nh "tracked"))
+      arr.push (ui_js.ref nh)
+  v = ui_js.obj_of ["values"] [(ui_js.arr arr)]
+  for srv in G_NOTIF_SERVERS
+    if ui_core.alive srv
+      ui_core.set_value srv "trackedNotifications" v
+
+def _emit_action_invoked_bg akey:String -> ()
+  _ = dbus.emit_signal_one_string dbus.BUS_SESSION "/org/freedesktop/Notifications" "org.freedesktop.Notifications" "ActionInvoked" akey
+  ()
+
+def _run_out_bg prog:String args:Array[String] -> ()
+  _ = _run_out prog args
+  ()
+
+def _dbus_set_bool_bg bus_type:i64 dest:String path:String iface:String prop:String val:bool -> ()
+  _ = _dbus_set_prop_bool bus_type dest path iface prop val
+  ()
+
+def _dbus_call_bg bus_type:i64 dest:String path:String iface:String member:String -> ()
+  _ = dbus.call_method bus_type dest path iface member [] 3000
+  ()
+
+def _dbus_sig_bg bus_type:i64 dest:String path:String iface:String member:String sig:String words:Array[String] -> ()
+  _ = dbus.call_sig_json bus_type dest path iface member sig words 2000
+  ()
+
+def _arbor_bg req_line:String -> ()
+  _ = _arbor_ipc_once req_line
+  ()
+
+def _set_profile_bg p:i64 -> ()
+  _ = set_power_profile p
+  ()
+
+def _set_wifi_bg en:bool -> ()
+  if not (_dbus_set_prop_bool dbus.BUS_SYSTEM "org.freedesktop.NetworkManager" "/org/freedesktop/NetworkManager" "org.freedesktop.NetworkManager" "WirelessEnabled" en)
+    _ = _run_out "nmcli" ["radio", "wifi", (if en then "on" else "off")]
+  ()
+
+def _notif_closed_bg nid:i64 reason:i64 -> ()
+  _ = dbus.emit_signal_two_i32 dbus.BUS_SESSION "/org/freedesktop/Notifications" "org.freedesktop.Notifications" "NotificationClosed" nid reason
+  ()
+
+def _notif_replied_bg txt:String -> ()
+  _ = dbus.emit_signal_one_string dbus.BUS_SESSION "/org/freedesktop/Notifications" "org.freedesktop.Notifications" "NotificationReplied" txt
+  ()
+
+def _invoke_action_cb akey:String -> ui_js.Val
+  _ = spawn (fn () -> () = _emit_action_invoked_bg akey)
+  U ()
+
+def _make_action_inv_fn akey:String -> ui_js.Val
+  ui_js.fun "invoke" (fn (_c:ui_js.Call) -> ui_js.Val = _invoke_action_cb akey)
+
+def _deliver_notif_ev ne:NotifEvent -> ()
+  if ne.kind == 2
+    if G_NOTIF_OBJS.contains ne.id
+      nh = G_NOTIF_OBJS[ne.id]
+      G_NOTIF_OBJS.remove ne.id
+      if nh >= 0 and (ui_core.alive nh)
+        ui_core.set_value nh "tracked" (B false)
+        ui_core.emit nh "closed" [(N 3.0)]
+      _rebuild_tracked_notifications ()
+    return ()
+  ## Create or update Notification QtObject
+  mut nh: i64 = -1
+  mut is_replace = false
+  if G_NOTIF_OBJS.contains ne.id
+    cand = G_NOTIF_OBJS[ne.id]
+    if cand >= 0 and (ui_core.alive cand)
+      nh = cand
+      is_replace = true
+  if nh < 0
+    nh = ui_core.create "QsNotification" (ui_core.root_ctx ()) -1
+  ui_core.set_value nh "id" (N (ne.id as f64))
+  ui_core.set_value nh "appName" (S ne.app_name)
+  ui_core.set_value nh "appIcon" (S ne.app_icon)
+  ui_core.set_value nh "image" (S ne.image_path)
+  ui_core.set_value nh "summary" (S ne.summary)
+  ui_core.set_value nh "body" (S ne.body)
+  ui_core.set_value nh "urgency" (N (ne.urgency as f64))
+  ui_core.set_value nh "desktopEntry" (S ne.desktop_entry)
+  ui_core.set_value nh "expireTimeout" (N (ne.expire_timeout as f64))
+  ui_core.set_value nh "hints" (ui_js.obj_of ["category", "desktop-entry"] [(S ne.category), (S ne.desktop_entry)])
+  mut act_objs: Array[ui_js.Val] = []
+  mut has_inline = false
+  mut ai: i64 = 0
+  while ai + 1 < ne.actions.length
+    akey = ne.actions[ai]
+    albl = ne.actions[ai + 1]
+    if akey == "inline-reply"
+      has_inline = true
+    else
+      inv_fn = _make_action_inv_fn akey
+      act_objs.push (ui_js.obj_of ["identifier", "text", "invoke"] [(S akey), (S albl), inv_fn])
+    ai += 2
+  ui_core.set_value nh "actions" (ui_js.arr act_objs)
+  ui_core.set_value nh "hasInlineReply" (B has_inline)
+  G_NOTIF_OBJS[ne.id] = nh
+  if not is_replace
+    for srv in G_NOTIF_SERVERS
+      if ui_core.alive srv
+        ui_core.emit srv "notification" [(ui_js.ref nh)]
+  _rebuild_tracked_notifications ()
+
+pub def notif_server_attach obj:i64 headless:bool -> ()
+  G_NOTIF_SERVERS.push obj
+  if headless or G_NOTIF_STARTED
+    return ()
+  G_NOTIF_STARTED = true
+  ch = make_chan[NotifEvent] 128
+  G_NOTIF_EV_CH = Some ch
+  _ = spawn (fn () -> () = _notif_dbus_worker ch)
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 10. PolkitAgent (`org.freedesktop.PolicyKit1.AuthenticationAgent`)
+## ═══════════════════════════════════════════════════════════════════════════
+
+struct PolkitEvent
+  ## 1=begin, 2=cancel, 3=prompt, 4=info, 5=failed, 6=completed
+  kind: i64
+  action_id: String
+  message: String
+  icon_name: String
+  cookie: String
+  identities: Array[String]
+  text: String
+
+static mut G_POLKIT_AGENTS: Array[i64] = []
+static mut G_POLKIT_EV_CH: Option[Channel[PolkitEvent]] = None
+static mut G_POLKIT_STARTED: bool = false
+static mut G_POLKIT_ACTIVE_FLOW: i64 = -1
+
+def _polkit_register_and_listen obj_path:String ev_ch:Channel[PolkitEvent] -> ()
+  raw = dbus.raw_connect dbus.BUS_SYSTEM
+  if raw == 0
+    return ()
+  ## Register with org.freedesktop.PolicyKit1.Authority if XDG_SESSION_ID is present
+  sid = env.get "XDG_SESSION_ID" ?? ""
+  if not sid.is_empty
+    mut msg = dbus.new_method_call "org.freedesktop.PolicyKit1" "/org/freedesktop/PolicyKit1/Authority" "org.freedesktop.PolicyKit1.Authority" "RegisterAuthenticationAgent"
+    if msg.ptr != 0
+      mut it = dbus.iter_init_append msg
+      mut subj = it.open_container 114 "" false
+      _ = subj.append_string "unix-session"
+      mut sd = subj.open_container dbus.TYPE_ARRAY "{sv}" true
+      mut ent = sd.open_container 101 "" false
+      _ = ent.append_string "session-id"
+      _ = ent.append_variant_string sid
+      _ = sd.close_container ent
+      _ = subj.close_container sd
+      _ = it.close_container subj
+      _ = it.append_string "en_US.UTF-8"
+      _ = it.append_string obj_path
+      it.free
+      _ = dbus.raw_send_msg raw msg.ptr
+      dbus.raw_msg_unref msg.ptr
+  while true
+    match dbus.raw_next_message raw 1000
+      None -> ()
+      Some mp ->
+        if (dbus.raw_msg_type mp) == dbus.MSG_METHOD_CALL
+          member = dbus.raw_msg_member mp
+          if member == "BeginAuthentication"
+            args = dbus.raw_msg_args mp
+            act = if args.length > 0 then (_j_str args[0] "") else ""
+            msg_s = if args.length > 1 then (_j_str args[1] "") else ""
+            icn = if args.length > 2 then (_j_str args[2] "") else "dialog-password"
+            cook = if args.length > 4 then (_j_str args[4] "") else ""
+            mut ids: Array[String] = []
+            u = env.get "USER" ?? "root"
+            ids.push u
+            ev_ch.send (PolkitEvent { kind: 1, action_id: act, message: msg_s, icon_name: icn, cookie: cook, identities: ids, text: "" })
+            _ = dbus.raw_send_reply raw mp []
+          elif member == "CancelAuthentication"
+            args = dbus.raw_msg_args mp
+            cook = if args.length > 0 then (_j_str args[0] "") else ""
+            ev_ch.send (PolkitEvent { kind: 2, action_id: "", message: "", icon_name: "", cookie: cook, identities: [], text: "" })
+            _ = dbus.raw_send_reply raw mp []
+        dbus.raw_msg_unref mp
+
+def _polkit_run_helper user:String cookie:String password:String ev_ch:Channel[PolkitEvent] -> ()
+  mut helper = ""
+  for cand in [
+    "/run/wrappers/bin/polkit-agent-helper-1",
+    "/usr/lib/polkit-1/polkit-agent-helper-1",
+    "/usr/libexec/polkit-agent-helper-1"
+  ]
+    if fs.path_exists cand
+      helper = cand
+      break
+  if helper.is_empty
+    ev_ch.send (PolkitEvent { kind: 5, action_id: "", message: "", icon_name: "", cookie, identities: [], text: "polkit-agent-helper-1 not found" })
+    return ()
+  mut c = process.Command.new helper
+  c = c.arg user
+  c = c.stdin 1
+  c = c.stdout 1
+  c = c.stderr 1
+  match c.spawn
+    Err e ->
+      ev_ch.send (PolkitEvent { kind: 5, action_id: "", message: "", icon_name: "", cookie, identities: [], text: e })
+    Ok ch0 ->
+      mut ch = ch0
+      if let Some(pin) = ch.stdin
+        mut pi = pin
+        _ = pi.write_all "$cookie\n$password\n"
+        pi.close
+        ch.stdin = None
+      match ch.wait_with_output
+        Ok o ->
+          if o.status.success or (o.stdout.contains "SUCCESS")
+            ev_ch.send (PolkitEvent { kind: 6, action_id: "", message: "", icon_name: "", cookie, identities: [], text: "" })
+          else
+            ev_ch.send (PolkitEvent { kind: 5, action_id: "", message: "", icon_name: "", cookie, identities: [], text: "Authentication failed" })
+        Err e ->
+          ev_ch.send (PolkitEvent { kind: 5, action_id: "", message: "", icon_name: "", cookie, identities: [], text: e })
+
+def _deliver_polkit_ev pe:PolkitEvent -> ()
+  if pe.kind == 1
+    fl = ui_core.create "PolkitFlow" (ui_core.root_ctx ()) -1
+    ui_core.set_value fl "actionId" (S pe.action_id)
+    ui_core.set_value fl "message" (S pe.message)
+    ui_core.set_value fl "iconName" (S pe.icon_name)
+    ui_core.set_value fl "cookie" (S pe.cookie)
+    mut id_vals: Array[ui_js.Val] = []
+    for u in pe.identities
+      id_vals.push (ui_js.obj_of ["displayName", "user"] [(S u), (S u)])
+    ui_core.set_value fl "identities" (ui_js.arr id_vals)
+    if id_vals.length > 0
+      ui_core.set_value fl "selectedIdentity" id_vals[0]
+    ui_core.set_value fl "inputPrompt" (S "Password:")
+    ui_core.set_value fl "isResponseRequired" (B true)
+    ui_core.set_value fl "isCompleted" (B false)
+    G_POLKIT_ACTIVE_FLOW = fl
+    for ag in G_POLKIT_AGENTS
+      if ui_core.alive ag
+        ui_core.set_value ag "flow" (ui_js.ref fl)
+  elif pe.kind == 2 or pe.kind == 6
+    if G_POLKIT_ACTIVE_FLOW >= 0 and (ui_core.alive G_POLKIT_ACTIVE_FLOW)
+      ui_core.set_value G_POLKIT_ACTIVE_FLOW "isResponseRequired" (B false)
+      ui_core.set_value G_POLKIT_ACTIVE_FLOW "isCompleted" (B true)
+    for ag in G_POLKIT_AGENTS
+      if ui_core.alive ag
+        ui_core.set_value ag "flow" (NL ())
+  elif pe.kind == 5
+    if G_POLKIT_ACTIVE_FLOW >= 0 and (ui_core.alive G_POLKIT_ACTIVE_FLOW)
+      ui_core.set_value G_POLKIT_ACTIVE_FLOW "supplementaryMessage" (S pe.text)
+      ui_core.set_value G_POLKIT_ACTIVE_FLOW "isResponseRequired" (B true)
+      ui_core.emit G_POLKIT_ACTIVE_FLOW "authenticationFailed" []
+
+pub def polkit_agent_attach obj:i64 headless:bool -> ()
+  G_POLKIT_AGENTS.push obj
+  if headless or G_POLKIT_STARTED
+    return ()
+  G_POLKIT_STARTED = true
+  p0 = ui_core.peek_str obj "path"
+  opath = if p0.is_empty then "/org/hearth/PolkitAgent" else p0
+  ch = make_chan[PolkitEvent] 32
+  G_POLKIT_EV_CH = Some ch
+  _ = spawn (fn () -> () = _polkit_register_and_listen opath ch)
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 11 & 12. Wayland Protocol Helpers (`ext_session_lock_v1`, `ext_idle_notifier_v1`)
+## ═══════════════════════════════════════════════════════════════════════════
+
+def _wl_socket_path -> String
+  disp = env.get "WAYLAND_DISPLAY" ?? ""
+  if disp.is_empty
+    return ""
+  if disp.starts_with "/"
+    return disp
+  rdir = env.get "XDG_RUNTIME_DIR" ?? ""
+  if rdir.is_empty
+    return ""
+  "$rdir/$disp"
+
+def _wl_send_words fd:i64 words:Array[i64] -> bool
+  if fd < 0 or words.is_empty
+    return false
+  n = words.length * 4
+  mut ok = false
+  unsafe
+    buf = ffi.alloc n
+    if buf != 0
+      mut i: i64 = 0
+      while i < words.length
+        w = words[i]
+        ffi.write_u8 buf (i * 4) (w & 255)
+        ffi.write_u8 buf (i * 4 + 1) ((w >> 8) & 255)
+        ffi.write_u8 buf (i * 4 + 2) ((w >> 16) & 255)
+        ffi.write_u8 buf (i * 4 + 3) ((w >> 24) & 255)
+        i += 1
+      h = ffi.dlopen ""
+      fn_send = ffi.dlsym h "send"
+      if fn_send != 0
+        ## MSG_NOSIGNAL = 16384
+        sent = ffi.call4 fn_send fd buf n 16384
+        ok = sent == n
+      ffi.free buf
+  ok
+
+def _wl_push_str inout words:Array[i64] s:String -> ()
+  slen = s.length + 1
+  words.push slen
+  nwords = (slen + 3) / 4
+  mut wi: i64 = 0
+  while wi < nwords
+    mut w: i64 = 0
+    mut bi: i64 = 0
+    while bi < 4
+      idx = wi * 4 + bi
+      b = if idx < s.length then (str_byte_at s idx) else 0
+      w = w | ((b & 255) << (bi * 8))
+      bi += 1
+    words.push w
+    wi += 1
+
+def _wl_msg obj:i64 opcode:i64 body:Array[i64] -> Array[i64]
+  size_bytes = (2 + body.length) * 4
+  mut out: Array[i64] = [obj, (size_bytes << 16) | (opcode & 65535)]
+  for w in body
+    out.push w
+  out
+
+def _wl_read_u32_buf buf:i64 off:i64 -> i64
+  mut v: i64 = 0
+  unsafe
+    b0 = ffi.read_u8 buf off
+    b1 = ffi.read_u8 buf (off + 1)
+    b2 = ffi.read_u8 buf (off + 2)
+    b3 = ffi.read_u8 buf (off + 3)
+    v = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+  v
+
+def _wl_read_str_buf buf:i64 off:i64 max_len:i64 -> String
+  if max_len <= 0
+    return ""
+  mut out = ""
+  unsafe
+    mut i: i64 = 0
+    while i < max_len
+      b = ffi.read_u8 buf (off + i)
+      if b == 0
+        break
+      out += str_from_byte b
+      i += 1
+  out
+
+struct WlGlobal
+  name: i64
+  iface: String
+  version: i64
+
+def _wl_discover_globals fd:i64 -> Array[WlGlobal]
+  mut globals: Array[WlGlobal] = []
+  ## wl_display(1).get_registry(op 1) -> id 2; wl_display(1).sync(op 0) -> id 3
+  _ = _wl_send_words fd (_wl_msg 1 1 [2])
+  _ = _wl_send_words fd (_wl_msg 1 0 [3])
+  mut done = false
+  unsafe
+    h = ffi.dlopen ""
+    fn_rd = ffi.dlsym h "read"
+    buf = ffi.alloc 65536
+    if fn_rd != 0 and buf != 0
+      mut pending_len: i64 = 0
+      mut guard: i64 = 0
+      while (not done) and guard < 200
+        guard += 1
+        n = ffi.call3 fn_rd fd (buf + pending_len) (65536 - pending_len)
+        if n <= 0
+          break
+        pending_len += n
+        mut off: i64 = 0
+        while off + 8 <= pending_len
+          oid = _wl_read_u32_buf buf off
+          hdr = _wl_read_u32_buf buf (off + 4)
+          sz = (hdr >> 16) & 65535
+          op = hdr & 65535
+          if sz < 8 or off + sz > pending_len
+            break
+          if oid == 2 and op == 0 and sz >= 20
+            gname = _wl_read_u32_buf buf (off + 8)
+            slen = _wl_read_u32_buf buf (off + 12)
+            padded = ((slen + 3) / 4) * 4
+            if 16 + padded + 4 <= sz
+              giface = _wl_read_str_buf buf (off + 16) slen
+              gver = _wl_read_u32_buf buf (off + 16 + padded)
+              globals.push (WlGlobal { name: gname, iface: giface, version: gver })
+          elif oid == 3 and op == 0
+            done = true
+          off += sz
+        if off > 0 and off < pending_len
+          ffi.memcpy buf (buf + off) (pending_len - off)
+          pending_len -= off
+        elif off >= pending_len
+          pending_len = 0
+    if buf != 0
+      ffi.free buf
+  globals
+
+def _wl_bind_global fd:i64 g:WlGlobal new_id:i64 want_ver:i64 -> bool
+  ver = if g.version < want_ver then g.version else want_ver
+  mut body: Array[i64] = [g.name]
+  _wl_push_str body g.iface
+  body.push ver
+  body.push new_id
+  _wl_send_words fd (_wl_msg 2 0 body)
+
+## ── 11. WlSessionLock (`ext_session_lock_manager_v1`) ───────────────────────
+
+struct LockEvent
+  obj: i64
+  secure: bool
+  ended: bool
+
+static mut G_LOCK_EV_CH: Option[Channel[LockEvent]] = None
+static mut G_LOCK_STOP: Dict[i64, AtomicI64] = Dict.new ()
+
+def _session_lock_worker obj:i64 stop_atom:AtomicI64 ev_ch:Channel[LockEvent] -> ()
+  sock = _wl_socket_path ()
+  if sock.is_empty
+    ev_ch.send (LockEvent { obj, secure: false, ended: true })
+    return ()
+  fd = net.unix_connect sock 1000
+  if fd < 0
+    ev_ch.send (LockEvent { obj, secure: false, ended: true })
+    return ()
+  globals = _wl_discover_globals fd
+  mut mgr: Option[WlGlobal] = None
+  for g in globals
+    if g.iface == "ext_session_lock_manager_v1"
+      mgr = Some g
+      break
+  if mgr.is_none
+    net.net_close fd
+    ev_ch.send (LockEvent { obj, secure: false, ended: true })
+    return ()
+  ## Bind ext_session_lock_manager_v1 as id 4, then call lock(op 1, new_id=5)
+  _ = _wl_bind_global fd mgr.unwrap 4 1
+  _ = _wl_send_words fd (_wl_msg 4 1 [5])
+  ## Read events until stopped or `finished` (op 1 on id 5)
+  unsafe
+    h = ffi.dlopen ""
+    fn_rd = ffi.dlsym h "read"
+    buf = ffi.alloc 4096
+    if fn_rd != 0 and buf != 0
+      while stop_atom.load == 0
+        n = ffi.call3 fn_rd fd buf 4096
+        if n <= 0
+          break
+        mut off: i64 = 0
+        while off + 8 <= n
+          oid = _wl_read_u32_buf buf off
+          hdr = _wl_read_u32_buf buf (off + 4)
+          sz = (hdr >> 16) & 65535
+          op = hdr & 65535
+          if sz < 8 or off + sz > n
+            break
+          if oid == 5 and op == 0
+            ev_ch.send (LockEvent { obj, secure: true, ended: false })
+          elif oid == 5 and op == 1
+            ev_ch.send (LockEvent { obj, secure: false, ended: true })
+            stop_atom.store 1
+            break
+          off += sz
+    if buf != 0
+      ffi.free buf
+  ## Send ext_session_lock_v1.unlock_and_destroy (opcode 1) cleanly on unlock
+  _ = _wl_send_words fd (_wl_msg 5 1 [])
+  net.net_close fd
+
+pub def session_lock_set obj:i64 locked:bool headless:bool -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  ## Show/hide child WlSessionLockSurface items
+  for ch in ui_core.children_of obj
+    if ui_core.alive ch and (ui_core.inherits ch "WlSessionLockSurface")
+      ui_core.set_value ch "visible" (B locked)
+      if locked
+        ui_core.set_value ch "z" (N 400.0)
+  if locked
+    if headless
+      ui_core.set_value obj "secure" (B true)
+      return ()
+    if G_LOCK_EV_CH.is_none
+      G_LOCK_EV_CH = Some (make_chan[LockEvent] 32)
+    stop_a = atomic_new 0
+    G_LOCK_STOP[obj] = stop_a
+    ech = G_LOCK_EV_CH.unwrap
+    _ = spawn (fn () -> () = _session_lock_worker obj stop_a ech)
+  else
+    if G_LOCK_STOP.contains obj
+      G_LOCK_STOP[obj].store 1
+    ui_core.set_value obj "secure" (B false)
+
+## ── 12. IdleMonitor (`ext_idle_notifier_v1`) ────────────────────────────────
+
+struct IdleEvent
+  obj: i64
+  is_idle: bool
+
+static mut G_IDLE_EV_CH: Option[Channel[IdleEvent]] = None
+static mut G_IDLE_STOP: Dict[i64, AtomicI64] = Dict.new ()
+
+def _idle_monitor_worker obj:i64 timeout_ms:i64 respect_inhib:bool stop_atom:AtomicI64 ev_ch:Channel[IdleEvent] -> ()
+  sock = _wl_socket_path ()
+  if sock.is_empty
+    return ()
+  fd = net.unix_connect sock 1000
+  if fd < 0
+    return ()
+  globals = _wl_discover_globals fd
+  mut seat_g: Option[WlGlobal] = None
+  mut idle_g: Option[WlGlobal] = None
+  for g in globals
+    if g.iface == "wl_seat" and seat_g.is_none
+      seat_g = Some g
+    elif g.iface == "ext_idle_notifier_v1" and idle_g.is_none
+      idle_g = Some g
+  if seat_g.is_none or idle_g.is_none
+    net.net_close fd
+    return ()
+  ## Bind wl_seat=4, ext_idle_notifier_v1=5; create ext_idle_notification_v1=6
+  _ = _wl_bind_global fd seat_g.unwrap 4 1
+  want_v = if (not respect_inhib) and idle_g.unwrap.version >= 2 then 2 else 1
+  _ = _wl_bind_global fd idle_g.unwrap 5 want_v
+  op = if (not respect_inhib) and want_v >= 2 then 2 else 1
+  _ = _wl_send_words fd (_wl_msg 5 op [6, timeout_ms, 4])
+  unsafe
+    h = ffi.dlopen ""
+    fn_rd = ffi.dlsym h "read"
+    buf = ffi.alloc 4096
+    if fn_rd != 0 and buf != 0
+      while stop_atom.load == 0
+        n = ffi.call3 fn_rd fd buf 4096
+        if n <= 0
+          break
+        mut off: i64 = 0
+        while off + 8 <= n
+          oid = _wl_read_u32_buf buf off
+          hdr = _wl_read_u32_buf buf (off + 4)
+          sz = (hdr >> 16) & 65535
+          eop = hdr & 65535
+          if sz < 8 or off + sz > n
+            break
+          if oid == 6 and eop == 0
+            ev_ch.send (IdleEvent { obj, is_idle: true })
+          elif oid == 6 and eop == 1
+            ev_ch.send (IdleEvent { obj, is_idle: false })
+          off += sz
+    if buf != 0
+      ffi.free buf
+  _ = _wl_send_words fd (_wl_msg 6 0 [])
+  net.net_close fd
+
+pub def idle_monitor_sync obj:i64 headless:bool -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  if G_IDLE_STOP.contains obj
+    G_IDLE_STOP[obj].store 1
+  en = ui_js.truthy (ui_core.peek obj "enabled")
+  t_sec = ui_core.peek_num obj "timeout"
+  if (not en) or t_sec <= 0.0 or headless
+    ui_core.set_value obj "isIdle" (B false)
+    return ()
+  respect = ui_js.truthy (ui_core.peek obj "respectInhibitors")
+  if G_IDLE_EV_CH.is_none
+    G_IDLE_EV_CH = Some (make_chan[IdleEvent] 64)
+  stop_a = atomic_new 0
+  G_IDLE_STOP[obj] = stop_a
+  ech = G_IDLE_EV_CH.unwrap
+  tms = (t_sec * 1000.0) as i64
+  _ = spawn (fn () -> () = _idle_monitor_worker obj tms respect stop_a ech)
+
+## ── 13. ScreencopyView (`zwlr_screencopy_manager_v1` / `ext_image_copy_capture`) ──
+
+struct ScreencopyEvent
+  obj: i64
+  has_content: bool
+  img_path: String
+
+static mut G_SC_EV_CH: Option[Channel[ScreencopyEvent]] = None
+static mut G_SC_STOP: Dict[i64, AtomicI64] = Dict.new ()
+
+def _screencopy_worker obj:i64 stop_atom:AtomicI64 ev_ch:Channel[ScreencopyEvent] -> ()
+  sock = _wl_socket_path ()
+  mut has_proto = false
+  if not sock.is_empty
+    fd = net.unix_connect sock 1000
+    if fd >= 0
+      globals = _wl_discover_globals fd
+      for g in globals
+        if g.iface == "zwlr_screencopy_manager_v1" or g.iface == "ext_image_copy_capture_manager_v1"
+          has_proto = true
+          break
+      net.net_close fd
+  if not has_proto or stop_atom.load != 0
+    return ()
+  grim = process.which "grim"
+  if grim.is_empty
+    ev_ch.send (ScreencopyEvent { obj, has_content: false, img_path: "" })
+    return ()
+  out_p = "/tmp/hearth-screencopy-$obj.png"
+  if let Some(_) = _run_out grim ["-s", "0.25", out_p]
+    if stop_atom.load == 0 and (fs.path_exists out_p)
+      ev_ch.send (ScreencopyEvent { obj, has_content: true, img_path: "file://$out_p" })
+
+pub def screencopy_sync obj:i64 headless:bool -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  if G_SC_STOP.contains obj
+    G_SC_STOP[obj].store 1
+  live = ui_js.truthy (ui_core.peek obj "live")
+  src = ui_core.peek obj "captureSource"
+  if (not live) or (ui_js.is_nullish src) or headless
+    ui_core.set_value obj "hasContent" (B false)
+    return ()
+  if G_SC_EV_CH.is_none
+    G_SC_EV_CH = Some (make_chan[ScreencopyEvent] 64)
+  stop_a = atomic_new 0
+  G_SC_STOP[obj] = stop_a
+  ech = G_SC_EV_CH.unwrap
+  _ = spawn (fn () -> () = _screencopy_worker obj stop_a ech)
+
+## ═══════════════════════════════════════════════════════════════════════════
+## Background Poller & UI Application for All Singletons
+## ═══════════════════════════════════════════════════════════════════════════
+
+struct SysSnapshot
+  upower: UPowerSnap
+  profiles: PowerProfilesSnap
+  pipewire: PipewireSnap
+  mpris: Array[MprisPlayerData]
+  tray: Array[TrayItemData]
+  bt: BtSnap
+  net: NetSnap
+  toplevels: Array[ToplevelData]
+
+static mut G_UPOWER_OBJ: i64 = -1
+static mut G_PROFILES_OBJ: i64 = -1
+static mut G_PIPEWIRE_OBJ: i64 = -1
+static mut G_MPRIS_OBJ: i64 = -1
+static mut G_TRAY_OBJ: i64 = -1
+static mut G_BT_OBJ: i64 = -1
+static mut G_NET_OBJ: i64 = -1
+static mut G_TOPLEVEL_OBJ: i64 = -1
+
+static mut G_SNAP_CH: Option[Channel[SysSnapshot]] = None
+static mut G_POLLER_STARTED: bool = false
+static mut G_APPLYING_SNAP: bool = false
+
+## Reactive setter flags & cached live object maps
+static mut G_PW_NODE_IDS: Dict[i64, i64] = Dict.new ()
+static mut G_PW_AUDIO_TO_NODE: Dict[i64, i64] = Dict.new ()
+static mut G_BT_ADAPTER_PATHS: Dict[i64, String] = Dict.new ()
+static mut G_BT_DEV_PATHS: Dict[i64, String] = Dict.new ()
+static mut G_BT_DEV_ADAPTER: Dict[i64, String] = Dict.new ()
+static mut G_MPRIS_BUS: Dict[i64, String] = Dict.new ()
+static mut G_TRAY_BUS: Dict[i64, String] = Dict.new ()
+static mut G_TRAY_PATH: Dict[i64, String] = Dict.new ()
+static mut G_NET_WIFI_INFO: Dict[i64, (String, String)] = Dict.new ()
+static mut G_TOPLEVEL_IDS: Dict[i64, i64] = Dict.new ()
+
+def _upower_dev_to_val d:UPowerDevData -> ui_js.Val
+  ui_js.obj_of [
+    "ready", "isLaptopBattery", "isPresent", "percentage", "state", "type",
+    "model", "iconName", "timeToEmpty", "timeToFull", "changeRate",
+    "energy", "energyCapacity", "healthPercentage"
+  ] [
+    (B true), (B d.is_laptop), (B d.is_present), (N d.percentage), (N (d.state as f64)), (N (d.dev_type as f64)),
+    (S d.model), (S d.icon_name), (N d.time_to_empty), (N d.time_to_full), (N d.change_rate),
+    (N d.energy), (N d.energy_cap), (N d.health_pct)
+  ]
+
+def _apply_upower snap:UPowerSnap -> ()
+  if G_UPOWER_OBJ < 0 or not (ui_core.alive G_UPOWER_OBJ)
+    return ()
+  mut dvals: Array[ui_js.Val] = []
+  for d in snap.devices
+    dvals.push (_upower_dev_to_val d)
+  ui_core.set_value G_UPOWER_OBJ "devices" (ui_js.obj_of ["values"] [(ui_js.arr dvals)])
+  ui_core.set_value G_UPOWER_OBJ "displayDevice" (_upower_dev_to_val snap.display)
+  ui_core.set_value G_UPOWER_OBJ "onBattery" (B snap.on_battery)
+
+def _apply_profiles snap:PowerProfilesSnap -> ()
+  if G_PROFILES_OBJ < 0 or not (ui_core.alive G_PROFILES_OBJ)
+    return ()
+  ui_core.set_value G_PROFILES_OBJ "profile" (N (snap.profile as f64))
+  ui_core.set_value G_PROFILES_OBJ "hasPerformanceProfile" (B snap.has_performance)
+  ui_core.set_value G_PROFILES_OBJ "degradationReason" (N (snap.degradation as f64))
+
+def _on_pw_vol_changed aud:i64 nid:i64 -> ui_js.Val
+  if G_APPLYING_SNAP
+    return U ()
+  v = ui_core.peek_num aud "volume"
+  _ = spawn (fn () -> () = _run_out_bg "wpctl" ["set-volume", "$nid", "$v"])
+  U ()
+
+def _on_pw_mute_changed aud:i64 nid:i64 -> ui_js.Val
+  if G_APPLYING_SNAP
+    return U ()
+  m = ui_js.truthy (ui_core.peek aud "muted")
+  _ = spawn (fn () -> () = _run_out_bg "wpctl" ["set-mute", "$nid", (if m then "1" else "0")])
+  U ()
+
+def _make_pw_node_obj nd:PwNodeData -> i64
+  aud = ui_core.create "PwNodeAudio" (ui_core.root_ctx ()) -1
+  ui_core.write_raw aud "volume" (N nd.volume)
+  ui_core.write_raw aud "muted" (B nd.muted)
+  G_PW_AUDIO_TO_NODE[aud] = nd.id
+  nid_c = nd.id
+  _ = ui_core.connect aud "volumeChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_pw_vol_changed aud nid_c) false
+  _ = ui_core.connect aud "mutedChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_pw_mute_changed aud nid_c) false
+  node = ui_core.create "PwNode" (ui_core.root_ctx ()) -1
+  ui_core.write_raw node "id" (N (nd.id as f64))
+  ui_core.write_raw node "name" (S nd.name)
+  ui_core.write_raw node "description" (S nd.description)
+  ui_core.write_raw node "nickname" (S nd.nickname)
+  ui_core.write_raw node "isSink" (B nd.is_sink)
+  ui_core.write_raw node "isStream" (B nd.is_stream)
+  ui_core.write_raw node "type" (N (nd.node_type as f64))
+  ui_core.write_raw node "ready" (B true)
+  ui_core.write_raw node "audio" (ui_js.ref aud)
+  ui_core.write_raw node "properties" (ui_js.obj_of ["application.name", "media.name", "application.icon-name", "application.process.binary"] [
+    (S nd.app_name), (S nd.media_name), (S ""), (S nd.app_name)
+  ])
+  G_PW_NODE_IDS[node] = nd.id
+  node
+
+def _apply_pipewire snap:PipewireSnap -> ()
+  if G_PIPEWIRE_OBJ < 0 or not (ui_core.alive G_PIPEWIRE_OBJ)
+    return ()
+  mut nvals: Array[ui_js.Val] = []
+  mut def_sink_v: ui_js.Val = NL ()
+  mut def_src_v: ui_js.Val = NL ()
+  for nd in snap.nodes
+    no = _make_pw_node_obj nd
+    nv = ui_js.ref no
+    nvals.push nv
+    if nd.id == snap.default_sink_id
+      def_sink_v = nv
+    elif nd.id == snap.default_source_id
+      def_src_v = nv
+  ui_core.set_value G_PIPEWIRE_OBJ "nodes" (ui_js.obj_of ["values"] [(ui_js.arr nvals)])
+  ui_core.set_value G_PIPEWIRE_OBJ "defaultAudioSink" def_sink_v
+  ui_core.set_value G_PIPEWIRE_OBJ "defaultAudioSource" def_src_v
+  ui_core.set_value G_PIPEWIRE_OBJ "preferredDefaultAudioSink" def_sink_v
+  ui_core.set_value G_PIPEWIRE_OBJ "preferredDefaultAudioSource" def_src_v
+
+def _apply_mpris players:Array[MprisPlayerData] -> ()
+  if G_MPRIS_OBJ < 0 or not (ui_core.alive G_MPRIS_OBJ)
+    return ()
+  mut pvals: Array[ui_js.Val] = []
+  for p in players
+    po = ui_core.create "MprisPlayer" (ui_core.root_ctx ()) -1
+    G_MPRIS_BUS[po] = p.bus_name
+    ui_core.write_raw po "dbusName" (S p.bus_name)
+    ui_core.write_raw po "identity" (S p.identity)
+    ui_core.write_raw po "desktopEntry" (S p.desktop_entry)
+    ui_core.write_raw po "playbackState" (N (p.playback_state as f64))
+    ui_core.write_raw po "isPlaying" (B p.is_playing)
+    ui_core.write_raw po "trackTitle" (S p.track_title)
+    ui_core.write_raw po "trackArtist" (S p.track_artist)
+    ui_core.write_raw po "trackAlbum" (S p.track_album)
+    ui_core.write_raw po "trackArtUrl" (S p.track_art_url)
+    ui_core.write_raw po "length" (N p.length_s)
+    ui_core.write_raw po "lengthSupported" (B (p.length_s > 0.0))
+    ui_core.write_raw po "position" (N p.position_s)
+    ui_core.write_raw po "positionSupported" (B true)
+    ui_core.write_raw po "canControl" (B p.can_control)
+    ui_core.write_raw po "canPlay" (B p.can_play)
+    ui_core.write_raw po "canPause" (B p.can_pause)
+    ui_core.write_raw po "canTogglePlaying" (B (p.can_play or p.can_pause))
+    ui_core.write_raw po "canGoNext" (B p.can_next)
+    ui_core.write_raw po "canGoPrevious" (B p.can_prev)
+    ui_core.write_raw po "canSeek" (B p.can_seek)
+    ui_core.write_raw po "volume" (N p.volume)
+    ui_core.write_raw po "volumeSupported" (B true)
+    pvals.push (ui_js.ref po)
+  ui_core.set_value G_MPRIS_OBJ "players" (ui_js.obj_of ["values"] [(ui_js.arr pvals)])
+
+def _apply_tray items:Array[TrayItemData] -> ()
+  if G_TRAY_OBJ < 0 or not (ui_core.alive G_TRAY_OBJ)
+    return ()
+  mut ivals: Array[ui_js.Val] = []
+  for t in items
+    to = ui_core.create "SystemTrayItem" (ui_core.root_ctx ()) -1
+    G_TRAY_BUS[to] = t.bus_name
+    G_TRAY_PATH[to] = t.obj_path
+    ui_core.write_raw to "id" (S t.id)
+    ui_core.write_raw to "title" (S t.title)
+    ui_core.write_raw to "icon" (S t.icon)
+    ui_core.write_raw to "tooltipTitle" (S t.tooltip_title)
+    ui_core.write_raw to "tooltipDescription" (S t.tooltip_desc)
+    ui_core.write_raw to "status" (N (t.status as f64))
+    ui_core.write_raw to "onlyMenu" (B t.only_menu)
+    ui_core.write_raw to "hasMenu" (B t.has_menu)
+    if t.has_menu
+      ui_core.write_raw to "menu" (ui_js.obj_of ["busName", "menuPath"] [(S t.bus_name), (S t.menu_path)])
+    ivals.push (ui_js.ref to)
+  ui_core.set_value G_TRAY_OBJ "items" (ui_js.obj_of ["values"] [(ui_js.arr ivals)])
+
+def _on_bt_dev_trusted_changed do_h:i64 dp_cap:String -> ui_js.Val
+  if G_APPLYING_SNAP
+    return U ()
+  tv = ui_js.truthy (ui_core.peek do_h "trusted")
+  _ = spawn (fn () -> () = _dbus_set_bool_bg dbus.BUS_SYSTEM "org.bluez" dp_cap "org.bluez.Device1" "Trusted" tv)
+  U ()
+
+def _on_bt_adapter_enabled_changed ad:i64 ap_cap:String -> ui_js.Val
+  if G_APPLYING_SNAP
+    return U ()
+  ev = ui_js.truthy (ui_core.peek ad "enabled")
+  _ = spawn (fn () -> () = _dbus_set_bool_bg dbus.BUS_SYSTEM "org.bluez" ap_cap "org.bluez.Adapter1" "Powered" ev)
+  U ()
+
+def _on_bt_adapter_disc_changed ad:i64 ap_cap:String -> ui_js.Val
+  if G_APPLYING_SNAP
+    return U ()
+  dv = ui_js.truthy (ui_core.peek ad "discovering")
+  m = if dv then "StartDiscovery" else "StopDiscovery"
+  _ = spawn (fn () -> () = _dbus_call_bg dbus.BUS_SYSTEM "org.bluez" ap_cap "org.bluez.Adapter1" m)
+  U ()
+
+def _on_wifi_scan_changed do_h:i64 -> ui_js.Val
+  if G_APPLYING_SNAP
+    return U ()
+  if ui_js.truthy (ui_core.peek do_h "scannerEnabled")
+    _ = spawn (fn () -> () = _run_out_bg "nmcli" ["dev", "wifi", "rescan"])
+  U ()
+
+def _apply_bluetooth snap:BtSnap -> ()
+  if G_BT_OBJ < 0 or not (ui_core.alive G_BT_OBJ)
+    return ()
+  if not snap.has_adapter
+    ui_core.set_value G_BT_OBJ "defaultAdapter" (NL ())
+    ui_core.set_value G_BT_OBJ "devices" (ui_js.obj_of ["values"] [(ui_js.arr [])])
+    return ()
+  mut dvals: Array[ui_js.Val] = []
+  for d in snap.devices
+    do_h = ui_core.create "BluetoothDevice" (ui_core.root_ctx ()) -1
+    G_BT_DEV_PATHS[do_h] = d.path
+    G_BT_DEV_ADAPTER[do_h] = snap.adapter_path
+    ui_core.write_raw do_h "name" (S d.name)
+    ui_core.write_raw do_h "address" (S d.address)
+    ui_core.write_raw do_h "icon" (S d.icon)
+    ui_core.write_raw do_h "paired" (B d.paired)
+    ui_core.write_raw do_h "bonded" (B d.bonded)
+    ui_core.write_raw do_h "trusted" (B d.trusted)
+    ui_core.write_raw do_h "connected" (B d.connected)
+    ui_core.write_raw do_h "pairing" (B false)
+    ui_core.write_raw do_h "state" (N (d.state as f64))
+    ui_core.write_raw do_h "batteryAvailable" (B d.battery_avail)
+    ui_core.write_raw do_h "battery" (N d.battery)
+    dp_cap = d.path
+    _ = ui_core.connect do_h "trustedChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_bt_dev_trusted_changed do_h dp_cap) false
+    dvals.push (ui_js.ref do_h)
+  ad = ui_core.create "BluetoothAdapter" (ui_core.root_ctx ()) -1
+  G_BT_ADAPTER_PATHS[ad] = snap.adapter_path
+  ui_core.write_raw ad "name" (S snap.adapter_name)
+  ui_core.write_raw ad "address" (S snap.adapter_addr)
+  ui_core.write_raw ad "enabled" (B snap.enabled)
+  ui_core.write_raw ad "discovering" (B snap.discovering)
+  ui_core.write_raw ad "state" (N (snap.state as f64))
+  ui_core.write_raw ad "devices" (ui_js.obj_of ["values"] [(ui_js.arr dvals)])
+  ap_cap = snap.adapter_path
+  _ = ui_core.connect ad "enabledChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_bt_adapter_enabled_changed ad ap_cap) false
+  _ = ui_core.connect ad "discoveringChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_bt_adapter_disc_changed ad ap_cap) false
+  ui_core.set_value G_BT_OBJ "defaultAdapter" (ui_js.ref ad)
+  ui_core.set_value G_BT_OBJ "devices" (ui_js.obj_of ["values"] [(ui_js.arr dvals)])
+
+def _apply_networking snap:NetSnap -> ()
+  if G_NET_OBJ < 0 or not (ui_core.alive G_NET_OBJ)
+    return ()
+  mut dvals: Array[ui_js.Val] = []
+  for d in snap.devices
+    mut nvals: Array[ui_js.Val] = []
+    for wn in d.networks
+      wo = ui_core.create "WifiNetwork" (ui_core.root_ctx ()) -1
+      G_NET_WIFI_INFO[wo] = (wn.ifname, wn.name)
+      ui_core.write_raw wo "name" (S wn.name)
+      ui_core.write_raw wo "signalStrength" (N wn.signal_strength)
+      ui_core.write_raw wo "security" (N (wn.security as f64))
+      ui_core.write_raw wo "connected" (B wn.connected)
+      ui_core.write_raw wo "known" (B wn.known)
+      ui_core.write_raw wo "state" (N (if wn.connected then 2.0 else 0.0))
+      ui_core.write_raw wo "stateChanging" (B false)
+      nvals.push (ui_js.ref wo)
+    do_h = ui_core.create "NetworkDevice" (ui_core.root_ctx ()) -1
+    ui_core.write_raw do_h "name" (S d.name)
+    ui_core.write_raw do_h "type" (N (d.dev_type as f64))
+    ui_core.write_raw do_h "state" (N (d.state as f64))
+    ui_core.write_raw do_h "connected" (B d.connected)
+    ui_core.write_raw do_h "hasLink" (B d.has_link)
+    ui_core.write_raw do_h "linkSpeed" (N (d.link_speed as f64))
+    ui_core.write_raw do_h "address" (S d.address)
+    ui_core.write_raw do_h "nmManaged" (B d.nm_managed)
+    ui_core.write_raw do_h "scannerEnabled" (B false)
+    ui_core.write_raw do_h "networks" (ui_js.obj_of ["values"] [(ui_js.arr nvals)])
+    if d.dev_type == 2
+      _ = ui_core.connect do_h "scannerEnabledChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_wifi_scan_changed do_h) false
+    dvals.push (ui_js.ref do_h)
+  ui_core.set_value G_NET_OBJ "backend" (N (snap.backend as f64))
+  ui_core.set_value G_NET_OBJ "connectivity" (N (snap.connectivity as f64))
+  ui_core.set_value G_NET_OBJ "wifiEnabled" (B snap.wifi_enabled)
+  ui_core.set_value G_NET_OBJ "wifiHardwareEnabled" (B snap.wifi_hw_enabled)
+  ui_core.set_value G_NET_OBJ "devices" (ui_js.obj_of ["values"] [(ui_js.arr dvals)])
+
+def _apply_toplevels tops:Array[ToplevelData] -> ()
+  if G_TOPLEVEL_OBJ < 0 or not (ui_core.alive G_TOPLEVEL_OBJ)
+    return ()
+  mut tvals: Array[ui_js.Val] = []
+  mut act_v: ui_js.Val = NL ()
+  for t in tops
+    to = ui_core.create "QsToplevel" (ui_core.root_ctx ()) -1
+    G_TOPLEVEL_IDS[to] = t.id
+    ui_core.write_raw to "id" (N (t.id as f64))
+    ui_core.write_raw to "appId" (S t.app_id)
+    ui_core.write_raw to "title" (S t.title)
+    ui_core.write_raw to "activated" (B t.activated)
+    ui_core.write_raw to "minimized" (B t.minimized)
+    ui_core.write_raw to "maximized" (B t.maximized)
+    ui_core.write_raw to "fullscreen" (B t.fullscreen)
+    tv = ui_js.ref to
+    tvals.push tv
+    if t.activated
+      act_v = tv
+  ui_core.set_value G_TOPLEVEL_OBJ "toplevels" (ui_js.obj_of ["values"] [(ui_js.arr tvals)])
+  ui_core.set_value G_TOPLEVEL_OBJ "activeToplevel" act_v
+
+def _apply_snapshot snap:SysSnapshot -> ()
+  G_APPLYING_SNAP = true
+  _apply_upower snap.upower
+  _apply_profiles snap.profiles
+  _apply_pipewire snap.pipewire
+  _apply_mpris snap.mpris
+  _apply_tray snap.tray
+  _apply_bluetooth snap.bt
+  _apply_networking snap.net
+  _apply_toplevels snap.toplevels
+  G_APPLYING_SNAP = false
+
+def _poller_loop ch:Channel[SysSnapshot] -> ()
+  while true
+    snap = SysSnapshot {
+      upower: query_upower (),
+      profiles: query_power_profiles (),
+      pipewire: query_pipewire (),
+      mpris: query_mpris (),
+      tray: query_system_tray (),
+      bt: query_bluetooth (),
+      net: query_networking (),
+      toplevels: query_toplevels ()
+    }
+    ch.send snap
+    sync.sleep_ms 4000
+
+## ── Native methods for live QtObjects ───────────────────────────────────────
+
+def _mpris_call_async obj:i64 member:String -> ()
+  if not (G_MPRIS_BUS.contains obj)
+    return ()
+  bus = G_MPRIS_BUS[obj]
+  _ = spawn (fn () -> () = _dbus_call_bg dbus.BUS_SESSION bus "/org/mpris/MediaPlayer2" "org.mpris.MediaPlayer2.Player" member)
+
+def mpris_play r:ui_js.HostReq -> ui_js.Val
+  _mpris_call_async r.h "Play"
+  U ()
+
+def mpris_pause r:ui_js.HostReq -> ui_js.Val
+  _mpris_call_async r.h "Pause"
+  U ()
+
+def mpris_toggle r:ui_js.HostReq -> ui_js.Val
+  _mpris_call_async r.h "PlayPause"
+  U ()
+
+def mpris_stop r:ui_js.HostReq -> ui_js.Val
+  _mpris_call_async r.h "Stop"
+  U ()
+
+def mpris_next r:ui_js.HostReq -> ui_js.Val
+  _mpris_call_async r.h "Next"
+  U ()
+
+def mpris_prev r:ui_js.HostReq -> ui_js.Val
+  _mpris_call_async r.h "Previous"
+  U ()
+
+def mpris_pos_changed r:ui_js.HostReq -> ui_js.Val
+  ui_core.emit r.h "positionChanged" []
+  U ()
+
+def tray_activate r:ui_js.HostReq -> ui_js.Val
+  if G_TRAY_BUS.contains r.h and G_TRAY_PATH.contains r.h
+    bus = G_TRAY_BUS[r.h]
+    op = G_TRAY_PATH[r.h]
+    x = if r.args.length > 0 then (ui_js.to_i64 r.args[0]) else 0
+    y = if r.args.length > 1 then (ui_js.to_i64 r.args[1]) else 0
+    _ = spawn (fn () -> () = _dbus_sig_bg dbus.BUS_SESSION bus op "org.kde.StatusNotifierItem" "Activate" "ii" ["$x", "$y"])
+  U ()
+
+def tray_secondary_activate r:ui_js.HostReq -> ui_js.Val
+  if G_TRAY_BUS.contains r.h and G_TRAY_PATH.contains r.h
+    bus = G_TRAY_BUS[r.h]
+    op = G_TRAY_PATH[r.h]
+    x = if r.args.length > 0 then (ui_js.to_i64 r.args[0]) else 0
+    y = if r.args.length > 1 then (ui_js.to_i64 r.args[1]) else 0
+    _ = spawn (fn () -> () = _dbus_sig_bg dbus.BUS_SESSION bus op "org.kde.StatusNotifierItem" "SecondaryActivate" "ii" ["$x", "$y"])
+  U ()
+
+def tray_scroll r:ui_js.HostReq -> ui_js.Val
+  if G_TRAY_BUS.contains r.h and G_TRAY_PATH.contains r.h
+    bus = G_TRAY_BUS[r.h]
+    op = G_TRAY_PATH[r.h]
+    delta = if r.args.length > 0 then (ui_js.to_i64 r.args[0]) else 0
+    horiz = if r.args.length > 1 then (ui_js.truthy r.args[1]) else false
+    orient = if horiz then "horizontal" else "vertical"
+    _ = spawn (fn () -> () = _dbus_sig_bg dbus.BUS_SESSION bus op "org.kde.StatusNotifierItem" "Scroll" "is" ["$delta", orient])
+  U ()
+
+def bt_dev_call obj:i64 member:String -> ()
+  if not (G_BT_DEV_PATHS.contains obj)
+    return ()
+  dp = G_BT_DEV_PATHS[obj]
+  _ = spawn (fn () -> () = _dbus_call_bg dbus.BUS_SYSTEM "org.bluez" dp "org.bluez.Device1" member)
+
+def bt_dev_connect r:ui_js.HostReq -> ui_js.Val
+  ui_core.set_value r.h "state" (N 3.0)
+  bt_dev_call r.h "Connect"
+  U ()
+
+def bt_dev_disconnect r:ui_js.HostReq -> ui_js.Val
+  ui_core.set_value r.h "state" (N 2.0)
+  bt_dev_call r.h "Disconnect"
+  U ()
+
+def bt_dev_pair r:ui_js.HostReq -> ui_js.Val
+  ui_core.set_value r.h "pairing" (B true)
+  bt_dev_call r.h "Pair"
+  U ()
+
+def bt_dev_cancel_pair r:ui_js.HostReq -> ui_js.Val
+  ui_core.set_value r.h "pairing" (B false)
+  bt_dev_call r.h "CancelPairing"
+  U ()
+
+def bt_dev_forget r:ui_js.HostReq -> ui_js.Val
+  if G_BT_DEV_PATHS.contains r.h and G_BT_DEV_ADAPTER.contains r.h
+    dp = G_BT_DEV_PATHS[r.h]
+    ap = G_BT_DEV_ADAPTER[r.h]
+    _ = spawn (fn () -> () = _dbus_sig_bg dbus.BUS_SYSTEM "org.bluez" ap "org.bluez.Adapter1" "RemoveDevice" "o" [dp])
+  U ()
+
+def wifi_net_connect r:ui_js.HostReq -> ui_js.Val
+  if G_NET_WIFI_INFO.contains r.h
+    (ifn, ssid) = G_NET_WIFI_INFO[r.h]
+    psk = if r.args.length > 0 then (ui_js.to_str r.args[0]) else ""
+    ui_core.set_value r.h "state" (N 1.0)
+    ui_core.set_value r.h "stateChanging" (B true)
+    mut args: Array[String] = ["dev", "wifi", "connect", ssid, "ifname", ifn]
+    if not psk.is_empty
+      args.push "password"
+      args.push psk
+    args_ro = args
+    _ = spawn (fn () -> () = _run_out_bg "nmcli" args_ro)
+  U ()
+
+def wifi_net_disconnect r:ui_js.HostReq -> ui_js.Val
+  if G_NET_WIFI_INFO.contains r.h
+    (ifn, _ssid) = G_NET_WIFI_INFO[r.h]
+    _ = spawn (fn () -> () = _run_out_bg "nmcli" ["dev", "disconnect", ifn])
+  U ()
+
+def wifi_net_forget r:ui_js.HostReq -> ui_js.Val
+  if G_NET_WIFI_INFO.contains r.h
+    (_ifn, ssid) = G_NET_WIFI_INFO[r.h]
+    _ = spawn (fn () -> () = _run_out_bg "nmcli" ["connection", "delete", ssid])
+  U ()
+
+def toplevel_activate r:ui_js.HostReq -> ui_js.Val
+  if G_TOPLEVEL_IDS.contains r.h
+    wid = G_TOPLEVEL_IDS[r.h]
+    _ = spawn (fn () -> () = _arbor_bg "{\"Action\":{\"FocusWindow\":{\"id\":$wid}}}")
+  U ()
+
+def toplevel_close r:ui_js.HostReq -> ui_js.Val
+  if G_TOPLEVEL_IDS.contains r.h
+    wid = G_TOPLEVEL_IDS[r.h]
+    _ = spawn (fn () -> () = _arbor_bg "{\"Action\":{\"CloseWindow\":{\"id\":$wid}}}")
+  U ()
+
+def notif_dismiss r:ui_js.HostReq -> ui_js.Val
+  nid = (ui_core.peek_num r.h "id") as i64
+  ui_core.set_value r.h "tracked" (B false)
+  if G_NOTIF_OBJS.contains nid
+    G_NOTIF_OBJS.remove nid
+  ui_core.emit r.h "closed" [(N 2.0)]
+  _rebuild_tracked_notifications ()
+  _ = spawn (fn () -> () = _notif_closed_bg nid 2)
+  U ()
+
+def notif_expire r:ui_js.HostReq -> ui_js.Val
+  nid = (ui_core.peek_num r.h "id") as i64
+  ui_core.set_value r.h "tracked" (B false)
+  if G_NOTIF_OBJS.contains nid
+    G_NOTIF_OBJS.remove nid
+  ui_core.emit r.h "closed" [(N 1.0)]
+  _rebuild_tracked_notifications ()
+  _ = spawn (fn () -> () = _notif_closed_bg nid 1)
+  U ()
+
+def notif_inline_reply r:ui_js.HostReq -> ui_js.Val
+  txt = if r.args.length > 0 then (ui_js.to_str r.args[0]) else ""
+  _ = spawn (fn () -> () = _notif_replied_bg txt)
+  U ()
+
+def polkit_flow_submit r:ui_js.HostReq -> ui_js.Val
+  pw = if r.args.length > 0 then (ui_js.to_str r.args[0]) else ""
+  cook = ui_core.peek_str r.h "cookie"
+  mut user = env.get "USER" ?? "root"
+  sel = ui_core.peek r.h "selectedIdentity"
+  if ui_js.is_obj sel
+    u2 = ui_js.to_str (ui_js.get sel "user")
+    if not u2.is_empty
+      user = u2
+  ui_core.set_value r.h "isResponseRequired" (B false)
+  user_ro = user
+  if let Some(ch) = G_POLKIT_EV_CH
+    _ = spawn (fn () -> () = _polkit_run_helper user_ro cook pw ch)
+  U ()
+
+def polkit_flow_cancel r:ui_js.HostReq -> ui_js.Val
+  ui_core.set_value r.h "isResponseRequired" (B false)
+  ui_core.set_value r.h "isCompleted" (B true)
+  for ag in G_POLKIT_AGENTS
+    if ui_core.alive ag
+      ui_core.set_value ag "flow" (NL ())
+  U ()
+
+## ── Registration & Initialization ───────────────────────────────────────────
+
+pub def register_types -> ()
+  ui_core.register_type "PwNodeAudio" "QtObject" false [
+    P "volume" "real" (N 0.0),
+    P "muted" "bool" (B false)
+  ]
+  ui_core.register_type "PwNode" "QtObject" false [
+    P "id" "int" (N 0.0),
+    P "name" "string" (S ""),
+    P "description" "string" (S ""),
+    P "nickname" "string" (S ""),
+    P "isSink" "bool" (B false),
+    P "isStream" "bool" (B false),
+    P "type" "int" (N 0.0),
+    P "ready" "bool" (B false),
+    P "audio" "var" (NL ()),
+    P "properties" "var" (ui_js.empty_obj ())
+  ]
+  ui_core.register_type "MprisPlayer" "QtObject" false [
+    P "dbusName" "string" (S ""),
+    P "identity" "string" (S ""),
+    P "desktopEntry" "string" (S ""),
+    P "playbackState" "int" (N 0.0),
+    P "isPlaying" "bool" (B false),
+    P "trackTitle" "string" (S ""),
+    P "trackArtist" "string" (S ""),
+    P "trackAlbum" "string" (S ""),
+    P "trackArtUrl" "string" (S ""),
+    P "length" "real" (N 0.0),
+    P "lengthSupported" "bool" (B false),
+    P "position" "real" (N 0.0),
+    P "positionSupported" "bool" (B false),
+    P "canControl" "bool" (B false),
+    P "canPlay" "bool" (B false),
+    P "canPause" "bool" (B false),
+    P "canTogglePlaying" "bool" (B false),
+    P "canGoNext" "bool" (B false),
+    P "canGoPrevious" "bool" (B false),
+    P "canSeek" "bool" (B false),
+    P "volume" "real" (N 1.0),
+    P "volumeSupported" "bool" (B false)
+  ]
+  ui_core.native_method "MprisPlayer" "play" mpris_play
+  ui_core.native_method "MprisPlayer" "pause" mpris_pause
+  ui_core.native_method "MprisPlayer" "playPause" mpris_toggle
+  ui_core.native_method "MprisPlayer" "togglePlaying" mpris_toggle
+  ui_core.native_method "MprisPlayer" "stop" mpris_stop
+  ui_core.native_method "MprisPlayer" "next" mpris_next
+  ui_core.native_method "MprisPlayer" "previous" mpris_prev
+  ui_core.native_method "MprisPlayer" "positionChanged" mpris_pos_changed
+
+  ui_core.register_type "SystemTrayItem" "QtObject" false [
+    P "id" "string" (S ""),
+    P "title" "string" (S ""),
+    P "icon" "string" (S ""),
+    P "tooltipTitle" "string" (S ""),
+    P "tooltipDescription" "string" (S ""),
+    P "status" "int" (N 1.0),
+    P "onlyMenu" "bool" (B false),
+    P "hasMenu" "bool" (B false),
+    P "menu" "var" (NL ())
+  ]
+  ui_core.native_method "SystemTrayItem" "activate" tray_activate
+  ui_core.native_method "SystemTrayItem" "secondaryActivate" tray_secondary_activate
+  ui_core.native_method "SystemTrayItem" "scroll" tray_scroll
+
+  ui_core.register_type "BluetoothAdapter" "QtObject" false [
+    P "name" "string" (S ""),
+    P "address" "string" (S ""),
+    P "enabled" "bool" (B false),
+    P "discovering" "bool" (B false),
+    P "state" "int" (N 0.0),
+    P "devices" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
+  ]
+  ui_core.register_type "BluetoothDevice" "QtObject" false [
+    P "name" "string" (S ""),
+    P "address" "string" (S ""),
+    P "icon" "string" (S ""),
+    P "paired" "bool" (B false),
+    P "bonded" "bool" (B false),
+    P "trusted" "bool" (B false),
+    P "connected" "bool" (B false),
+    P "pairing" "bool" (B false),
+    P "state" "int" (N 0.0),
+    P "batteryAvailable" "bool" (B false),
+    P "battery" "real" (N 0.0)
+  ]
+  ui_core.native_method "BluetoothDevice" "connect" bt_dev_connect
+  ui_core.native_method "BluetoothDevice" "disconnect" bt_dev_disconnect
+  ui_core.native_method "BluetoothDevice" "pair" bt_dev_pair
+  ui_core.native_method "BluetoothDevice" "cancelPair" bt_dev_cancel_pair
+  ui_core.native_method "BluetoothDevice" "forget" bt_dev_forget
+
+  ui_core.register_type "WifiNetwork" "QtObject" false [
+    P "name" "string" (S ""),
+    P "signalStrength" "real" (N 0.0),
+    P "security" "int" (N 0.0),
+    P "connected" "bool" (B false),
+    P "known" "bool" (B false),
+    P "state" "int" (N 0.0),
+    P "stateChanging" "bool" (B false)
+  ]
+  ui_core.type_signal "WifiNetwork" "connectionFailed" ["reason"]
+  ui_core.native_method "WifiNetwork" "connect" wifi_net_connect
+  ui_core.native_method "WifiNetwork" "disconnect" wifi_net_disconnect
+  ui_core.native_method "WifiNetwork" "forget" wifi_net_forget
+
+  ui_core.register_type "NetworkDevice" "QtObject" false [
+    P "name" "string" (S ""),
+    P "type" "int" (N 0.0),
+    P "state" "int" (N 0.0),
+    P "connected" "bool" (B false),
+    P "hasLink" "bool" (B false),
+    P "linkSpeed" "int" (N 0.0),
+    P "address" "string" (S ""),
+    P "nmManaged" "bool" (B true),
+    P "scannerEnabled" "bool" (B false),
+    P "networks" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
+  ]
+
+  ui_core.register_type "QsToplevel" "QtObject" false [
+    P "id" "int" (N 0.0),
+    P "appId" "string" (S ""),
+    P "title" "string" (S ""),
+    P "activated" "bool" (B false),
+    P "minimized" "bool" (B false),
+    P "maximized" "bool" (B false),
+    P "fullscreen" "bool" (B false)
+  ]
+  ui_core.native_method "QsToplevel" "activate" toplevel_activate
+  ui_core.native_method "QsToplevel" "close" toplevel_close
+
+  ui_core.register_type "QsNotification" "QtObject" false [
+    P "id" "int" (N 0.0),
+    P "appName" "string" (S ""),
+    P "appIcon" "string" (S ""),
+    P "image" "string" (S ""),
+    P "summary" "string" (S ""),
+    P "body" "string" (S ""),
+    P "urgency" "int" (N 1.0),
+    P "actions" "var" (ui_js.arr []),
+    P "hints" "var" (ui_js.empty_obj ()),
+    P "tracked" "bool" (B false),
+    P "lastGeneration" "bool" (B false),
+    P "desktopEntry" "string" (S ""),
+    P "expireTimeout" "real" (N -1.0),
+    P "hasInlineReply" "bool" (B false),
+    P "inlineReplyPlaceholder" "string" (S "Reply…")
+  ]
+  ui_core.type_signal "QsNotification" "closed" ["reason"]
+  ui_core.native_method "QsNotification" "dismiss" notif_dismiss
+  ui_core.native_method "QsNotification" "expire" notif_expire
+  ui_core.native_method "QsNotification" "sendInlineReply" notif_inline_reply
+
+  ui_core.register_type "PolkitFlow" "QtObject" false [
+    P "actionId" "string" (S ""),
+    P "message" "string" (S ""),
+    P "iconName" "string" (S "dialog-password"),
+    P "cookie" "string" (S ""),
+    P "identities" "var" (ui_js.arr []),
+    P "selectedIdentity" "var" (NL ()),
+    P "inputPrompt" "string" (S "Password:"),
+    P "supplementaryMessage" "string" (S ""),
+    P "isResponseRequired" "bool" (B false),
+    P "isCompleted" "bool" (B false)
+  ]
+  ui_core.type_signal "PolkitFlow" "authenticationFailed" []
+  ui_core.native_method "PolkitFlow" "submit" polkit_flow_submit
+  ui_core.native_method "PolkitFlow" "cancelAuthenticationRequest" polkit_flow_cancel
+
+def _on_profile_changed profiles_obj:i64 -> ui_js.Val
+  if G_APPLYING_SNAP
+    return U ()
+  p = (ui_core.peek_num profiles_obj "profile") as i64
+  _ = spawn (fn () -> () = _set_profile_bg p)
+  U ()
+
+def _on_pw_pref_changed pw_obj:i64 prop:String -> ui_js.Val
+  if G_APPLYING_SNAP
+    return U ()
+  v = ui_core.peek pw_obj prop
+  if ui_js.is_ref v
+    nh = ui_js.raw_ref v
+    if G_PW_NODE_IDS.contains nh
+      nid = G_PW_NODE_IDS[nh]
+      _ = spawn (fn () -> () = _run_out_bg "wpctl" ["set-default", "$nid"])
+  U ()
+
+def _on_wifi_enabled_changed net_obj:i64 -> ui_js.Val
+  if G_APPLYING_SNAP
+    return U ()
+  en = ui_js.truthy (ui_core.peek net_obj "wifiEnabled")
+  _ = spawn (fn () -> () = _set_wifi_bg en)
+  U ()
+
+def _refresh_once_worker ch:Channel[SysSnapshot] -> ()
+  snap = SysSnapshot {
+    upower: query_upower (),
+    profiles: query_power_profiles (),
+    pipewire: query_pipewire (),
+    mpris: query_mpris (),
+    tray: query_system_tray (),
+    bt: query_bluetooth (),
+    net: query_networking (),
+    toplevels: query_toplevels ()
+  }
+  ch.send snap
+
+pub def attach_singletons upower_obj:i64 profiles_obj:i64 pw_obj:i64 mpris_obj:i64 tray_obj:i64 bt_obj:i64 net_obj:i64 top_obj:i64 headless:bool -> ()
+  G_UPOWER_OBJ = upower_obj
+  G_PROFILES_OBJ = profiles_obj
+  G_PIPEWIRE_OBJ = pw_obj
+  G_MPRIS_OBJ = mpris_obj
+  G_TRAY_OBJ = tray_obj
+  G_BT_OBJ = bt_obj
+  G_NET_OBJ = net_obj
+  G_TOPLEVEL_OBJ = top_obj
+
+  ## Reactive property writers (all off-thread!)
+  _ = ui_core.connect profiles_obj "profileChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_profile_changed profiles_obj) false
+  _ = ui_core.connect pw_obj "preferredDefaultAudioSinkChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_pw_pref_changed pw_obj "preferredDefaultAudioSink") false
+  _ = ui_core.connect pw_obj "preferredDefaultAudioSourceChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_pw_pref_changed pw_obj "preferredDefaultAudioSource") false
+  _ = ui_core.connect net_obj "wifiEnabledChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_wifi_enabled_changed net_obj) false
+
+  ## Start background poller off the UI thread (even in headless, skip only if explicitly disabled)
+  if not headless and not G_POLLER_STARTED
+    G_POLLER_STARTED = true
+    ch = make_chan[SysSnapshot] 4
+    G_SNAP_CH = Some ch
+    _ = spawn (fn () -> () = _poller_loop ch)
+
+pub def refresh_once_async -> ()
+  if G_SNAP_CH.is_none
+    G_SNAP_CH = Some (make_chan[SysSnapshot] 4)
+  ch = G_SNAP_CH.unwrap
+  _ = spawn (fn () -> () = _refresh_once_worker ch)
+
+pub def pump -> bool
+  mut changed = false
+  if let Some(ch) = G_SNAP_CH
+    while true
+      match ch.try_recv
+        Some snap ->
+          _apply_snapshot snap
+          changed = true
+        None -> break
+  if let Some(ch) = G_NOTIF_EV_CH
+    while true
+      match ch.try_recv
+        Some ne ->
+          _deliver_notif_ev ne
+          changed = true
+        None -> break
+  if let Some(ch) = G_POLKIT_EV_CH
+    while true
+      match ch.try_recv
+        Some pe ->
+          _deliver_polkit_ev pe
+          changed = true
+        None -> break
+  if let Some(ch) = G_LOCK_EV_CH
+    while true
+      match ch.try_recv
+        Some le ->
+          if le.obj >= 0 and (ui_core.alive le.obj)
+            ui_core.set_value le.obj "secure" (B le.secure)
+            if le.ended
+              ui_core.set_value le.obj "locked" (B false)
+          changed = true
+        None -> break
+  if let Some(ch) = G_IDLE_EV_CH
+    while true
+      match ch.try_recv
+        Some ie ->
+          if ie.obj >= 0 and (ui_core.alive ie.obj)
+            ui_core.set_value ie.obj "isIdle" (B ie.is_idle)
+          changed = true
+        None -> break
+  if let Some(ch) = G_SC_EV_CH
+    while true
+      match ch.try_recv
+        Some se ->
+          if se.obj >= 0 and (ui_core.alive se.obj)
+            ui_core.set_value se.obj "hasContent" (B se.has_content)
+          changed = true
+        None -> break
+  changed

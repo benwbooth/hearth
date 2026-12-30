@@ -1,0 +1,1337 @@
+## Real POSIX / AF_UNIX / Greetd / libpam / libmpv backends for Hearth BenUI bridge.
+## All blocking I/O, IPC, PAM conversations, and mpv calls execute off the UI thread
+## and deliver events via lock-free channels drained in `pump()`.
+
+import env
+import ffi
+import fs
+import json
+import libc
+import net
+import process
+import string
+import sync
+import ui_core
+import ui_js
+
+def S v:String -> ui_js.Val = ui_js.str v
+def N v:f64 -> ui_js.Val = ui_js.num v
+def B v:bool -> ui_js.Val = ui_js.bool v
+def NL -> ui_js.Val = ui_js.Val.Null
+def U -> ui_js.Val = ui_js.Val.Undef
+
+def _sext32 v:i64 -> i64
+  u = v & 4294967295
+  if u >= 2147483648
+    return u - 4294967296
+  u
+
+def _libc_sym name:String -> i64
+  unsafe
+    h = ffi.dlopen ""
+    ffi.dlsym h name
+
+def _write_fd_all fd:i64 data:String -> bool
+  if fd < 0
+    return false
+  if data.is_empty
+    return true
+  mut ok = true
+  unsafe
+    fn_wr = _libc_sym "write"
+    if fn_wr == 0
+      return false
+    n = data.length
+    buf = ffi.alloc n
+    if buf == 0
+      return false
+    mut i: i64 = 0
+    while i < n
+      ffi.write_u8 buf i (str_byte_at data i)
+      i += 1
+    mut off: i64 = 0
+    while off < n
+      w = ffi.call3 fn_wr fd (buf + off) (n - off)
+      if w <= 0
+        ok = false
+        break
+      off += w
+    ffi.free buf
+  ok
+
+def _close_fd fd:i64 -> ()
+  if fd >= 0
+    unsafe
+      fn_cl = _libc_sym "close"
+      if fn_cl != 0
+        _ = ffi.call1 fn_cl fd
+
+def _shutdown_fd fd:i64 -> ()
+  if fd >= 0
+    unsafe
+      fn_sh = _libc_sym "shutdown"
+      if fn_sh != 0
+        ## SHUT_RDWR = 2
+        _ = ffi.call2 fn_sh fd 2
+
+def _read_fd_chunk fd:i64 cap:i64 -> String
+  if fd < 0 or cap <= 0
+    return ""
+  mut out = ""
+  unsafe
+    fn_rd = _libc_sym "read"
+    if fn_rd == 0
+      return ""
+    buf = ffi.alloc (cap + 1)
+    if buf == 0
+      return ""
+    n = ffi.call3 fn_rd fd buf cap
+    if n > 0
+      mut i: i64 = 0
+      while i < n
+        out += str_from_byte (ffi.read_u8 buf i)
+        i += 1
+    ffi.free buf
+  out
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 1. Interactive `Process` Backend (`Process.write`, `Process.signal`, streaming)
+## ═══════════════════════════════════════════════════════════════════════════
+
+struct ProcEvent
+  ## 1=stdout_line, 2=stderr_line, 3=stdout_end, 4=stderr_end, 5=exited
+  kind: i64
+  obj: i64
+  seq: i64
+  text: String
+  code: i64
+  sig: i64
+
+struct ProcWriteMsg
+  close: bool
+  data: String
+
+struct ProcLive
+  seq: i64
+  pid: AtomicI64
+  stdin_fd: AtomicI64
+  pending_sig: AtomicI64
+  write_ch: Channel[ProcWriteMsg]
+
+static mut G_PROC_EV_CH: Option[Channel[ProcEvent]] = None
+static mut G_PROC_LIVE: Dict[i64, ProcLive] = Dict.new ()
+static mut G_PROC_GEN_SEQ: i64 = 1
+static mut G_PROC_INFLIGHT: i64 = 0
+
+def _ensure_proc_ch -> Channel[ProcEvent]
+  if G_PROC_EV_CH.is_none
+    G_PROC_EV_CH = Some (make_chan[ProcEvent] 1024)
+  G_PROC_EV_CH.unwrap
+
+pub def proc_inflight -> i64 = G_PROC_INFLIGHT
+
+def _proc_stream_reader fd:i64 ev_ch:Channel[ProcEvent] obj:i64 seq:i64 is_err:bool is_split:bool marker:String done_ch:Channel[i64] -> ()
+  mut acc = ""
+  mut full = ""
+  mk = if marker.is_empty then "\n" else marker
+  while true
+    chunk = _read_fd_chunk fd 4096
+    if chunk.is_empty
+      break
+    if is_split
+      acc += chunk
+      while true
+        idx = str_index_of acc mk
+        if idx < 0
+          break
+        line = acc[0:idx]
+        acc = acc[(idx + mk.length):]
+        ev_ch.send (ProcEvent { kind: (if is_err then 2 else 1), obj, seq, text: line, code: 0, sig: 0 })
+    else
+      full += chunk
+  if is_split
+    if not acc.is_empty
+      ev_ch.send (ProcEvent { kind: (if is_err then 2 else 1), obj, seq, text: acc, code: 0, sig: 0 })
+  else
+    ev_ch.send (ProcEvent { kind: (if is_err then 4 else 3), obj, seq, text: full, code: 0, sig: 0 })
+  _close_fd fd
+  done_ch.send 1
+
+def _proc_stdin_writer write_ch:Channel[ProcWriteMsg] stdin_fd_atom:AtomicI64 -> ()
+  while true
+    msg = match write_ch.recv
+      Some m -> m
+      None -> break
+    if msg.close
+      break
+    fd = stdin_fd_atom.load
+    if fd < 0
+      break
+    if not (_write_fd_all fd msg.data)
+      break
+  fd2 = stdin_fd_atom.swap -1
+  if fd2 >= 0
+    _close_fd fd2
+
+def _proc_worker obj:i64 seq:i64 cmd:Array[String] self_exe:String is_helper:bool cwd:String env_keys:Array[String] env_vals:Array[String] out_split:bool out_marker:String err_split:bool err_marker:String pid_atom:AtomicI64 stdin_atom:AtomicI64 psig_atom:AtomicI64 write_ch:Channel[ProcWriteMsg] ev_ch:Channel[ProcEvent] -> ()
+  exe0 = cmd[0]
+  mut c = process.Command.new (if is_helper and not self_exe.is_empty then self_exe else exe0)
+  if is_helper and not self_exe.is_empty
+    c = c.arg "hearth-helpers"
+    c = c.arg exe0
+  mut ci: i64 = 1
+  while ci < cmd.length
+    c = c.arg cmd[ci]
+    ci += 1
+  if not cwd.is_empty
+    c = c.current_dir cwd
+  mut ei: i64 = 0
+  while ei < env_keys.length and ei < env_vals.length
+    c = c.env env_keys[ei] env_vals[ei]
+    ei += 1
+  ## Always pipe stdin, stdout, stderr so Process.write() works for all interactive callers.
+  c = c.stdin 1
+  c = c.stdout 1
+  c = c.stderr 1
+  match c.spawn
+    Err _ ->
+      write_ch.send (ProcWriteMsg { close: true, data: "" })
+      ev_ch.send (ProcEvent { kind: 3, obj, seq, text: "", code: 0, sig: 0 })
+      ev_ch.send (ProcEvent { kind: 4, obj, seq, text: "", code: 0, sig: 0 })
+      ev_ch.send (ProcEvent { kind: 5, obj, seq, text: "", code: 127, sig: 0 })
+    Ok ch0 ->
+      mut child = ch0
+      pid_atom.store child.pid
+      in_fd = match child.stdin
+        Some p -> p.fd
+        None -> -1
+      child.stdin = None
+      stdin_atom.store in_fd
+
+      ## If signal() was called before spawn finished, deliver it immediately.
+      psig = psig_atom.swap 0
+      if psig > 0
+        _ = process.kill_pid child.pid psig
+
+      ## Spawn stdin writer thread (drains Process.write calls without blocking UI).
+      _ = spawn (fn () -> () = _proc_stdin_writer write_ch stdin_atom)
+
+      out_fd = match child.stdout
+        Some p -> p.fd
+        None -> -1
+      child.stdout = None
+      err_fd = match child.stderr
+        Some p -> p.fd
+        None -> -1
+      child.stderr = None
+
+      done_ch = make_chan[i64] 4
+      mut readers: i64 = 0
+      if out_fd >= 0
+        readers += 1
+        _ = spawn (fn () -> () = _proc_stream_reader out_fd ev_ch obj seq false out_split out_marker done_ch)
+      else
+        ev_ch.send (ProcEvent { kind: 3, obj, seq, text: "", code: 0, sig: 0 })
+      if err_fd >= 0
+        readers += 1
+        _ = spawn (fn () -> () = _proc_stream_reader err_fd ev_ch obj seq true err_split err_marker done_ch)
+      else
+        ev_ch.send (ProcEvent { kind: 4, obj, seq, text: "", code: 0, sig: 0 })
+
+      mut waited = 0
+      while waited < readers
+        _ = done_ch.recv
+        waited += 1
+
+      mut code: i64 = 0
+      mut exit_status: i64 = 0
+      match child.wait
+        Ok st ->
+          if st.has_code
+            code = st.raw_code as i64
+            exit_status = 0
+          else
+            code = st.raw_code as i64
+            exit_status = 1
+        Err _ ->
+          code = 1
+          exit_status = 1
+      pid_atom.store -1
+      write_ch.send (ProcWriteMsg { close: true, data: "" })
+      ev_ch.send (ProcEvent { kind: 5, obj, seq, text: "", code, sig: exit_status })
+
+pub def proc_spawn obj:i64 cmd:Array[String] self_exe:String is_helper:bool -> ()
+  if obj < 0 or not (ui_core.alive obj) or cmd.is_empty
+    return ()
+  ## Stop any previously running process on the same Process object.
+  if G_PROC_LIVE.contains obj
+    old = G_PROC_LIVE[obj]
+    opid = old.pid.load
+    if opid > 0
+      _ = process.kill_pid opid 15
+    old.write_ch.send (ProcWriteMsg { close: true, data: "" })
+
+  cwd = ui_core.peek_str obj "workingDirectory"
+  mut ek: Array[String] = []
+  mut ev: Array[String] = []
+  env_v = ui_core.peek obj "environment"
+  if ui_js.is_obj env_v
+    eo = ui_js.obj_ptr env_v
+    for k in eo.keys
+      ek.push k
+      ev.push (ui_js.to_str (ui_js.obj_get eo k))
+
+  mut out_split = false
+  mut out_marker = "\n"
+  so = ui_core.peek obj "stdout"
+  if ui_js.is_ref so
+    so_h = ui_js.raw_ref so
+    if so_h >= 0 and (ui_core.alive so_h) and (ui_core.inherits so_h "SplitParser")
+      out_split = true
+      mk = ui_core.peek_str so_h "splitMarker"
+      if not mk.is_empty
+        out_marker = mk
+
+  mut err_split = false
+  mut err_marker = "\n"
+  se = ui_core.peek obj "stderr"
+  if ui_js.is_ref se
+    se_h = ui_js.raw_ref se
+    if se_h >= 0 and (ui_core.alive se_h) and (ui_core.inherits se_h "SplitParser")
+      err_split = true
+      mk = ui_core.peek_str se_h "splitMarker"
+      if not mk.is_empty
+        err_marker = mk
+
+  G_PROC_GEN_SEQ += 1
+  seq = G_PROC_GEN_SEQ
+  pid_atom = atomic_new -1
+  stdin_atom = atomic_new -1
+  psig_atom = atomic_new 0
+  wch = make_chan[ProcWriteMsg] 256
+  ev_ch = _ensure_proc_ch ()
+  G_PROC_LIVE[obj] = ProcLive { seq, pid: pid_atom, stdin_fd: stdin_atom, pending_sig: psig_atom, write_ch: wch }
+  G_PROC_INFLIGHT += 1
+  cmd_ro = cmd
+  ek_ro = ek
+  ev_ro = ev
+  os_ro = out_split
+  om_ro = out_marker
+  es_ro = err_split
+  em_ro = err_marker
+  _ = spawn (fn () -> () = _proc_worker obj seq cmd_ro self_exe is_helper cwd ek_ro ev_ro os_ro om_ro es_ro em_ro pid_atom stdin_atom psig_atom wch ev_ch)
+
+pub def proc_write obj:i64 data:String -> bool
+  if not (G_PROC_LIVE.contains obj)
+    return false
+  live = G_PROC_LIVE[obj]
+  live.write_ch.send (ProcWriteMsg { close: false, data })
+  true
+
+pub def proc_signal obj:i64 sig:i64 -> bool
+  if not (G_PROC_LIVE.contains obj)
+    if obj >= 0 and (ui_core.alive obj)
+      ui_core.write_raw obj "running" (B false)
+    return false
+  live = G_PROC_LIVE[obj]
+  pid = live.pid.load
+  mut s = sig
+  if s <= 0
+    s = 15
+  if pid > 0
+    rc = process.kill_pid pid s
+    if s == 9 or s == 15
+      live.write_ch.send (ProcWriteMsg { close: true, data: "" })
+    return rc == 0
+  ## Process still starting up — record signal so worker sends it once spawned.
+  live.pending_sig.store s
+  true
+
+pub def proc_stop obj:i64 -> ()
+  if G_PROC_LIVE.contains obj
+    live = G_PROC_LIVE[obj]
+    pid = live.pid.load
+    if pid > 0
+      _ = process.kill_pid pid 15
+    else
+      live.pending_sig.store 15
+    live.write_ch.send (ProcWriteMsg { close: true, data: "" })
+
+pub def proc_pid obj:i64 -> i64
+  if G_PROC_LIVE.contains obj
+    return G_PROC_LIVE[obj].pid.load
+  -1
+
+def _deliver_proc_ev pe:ProcEvent -> ()
+  if pe.obj < 0 or not (ui_core.alive pe.obj)
+    return ()
+  if G_PROC_LIVE.contains pe.obj
+    if G_PROC_LIVE[pe.obj].seq != pe.seq
+      return ()
+  if pe.kind == 1
+    so = ui_core.peek pe.obj "stdout"
+    if ui_js.is_ref so
+      so_h = ui_js.raw_ref so
+      if so_h >= 0 and (ui_core.alive so_h)
+        ui_core.emit so_h "read" [(S pe.text)]
+  elif pe.kind == 2
+    se = ui_core.peek pe.obj "stderr"
+    if ui_js.is_ref se
+      se_h = ui_js.raw_ref se
+      if se_h >= 0 and (ui_core.alive se_h)
+        ui_core.emit se_h "read" [(S pe.text)]
+  elif pe.kind == 3
+    so = ui_core.peek pe.obj "stdout"
+    if ui_js.is_ref so
+      so_h = ui_js.raw_ref so
+      if so_h >= 0 and (ui_core.alive so_h) and (ui_core.inherits so_h "StdioCollector")
+        ui_core.set_value so_h "text" (S pe.text)
+        ui_core.emit so_h "streamFinished" []
+  elif pe.kind == 4
+    se = ui_core.peek pe.obj "stderr"
+    if ui_js.is_ref se
+      se_h = ui_js.raw_ref se
+      if se_h >= 0 and (ui_core.alive se_h) and (ui_core.inherits se_h "StdioCollector")
+        ui_core.set_value se_h "text" (S pe.text)
+        ui_core.emit se_h "streamFinished" []
+  elif pe.kind == 5
+    if G_PROC_INFLIGHT > 0
+      G_PROC_INFLIGHT -= 1
+    ui_core.write_raw pe.obj "running" (B false)
+    ui_core.emit pe.obj "runningChanged" []
+    ui_core.emit pe.obj "exited" [(N (pe.code as f64)), (N (pe.sig as f64))]
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 2. Real AF_UNIX `Socket` Backend (`Socket.write`, `Socket.flush`, `connected`)
+## ═══════════════════════════════════════════════════════════════════════════
+
+struct SockEvent
+  ## 1=connected, 2=line, 3=disconnected
+  kind: i64
+  obj: i64
+  seq: i64
+  text: String
+
+struct SockWriteMsg
+  close: bool
+  data: String
+
+struct SockLive
+  seq: i64
+  fd: AtomicI64
+  want_close: AtomicI64
+  write_ch: Channel[SockWriteMsg]
+
+static mut G_SOCK_EV_CH: Option[Channel[SockEvent]] = None
+static mut G_SOCK_LIVE: Dict[i64, SockLive] = Dict.new ()
+static mut G_SOCK_GEN_SEQ: i64 = 1
+
+def _ensure_sock_ch -> Channel[SockEvent]
+  if G_SOCK_EV_CH.is_none
+    G_SOCK_EV_CH = Some (make_chan[SockEvent] 1024)
+  G_SOCK_EV_CH.unwrap
+
+def _sock_writer_thread write_ch:Channel[SockWriteMsg] fd_atom:AtomicI64 -> ()
+  while true
+    msg = match write_ch.recv
+      Some m -> m
+      None -> break
+    if msg.close
+      break
+    fd = fd_atom.load
+    if fd < 0
+      break
+    w = net.net_write fd msg.data
+    if w < 0
+      break
+
+def _sock_worker obj:i64 seq:i64 sock_path:String marker:String fd_atom:AtomicI64 close_atom:AtomicI64 write_ch:Channel[SockWriteMsg] ev_ch:Channel[SockEvent] -> ()
+  fd = net.unix_connect sock_path 0
+  if fd < 0 or close_atom.load != 0
+    if fd >= 0
+      _close_fd fd
+    write_ch.send (SockWriteMsg { close: true, data: "" })
+    ev_ch.send (SockEvent { kind: 3, obj, seq, text: "" })
+    return ()
+  fd_atom.store fd
+  ev_ch.send (SockEvent { kind: 1, obj, seq, text: "" })
+  _ = spawn (fn () -> () = _sock_writer_thread write_ch fd_atom)
+
+  mk = if marker.is_empty then "\n" else marker
+  mut acc = ""
+  while close_atom.load == 0
+    chunk = _read_fd_chunk fd 8192
+    if chunk.is_empty
+      break
+    acc += chunk
+    while true
+      idx = str_index_of acc mk
+      if idx < 0
+        break
+      line = acc[0:idx]
+      acc = acc[(idx + mk.length):]
+      ev_ch.send (SockEvent { kind: 2, obj, seq, text: line })
+  if not acc.is_empty and close_atom.load == 0
+    ev_ch.send (SockEvent { kind: 2, obj, seq, text: acc })
+  fd_old = fd_atom.swap -1
+  write_ch.send (SockWriteMsg { close: true, data: "" })
+  if fd_old >= 0
+    _close_fd fd_old
+  ev_ch.send (SockEvent { kind: 3, obj, seq, text: "" })
+
+pub def sock_connect obj:i64 headless:bool -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  p = ui_core.peek_str obj "path"
+  if p.is_empty
+    ui_core.write_raw obj "connected" (B false)
+    return ()
+  ## In headless screenshot/probe mode, never connect to the live compositor socket;
+  ## allow local test sockets under /tmp/.
+  if headless and not (p.starts_with "/tmp/")
+    ui_core.write_raw obj "connected" (B false)
+    return ()
+  sock_disconnect obj
+  mut marker = "\n"
+  pv = ui_core.peek obj "parser"
+  if ui_js.is_ref pv
+    ph = ui_js.raw_ref pv
+    if ph >= 0 and (ui_core.alive ph)
+      mk = ui_core.peek_str ph "splitMarker"
+      if not mk.is_empty
+        marker = mk
+  G_SOCK_GEN_SEQ += 1
+  seq = G_SOCK_GEN_SEQ
+  fd_atom = atomic_new -1
+  close_atom = atomic_new 0
+  wch = make_chan[SockWriteMsg] 256
+  ev_ch = _ensure_sock_ch ()
+  mk_ro = marker
+  G_SOCK_LIVE[obj] = SockLive { seq, fd: fd_atom, want_close: close_atom, write_ch: wch }
+  _ = spawn (fn () -> () = _sock_worker obj seq p mk_ro fd_atom close_atom wch ev_ch)
+
+pub def sock_disconnect obj:i64 -> ()
+  if G_SOCK_LIVE.contains obj
+    live = G_SOCK_LIVE[obj]
+    live.want_close.store 1
+    live.write_ch.send (SockWriteMsg { close: true, data: "" })
+    fd = live.fd.load
+    if fd >= 0
+      _shutdown_fd fd
+
+pub def sock_write obj:i64 data:String -> bool
+  if not (G_SOCK_LIVE.contains obj)
+    return false
+  live = G_SOCK_LIVE[obj]
+  if live.want_close.load != 0
+    return false
+  live.write_ch.send (SockWriteMsg { close: false, data })
+  true
+
+def _deliver_sock_ev se:SockEvent -> ()
+  if se.obj < 0 or not (ui_core.alive se.obj)
+    return ()
+  if G_SOCK_LIVE.contains se.obj
+    if G_SOCK_LIVE[se.obj].seq != se.seq
+      return ()
+  if se.kind == 1
+    ui_core.write_raw se.obj "connected" (B true)
+    ui_core.emit se.obj "connectionStateChanged" []
+  elif se.kind == 2
+    pv = ui_core.peek se.obj "parser"
+    if ui_js.is_ref pv
+      ph = ui_js.raw_ref pv
+      if ph >= 0 and (ui_core.alive ph)
+        if ui_core.inherits ph "SplitParser"
+          ui_core.emit ph "read" [(S se.text)]
+        elif ui_core.inherits ph "StdioCollector"
+          ui_core.set_value ph "text" (S se.text)
+          ui_core.emit ph "streamFinished" []
+  elif se.kind == 3
+    ui_core.write_raw se.obj "connected" (B false)
+    ui_core.emit se.obj "connectionStateChanged" []
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 3. Real `Greetd` IPC Backend (4-byte LE length-prefixed JSON over GREETD_SOCK)
+## ═══════════════════════════════════════════════════════════════════════════
+
+## Pure protocol framing helpers (exported for direct unit testing).
+pub def greetd_write_frame fd:i64 payload:String -> bool
+  if fd < 0
+    return false
+  if not (net.unix_write_u32_le fd payload.length)
+    return false
+  (net.unix_write fd payload) == payload.length
+
+pub def greetd_read_frame fd:i64 -> Result[String, String]
+  if fd < 0
+    return Err "invalid greetd fd"
+  n = net.unix_read_u32_le fd
+  if n <= 0 or n > 1048576
+    return Err "greetd framing error (len=$n)"
+  body = net.unix_read_n fd n
+  if body.length < n
+    return Err "greetd short read"
+  Ok body
+
+pub def greetd_build_create_session user:String -> String
+  json.stringify (json.from_entries [
+    ("type", json.from_str "create_session"),
+    ("username", json.from_str user)
+  ])
+
+pub def greetd_build_post_response resp:String has_resp:bool -> String
+  if has_resp
+    return json.stringify (json.from_entries [
+      ("type", json.from_str "post_auth_message_response"),
+      ("response", json.from_str resp)
+    ])
+  json.stringify (json.from_entries [
+    ("type", json.from_str "post_auth_message_response")
+  ])
+
+pub def greetd_build_start_session cmds:Array[String] envs:Array[String] -> String
+  mut cj: Array[json.Json] = []
+  for c in cmds
+    cj.push (json.from_str c)
+  mut ej: Array[json.Json] = []
+  for e in envs
+    ej.push (json.from_str e)
+  json.stringify (json.from_entries [
+    ("type", json.from_str "start_session"),
+    ("cmd", json.from_array cj),
+    ("env", json.from_array ej)
+  ])
+
+pub def greetd_build_cancel_session -> String
+  "{\"type\":\"cancel_session\"}"
+
+struct GreetdCmd
+  ## 1=create_session, 2=respond, 3=launch, 4=cancel_session
+  kind: i64
+  str1: String
+  has_val: bool
+  cmds: Array[String]
+  envs: Array[String]
+
+struct GreetdEvent
+  ## 1=authMessage, 2=authFailure, 3=readyToLaunch, 4=error, 5=state
+  kind: i64
+  msg: String
+  is_err: bool
+  req_resp: bool
+  echo: bool
+  state: i64
+
+static mut G_GREETD_OBJ: i64 = -1
+static mut G_GREETD_CMD_CH: Option[Channel[GreetdCmd]] = None
+static mut G_GREETD_EV_CH: Option[Channel[GreetdEvent]] = None
+
+def _greetd_parse_reply ev_ch:Channel[GreetdEvent] raw:String is_launch:bool inout fd:i64 -> ()
+  match json.try_parse raw
+    Err e ->
+      if fd >= 0
+        _close_fd fd
+        fd = -1
+      ev_ch.send (GreetdEvent { kind: 5, msg: "", is_err: false, req_resp: false, echo: false, state: 0 })
+      ev_ch.send (GreetdEvent { kind: 4, msg: "bad greetd reply: $e", is_err: true, req_resp: false, echo: false, state: 0 })
+    Ok j ->
+      ty = j["type"].as_str ?? ""
+      if ty == "auth_message"
+        am_ty = j["auth_message_type"].as_str ?? ""
+        am_msg = j["auth_message"].as_str ?? ""
+        if am_ty == "visible"
+          ev_ch.send (GreetdEvent { kind: 1, msg: am_msg, is_err: false, req_resp: true, echo: true, state: 0 })
+        elif am_ty == "secret"
+          ev_ch.send (GreetdEvent { kind: 1, msg: am_msg, is_err: false, req_resp: true, echo: false, state: 0 })
+        elif am_ty == "error"
+          ev_ch.send (GreetdEvent { kind: 1, msg: am_msg, is_err: true, req_resp: false, echo: false, state: 0 })
+        else
+          ev_ch.send (GreetdEvent { kind: 1, msg: am_msg, is_err: false, req_resp: false, echo: false, state: 0 })
+      elif ty == "success"
+        if is_launch
+          ev_ch.send (GreetdEvent { kind: 5, msg: "", is_err: false, req_resp: false, echo: false, state: 2 })
+          if fd >= 0
+            _close_fd fd
+            fd = -1
+        else
+          ev_ch.send (GreetdEvent { kind: 3, msg: "", is_err: false, req_resp: false, echo: false, state: 1 })
+      elif ty == "error"
+        et = j["error_type"].as_str ?? ""
+        desc = j["description"].as_str ?? "greetd error"
+        if fd >= 0
+          _close_fd fd
+          fd = -1
+        ev_ch.send (GreetdEvent { kind: 5, msg: "", is_err: false, req_resp: false, echo: false, state: 0 })
+        if et == "auth_error"
+          ev_ch.send (GreetdEvent { kind: 2, msg: desc, is_err: true, req_resp: false, echo: false, state: 0 })
+        else
+          ev_ch.send (GreetdEvent { kind: 4, msg: desc, is_err: true, req_resp: false, echo: false, state: 0 })
+
+def _greetd_worker cmd_ch:Channel[GreetdCmd] ev_ch:Channel[GreetdEvent] -> ()
+  mut fd: i64 = -1
+  while true
+    cmd = match cmd_ch.recv
+      Some c -> c
+      None -> break
+    sock = env.get "GREETD_SOCK" ?? ""
+    if cmd.kind == 1
+      ## createSession
+      if fd >= 0
+        _close_fd fd
+        fd = -1
+      if sock.is_empty
+        ev_ch.send (GreetdEvent { kind: 4, msg: "GREETD_SOCK not set", is_err: true, req_resp: false, echo: false, state: 0 })
+        continue
+      fd = net.unix_connect sock 5000
+      if fd < 0
+        ev_ch.send (GreetdEvent { kind: 4, msg: "failed to connect to GREETD_SOCK", is_err: true, req_resp: false, echo: false, state: 0 })
+        continue
+      ev_ch.send (GreetdEvent { kind: 5, msg: "", is_err: false, req_resp: false, echo: false, state: 1 })
+      payload = greetd_build_create_session cmd.str1
+      if not (greetd_write_frame fd payload)
+        _close_fd fd
+        fd = -1
+        ev_ch.send (GreetdEvent { kind: 5, msg: "", is_err: false, req_resp: false, echo: false, state: 0 })
+        ev_ch.send (GreetdEvent { kind: 4, msg: "failed writing create_session", is_err: true, req_resp: false, echo: false, state: 0 })
+        continue
+      match greetd_read_frame fd
+        Err e ->
+          _close_fd fd
+          fd = -1
+          ev_ch.send (GreetdEvent { kind: 5, msg: "", is_err: false, req_resp: false, echo: false, state: 0 })
+          ev_ch.send (GreetdEvent { kind: 4, msg: e, is_err: true, req_resp: false, echo: false, state: 0 })
+        Ok raw ->
+          _greetd_parse_reply ev_ch raw false fd
+    elif cmd.kind == 2
+      ## respond
+      if fd < 0
+        ev_ch.send (GreetdEvent { kind: 4, msg: "no active greetd session", is_err: true, req_resp: false, echo: false, state: 0 })
+        continue
+      payload = greetd_build_post_response cmd.str1 cmd.has_val
+      if not (greetd_write_frame fd payload)
+        _close_fd fd
+        fd = -1
+        ev_ch.send (GreetdEvent { kind: 5, msg: "", is_err: false, req_resp: false, echo: false, state: 0 })
+        ev_ch.send (GreetdEvent { kind: 4, msg: "failed writing post_auth_message_response", is_err: true, req_resp: false, echo: false, state: 0 })
+        continue
+      match greetd_read_frame fd
+        Err e ->
+          _close_fd fd
+          fd = -1
+          ev_ch.send (GreetdEvent { kind: 5, msg: "", is_err: false, req_resp: false, echo: false, state: 0 })
+          ev_ch.send (GreetdEvent { kind: 4, msg: e, is_err: true, req_resp: false, echo: false, state: 0 })
+        Ok raw ->
+          _greetd_parse_reply ev_ch raw false fd
+    elif cmd.kind == 3
+      ## launch
+      if fd < 0
+        ev_ch.send (GreetdEvent { kind: 4, msg: "no active greetd session", is_err: true, req_resp: false, echo: false, state: 0 })
+        continue
+      ev_ch.send (GreetdEvent { kind: 5, msg: "", is_err: false, req_resp: false, echo: false, state: 1 })
+      payload = greetd_build_start_session cmd.cmds cmd.envs
+      if not (greetd_write_frame fd payload)
+        _close_fd fd
+        fd = -1
+        ev_ch.send (GreetdEvent { kind: 5, msg: "", is_err: false, req_resp: false, echo: false, state: 0 })
+        ev_ch.send (GreetdEvent { kind: 4, msg: "failed writing start_session", is_err: true, req_resp: false, echo: false, state: 0 })
+        continue
+      match greetd_read_frame fd
+        Err e ->
+          _close_fd fd
+          fd = -1
+          ev_ch.send (GreetdEvent { kind: 5, msg: "", is_err: false, req_resp: false, echo: false, state: 0 })
+          ev_ch.send (GreetdEvent { kind: 4, msg: e, is_err: true, req_resp: false, echo: false, state: 0 })
+        Ok raw ->
+          _greetd_parse_reply ev_ch raw true fd
+    elif cmd.kind == 4
+      ## cancelSession
+      if fd >= 0
+        _ = greetd_write_frame fd (greetd_build_cancel_session ())
+        _ = greetd_read_frame fd
+        _close_fd fd
+        fd = -1
+      ev_ch.send (GreetdEvent { kind: 5, msg: "", is_err: false, req_resp: false, echo: false, state: 0 })
+
+def _ensure_greetd_worker -> Channel[GreetdCmd]
+  if G_GREETD_CMD_CH.is_none
+    cch = make_chan[GreetdCmd] 32
+    ech = make_chan[GreetdEvent] 64
+    G_GREETD_CMD_CH = Some cch
+    G_GREETD_EV_CH = Some ech
+    _ = spawn (fn () -> () = _greetd_worker cch ech)
+  G_GREETD_CMD_CH.unwrap
+
+pub def greetd_available_now -> bool
+  sock = env.get "GREETD_SOCK" ?? ""
+  (not sock.is_empty) and (fs.path_exists sock)
+
+pub def greetd_init obj:i64 -> ()
+  G_GREETD_OBJ = obj
+  ()
+
+pub def greetd_create_session user:String -> ()
+  ch = _ensure_greetd_worker ()
+  ch.send (GreetdCmd { kind: 1, str1: user, has_val: true, cmds: [], envs: [] })
+
+pub def greetd_respond resp:String has_val:bool -> ()
+  ch = _ensure_greetd_worker ()
+  ch.send (GreetdCmd { kind: 2, str1: resp, has_val, cmds: [], envs: [] })
+
+pub def greetd_launch cmds:Array[String] envs:Array[String] -> ()
+  ch = _ensure_greetd_worker ()
+  ch.send (GreetdCmd { kind: 3, str1: "", has_val: true, cmds, envs })
+
+pub def greetd_cancel_session -> ()
+  ch = _ensure_greetd_worker ()
+  ch.send (GreetdCmd { kind: 4, str1: "", has_val: false, cmds: [], envs: [] })
+
+def _deliver_greetd_ev ge:GreetdEvent -> ()
+  obj = G_GREETD_OBJ
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  if ge.kind == 1
+    ui_core.emit obj "authMessage" [(S ge.msg), (B ge.is_err), (B ge.req_resp), (B ge.echo)]
+  elif ge.kind == 2
+    ui_core.emit obj "authFailure" [(S ge.msg)]
+  elif ge.kind == 3
+    ui_core.emit obj "readyToLaunch" []
+  elif ge.kind == 4
+    ui_core.emit obj "error" [(S ge.msg)]
+  elif ge.kind == 5
+    ui_core.set_value obj "state" (N (ge.state as f64))
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 4. Real `PamContext` (`libpam.so.0` FFI + C `pam_conv` callback off-thread)
+## ═══════════════════════════════════════════════════════════════════════════
+
+struct PamReply
+  ok: bool
+  text: String
+
+struct PamSession
+  obj: i64
+  reply_ch: Channel[PamReply]
+  aborted: AtomicI64
+
+struct PamUiEvent
+  ## 1=prompt, 2=message, 3=completed, 4=error
+  kind: i64
+  obj: i64
+  msg: String
+  is_err: bool
+  code: i64
+
+static mut G_PAM_LIB: i64 = 0
+static mut G_PAM_PROBED: bool = false
+static mut G_PAM_START: i64 = 0
+static mut G_PAM_START_CONFDIR: i64 = 0
+static mut G_PAM_AUTH: i64 = 0
+static mut G_PAM_END: i64 = 0
+static mut G_PAM_CALLOC: i64 = 0
+static mut G_PAM_MALLOC: i64 = 0
+static mut G_PAM_FREE: i64 = 0
+
+static mut G_PAM_SESSIONS: Dict[i64, PamSession] = Dict.new ()
+static mut G_PAM_OBJ_SID: Dict[i64, i64] = Dict.new ()
+static mut G_PAM_SID_SEQ: i64 = 100
+static mut G_PAM_UI_CH: Option[Channel[PamUiEvent]] = None
+
+def _ensure_pam_ui_ch -> Channel[PamUiEvent]
+  if G_PAM_UI_CH.is_none
+    G_PAM_UI_CH = Some (make_chan[PamUiEvent] 128)
+  G_PAM_UI_CH.unwrap
+
+pub def pam_load_lib -> bool
+  if G_PAM_PROBED
+    return G_PAM_LIB != 0 and G_PAM_START != 0 and G_PAM_AUTH != 0 and G_PAM_END != 0
+  G_PAM_PROBED = true
+  unsafe
+    mut h = ffi.dlopen "libpam.so.0"
+    if h == 0
+      h = ffi.dlopen "/run/current-system/sw/lib/libpam.so.0"
+    if h == 0
+      h = ffi.dlopen "libpam.so"
+    G_PAM_LIB = h
+    if h != 0
+      G_PAM_START = ffi.dlsym h "pam_start"
+      G_PAM_START_CONFDIR = ffi.dlsym h "pam_start_confdir"
+      G_PAM_AUTH = ffi.dlsym h "pam_authenticate"
+      G_PAM_END = ffi.dlsym h "pam_end"
+    lc = ffi.dlopen ""
+    if lc != 0
+      G_PAM_CALLOC = ffi.dlsym lc "calloc"
+      G_PAM_MALLOC = ffi.dlsym lc "malloc"
+      G_PAM_FREE = ffi.dlsym lc "free"
+  G_PAM_LIB != 0 and G_PAM_START != 0 and G_PAM_AUTH != 0 and G_PAM_END != 0
+
+def _c_strdup_libc s:String -> i64
+  if G_PAM_MALLOC == 0
+    return 0
+  mut ptr: i64 = 0
+  unsafe
+    n = s.length
+    ptr = ffi.call1 G_PAM_MALLOC (n + 1)
+    if ptr != 0
+      mut i: i64 = 0
+      while i < n
+        ffi.write_u8 ptr i (str_byte_at s i)
+        i += 1
+      ffi.write_u8 ptr n 0
+  ptr
+
+## Real C `int (*conv)(int num_msg, const struct pam_message **msg, struct pam_response **resp, void *appdata_ptr)`
+def _pam_conv_tramp num_msg_raw:i64 msg_pp:i64 resp_pp:i64 appdata_ptr:i64 -> i64
+  num_msg = _sext32 num_msg_raw
+  if num_msg <= 0 or msg_pp == 0 or resp_pp == 0
+    return 19
+  if not (G_PAM_SESSIONS.contains appdata_ptr)
+    return 19
+  sess = G_PAM_SESSIONS[appdata_ptr]
+  if sess.aborted.load != 0
+    return 19
+  ui_ch = _ensure_pam_ui_ch ()
+  mut resp_arr: i64 = 0
+  unsafe
+    if G_PAM_CALLOC == 0
+      return 19
+    resp_arr = ffi.call2 G_PAM_CALLOC num_msg 16
+    if resp_arr == 0
+      return 19
+  mut i: i64 = 0
+  while i < num_msg
+    mut style: i64 = 0
+    mut msg_txt = ""
+    unsafe
+      mp = ffi.read_i64 msg_pp (i * 8)
+      if mp != 0
+        style = _sext32 (ffi.read_i32 mp 0)
+        tp = ffi.read_i64 mp 8
+        if tp != 0
+          msg_txt = ffi.read_cstr tp
+    if style == 1 or style == 2
+      ## PAM_PROMPT_ECHO_OFF (1) / PAM_PROMPT_ECHO_ON (2)
+      ui_ch.send (PamUiEvent { kind: 1, obj: sess.obj, msg: msg_txt, is_err: false, code: style })
+      rep_opt = sess.reply_ch.recv_timeout 300000
+      mut ok = false
+      mut ans = ""
+      match rep_opt
+        Some r ->
+          ok = r.ok and sess.aborted.load == 0
+          ans = r.text
+        None ->
+          ok = false
+      if not ok
+        unsafe
+          mut j: i64 = 0
+          while j < i
+            rp = ffi.read_i64 resp_arr (j * 16)
+            if rp != 0 and G_PAM_FREE != 0
+              _ = ffi.call1 G_PAM_FREE rp
+            j += 1
+          if G_PAM_FREE != 0
+            _ = ffi.call1 G_PAM_FREE resp_arr
+        return 19
+      c_ans = _c_strdup_libc ans
+      unsafe
+        ffi.write_i64 resp_arr (i * 16) c_ans
+        ffi.write_i32 resp_arr (i * 16 + 8) 0
+    elif style == 3 or style == 4
+      ## PAM_ERROR_MSG (3) / PAM_TEXT_INFO (4)
+      ui_ch.send (PamUiEvent { kind: 2, obj: sess.obj, msg: msg_txt, is_err: (style == 3), code: style })
+    i += 1
+  unsafe
+    ffi.write_i64 resp_pp 0 resp_arr
+  0
+
+def _pam_auth_worker sid:i64 obj:i64 svc:String confdir:String user:String ui_ch:Channel[PamUiEvent] -> ()
+  mut start_rc: i64 = -1
+  mut auth_rc: i64 = -1
+  mut pamh: i64 = 0
+  unsafe
+    conv_box = ffi.alloc 16
+    pamh_box = ffi.alloc 8
+    ffi.write_i64 conv_box 0 (ffi.fn_ptr _pam_conv_tramp)
+    ffi.write_i64 conv_box 8 sid
+    ffi.write_i64 pamh_box 0 0
+    c_svc = ffi.cstr svc
+    c_user = ffi.cstr user
+    if (not confdir.is_empty) and G_PAM_START_CONFDIR != 0
+      c_dir = ffi.cstr confdir
+      start_rc = _sext32 (ffi.call5 G_PAM_START_CONFDIR c_svc c_user conv_box c_dir pamh_box)
+      ffi.free c_dir
+    else
+      start_rc = _sext32 (ffi.call4 G_PAM_START c_svc c_user conv_box pamh_box)
+    ffi.free c_user
+    ffi.free c_svc
+    pamh = ffi.read_i64 pamh_box 0
+    if start_rc == 0 and pamh != 0
+      auth_rc = _sext32 (ffi.call2 G_PAM_AUTH pamh 0)
+      _ = ffi.call2 G_PAM_END pamh auth_rc
+    elif pamh != 0
+      _ = ffi.call2 G_PAM_END pamh start_rc
+    ffi.free pamh_box
+    ffi.free conv_box
+  if start_rc != 0
+    ## PamError.StartFailed = 3
+    ui_ch.send (PamUiEvent { kind: 4, obj, msg: "pam_start failed ($start_rc)", is_err: true, code: 3 })
+    return ()
+  ## Map PAM return codes to PamResult (Success=0, Failed=1, MaxTries=2, Error=3)
+  mut res_code: i64 = 3
+  if auth_rc == 0
+    res_code = 0
+  elif auth_rc == 11
+    res_code = 2
+  elif auth_rc == 7 or auth_rc == 9 or auth_rc == 10 or auth_rc == 12 or auth_rc == 19
+    res_code = 1
+  ui_ch.send (PamUiEvent { kind: 3, obj, msg: "", is_err: false, code: res_code })
+
+pub def pam_start_ctx obj:i64 -> bool
+  if obj < 0 or not (ui_core.alive obj)
+    return false
+  if not (pam_load_lib ())
+    ui_core.emit obj "error" [(N 6.0)]
+    return false
+  pam_abort_ctx obj
+  mut user = ui_core.peek_str obj "user"
+  if user.is_empty
+    user = env.get "USER" ?? ""
+  mut svc = ui_core.peek_str obj "config"
+  if svc.is_empty
+    svc = "login"
+  confdir = ui_core.peek_str obj "configDirectory"
+  G_PAM_SID_SEQ += 1
+  sid = G_PAM_SID_SEQ
+  rch = make_chan[PamReply] 4
+  ab = atomic_new 0
+  G_PAM_SESSIONS[sid] = PamSession { obj, reply_ch: rch, aborted: ab }
+  G_PAM_OBJ_SID[obj] = sid
+  ui_core.set_value obj "active" (B true)
+  ui_core.set_value obj "responseRequired" (B false)
+  ui_core.set_value obj "message" (S "")
+  ui_core.set_value obj "messageIsError" (B false)
+  ui_ch = _ensure_pam_ui_ch ()
+  svc_ro = svc
+  user_ro = user
+  _ = spawn (fn () -> () = _pam_auth_worker sid obj svc_ro confdir user_ro ui_ch)
+  true
+
+pub def pam_respond_ctx obj:i64 resp:String -> ()
+  if obj < 0 or not (G_PAM_OBJ_SID.contains obj)
+    return ()
+  sid = G_PAM_OBJ_SID[obj]
+  if not (G_PAM_SESSIONS.contains sid)
+    return ()
+  ui_core.set_value obj "responseRequired" (B false)
+  G_PAM_SESSIONS[sid].reply_ch.send (PamReply { ok: true, text: resp })
+
+pub def pam_abort_ctx obj:i64 -> ()
+  if obj < 0 or not (G_PAM_OBJ_SID.contains obj)
+    return ()
+  sid = G_PAM_OBJ_SID[obj]
+  if G_PAM_SESSIONS.contains sid
+    sess = G_PAM_SESSIONS[sid]
+    sess.aborted.store 1
+    sess.reply_ch.send (PamReply { ok: false, text: "" })
+  if ui_core.alive obj
+    ui_core.set_value obj "responseRequired" (B false)
+    ui_core.set_value obj "active" (B false)
+
+def _deliver_pam_ev pe:PamUiEvent -> ()
+  if pe.obj < 0 or not (ui_core.alive pe.obj)
+    return ()
+  if pe.kind == 1
+    ui_core.set_value pe.obj "message" (S pe.msg)
+    ui_core.set_value pe.obj "messageIsError" (B false)
+    ui_core.set_value pe.obj "responseRequired" (B true)
+    ui_core.emit pe.obj "pamMessage" []
+  elif pe.kind == 2
+    ui_core.set_value pe.obj "message" (S pe.msg)
+    ui_core.set_value pe.obj "messageIsError" (B pe.is_err)
+    ui_core.emit pe.obj "pamMessage" []
+  elif pe.kind == 3
+    ui_core.set_value pe.obj "responseRequired" (B false)
+    ui_core.set_value pe.obj "active" (B false)
+    ui_core.emit pe.obj "completed" [(N (pe.code as f64))]
+  elif pe.kind == 4
+    ui_core.set_value pe.obj "responseRequired" (B false)
+    ui_core.set_value pe.obj "active" (B false)
+    ui_core.set_value pe.obj "message" (S pe.msg)
+    ui_core.set_value pe.obj "messageIsError" (B true)
+    ui_core.emit pe.obj "error" [(N (pe.code as f64))]
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 5. Real `MediaPlayer` (`libmpv.so.2` FFI off-thread playback for VideoLayer)
+## ═══════════════════════════════════════════════════════════════════════════
+
+struct MpvCmd
+  ## 1=play, 2=pause, 3=stop, 4=set_rate
+  kind: i64
+  source: String
+  loops: i64
+  rate: f64
+
+struct MpvEvent
+  obj: i64
+  state: i64
+  media_status: i64
+  has_video: bool
+  err_str: String
+
+static mut G_MPV_LIB: i64 = 0
+static mut G_MPV_PROBED: bool = false
+static mut G_MPV_CREATE: i64 = 0
+static mut G_MPV_INIT: i64 = 0
+static mut G_MPV_SET_OPT: i64 = 0
+static mut G_MPV_SET_PROP: i64 = 0
+static mut G_MPV_CMD_STR: i64 = 0
+static mut G_MPV_DESTROY: i64 = 0
+static mut G_MPV_VER: i64 = 0
+
+static mut G_MPV_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new ()
+static mut G_MPV_EV_CH: Option[Channel[MpvEvent]] = None
+
+def _ensure_mpv_ev_ch -> Channel[MpvEvent]
+  if G_MPV_EV_CH.is_none
+    G_MPV_EV_CH = Some (make_chan[MpvEvent] 128)
+  G_MPV_EV_CH.unwrap
+
+def _find_nix_libmpv -> String
+  if not (fs.path_exists "/nix/store")
+    return ""
+  if let Ok(ents) = fs.read_dir "/nix/store"
+    for ent in ents
+      if let Ok(e) = ent
+        nm = e.entry_name
+        if nm.contains "-mpv-"
+          cand = "/nix/store/$nm/lib/libmpv.so.2"
+          if fs.path_exists cand
+            return cand
+  ""
+
+pub def mpv_load_lib -> bool
+  if G_MPV_PROBED
+    return G_MPV_LIB != 0 and G_MPV_CREATE != 0 and G_MPV_INIT != 0
+  G_MPV_PROBED = true
+  unsafe
+    mut h = ffi.dlopen "libmpv.so.2"
+    if h == 0
+      h = ffi.dlopen "/run/current-system/sw/lib/libmpv.so.2"
+    if h == 0
+      h = ffi.dlopen "libmpv.so.1"
+    if h == 0
+      h = ffi.dlopen "libmpv.so"
+    if h == 0
+      np = _find_nix_libmpv ()
+      if not np.is_empty
+        h = ffi.dlopen np
+    G_MPV_LIB = h
+    if h != 0
+      G_MPV_CREATE = ffi.dlsym h "mpv_create"
+      G_MPV_INIT = ffi.dlsym h "mpv_initialize"
+      G_MPV_SET_OPT = ffi.dlsym h "mpv_set_option_string"
+      G_MPV_SET_PROP = ffi.dlsym h "mpv_set_property_string"
+      G_MPV_CMD_STR = ffi.dlsym h "mpv_command_string"
+      G_MPV_DESTROY = ffi.dlsym h "mpv_terminate_destroy"
+      fn_v = ffi.dlsym h "mpv_client_api_version"
+      if fn_v != 0
+        G_MPV_VER = ffi.call0 fn_v
+  G_MPV_LIB != 0 and G_MPV_CREATE != 0 and G_MPV_INIT != 0
+
+pub def mpv_api_version -> i64
+  _ = mpv_load_lib ()
+  G_MPV_VER
+
+def _mpv_set_opt ctx:i64 k:String v:String -> ()
+  if ctx == 0 or G_MPV_SET_OPT == 0
+    return ()
+  unsafe
+    ck = ffi.cstr k
+    cv = ffi.cstr v
+    _ = ffi.call3 G_MPV_SET_OPT ctx ck cv
+    ffi.free cv
+    ffi.free ck
+
+def _mpv_set_prop ctx:i64 k:String v:String -> ()
+  if ctx == 0 or G_MPV_SET_PROP == 0
+    return ()
+  unsafe
+    ck = ffi.cstr k
+    cv = ffi.cstr v
+    _ = ffi.call3 G_MPV_SET_PROP ctx ck cv
+    ffi.free cv
+    ffi.free ck
+
+def _mpv_cmd ctx:i64 cmd:String -> i64
+  if ctx == 0 or G_MPV_CMD_STR == 0
+    return -1
+  mut rc: i64 = -1
+  unsafe
+    cc = ffi.cstr cmd
+    rc = _sext32 (ffi.call2 G_MPV_CMD_STR ctx cc)
+    ffi.free cc
+  rc
+
+def _strip_file_scheme s:String -> String
+  if s.starts_with "file://"
+    return s[7:]
+  s
+
+def _mpv_worker obj:i64 cmd_ch:Channel[MpvCmd] ev_ch:Channel[MpvEvent] -> ()
+  mut ctx: i64 = 0
+  mut loaded_src = ""
+  while true
+    cmd = match cmd_ch.recv
+      Some c -> c
+      None -> break
+    if cmd.kind == 1
+      ## play
+      path = _strip_file_scheme cmd.source
+      if path.is_empty or not (fs.path_exists path)
+        ev_ch.send (MpvEvent { obj, state: 0, media_status: 7, has_video: false, err_str: "video source not found: $path" })
+        continue
+      if ctx == 0
+        if not (mpv_load_lib ())
+          ev_ch.send (MpvEvent { obj, state: 0, media_status: 7, has_video: false, err_str: "libmpv.so.2 unavailable" })
+          continue
+        unsafe
+          ctx = ffi.call0 G_MPV_CREATE
+        if ctx != 0
+          _mpv_set_opt ctx "vo" "null"
+          _mpv_set_opt ctx "aid" "no"
+          _mpv_set_opt ctx "terminal" "no"
+          _mpv_set_opt ctx "input-default-bindings" "no"
+          _mpv_set_opt ctx "keep-open" "yes"
+          _mpv_set_opt ctx "hwdec" "auto-safe"
+          mut irc: i64 = -1
+          unsafe
+            irc = _sext32 (ffi.call1 G_MPV_INIT ctx)
+          if irc != 0
+            unsafe
+              if G_MPV_DESTROY != 0
+                _ = ffi.call1 G_MPV_DESTROY ctx
+            ctx = 0
+            ev_ch.send (MpvEvent { obj, state: 0, media_status: 7, has_video: false, err_str: "mpv_initialize failed ($irc)" })
+            continue
+      if cmd.loops < 0
+        _mpv_set_prop ctx "loop-file" "inf"
+      elif cmd.loops > 1
+        _mpv_set_prop ctx "loop-file" "${cmd.loops - 1}"
+      else
+        _mpv_set_prop ctx "loop-file" "no"
+      if cmd.rate > 0.01
+        _mpv_set_prop ctx "speed" "${cmd.rate}"
+      if loaded_src != path
+        esc = path.replace "\\" "\\\\"
+        esc2 = esc.replace "\"" "\\\""
+        rc = _mpv_cmd ctx "loadfile \"$esc2\" replace"
+        if rc < 0
+          ev_ch.send (MpvEvent { obj, state: 0, media_status: 7, has_video: false, err_str: "mpv loadfile failed ($rc)" })
+          continue
+        loaded_src = path
+      _mpv_set_prop ctx "pause" "no"
+      ev_ch.send (MpvEvent { obj, state: 1, media_status: 5, has_video: true, err_str: "" })
+    elif cmd.kind == 2
+      ## pause
+      if ctx != 0
+        _mpv_set_prop ctx "pause" "yes"
+      ev_ch.send (MpvEvent { obj, state: 2, media_status: 5, has_video: (not loaded_src.is_empty), err_str: "" })
+    elif cmd.kind == 3
+      ## stop
+      if ctx != 0
+        _ = _mpv_cmd ctx "stop"
+      loaded_src = ""
+      ev_ch.send (MpvEvent { obj, state: 0, media_status: 0, has_video: false, err_str: "" })
+    elif cmd.kind == 4
+      ## set_rate
+      if ctx != 0 and cmd.rate > 0.01
+        _mpv_set_prop ctx "speed" "${cmd.rate}"
+
+def _ensure_mpv_chan obj:i64 -> Channel[MpvCmd]
+  if not (G_MPV_CHANS.contains obj)
+    cch = make_chan[MpvCmd] 32
+    ev_ch = _ensure_mpv_ev_ch ()
+    G_MPV_CHANS[obj] = cch
+    _ = spawn (fn () -> () = _mpv_worker obj cch ev_ch)
+  G_MPV_CHANS[obj]
+
+pub def mpv_play obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  src = ui_core.peek_str obj "source"
+  loops = ui_core.peek_num obj "loops"
+  rate = ui_core.peek_num obj "playbackRate"
+  r = if rate > 0.01 then rate else 1.0
+  ch = _ensure_mpv_chan obj
+  ch.send (MpvCmd { kind: 1, source: src, loops: (loops as i64), rate: r })
+
+pub def mpv_pause obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  ch = _ensure_mpv_chan obj
+  ch.send (MpvCmd { kind: 2, source: "", loops: 0, rate: 1.0 })
+
+pub def mpv_stop obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  ch = _ensure_mpv_chan obj
+  ch.send (MpvCmd { kind: 3, source: "", loops: 0, rate: 1.0 })
+
+pub def mpv_set_rate obj:i64 rate:f64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  if G_MPV_CHANS.contains obj
+    G_MPV_CHANS[obj].send (MpvCmd { kind: 4, source: "", loops: 0, rate })
+
+def _deliver_mpv_ev me:MpvEvent -> ()
+  if me.obj < 0 or not (ui_core.alive me.obj)
+    return ()
+  ui_core.set_value me.obj "hasVideo" (B me.has_video)
+  ui_core.set_value me.obj "mediaStatus" (N (me.media_status as f64))
+  ui_core.set_value me.obj "playbackState" (N (me.state as f64))
+  if not me.err_str.is_empty
+    ui_core.set_value me.obj "errorString" (S me.err_str)
+    ui_core.emit me.obj "errorOccurred" [(N 1.0), (S me.err_str)]
+
+## ═══════════════════════════════════════════════════════════════════════════
+## Pump all sys_io channels on the UI thread (non-blocking)
+## ═══════════════════════════════════════════════════════════════════════════
+
+pub def pump -> bool
+  mut changed = false
+  if let Some(ch) = G_PROC_EV_CH
+    while true
+      match ch.try_recv
+        Some pe ->
+          _deliver_proc_ev pe
+          changed = true
+        None -> break
+  if let Some(ch) = G_SOCK_EV_CH
+    while true
+      match ch.try_recv
+        Some se ->
+          _deliver_sock_ev se
+          changed = true
+        None -> break
+  if let Some(ch) = G_GREETD_EV_CH
+    while true
+      match ch.try_recv
+        Some ge ->
+          _deliver_greetd_ev ge
+          changed = true
+        None -> break
+  if let Some(ch) = G_PAM_UI_CH
+    while true
+      match ch.try_recv
+        Some pe ->
+          _deliver_pam_ev pe
+          changed = true
+        None -> break
+  if let Some(ch) = G_MPV_EV_CH
+    while true
+      match ch.try_recv
+        Some me ->
+          _deliver_mpv_ev me
+          changed = true
+        None -> break
+  changed

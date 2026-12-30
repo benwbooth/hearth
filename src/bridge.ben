@@ -12,6 +12,8 @@ import process
 import rclone_guides
 import string
 import sync
+import sys_io
+import sys_services
 import ui_core
 import ui_items
 import ui_js
@@ -38,16 +40,6 @@ static mut G_CLOCKS: Array[i64] = []
 static mut G_SHADERS: Array[i64] = []
 static mut G_FILE_TEXTS: Dict[i64, String] = Dict.new ()
 static mut G_LAZY_DONE: Dict[String, bool] = Dict.new ()
-
-## Async process completions
-struct ProcResult
-  obj: i64
-  out: String
-  err: String
-  code: i64
-
-static mut G_PROC_CH: Option[Channel[ProcResult]] = None
-static mut G_PROC_INFLIGHT: i64 = 0
 
 ## Cached icon theme roots and icon lookup table
 static mut G_ICON_CACHE: Dict[String, String] = Dict.new ()
@@ -462,24 +454,6 @@ def fv_complete obj:i64 -> ()
 
 ## ── Process / StdioCollector / SplitParser ──────────────────────────────────
 
-def _run_proc_worker ch:Channel[ProcResult] obj:i64 cmd:Array[String] self_exe:String -> ()
-  exe0 = cmd[0]
-  mut c = process.Command.new (if (_is_compiled_helper exe0) and not self_exe.is_empty then self_exe else exe0)
-  if (_is_compiled_helper exe0) and not self_exe.is_empty
-    c = c.arg "hearth-helpers"
-    c = c.arg exe0
-  mut ci: i64 = 1
-  while ci < cmd.length
-    c = c.arg cmd[ci]
-    ci += 1
-  res = c.output
-  match res
-    Ok out ->
-      ec = if out.status.success then 0 else 1
-      ch.send (ProcResult { obj, out: out.stdout, err: out.stderr, code: ec })
-    Err _ ->
-      ch.send (ProcResult { obj, out: "", err: "", code: 127 })
-
 def _spawn_process obj:i64 -> ()
   if obj < 0 or not (ui_core.alive obj)
     return ()
@@ -499,13 +473,8 @@ def _spawn_process obj:i64 -> ()
   if _should_skip_proc cmd
     ui_core.write_raw obj "running" (B false)
     return ()
-  if G_PROC_CH.is_none
-    G_PROC_CH = Some (make_chan[ProcResult] 64)
-  ch = G_PROC_CH.unwrap
-  self_exe = G_SELF_EXE
-  cmd_ro = cmd
-  G_PROC_INFLIGHT += 1
-  _ = spawn (fn () -> () = _run_proc_worker ch obj cmd_ro self_exe)
+  is_h = _is_compiled_helper cmd[0]
+  sys_io.proc_spawn obj cmd G_SELF_EXE is_h
 
 def proc_exec r:ui_js.HostReq -> ui_js.Val
   if r.args.length > 0
@@ -513,49 +482,152 @@ def proc_exec r:ui_js.HostReq -> ui_js.Val
   ui_core.set_value r.h "running" (B true)
   U ()
 
-def proc_write _r:ui_js.HostReq -> ui_js.Val = U ()
+def proc_write r:ui_js.HostReq -> ui_js.Val
+  if r.args.length > 0
+    _ = sys_io.proc_write r.h (ui_js.to_str r.args[0])
+  U ()
+
 def proc_signal r:ui_js.HostReq -> ui_js.Val
-  ui_core.set_value r.h "running" (B false)
+  sig = if r.args.length > 0 then (ui_js.to_i64 r.args[0]) else 15
+  _ = sys_io.proc_signal r.h sig
+  U ()
+
+def _proc_running_changed obj:i64 -> ui_js.Val
+  if ui_js.truthy (ui_core.peek obj "running")
+    _spawn_process obj
+  else
+    sys_io.proc_stop obj
   U ()
 
 def proc_complete obj:i64 -> ()
-  _ = ui_core.connect obj "runningChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
-    if ui_js.truthy (ui_core.peek obj "running")
-      _spawn_process obj
-    U ()
-  ) false
+  _ = ui_core.connect obj "runningChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _proc_running_changed obj) false
   if ui_js.truthy (ui_core.peek obj "running")
     _spawn_process obj
 
-def _deliver_proc_result pr:ProcResult -> ()
-  if pr.obj < 0 or not (ui_core.alive pr.obj)
-    return ()
-  ## Deliver stdout
-  so = ui_core.peek pr.obj "stdout"
-  if ui_js.is_ref so
-    so_h = ui_js.raw_ref so
-    if so_h >= 0 and (ui_core.alive so_h)
-      if ui_core.inherits so_h "StdioCollector"
-        ui_core.set_value so_h "text" (S pr.out)
-        ui_core.emit so_h "streamFinished" []
-      elif ui_core.inherits so_h "SplitParser"
-        for ln in pr.out.split "\n"
-          if not ln.is_empty
-            ui_core.emit so_h "read" [(S ln)]
-  ## Deliver stderr
-  se = ui_core.peek pr.obj "stderr"
-  if ui_js.is_ref se
-    se_h = ui_js.raw_ref se
-    if se_h >= 0 and (ui_core.alive se_h)
-      if ui_core.inherits se_h "StdioCollector"
-        ui_core.set_value se_h "text" (S pr.err)
-        ui_core.emit se_h "streamFinished" []
-      elif ui_core.inherits se_h "SplitParser"
-        for ln in pr.err.split "\n"
-          if not ln.is_empty
-            ui_core.emit se_h "read" [(S ln)]
-  ui_core.write_raw pr.obj "running" (B false)
-  ui_core.emit pr.obj "exited" [(N (pr.code as f64)), (N 0.0)]
+## ── Socket / Greetd / PamContext / MediaPlayer / Desktop service hooks ──────
+
+def sock_write r:ui_js.HostReq -> ui_js.Val
+  if r.args.length > 0
+    _ = sys_io.sock_write r.h (ui_js.to_str r.args[0])
+  U ()
+
+def sock_flush _r:ui_js.HostReq -> ui_js.Val = U ()
+
+def _sock_connected_changed obj:i64 -> ui_js.Val
+  if ui_js.truthy (ui_core.peek obj "connected")
+    sys_io.sock_connect obj G_HEADLESS
+  else
+    sys_io.sock_disconnect obj
+  U ()
+
+def sock_complete obj:i64 -> ()
+  _ = ui_core.connect obj "connectedChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _sock_connected_changed obj) false
+  if ui_js.truthy (ui_core.peek obj "connected")
+    sys_io.sock_connect obj G_HEADLESS
+
+def greetd_get_available _obj:i64 -> ui_js.Val
+  B (sys_io.greetd_available_now ())
+
+def greetd_create_session r:ui_js.HostReq -> ui_js.Val
+  user = if r.args.length > 0 then (ui_js.to_str r.args[0]) else ""
+  sys_io.greetd_create_session user
+  U ()
+
+def greetd_respond r:ui_js.HostReq -> ui_js.Val
+  if r.args.length > 0 and not (ui_js.is_nullish r.args[0])
+    sys_io.greetd_respond (ui_js.to_str r.args[0]) true
+  else
+    sys_io.greetd_respond "" false
+  U ()
+
+def greetd_launch r:ui_js.HostReq -> ui_js.Val
+  mut cmds: Array[String] = []
+  mut envs: Array[String] = []
+  if r.args.length > 0 and (ui_js.is_arr r.args[0])
+    for el in (ui_js.arr_ptr r.args[0]).items
+      cmds.push (ui_js.to_str el)
+  if r.args.length > 1 and (ui_js.is_arr r.args[1])
+    for el in (ui_js.arr_ptr r.args[1]).items
+      envs.push (ui_js.to_str el)
+  sys_io.greetd_launch cmds envs
+  U ()
+
+def greetd_cancel_session _r:ui_js.HostReq -> ui_js.Val
+  sys_io.greetd_cancel_session ()
+  U ()
+
+def pam_start r:ui_js.HostReq -> ui_js.Val
+  B (sys_io.pam_start_ctx r.h)
+
+def pam_respond r:ui_js.HostReq -> ui_js.Val
+  resp = if r.args.length > 0 then (ui_js.to_str r.args[0]) else ""
+  sys_io.pam_respond_ctx r.h resp
+  U ()
+
+def pam_abort r:ui_js.HostReq -> ui_js.Val
+  sys_io.pam_abort_ctx r.h
+  U ()
+
+def mpv_play_m r:ui_js.HostReq -> ui_js.Val
+  sys_io.mpv_play r.h
+  U ()
+
+def mpv_pause_m r:ui_js.HostReq -> ui_js.Val
+  sys_io.mpv_pause r.h
+  U ()
+
+def mpv_stop_m r:ui_js.HostReq -> ui_js.Val
+  sys_io.mpv_stop r.h
+  U ()
+
+def mpv_complete obj:i64 -> ()
+  _ = ui_core.connect obj "playbackRateChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    sys_io.mpv_set_rate obj (ui_core.peek_num obj "playbackRate")
+    U ()
+  ) false
+
+def notif_server_complete obj:i64 -> ()
+  sys_services.notif_server_attach obj G_HEADLESS
+
+def polkit_agent_complete obj:i64 -> ()
+  sys_services.polkit_agent_attach obj G_HEADLESS
+
+def _session_lock_changed obj:i64 -> ui_js.Val
+  lk = ui_js.truthy (ui_core.peek obj "locked")
+  sys_services.session_lock_set obj lk G_HEADLESS
+  U ()
+
+def session_lock_complete obj:i64 -> ()
+  _ = ui_core.connect obj "lockedChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _session_lock_changed obj) false
+  if ui_js.truthy (ui_core.peek obj "locked")
+    sys_services.session_lock_set obj true G_HEADLESS
+
+def session_lock_surface_init obj:i64 -> ()
+  ui_core.write_raw obj "visible" (B false)
+  if not (ui_js.is_null G_PRIMARY_SCREEN)
+    ui_core.write_raw obj "screen" G_PRIMARY_SCREEN
+
+def idle_monitor_complete obj:i64 -> ()
+  _ = ui_core.connect obj "enabledChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    sys_services.idle_monitor_sync obj G_HEADLESS
+    U ()
+  ) false
+  _ = ui_core.connect obj "timeoutChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    sys_services.idle_monitor_sync obj G_HEADLESS
+    U ()
+  ) false
+  sys_services.idle_monitor_sync obj G_HEADLESS
+
+def screencopy_complete obj:i64 -> ()
+  _ = ui_core.connect obj "liveChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    sys_services.screencopy_sync obj G_HEADLESS
+    U ()
+  ) false
+  _ = ui_core.connect obj "captureSourceChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    sys_services.screencopy_sync obj G_HEADLESS
+    U ()
+  ) false
+  sys_services.screencopy_sync obj G_HEADLESS
 
 ## ── Variants / LazyLoader / PanelWindow layout sync ─────────────────────────
 
@@ -1008,15 +1080,10 @@ pub def sync_layout -> ()
 
 pub def pump -> bool
   mut changed = false
-  if let Some(ch) = G_PROC_CH
-    while true
-      match ch.try_recv
-        Some pr ->
-          if G_PROC_INFLIGHT > 0
-            G_PROC_INFLIGHT -= 1
-          _deliver_proc_result pr
-          changed = true
-        None -> break
+  if sys_io.pump ()
+    changed = true
+  if sys_services.pump ()
+    changed = true
   sn = datetime.now_unix_secs_nanos ()
   sec = if sn.length >= 1 then sn[0] else 0
   min = sec / 60
@@ -1044,9 +1111,9 @@ pub def pump_tick -> ()
 
 pub def wait_procs timeout_ms:i64 -> ()
   mut elapsed: i64 = 0
-  while G_PROC_INFLIGHT > 0 and elapsed < timeout_ms
+  while (sys_io.proc_inflight ()) > 0 and elapsed < timeout_ms
     _ = pump ()
-    if G_PROC_INFLIGHT <= 0
+    if (sys_io.proc_inflight ()) <= 0
       break
     sync.sleep_ms 20
     elapsed += 20
@@ -1199,6 +1266,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   _reg_enum "MprisPlaybackState" [("Stopped", N 0.0), ("Playing", N 1.0), ("Paused", N 2.0)]
   _reg_enum "Status" [("Passive", N 0.0), ("Active", N 1.0), ("NeedsAttention", N 2.0)]
   _reg_enum "BluetoothDeviceState" [("Disconnected", N 0.0), ("Connected", N 1.0), ("Disconnecting", N 2.0), ("Connecting", N 3.0)]
+  _reg_enum "BluetoothAdapterState" [("Disabled", N 0.0), ("Enabled", N 1.0), ("Disabling", N 2.0), ("Enabling", N 3.0), ("Blocked", N 4.0)]
   _reg_enum "NetworkBackendType" [("None", N 0.0), ("NetworkManager", N 1.0)]
   _reg_enum "NetworkConnectivity" [("Unknown", N 0.0), ("None", N 1.0), ("Portal", N 2.0), ("Limited", N 3.0), ("Full", N 4.0)]
   _reg_enum "DeviceType" [("Unknown", N 0.0), ("Wired", N 1.0), ("Wifi", N 2.0)]
@@ -1207,6 +1275,9 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   _reg_enum "WifiSecurityType" [("Unknown", N 0.0), ("Open", N 1.0), ("Owe", N 2.0), ("StaticWep", N 3.0), ("WpaPsk", N 4.0), ("Wpa2Psk", N 5.0), ("Sae", N 6.0)]
   _reg_enum "GreetdState" [("Inactive", N 0.0), ("Launching", N 1.0), ("Launched", N 2.0)]
   _reg_enum "QsMenuButtonType" [("None", N 0.0), ("CheckBox", N 1.0), ("RadioButton", N 2.0)]
+  _reg_enum "PamResult" [("Success", N 0.0), ("Failed", N 1.0), ("MaxTries", N 2.0), ("Error", N 3.0)]
+  _reg_enum "PamError" [("None", N 0.0), ("Error", N 1.0), ("TryAgain", N 2.0), ("StartFailed", N 3.0), ("AuthFailed", N 4.0), ("ConvError", N 5.0), ("Unavailable", N 6.0)]
+  _reg_enum "NotificationUrgency" [("Low", N 0.0), ("Normal", N 1.0), ("Critical", N 2.0)]
 
   ui_core.register_type "WlrLayershell.Attached" "QtObject" false [
     P "layer" "int" (N 2.0),
@@ -1270,85 +1341,97 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   de_obj = ui_core.create "DesktopEntriesSingleton" (ui_core.root_ctx ()) -1
   ui_core.register_singleton "DesktopEntries" de_obj
 
+  sys_services.register_types ()
+
   disp_dev = ui_js.obj_of [
     "ready", "isLaptopBattery", "isPresent", "percentage", "state", "type",
-    "timeToEmpty", "timeToFull", "changeRate", "energy", "energyCapacity", "healthPercentage"
+    "model", "iconName", "timeToEmpty", "timeToFull", "changeRate",
+    "energy", "energyCapacity", "healthPercentage"
   ] [
-    (B true), (B false), (B false), (N 1.0), (N 4.0), (N 2.0),
-    (N 0.0), (N 0.0), (N 0.0), (N 0.0), (N 0.0), (N 100.0)
+    (B false), (B false), (B false), (N 0.0), (N 0.0), (N 2.0),
+    (S ""), (S "battery"), (N 0.0), (N 0.0), (N 0.0),
+    (N 0.0), (N 0.0), (N 100.0)
   ]
   ui_core.register_type "UPowerSingleton" "QtObject" false [
     P "devices" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])]),
     P "displayDevice" "var" disp_dev,
     P "onBattery" "bool" (B false)
   ]
-  ui_core.register_singleton "UPower" (ui_core.create "UPowerSingleton" (ui_core.root_ctx ()) -1)
+  upower_obj = ui_core.create "UPowerSingleton" (ui_core.root_ctx ()) -1
+  ui_core.register_singleton "UPower" upower_obj
 
   ui_core.register_type "PowerProfilesSingleton" "QtObject" false [
     P "profile" "int" (N 1.0),
     P "hasPerformanceProfile" "bool" (B false),
     P "degradationReason" "int" (N 0.0)
   ]
-  ui_core.register_singleton "PowerProfiles" (ui_core.create "PowerProfilesSingleton" (ui_core.root_ctx ()) -1)
+  profiles_obj = ui_core.create "PowerProfilesSingleton" (ui_core.root_ctx ()) -1
+  ui_core.register_singleton "PowerProfiles" profiles_obj
 
-  def_sink = ui_js.obj_of ["id", "name", "description", "nickname", "isSink", "isStream", "ready", "audio"] [
-    (N 1.0), (S "default-sink"), (S "Audio Output"), (S "Speakers"), (B true), (B false), (B true),
-    (ui_js.obj_of ["volume", "muted"] [(N 0.75), (B false)])
-  ]
-  def_src = ui_js.obj_of ["id", "name", "description", "nickname", "isSink", "isStream", "ready", "audio"] [
-    (N 2.0), (S "default-source"), (S "Microphone"), (S "Microphone"), (B false), (B false), (B true),
-    (ui_js.obj_of ["volume", "muted"] [(N 0.8), (B false)])
-  ]
   ui_core.register_type "PipewireSingleton" "QtObject" false [
-    P "defaultAudioSink" "var" def_sink,
-    P "defaultAudioSource" "var" def_src,
-    P "preferredDefaultAudioSink" "var" def_sink,
-    P "preferredDefaultAudioSource" "var" def_src,
+    P "defaultAudioSink" "var" (NL ()),
+    P "defaultAudioSource" "var" (NL ()),
+    P "preferredDefaultAudioSink" "var" (NL ()),
+    P "preferredDefaultAudioSource" "var" (NL ()),
     P "nodes" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])]),
     P "links" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
   ]
-  ui_core.register_singleton "Pipewire" (ui_core.create "PipewireSingleton" (ui_core.root_ctx ()) -1)
+  pw_obj = ui_core.create "PipewireSingleton" (ui_core.root_ctx ()) -1
+  ui_core.register_singleton "Pipewire" pw_obj
 
   ui_core.register_type "MprisSingleton" "QtObject" false [
     P "players" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
   ]
-  ui_core.register_singleton "Mpris" (ui_core.create "MprisSingleton" (ui_core.root_ctx ()) -1)
+  mpris_obj = ui_core.create "MprisSingleton" (ui_core.root_ctx ()) -1
+  ui_core.register_singleton "Mpris" mpris_obj
 
   ui_core.register_type "SystemTraySingleton" "QtObject" false [
     P "items" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
   ]
-  ui_core.register_singleton "SystemTray" (ui_core.create "SystemTraySingleton" (ui_core.root_ctx ()) -1)
+  tray_obj = ui_core.create "SystemTraySingleton" (ui_core.root_ctx ()) -1
+  ui_core.register_singleton "SystemTray" tray_obj
 
   ui_core.register_type "BluetoothSingleton" "QtObject" false [
-    P "defaultAdapter" "var" (ui_js.obj_of ["enabled", "discovering", "state", "name"] [(B true), (B false), (N 1.0), (S "Bluetooth")]),
+    P "defaultAdapter" "var" (NL ()),
     P "devices" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
   ]
-  ui_core.register_singleton "Bluetooth" (ui_core.create "BluetoothSingleton" (ui_core.root_ctx ()) -1)
+  bt_obj = ui_core.create "BluetoothSingleton" (ui_core.root_ctx ()) -1
+  ui_core.register_singleton "Bluetooth" bt_obj
 
   ui_core.register_type "NetworkingSingleton" "QtObject" false [
-    P "backend" "int" (N 1.0),
-    P "connectivity" "int" (N 4.0),
+    P "backend" "int" (N 0.0),
+    P "connectivity" "int" (N 0.0),
     P "devices" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])]),
-    P "wifiEnabled" "bool" (B true),
-    P "wifiHardwareEnabled" "bool" (B true)
+    P "wifiEnabled" "bool" (B false),
+    P "wifiHardwareEnabled" "bool" (B false)
   ]
-  ui_core.register_singleton "Networking" (ui_core.create "NetworkingSingleton" (ui_core.root_ctx ()) -1)
+  net_obj = ui_core.create "NetworkingSingleton" (ui_core.root_ctx ()) -1
+  ui_core.register_singleton "Networking" net_obj
 
   ui_core.register_type "ToplevelManagerSingleton" "QtObject" false [
     P "activeToplevel" "var" (NL ()),
     P "toplevels" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
   ]
-  ui_core.register_singleton "ToplevelManager" (ui_core.create "ToplevelManagerSingleton" (ui_core.root_ctx ()) -1)
+  top_obj = ui_core.create "ToplevelManagerSingleton" (ui_core.root_ctx ()) -1
+  ui_core.register_singleton "ToplevelManager" top_obj
+
+  sys_services.attach_singletons upower_obj profiles_obj pw_obj mpris_obj tray_obj bt_obj net_obj top_obj headless
 
   ui_core.register_type "GreetdSingleton" "QtObject" false [
-    P "available" "bool" (B false),
     P "state" "int" (N 0.0)
   ]
-  ui_core.native_method "GreetdSingleton" "createSession" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
-  ui_core.native_method "GreetdSingleton" "respond" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
-  ui_core.native_method "GreetdSingleton" "launch" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
-  ui_core.native_method "GreetdSingleton" "cancelSession" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
-  ui_core.register_singleton "Greetd" (ui_core.create "GreetdSingleton" (ui_core.root_ctx ()) -1)
+  ui_core.type_signal "GreetdSingleton" "authMessage" ["message", "error", "responseRequired", "echoResponse"]
+  ui_core.type_signal "GreetdSingleton" "authFailure" ["message"]
+  ui_core.type_signal "GreetdSingleton" "readyToLaunch" []
+  ui_core.type_signal "GreetdSingleton" "error" ["error"]
+  ui_core.native_getter "GreetdSingleton" "available" greetd_get_available
+  ui_core.native_method "GreetdSingleton" "createSession" greetd_create_session
+  ui_core.native_method "GreetdSingleton" "respond" greetd_respond
+  ui_core.native_method "GreetdSingleton" "launch" greetd_launch
+  ui_core.native_method "GreetdSingleton" "cancelSession" greetd_cancel_session
+  gd_obj = ui_core.create "GreetdSingleton" (ui_core.root_ctx ()) -1
+  sys_io.greetd_init gd_obj
+  ui_core.register_singleton "Greetd" gd_obj
 
   ## 3. Quickshell & Qt Component Types
   ui_core.register_type "ShellRoot" "Window" false [
@@ -1487,7 +1570,10 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "connected" "bool" (B false),
     P "parser" "var" (NL ())
   ]
-  ui_core.native_method "Socket" "write" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+  ui_core.type_signal "Socket" "connectionStateChanged" []
+  ui_core.type_complete "Socket" sock_complete
+  ui_core.native_method "Socket" "write" sock_write
+  ui_core.native_method "Socket" "flush" sock_flush
 
   ## Desktop / multimedia / calendar supporting types
   ui_core.register_type "NotificationServer" "QtObject" false [
@@ -1504,6 +1590,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "trackedNotifications" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
   ]
   ui_core.type_signal "NotificationServer" "notification" ["notification"]
+  ui_core.type_complete "NotificationServer" notif_server_complete
 
   ui_core.register_type "PamContext" "QtObject" false [
     P "configDirectory" "string" (S ""),
@@ -1516,13 +1603,16 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ]
   ui_core.type_signal "PamContext" "completed" ["result"]
   ui_core.type_signal "PamContext" "error" ["error"]
-  ui_core.native_method "PamContext" "start" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
-  ui_core.native_method "PamContext" "respond" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
-  ui_core.native_method "PamContext" "abort" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+  ui_core.type_signal "PamContext" "pamMessage" []
+  ui_core.native_method "PamContext" "start" pam_start
+  ui_core.native_method "PamContext" "respond" pam_respond
+  ui_core.native_method "PamContext" "abort" pam_abort
 
   ui_core.register_type "PolkitAgent" "QtObject" false [
+    P "path" "string" (S "/org/hearth/PolkitAgent"),
     P "flow" "var" (NL ())
   ]
+  ui_core.type_complete "PolkitAgent" polkit_agent_complete
   ui_core.register_type "PwObjectTracker" "QtObject" false [
     P "objects" "var" (ui_js.arr [])
   ]
@@ -1534,24 +1624,31 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "captureSource" "var" (NL ()),
     P "live" "bool" (B false),
     P "hasContent" "bool" (B false),
-    P "paintCursor" "bool" (B false)
+    P "paintCursor" "bool" (B false),
+    P "constraintSize" "var" (NL ())
   ]
+  ui_core.type_complete "ScreencopyView" screencopy_complete
   ui_core.register_type "IdleMonitor" "QtObject" false [
     P "timeout" "real" (N 0.0),
     P "respectInhibitors" "bool" (B true),
     P "isIdle" "bool" (B false),
     P "enabled" "bool" (B true)
   ]
+  ui_core.type_complete "IdleMonitor" idle_monitor_complete
   ui_core.register_type "ShortcutInhibitor" "QtObject" false [
     P "enabled" "bool" (B false),
     P "window" "var" (NL ())
   ]
   ui_core.register_type "WlSessionLock" "QtObject" false [
-    P "locked" "bool" (B false)
+    P "locked" "bool" (B false),
+    P "secure" "bool" (B false)
   ]
+  ui_core.type_complete "WlSessionLock" session_lock_complete
   ui_core.register_type "WlSessionLockSurface" "Item" true [
-    P "color" "color" (ui_js.color 0)
+    P "color" "color" (ui_js.color 0),
+    P "screen" "var" (NL ())
   ]
+  ui_core.type_init "WlSessionLockSurface" session_lock_surface_init
   ui_core.register_type "FontLoader" "QtObject" false [
     P "source" "string" (S ""),
     P "name" "string" (S ""),
@@ -1597,11 +1694,32 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "source" "string" (S ""),
     P "loops" "int" (N 1.0),
     P "videoOutput" "var" (NL ()),
-    P "playbackState" "int" (N 0.0)
+    P "playbackState" "int" (N 0.0),
+    P "playbackRate" "real" (N 1.0),
+    P "hasVideo" "bool" (B false),
+    P "mediaStatus" "int" (N 0.0),
+    P "errorString" "string" (S "")
   ]
-  ui_core.native_method "MediaPlayer" "play" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
-  ui_core.native_method "MediaPlayer" "pause" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
-  ui_core.native_method "MediaPlayer" "stop" (fn (_r:ui_js.HostReq) -> ui_js.Val = U ())
+  ui_core.type_enum "MediaPlayer" "StoppedState" (N 0.0)
+  ui_core.type_enum "MediaPlayer" "PlayingState" (N 1.0)
+  ui_core.type_enum "MediaPlayer" "PausedState" (N 2.0)
+  ui_core.type_enum "MediaPlayer" "Infinite" (N -1.0)
+  ui_core.type_enum "MediaPlayer" "NoMedia" (N 0.0)
+  ui_core.type_enum "MediaPlayer" "LoadingMedia" (N 1.0)
+  ui_core.type_enum "MediaPlayer" "LoadedMedia" (N 2.0)
+  ui_core.type_enum "MediaPlayer" "StalledMedia" (N 3.0)
+  ui_core.type_enum "MediaPlayer" "BufferingMedia" (N 4.0)
+  ui_core.type_enum "MediaPlayer" "BufferedMedia" (N 5.0)
+  ui_core.type_enum "MediaPlayer" "EndOfMedia" (N 6.0)
+  ui_core.type_enum "MediaPlayer" "InvalidMedia" (N 7.0)
+  ui_core.type_signal "MediaPlayer" "errorOccurred" ["error", "errorString"]
+  ui_core.type_complete "MediaPlayer" mpv_complete
+  ui_core.native_method "MediaPlayer" "play" mpv_play_m
+  ui_core.native_method "MediaPlayer" "pause" mpv_pause_m
+  ui_core.native_method "MediaPlayer" "stop" mpv_stop_m
   ui_core.register_type "VideoOutput" "Item" true [
     P "fillMode" "int" (N 0.0)
   ]
+  ui_core.type_enum "VideoOutput" "Stretch" (N 0.0)
+  ui_core.type_enum "VideoOutput" "PreserveAspectFit" (N 1.0)
+  ui_core.type_enum "VideoOutput" "PreserveAspectCrop" (N 2.0)
