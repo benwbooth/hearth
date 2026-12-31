@@ -1,0 +1,104 @@
+## Native Linux inotify wrapper over stdlib libc syscalls.
+import libc
+import rs_compat
+
+pub type WatchDescriptor = i64
+
+pub const MODIFY: i64 = libc.IN_MODIFY
+pub const ATTRIB: i64 = libc.IN_ATTRIB
+pub const CLOSE_WRITE: i64 = libc.IN_CLOSE_WRITE
+pub const CLOSE_NOWRITE: i64 = libc.IN_CLOSE_NOWRITE
+pub const MOVED_FROM: i64 = libc.IN_MOVED_FROM
+pub const MOVED_TO: i64 = libc.IN_MOVED_TO
+pub const CREATE: i64 = libc.IN_CREATE
+pub const DELETE: i64 = libc.IN_DELETE
+pub const DELETE_SELF: i64 = libc.IN_DELETE_SELF
+pub const MOVE_SELF: i64 = libc.IN_MOVE_SELF
+pub const OPEN: i64 = libc.IN_OPEN
+pub const ACCESS: i64 = libc.IN_ACCESS
+pub const IGNORED: i64 = 32768
+pub const Q_OVERFLOW: i64 = 16384
+pub const ALL_EVENTS: i64 = 4095
+
+pub struct WatchMask
+  bits: i64 = 0
+
+impl WatchMask
+  pub def CLOSE_WRITE -> i64 = libc.IN_CLOSE_WRITE
+  pub def MOVED_TO -> i64 = libc.IN_MOVED_TO
+  pub def MOVED_FROM -> i64 = libc.IN_MOVED_FROM
+  pub def DELETE -> i64 = libc.IN_DELETE
+  pub def CREATE -> i64 = libc.IN_CREATE
+  pub def MODIFY -> i64 = libc.IN_MODIFY
+  pub def ATTRIB -> i64 = libc.IN_ATTRIB
+
+pub struct EventMask
+  bits: i64 = 0
+
+impl EventMask
+  pub def IGNORED -> i64 = 32768
+  pub def Q_OVERFLOW -> i64 = 16384
+  pub def MODIFY -> i64 = libc.IN_MODIFY
+  pub def ATTRIB -> i64 = libc.IN_ATTRIB
+  pub def CLOSE_WRITE -> i64 = libc.IN_CLOSE_WRITE
+  pub def MOVED_FROM -> i64 = libc.IN_MOVED_FROM
+  pub def MOVED_TO -> i64 = libc.IN_MOVED_TO
+  pub def CREATE -> i64 = libc.IN_CREATE
+  pub def DELETE -> i64 = libc.IN_DELETE
+  pub def DELETE_SELF -> i64 = libc.IN_DELETE_SELF
+  pub def MOVE_SELF -> i64 = libc.IN_MOVE_SELF
+
+impl i64
+  def contains self flag:i64 -> bool
+    (self & flag) != 0
+
+pub struct Event
+  wd: WatchDescriptor
+  mask: i64
+  cookie: i64
+  name: Option[String]
+
+pub struct Watches
+  fd: i64
+
+impl Watches
+  pub def add self path:String mask:i64 -> Result[WatchDescriptor, String]
+    wd = libc.inotify_add_watch self.fd path mask
+    if wd < 0
+      return Err "inotify_add_watch failed for $path"
+    Ok wd
+
+  pub def add_path self path:Path mask:i64 -> Result[WatchDescriptor, String]
+    self.add path.as_str mask
+
+  pub def remove self wd:WatchDescriptor -> Result[(), String]
+    rc = libc.inotify_rm_watch self.fd wd
+    if rc < 0
+      return Err "inotify_rm_watch failed"
+    Ok ()
+
+pub struct Inotify
+  fd: i64
+  watches: Watches
+
+impl Inotify
+  pub def init -> Result[Inotify, String]
+    fd = libc.inotify_init1 0
+    if fd < 0
+      return Err "inotify_init1 failed"
+    Ok (Inotify { fd: fd, watches: Watches { fd: fd } })
+
+  pub def r_from fd:OwnedFd -> Inotify
+    raw = fd.as_raw_fd
+    Inotify { fd: raw, watches: Watches { fd: raw } }
+
+  pub def raw_fd self -> i64 = self.fd
+
+  pub def read_events_blocking inout self buf:Array[u8] -> Result[Array[Event], String]
+    _ = buf
+    raw = libc.inotify_read_events self.fd
+    mut out: Array[Event] = []
+    for ev in raw
+      nm = if ev.name.is_empty then None else Some ev.name
+      out.push (Event { wd: ev.wd, mask: ev.mask, cookie: ev.cookie, name: nm })
+    Ok out

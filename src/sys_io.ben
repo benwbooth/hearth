@@ -8,9 +8,11 @@ import fs
 import json
 import libc
 import net
+import path
 import process
 import string
 import sync
+import ui
 import ui_core
 import ui_js
 
@@ -173,7 +175,7 @@ def _proc_stdin_writer write_ch:Channel[ProcWriteMsg] stdin_fd_atom:AtomicI64 ->
   if fd2 >= 0
     _close_fd fd2
 
-def _proc_worker obj:i64 seq:i64 cmd:Array[String] self_exe:String is_helper:bool cwd:String env_keys:Array[String] env_vals:Array[String] out_split:bool out_marker:String err_split:bool err_marker:String pid_atom:AtomicI64 stdin_atom:AtomicI64 psig_atom:AtomicI64 write_ch:Channel[ProcWriteMsg] ev_ch:Channel[ProcEvent] -> ()
+def _proc_worker obj:i64 seq:i64 cmd:Array[String] self_exe:String is_helper:bool cwd:String env_keys:Array[String] env_vals:Array[String] stdin_enabled:bool out_split:bool out_marker:String err_split:bool err_marker:String pid_atom:AtomicI64 stdin_atom:AtomicI64 psig_atom:AtomicI64 write_ch:Channel[ProcWriteMsg] ev_ch:Channel[ProcEvent] -> ()
   exe0 = cmd[0]
   mut c = process.Command.new (if is_helper and not self_exe.is_empty then self_exe else exe0)
   if is_helper and not self_exe.is_empty
@@ -189,8 +191,8 @@ def _proc_worker obj:i64 seq:i64 cmd:Array[String] self_exe:String is_helper:boo
   while ei < env_keys.length and ei < env_vals.length
     c = c.env env_keys[ei] env_vals[ei]
     ei += 1
-  ## Always pipe stdin, stdout, stderr so Process.write() works for all interactive callers.
-  c = c.stdin 1
+  ## Respect stdinEnabled: pipe stdin only when enabled, else /dev/null so children don't hang waiting for EOF.
+  c = c.stdin (if stdin_enabled then 1 else 2)
   c = c.stdout 1
   c = c.stderr 1
   match c.spawn
@@ -199,12 +201,14 @@ def _proc_worker obj:i64 seq:i64 cmd:Array[String] self_exe:String is_helper:boo
       ev_ch.send (ProcEvent { kind: 3, obj, seq, text: "", code: 0, sig: 0 })
       ev_ch.send (ProcEvent { kind: 4, obj, seq, text: "", code: 0, sig: 0 })
       ev_ch.send (ProcEvent { kind: 5, obj, seq, text: "", code: 127, sig: 0 })
+      ui.ui_wake_ui
     Ok ch0 ->
       mut child = ch0
       pid_atom.store child.pid
-      in_fd = match child.stdin
-        Some p -> p.fd
-        None -> -1
+      mut in_fd: i64 = -1
+      if stdin_enabled
+        if let Some(p) = child.stdin
+          in_fd = p.fd
       child.stdin = None
       stdin_atom.store in_fd
 
@@ -213,8 +217,9 @@ def _proc_worker obj:i64 seq:i64 cmd:Array[String] self_exe:String is_helper:boo
       if psig > 0
         _ = process.kill_pid child.pid psig
 
-      ## Spawn stdin writer thread (drains Process.write calls without blocking UI).
-      _ = spawn (fn () -> () = _proc_stdin_writer write_ch stdin_atom)
+      ## Spawn stdin writer thread only when stdinEnabled is true.
+      if stdin_enabled
+        _ = spawn (fn () -> () = _proc_stdin_writer write_ch stdin_atom)
 
       out_fd = match child.stdout
         Some p -> p.fd
@@ -303,6 +308,7 @@ pub def proc_spawn obj:i64 cmd:Array[String] self_exe:String is_helper:bool -> (
       if not mk.is_empty
         err_marker = mk
 
+  stdin_enabled = ui_core.peek_bool obj "stdinEnabled"
   G_PROC_GEN_SEQ += 1
   seq = G_PROC_GEN_SEQ
   pid_atom = atomic_new -1
@@ -315,11 +321,12 @@ pub def proc_spawn obj:i64 cmd:Array[String] self_exe:String is_helper:bool -> (
   cmd_ro = cmd
   ek_ro = ek
   ev_ro = ev
+  se_in_ro = stdin_enabled
   os_ro = out_split
   om_ro = out_marker
   es_ro = err_split
   em_ro = err_marker
-  _ = spawn (fn () -> () = _proc_worker obj seq cmd_ro self_exe is_helper cwd ek_ro ev_ro os_ro om_ro es_ro em_ro pid_atom stdin_atom psig_atom wch ev_ch)
+  _ = spawn (fn () -> () = _proc_worker obj seq cmd_ro self_exe is_helper cwd ek_ro ev_ro se_in_ro os_ro om_ro es_ro em_ro pid_atom stdin_atom psig_atom wch ev_ch)
 
 pub def proc_write obj:i64 data:String -> bool
   if not (G_PROC_LIVE.contains obj)
@@ -842,14 +849,24 @@ def _ensure_pam_ui_ch -> Channel[PamUiEvent]
     G_PAM_UI_CH = Some (make_chan[PamUiEvent] 128)
   G_PAM_UI_CH.unwrap
 
+def _is_benos_lib_env -> bool
+  not (env.get "BENOS_SESSION" ?? "").is_empty or not (fs.path_exists "/run/current-system/sw/lib")
+
 pub def pam_load_lib -> bool
   if G_PAM_PROBED
     return G_PAM_LIB != 0 and G_PAM_START != 0 and G_PAM_AUTH != 0 and G_PAM_END != 0
   G_PAM_PROBED = true
+  benos_env = _is_benos_lib_env
   unsafe
     mut h = ffi.dlopen "libpam.so.0"
-    if h == 0
-      h = ffi.dlopen "/run/current-system/sw/lib/libpam.so.0"
+    if benos_env
+      if h == 0
+        h = ffi.dlopen "/ben/profiles/system/sw/lib/libpam.so.0"
+      if h == 0
+        h = ffi.dlopen "/run/current-system/sw/lib/libpam.so.0"
+    else
+      if h == 0
+        h = ffi.dlopen "/run/current-system/sw/lib/libpam.so.0"
     if h == 0
       h = ffi.dlopen "libpam.so"
     G_PAM_LIB = h
@@ -1096,15 +1113,15 @@ def _ensure_mpv_ev_ch -> Channel[MpvEvent]
     G_MPV_EV_CH = Some (make_chan[MpvEvent] 128)
   G_MPV_EV_CH.unwrap
 
-def _find_nix_libmpv -> String
-  if not (fs.path_exists "/nix/store")
+def _find_store_libmpv store_root:String -> String
+  if not (fs.path_exists store_root)
     return ""
-  if let Ok(ents) = fs.read_dir "/nix/store"
+  if let Ok(ents) = fs.read_dir store_root
     for ent in ents
       if let Ok(e) = ent
         nm = e.entry_name
-        if nm.contains "-mpv-"
-          cand = "/nix/store/$nm/lib/libmpv.so.2"
+        if nm.contains "-mpv-" or nm.starts_with "mpv-"
+          cand = "$store_root/$nm/lib/libmpv.so.2"
           if fs.path_exists cand
             return cand
   ""
@@ -1113,8 +1130,16 @@ pub def mpv_load_lib -> bool
   if G_MPV_PROBED
     return G_MPV_LIB != 0 and G_MPV_CREATE != 0 and G_MPV_INIT != 0
   G_MPV_PROBED = true
+  benos_env = _is_benos_lib_env
   unsafe
     mut h = ffi.dlopen "libmpv.so.2"
+    if benos_env
+      if h == 0
+        h = ffi.dlopen "/ben/profiles/system/sw/lib/libmpv.so.2"
+      if h == 0
+        bp = _find_store_libmpv "/ben/store"
+        if not bp.is_empty
+          h = ffi.dlopen bp
     if h == 0
       h = ffi.dlopen "/run/current-system/sw/lib/libmpv.so.2"
     if h == 0
@@ -1122,7 +1147,7 @@ pub def mpv_load_lib -> bool
     if h == 0
       h = ffi.dlopen "libmpv.so"
     if h == 0
-      np = _find_nix_libmpv
+      np = _find_store_libmpv "/nix/store"
       if not np.is_empty
         h = ffi.dlopen np
     G_MPV_LIB = h
@@ -1292,6 +1317,508 @@ def _deliver_mpv_ev me:MpvEvent -> ()
   if not me.err_str.is_empty
     ui_core.set_value me.obj "errorString" (S me.err_str)
     ui_core.emit me.obj "errorOccurred" [(N 1.0), (S me.err_str)]
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 6. Shared `inotify` File Watcher (`FileView.watchChanges`)
+## ═══════════════════════════════════════════════════════════════════════════
+
+struct InotifyCmd
+  ## 1=set watch, 2=remove watch
+  kind: i64
+  obj: i64
+  dir: String
+  base: String
+
+struct InotifyWatchEntry
+  obj: i64
+  dir: String
+  base: String
+
+static mut G_INOTIFY_CMD_CH: Option[Channel[InotifyCmd]] = None
+static mut G_INOTIFY_EV_CH: Option[Channel[i64]] = None
+static mut G_INOTIFY_WAKE_FD: i64 = -1
+
+## IN_MODIFY(0x2) | IN_CLOSE_WRITE(0x8) | IN_MOVED_TO(0x80) | IN_CREATE(0x100) | IN_DELETE(0x200) = 0x38a = 906
+const INOTIFY_MASK: i64 = 906
+
+def _wake_inotify -> ()
+  wfd = G_INOTIFY_WAKE_FD
+  if wfd >= 0
+    unsafe
+      fn_wr = _libc_sym "write"
+      if fn_wr != 0
+        b = ffi.alloc 8
+        if b != 0
+          ffi.write_i64 b 0 1
+          _ = ffi.call3 fn_wr wfd b 8
+          ffi.free b
+
+def _inotify_worker ifd:i64 wfd:i64 cmd_ch:Channel[InotifyCmd] ev_ch:Channel[i64] -> ()
+  mut fn_add: i64 = 0
+  mut fn_poll: i64 = 0
+  mut fn_read: i64 = 0
+  unsafe
+    fn_add = _libc_sym "inotify_add_watch"
+    fn_poll = _libc_sym "poll"
+    fn_read = _libc_sym "read"
+  if ifd < 0 or fn_add == 0 or fn_poll == 0 or fn_read == 0
+    return ()
+  mut dir_to_wd: Dict[String, i64] = Dict.new
+  mut wd_to_dir: Dict[i64, String] = Dict.new
+  mut watches: Dict[i64, InotifyWatchEntry] = Dict.new
+  mut poll_buf: i64 = 0
+  mut ev_buf: i64 = 0
+  mut drain_buf: i64 = 0
+  unsafe
+    poll_buf = ffi.alloc 32
+    ev_buf = ffi.alloc 8192
+    drain_buf = ffi.alloc 8
+  if poll_buf == 0 or ev_buf == 0 or drain_buf == 0
+    _close_fd ifd
+    return ()
+  while true
+    ## Drain pending watch registrations/updates
+    while true
+      match cmd_ch.try_recv
+        None -> break
+        Some c ->
+          if c.kind == 2 or c.dir.is_empty or c.base.is_empty
+            if watches.contains c.obj
+              watches.remove c.obj
+          else
+            watches[c.obj] = InotifyWatchEntry { obj: c.obj, dir: c.dir, base: c.base }
+            if not (dir_to_wd.contains c.dir)
+              if fs.path_exists c.dir
+                mut wd: i64 = -1
+                unsafe
+                  cd = ffi.cstr c.dir
+                  wd = _sext32 (ffi.call3 fn_add ifd cd INOTIFY_MASK)
+                  ffi.free cd
+                if wd >= 0
+                  dir_to_wd[c.dir] = wd
+                  wd_to_dir[wd] = c.dir
+    ## Retry watching any parent dirs that did not exist yet when first registered
+    mut has_missing = false
+    for wk in watches.keys
+      ent = watches[wk]
+      if not (dir_to_wd.contains ent.dir)
+        if fs.path_exists ent.dir
+          mut wd2: i64 = -1
+          unsafe
+            cd2 = ffi.cstr ent.dir
+            wd2 = _sext32 (ffi.call3 fn_add ifd cd2 INOTIFY_MASK)
+            ffi.free cd2
+          if wd2 >= 0
+            dir_to_wd[ent.dir] = wd2
+            wd_to_dir[wd2] = ent.dir
+          else
+            has_missing = true
+        else
+          has_missing = true
+    mut prc: i64 = 0
+    nfds = if wfd >= 0 then 2 else 1
+    timeout_ms = if has_missing then 500 else 2000
+    unsafe
+      ffi.write_i32 poll_buf 0 ifd
+      ffi.write_i32 poll_buf 4 1
+      if wfd >= 0
+        ffi.write_i32 poll_buf 8 wfd
+        ffi.write_i32 poll_buf 12 1
+      prc = _sext32 (ffi.call3 fn_poll poll_buf nfds timeout_ms)
+    if prc <= 0
+      continue
+    if wfd >= 0
+      unsafe
+        _ = ffi.call3 fn_read wfd drain_buf 8
+    mut nread: i64 = 0
+    unsafe
+      nread = ffi.call3 fn_read ifd ev_buf 8192
+    if nread <= 0
+      continue
+    mut off: i64 = 0
+    mut notified: Dict[i64, bool] = Dict.new
+    while off + 16 <= nread
+      mut ewd: i64 = -1
+      mut elen: i64 = 0
+      mut ename = ""
+      unsafe
+        ewd = _sext32 (ffi.read_i32 ev_buf off)
+        elen = ffi.read_i32 ev_buf (off + 12)
+        if elen > 0 and (off + 16 + elen) <= nread
+          ename = ffi.read_cstr (ev_buf + off + 16)
+      off += 16 + elen
+      if wd_to_dir.contains ewd
+        edir = wd_to_dir[ewd]
+        for wk in watches.keys
+          ent = watches[wk]
+          if ent.dir == edir and (ename.is_empty or ename == ent.base)
+            if not (notified.contains ent.obj)
+              notified[ent.obj] = true
+              ev_ch.send ent.obj
+              ui.ui_wake_ui
+
+def _ensure_inotify -> Channel[InotifyCmd]
+  if G_INOTIFY_CMD_CH.is_none
+    mut ifd: i64 = -1
+    mut wfd: i64 = -1
+    unsafe
+      fn_init1 = _libc_sym "inotify_init1"
+      fn_efd = _libc_sym "eventfd"
+      if fn_init1 != 0
+        ## IN_NONBLOCK(0x800) | IN_CLOEXEC(0x80000) = 526336
+        ifd = _sext32 (ffi.call1 fn_init1 526336)
+      if fn_efd != 0
+        ## EFD_NONBLOCK(0x800) | EFD_CLOEXEC(0x80000) = 526336
+        wfd = _sext32 (ffi.call2 fn_efd 0 526336)
+    G_INOTIFY_WAKE_FD = wfd
+    cch = make_chan[InotifyCmd] 256
+    ech = make_chan[i64] 256
+    G_INOTIFY_CMD_CH = Some cch
+    G_INOTIFY_EV_CH = Some ech
+    ifd_ro = ifd
+    wfd_ro = wfd
+    _ = spawn (fn () -> () = _inotify_worker ifd_ro wfd_ro cch ech)
+  G_INOTIFY_CMD_CH.unwrap
+
+def _parent_dir_of p:String -> String
+  sl = str_rfind p "/"
+  if sl > 0
+    return p[0:sl]
+  if sl == 0
+    return "/"
+  "."
+
+pub def file_watch_sync obj:i64 file_path:String enabled:bool -> ()
+  if obj < 0
+    return ()
+  if not enabled or file_path.is_empty
+    if let Some(ch) = G_INOTIFY_CMD_CH
+      ch.send (InotifyCmd { kind: 2, obj, dir: "", base: "" })
+      _wake_inotify
+    return ()
+  p = file_path
+  dir = _parent_dir_of p
+  mut base = p
+  sl = str_rfind p "/"
+  if sl >= 0
+    base = p[(sl + 1):]
+  if base.is_empty
+    return ()
+  ch = _ensure_inotify
+  ch.send (InotifyCmd { kind: 1, obj, dir, base })
+  _wake_inotify
+
+pub def file_watch_drain -> Array[i64]
+  mut out: Array[i64] = []
+  if let Some(ch) = G_INOTIFY_EV_CH
+    while true
+      match ch.try_recv
+        Some oid -> out.push oid
+        None -> break
+  out
+
+## ═══════════════════════════════════════════════════════════════════════════
+## 7. `IpcHandler` AF_UNIX Server + `hearth-ipc` Client Protocol
+## ═══════════════════════════════════════════════════════════════════════════
+
+pub struct IpcReq
+  op: String
+  target: String
+  method: String
+  args: Array[String]
+  reply_ch: Channel[String]
+
+static mut G_IPC_REQ_CH: Option[Channel[IpcReq]] = None
+static mut G_IPC_LISTEN_FD: i64 = -1
+static mut G_IPC_SOCK_PATH: String = ""
+static mut G_IPC_LINK_PATH: String = ""
+static mut G_IPC_STOP: Option[AtomicI64] = None
+
+pub def ipc_sanitize s:String -> String
+  if s.is_empty
+    return "default"
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    ok = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 46 or b == 95 or b == 45
+    if ok
+      out += str_from_byte b
+    else
+      out += "_"
+    i += 1
+  out
+
+pub def ipc_runtime_dir -> String
+  if let Some(rd) = env.get "XDG_RUNTIME_DIR"
+    if not rd.is_empty
+      return "$rd/hearth"
+  if let Ok(md) = fs.metadata "/proc/self"
+    return "/run/user/${md.uid}/hearth"
+  "/tmp/hearth"
+
+pub def ipc_display_key -> String
+  if let Some(wd) = env.get "WAYLAND_DISPLAY"
+    if not wd.is_empty
+      return wd
+  if let Some(asock) = env.get "ARBOR_SOCKET"
+    if not asock.is_empty
+      return asock
+  "default"
+
+pub def ipc_server_sock_path -> String
+  if let Some(ov) = env.get "HEARTH_IPC_SOCKET"
+    if not ov.is_empty
+      return ov
+  rdir = ipc_runtime_dir
+  key = ipc_sanitize ipc_display_key
+  "$rdir/ipc-$key-${process.id}.sock"
+
+pub def ipc_symlink_path -> String
+  rdir = ipc_runtime_dir
+  key = ipc_sanitize ipc_display_key
+  "$rdir/ipc-$key.sock"
+
+def _atomic_symlink target:String link_path:String -> ()
+  tmp = "$link_path.tmp.${process.id}"
+  _ = fs.remove_file tmp
+  mut ok = false
+  unsafe
+    fn_sym = _libc_sym "symlink"
+    if fn_sym != 0
+      ct = ffi.cstr target
+      cl = ffi.cstr tmp
+      rc = _sext32 (ffi.call2 fn_sym ct cl)
+      ffi.free cl
+      ffi.free ct
+      ok = rc == 0
+  if ok
+    _ = fs.rename tmp link_path
+
+def _read_fd_line fd:i64 max_bytes:i64 -> String
+  mut acc = ""
+  while acc.length < max_bytes
+    chunk = _read_fd_chunk fd 4096
+    if chunk.is_empty
+      break
+    acc += chunk
+    nl = str_index_of acc "\n"
+    if nl >= 0
+      return acc[0:nl]
+  acc
+
+def _ipc_handle_client cfd:i64 req_ch:Channel[IpcReq] -> ()
+  raw = (_read_fd_line cfd 65536).trim
+  if raw.is_empty
+    _close_fd cfd
+    return ()
+  mut rep = "{\"ok\":false,\"error\":\"invalid JSON request\"}"
+  if let Ok(j) = json.try_parse raw
+    op = j["op"].as_str ?? ""
+    tgt = j["target"].as_str ?? ""
+    meth = j["method"].as_str ?? ""
+    mut args_a: Array[String] = []
+    if let Some(arr) = j["args"].as_array
+      for it in arr
+        args_a.push (it.as_str ?? "")
+    rch = make_chan[String] 1
+    req_ch.send (IpcReq { op, target: tgt, method: meth, args: args_a, reply_ch: rch })
+    ui.ui_wake_ui
+    rep = (rch.recv_timeout 15000) ?? "{\"ok\":false,\"error\":\"IPC call timed out\"}"
+  _ = _write_fd_all cfd "$rep\n"
+  _close_fd cfd
+
+def _ipc_accept_loop lfd:i64 req_ch:Channel[IpcReq] stop_atom:AtomicI64 -> ()
+  while stop_atom.load == 0
+    cfd = net.unix_accept lfd
+    if cfd < 0
+      if stop_atom.load != 0
+        break
+      sync.sleep_ms 20
+      continue
+    _ = spawn (fn () -> () = _ipc_handle_client cfd req_ch)
+
+pub def ipc_start_server -> bool
+  if G_IPC_LISTEN_FD >= 0
+    return true
+  sock_path = ipc_server_sock_path
+  _ = fs.mkdir_p (_parent_dir_of sock_path)
+  _ = fs.remove_file sock_path
+  lfd = net.unix_listen sock_path
+  if lfd < 0
+    return false
+  G_IPC_LISTEN_FD = lfd
+  G_IPC_SOCK_PATH = sock_path
+  ov = env.get "HEARTH_IPC_SOCKET" ?? ""
+  dry = env.get "HEARTH_SESSION_DRYRUN" ?? ""
+  if ov.is_empty and dry != "1"
+    lpath = ipc_symlink_path
+    _atomic_symlink sock_path lpath
+    G_IPC_LINK_PATH = lpath
+  rch = make_chan[IpcReq] 128
+  stop_a = atomic_new 0
+  G_IPC_REQ_CH = Some rch
+  G_IPC_STOP = Some stop_a
+  _ = spawn (fn () -> () = _ipc_accept_loop lfd rch stop_a)
+  true
+
+pub def ipc_stop_server -> ()
+  if let Some(sa) = G_IPC_STOP
+    sa.store 1
+  if G_IPC_LISTEN_FD >= 0
+    _shutdown_fd G_IPC_LISTEN_FD
+    _close_fd G_IPC_LISTEN_FD
+    G_IPC_LISTEN_FD = -1
+  if not G_IPC_SOCK_PATH.is_empty
+    _ = fs.remove_file G_IPC_SOCK_PATH
+    if not G_IPC_LINK_PATH.is_empty
+      if let Ok(tgt) = fs.read_link G_IPC_LINK_PATH
+        if tgt.raw == G_IPC_SOCK_PATH
+          _ = fs.remove_file G_IPC_LINK_PATH
+    G_IPC_SOCK_PATH = ""
+    G_IPC_LINK_PATH = ""
+
+pub def ipc_try_recv -> Option[IpcReq]
+  if let Some(ch) = G_IPC_REQ_CH
+    return ch.try_recv
+  None
+
+def _find_ipc_socket_for_pid pid_s:String -> String
+  rdir = ipc_runtime_dir
+  key = ipc_sanitize ipc_display_key
+  direct = "$rdir/ipc-$key-$pid_s.sock"
+  if fs.path_exists direct
+    return direct
+  suffix = "-$pid_s.sock"
+  if let Ok(ents) = fs.read_dir rdir
+    for ent in ents
+      if let Ok(e) = ent
+        nm = e.entry_name
+        if nm.starts_with "ipc-" and nm.ends_with suffix
+          return "$rdir/$nm"
+  direct
+
+def _find_default_ipc_socket -> String
+  if let Some(ov) = env.get "HEARTH_IPC_SOCKET"
+    if not ov.is_empty
+      return ov
+  link = ipc_symlink_path
+  if fs.path_exists link
+    return link
+  rdir = ipc_runtime_dir
+  key = ipc_sanitize ipc_display_key
+  prefix = "ipc-$key-"
+  mut best = ""
+  mut best_pid: i64 = -1
+  if let Ok(ents) = fs.read_dir rdir
+    for ent in ents
+      if let Ok(e) = ent
+        nm = e.entry_name
+        if nm.starts_with prefix and nm.ends_with ".sock"
+          mid = nm[prefix.length:(nm.length - 5)]
+          if let Some(pv) = mid.parse[i64].ok
+            if pv > best_pid
+              best_pid = pv
+              best = "$rdir/$nm"
+  if not best.is_empty
+    return best
+  link
+
+pub def ipc_client_run args:Array[String] -> i32
+  mut pid_s = ""
+  mut sock_override = ""
+  mut pos: Array[String] = []
+  mut i: i64 = 0
+  while i < args.length
+    a = args[i]
+    if a == "--pid" and (i + 1) < args.length
+      pid_s = args[i + 1]
+      i += 2
+      continue
+    if a == "--socket" and (i + 1) < args.length
+      sock_override = args[i + 1]
+      i += 2
+      continue
+    if a == "--help" or a == "-h"
+      print "usage: hearth-ipc [--pid PID] [--socket PATH] call <target> <method> [args...]"
+      print "       hearth-ipc [--pid PID] [--socket PATH] show"
+      return 0
+    pos.push a
+    i += 1
+  if pos.is_empty
+    eprint "usage: hearth-ipc [--pid PID] call <target> <method> [args...] | show"
+    return 1
+  op = pos[0]
+  if op != "call" and op != "show"
+    eprint "hearth-ipc: unknown command '$op' (expected 'call' or 'show')"
+    return 1
+  if op == "call" and pos.length < 3
+    eprint "usage: hearth-ipc call <target> <method> [args...]"
+    return 1
+  sock = if not sock_override.is_empty then sock_override else (if not pid_s.is_empty then (_find_ipc_socket_for_pid pid_s) else _find_default_ipc_socket)
+  fd = net.unix_connect sock 5000
+  if fd < 0
+    eprint "hearth-ipc: could not connect to $sock"
+    return 1
+  mut req_str = ""
+  if op == "show"
+    req_str = "{\"op\":\"show\"}"
+  else
+    mut aj: Array[json.Json] = []
+    mut ai: i64 = 3
+    while ai < pos.length
+      aj.push (json.from_str pos[ai])
+      ai += 1
+    req_str = json.stringify (json.from_entries [
+      ("op", json.from_str "call"),
+      ("target", json.from_str pos[1]),
+      ("method", json.from_str pos[2]),
+      ("args", json.from_array aj)
+    ])
+  if not (_write_fd_all fd "$req_str\n")
+    _close_fd fd
+    eprint "hearth-ipc: failed sending request"
+    return 1
+  raw = (_read_fd_line fd 1048576).trim
+  _close_fd fd
+  if raw.is_empty
+    eprint "hearth-ipc: empty reply from shell"
+    return 1
+  let Ok(j) = json.try_parse raw else
+    eprint "hearth-ipc: invalid reply: $raw"
+    return 1
+  ok = j["ok"].as_bool ?? false
+  if not ok
+    err = j["error"].as_str ?? "IPC call failed"
+    eprint "hearth-ipc: $err"
+    return 1
+  if op == "show"
+    if let Some(tmap) = j["targets"].as_object
+      mut ks = tmap.keys
+      ks.sort
+      for k in ks
+        print "target $k"
+        if let Some(ms) = tmap[k].as_array
+          for m in ms
+            ms_s = m.as_str ?? ""
+            if not ms_s.is_empty
+              print "  function $ms_s()"
+    return 0
+  kind = j["kind"].as_str ?? "void"
+  if kind == "str"
+    print (j["value"].as_str ?? "")
+  elif kind == "bool"
+    b = j["value"].as_bool ?? false
+    print (if b then "true" else "false")
+  elif kind == "num"
+    if let Some(iv) = j["value"].as_i64
+      print "$iv"
+    else
+      fv = j["value"].as_f64 ?? 0.0
+      print "$fv"
+  elif kind == "json"
+    print (j["value"].as_str ?? "")
+  0
 
 ## ═══════════════════════════════════════════════════════════════════════════
 ## Pump all sys_io channels on the UI thread (non-blocking)

@@ -1,0 +1,339 @@
+## Auto-ported from user.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import path
+import libc
+import pty
+import dbus
+import hearth_common.bus as bus
+import hearth_common.passwd as passwd
+import hearth_common
+import hearth_common.py as py
+import serde_json
+from hearth_common import emit
+from hearth_common import env
+from hearth_common import json
+from hearth_common import Value
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+const ICON_DIR: String = "/var/lib/AccountsService/icons"
+const USER_IFACE: String = "org.freedesktop.Accounts.User"
+struct Ctx
+  user: String
+  home: Path
+  mock: Option[Path]
+
+## A refused change, in plain language.
+struct Refused
+  _0: String
+
+def Refused _0:String -> Refused
+  Refused { _0 }
+
+def gecos_name user:String -> String
+  ((passwd.by_name user).map (fn (p) = (p.gecos.split ",").next ?? "")) ?? ""
+
+def first_readable paths:Array[Path] -> String
+  call_res = paths.find fn (p:Path)
+    (((fs.metadata p).map (fn (m) = m.length > 0)) ?? false) and (hearth_common.access p libc.R_OK)
+  (call_res.map (fn (p:Path) = p)) ?? ""
+
+enum Backend
+  Mock(dir: Path)
+  Accounts(conn: Option[dbus.ZbusConn], path: Option[String], error: String)
+
+impl Backend
+  def mock dir:Path -> Backend
+    fs.mkdir_p (dir.join "icons")
+    Backend.Mock dir
+
+  def accounts ctx:Ctx -> Backend
+    helper = fn () -> Result[(dbus.ZbusConn, String), String]
+      conn = (bus.system_timeout (5 * 1000))?
+      _pj = (dbus.call_method_json conn.bus_type "org.freedesktop.Accounts" "/org/freedesktop/Accounts" "org.freedesktop.Accounts" "FindUserByName" [json.from_str ctx.user] 5000)?
+      Ok (conn, (_pj.as_str) ?? "/")
+    found = helper ()
+    match found
+      Ok((mut conn, mut path)) -> Backend.Accounts (Some conn) (Some path) ""
+      Err(e) -> Backend.Accounts None None (explain e)
+      _ -> panic "non-exhaustive match"
+
+  def face_dir self ctx:Ctx -> Path
+    match self
+      Backend.Mock(dir) ->
+        dir
+      Backend.Accounts(_, _, _) ->
+        ctx.home
+
+  def mock_state dir:Path ctx:Ctx -> Map[String, json.Json]
+    match fs.read_text (dir.join "account.json")
+      Ok(s) ->
+        match json.try_parse s
+          Ok(v) ->
+            match v.as_object
+              Some(m) -> return m
+              None -> ()
+          Err(_) -> ()
+      Err(_) -> ()
+    Dict { "realName": gecos_name ctx.user, "icon": "" }
+
+  def mock_save dir:Path st:Map[String, json.Json] -> Result[(), Refused]
+    (fs.write_text (dir.join "account.json") (py_json (json.empty_obj st))).map_err (fn (e) = Refused e)
+
+  ## (realName, icon); values the mock file holds are passed on as they are.
+  def info self ctx:Ctx -> (json.Json, json.Json)
+    match self
+      Backend.Mock(dir) ->
+        st_val = Backend.mock_state dir ctx
+        ((st_val.get "realName") ?? "", (st_val.get "icon") ?? "")
+      Backend.Accounts(Some(mut conn), Some(mut path), _) ->
+        name = do
+          mut prop: String = "RealName"
+          ((hearth_common.proxy conn "org.freedesktop.Accounts" path USER_IFACE).and_then (fn (p) = p.get_property_json_val prop)).ok.map (fn (v:json.Json) = (v.as_str) ?? "") ?? ""
+        icon = do
+          mut prop: String = "IconFile"
+          ((hearth_common.proxy conn "org.freedesktop.Accounts" path USER_IFACE).and_then (fn (p) = p.get_property_json_val prop)).ok.map (fn (v:json.Json) = (v.as_str) ?? "") ?? ""
+        mut paths = [Path icon]
+        arg_val = do
+          [ctx.home.join ".face", ctx.home.join ".face.icon"]
+        paths.extend arg_val
+        icon_val = first_readable paths
+        name_val = if (name.is_empty) == true then (gecos_name ctx.user) else name
+        (name_val, icon_val)
+      Backend.Accounts(_, _, _) ->
+        mut paths = [(Path ICON_DIR).join ctx.user]
+        arg_val_2 = do
+          [ctx.home.join ".face", ctx.home.join ".face.icon"]
+        paths.extend arg_val_2
+        (gecos_name ctx.user, first_readable paths)
+      _ -> panic "non-exhaustive match"
+
+  def mock_fail -> Result[(), Refused]
+    match env "HEARTH_USER_MOCK_FAIL"
+      Some(r) ->
+        Err (Refused r)
+      None ->
+        Ok ()
+
+  def call self method:String arg:String -> Result[(), Refused]
+    let Backend.Accounts(mut conn, mut path, mut error) = self else
+      panic "unreachable"
+    let (Some(_), Some(mut path)) = (conn, path) else
+      return Err (Refused error)
+    helper = fn () -> Result[(), String]
+      conn_val = (bus.system_timeout (120 * 1000))?
+      user = (hearth_common.proxy conn_val "org.freedesktop.Accounts" path USER_IFACE)?
+      user.call method arg
+    r = helper
+    r.map_err (fn (e) = Refused (explain e))
+
+  def set_icon self ctx:Ctx src:Path -> Result[(), Refused]
+    match self
+      Backend.Mock(dir) ->
+        Backend.mock_fail?
+        dest = (dir.join "icons").join ctx.user
+        ((fs.copy src dest).map_err (fn (e) = Refused e))?
+        mut st = Backend.mock_state dir ctx
+        st.insert "icon" (json.empty_obj dest)
+        Backend.mock_save dir st
+      _ ->
+        self.call "SetIconFile" src
+
+  def set_name self ctx:Ctx name:String -> Result[(), Refused]
+    match self
+      Backend.Mock(dir) ->
+        Backend.mock_fail?
+        mut st = Backend.mock_state dir ctx
+        st.insert "realName" (json.empty_obj name)
+        Backend.mock_save dir st
+      _ ->
+        self.call "SetRealName" name
+
+
+## json.dump's spacing (the mock file is written the way the Python helper did).
+def py_json v:json.Json -> String
+  py.dumps v
+## A D-Bus failure in plain language.
+def explain e:String -> String
+  mut name = ""
+  mut msg = e
+  if e.contains ": "
+    idx = e.index_of ": "
+    name = e[0:idx]
+    msg = e[(idx + 2):]
+  if ((name.ends_with "ServiceUnknown") or (name.ends_with "NameHasNoOwner")) or (name.ends_with "SpawnFailed")
+    return "The accounts service (accounts-daemon) isn't running, so the login screen can't be told."
+  if (((name.contains "PermissionDenied") or (name.contains "AccessDenied")) or (name.contains "NotAuthorized")) or (msg.to_lower.contains "not authorized")
+    return "The system didn't allow the change (permission was refused or the password prompt was cancelled)."
+  if (name.ends_with "NoReply") or (name.ends_with "Timeout")
+    return "The accounts service didn't answer in time. Try again."
+  "The accounts service refused: ${if (msg.is_empty) == true then name else msg}"
+
+## io::Error's strerror text, without Rust's " (os error N)".
+def strerror e:String -> String
+  s = e
+  found_idx = str_rfind s " (os error "
+  match if found_idx >= 0 then Some found_idx else None
+    Some(i) ->
+      s[:i]
+    None ->
+      s
+
+## ~/.face (and an existing ~/.face.icon) for apps that read those.
+def write_face ctx:Ctx src:Path face_dir:Path -> Result[Path, String]
+  is_home = face_dir == ctx.home
+  face = face_dir.join (if (is_home) == true then ".face" else "face")
+  tmp = (tempfile_in face_dir)?
+  helper = fn ()
+    (fs.copy src tmp)?
+    (fs.set_permissions tmp (fs.from_mode 0o644))?
+    fs.rename tmp face
+  r = helper
+  if r.is_err
+    fs.remove_file tmp
+  r?
+  if (is_home and true)
+    icon = ctx.home.join ".face.icon"
+    if (fs.symlink_metadata icon).is_ok
+      ok_link = (fs.read_link icon).ok.is_some_and (fn (t) = (t == (Path ".face")) or (t == face))
+      if not ok_link
+        (fs.remove_file icon)?
+        (fs.symlink ".face" icon)?
+  Ok face
+
+## A new empty file `.face.XXXXXXXX` in `dir` (like mkstemp).
+def tempfile_in dir:Path -> Result[Path, String]
+  for _ in 0..100
+    mut b = [0; 4]
+    if let Ok(mut f) = fs.File.open "/dev/urandom"
+      f.read_exact b
+    formatted = (b.map (fn (x) = "${_ben_fmt_hex (x as i64) 2 false}")).string.join ""
+    p = dir.join ".face.$formatted"
+    match ((fs.OpenOptions.new.write true).create_new true).open p
+      Ok(_) -> return Ok p
+      Err(e) if e.kind == "AlreadyExists" -> continue
+      Err(e) -> return Err e
+  Err "AlreadyExists"
+
+## Python's os.path.abspath: absolute and normalised, symlinks kept.
+def abspath p:String -> Path
+  p_val = Path p
+  full = do
+    if p_val.is_absolute
+      p_val.to_path_buf
+    else
+      ((env.current_dir) ?? "/").join p_val
+  raw = full.as_str
+  mut parts: Array[String] = []
+  for seg in raw.split "/"
+    if seg.is_empty or seg == "."
+      continue
+    if seg == ".."
+      if not parts.is_empty
+        parts.pop
+    else
+      parts.push seg
+  mut out = parts.join "/"
+  if raw.starts_with "/"
+    out = "/$out"
+  Path out
+
+def r_fail msg:String -> Result[i32, String]
+  emit (Dict { "ok": false, "error": msg })
+  Ok 1
+
+pub def main args:Array[String] -> Result[i32, String]
+  USAGE: String = "usage: hearth-user info | set-icon FILE | set-name NAME"
+  user = ((passwd.by_uid passwd.uid).map (fn (p) = p.name)) ?? ""
+  home = match env "HOME"
+    Some(h) -> Path h
+    None ->
+      ((passwd.by_uid passwd.uid).map (fn (p) = Path p.dir)) ?? "/"
+  mock = (env "HEARTH_USER_MOCK_DIR").map (fn (_p) = Path _p)
+  ctx = Ctx { user: user, home: home, mock: mock }
+  args_val = args[1:]
+  if args_val.is_empty
+    return r_fail USAGE
+  backend = match ctx.mock
+    Some(d) -> Backend.mock d
+    None -> Backend.accounts ctx
+  match (args_val[0], args_val.length)
+    ("info", _) ->
+      (name, icon) = backend.info ctx
+      emit (Dict { "ok": true, "user": ctx.user, "realName": name, "icon": icon, "mock": ctx.mock.is_some })
+      Ok 0
+    ("set-icon", 2) ->
+      src = abspath args_val[1]
+      if not src.is_file
+        return r_fail "That picture file doesn't exist any more."
+      if (((fs.metadata src).map (fn (m) = m.length)) ?? 0) > (1024 * 1024)
+        return r_fail "That picture is too large to use (over 1 MB). Crop it smaller first."
+      match_val = match write_face ctx src (backend.face_dir ctx)
+        Ok(f) -> (Some f, "")
+        Err(e) -> (None, "couldn't write ~/.face (${strerror e})")
+      (face, face_err) = match_val
+      target = backend.set_icon ctx src
+      mut matched = false
+      if not matched
+        match target
+          Err(inner) ->
+            mut e = inner._0
+            matched = true
+            if face.is_some
+              return r_fail "$e Your picture was saved for apps that read ~/.face."
+            return r_fail e
+          _ -> ()
+      (_, icon) = backend.info ctx
+      truthy = match icon
+        json.Json.Null -> false
+        json.Json.Bool(mut b) -> b
+        json.Json.Number(mut n) -> n.as_f64 != (Some 0.0)
+        json.Json.String(mut s) -> not s.is_empty
+        json.Json.Array(mut a) -> not a.is_empty
+        json.Json.Object(mut o) -> not o.is_empty
+        _ -> panic "non-exhaustive match"
+      icon_val = do
+        if (truthy and true)
+          icon
+        else
+          json.empty_obj ((face.map (fn (f) = f)) ?? "")
+      emit (Dict { "ok": true, "icon": icon_val, "warning": face_err })
+      Ok 0
+    ("set-name", 2) ->
+      name = args_val[1].trim
+      if name.is_empty
+        return r_fail "The name can't be empty."
+      if name.contains [":", "\n", ","]
+        return r_fail "The name can't contain a colon, comma or line break."
+      target_2 = backend.set_name ctx name
+      mut matched_2 = false
+      if not matched_2
+        match target_2
+          Err(inner_2) ->
+            mut e = inner_2._0
+            matched_2 = true
+            return r_fail e
+          _ -> ()
+      emit (Dict { "ok": true, "realName": (backend.info ctx).0 })
+      Ok 0
+    _ -> r_fail USAGE
+

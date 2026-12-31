@@ -1,0 +1,155 @@
+## Auto-ported from ddc.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import path
+import libc
+import sync
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+const DDC_ADDR: u64 = 0x37
+const I2C_SLAVE: u64 = 0x0703
+const BRIGHTNESS: u8 = 0x10
+## The connected external connectors with their DDC bus and monitor name.
+pub def detect -> Array[json.Json]
+  mut out: Array[json.Json] = []
+  mut cards: Array[Path] = []
+  for gp in (fs.glob_files "/sys/class/drm" "card*-*")
+    cards.push (Path gp)
+  cards.sort_by (fn (a:Path, b:Path) = if (a.as_str < b.as_str) == true then -1 else (if (a.as_str > b.as_str) == true then 1 else 0))
+  for c in cards
+    full = (c.file_name) ?? ""
+    split_src = full
+    delim = "-"
+    split_idx = str_index_of split_src delim
+    name = ((if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).map (fn (pair) = "${pair.1}")) ?? full
+    if ["eDP", "LVDS", "DSI", "Writeback"].any (fn (p) = name.starts_with p)
+      continue
+    mut status_s = ""
+    match fs.read_text (c.join "status")
+      Ok(t) -> status_s = t.trim
+      Err(_) -> status_s = ""
+    if status_s != "connected"
+      continue
+    mut own: Array[String] = []
+    match fs.read_dir c.as_str
+      Ok(ents) ->
+        for er in ents
+          if let Ok(e) = er
+            fnm = e.entry_name
+            if fnm.starts_with "i2c-"
+              own.push fnm
+      Err(_) -> ()
+    own.sort
+    mut bus: Option[i64] = None
+    if not own.is_empty
+      prs_b = own[0]["i2c-".length:].parse[i64]
+      if prs_b.is_some
+        bus = Some prs_b.unwrap
+    if bus.is_none
+      match fs.read_link (c.join "ddc").as_str
+        Ok(l) ->
+          if l.starts_with "/dev/i2c-"
+            prs_b2 = l["/dev/i2c-".length:].parse[i64]
+            if prs_b2.is_some
+              bus = Some prs_b2.unwrap
+        Err(_) -> ()
+    if bus.is_none
+      continue
+    mut model = ""
+    match fs.read_bytes (c.join "edid").as_str
+      Ok(eb) -> model = edid_name eb
+      Err(_) -> ()
+    out.push (Dict { "bus": bus.unwrap, "connector": name, "model": model })
+  out
+
+## The monitor name descriptor (tag 0xFC) of an EDID block.
+def edid_name e:Array[u8] -> String
+  for d in (54..=108).step_by 18
+    let Some(mut b) = e.get d..(d + 18) else
+      break
+    if ((b[0] == 0) and (b[1] == 0)) and (b[3] == 0xfc)
+      mut sb = b[5:]
+      mut out: Array[u8] = []
+      for x in sb
+        if x == 0x0a or x == 0 or x == 0x20
+          continue
+        out.push x
+      return (String.from_utf8 out) ?? ""
+  ""
+
+def open bus:u32 -> Result[fs.File, String]
+  f = ((((fs.OpenOptions.new.read true).write true).open "/dev/i2c-$bus").map_err (fn (e) = "/dev/i2c-$bus: $e"))?
+  if (libc.ioctl f.as_raw_fd I2C_SLAVE DDC_ADDR) < 0
+    return Err "i2c-$bus: ${libc.strerror libc.errno}"
+  Ok f
+
+## A DDC/CI packet from the host: length byte, payload, checksum (the
+## destination address 0x6E is part of the sum).
+def packet payload:Array[u8] -> Array[u8]
+  mut p = [0x51, 0x80 | (trunc_u8 payload.length)]
+  p.extend payload
+  mut acc = 0x6e
+  for b in p
+    mut a = acc
+    acc = a ^ b
+  sum = acc
+  p.push sum
+  p
+
+## (current, max) of VCP feature `code`; a few tries, as ddcutil does.
+pub def get bus:u32 code:u8 -> Result[(u16, u16), String]
+  mut f = (open bus)?
+  mut last = "no reply over DDC/CI"
+  for _ in 0..4
+    ((f.write_all (packet [0x01, code])).map_err (fn (e) = e))?
+    sync.sleep_ms 50
+    mut r = [0; 11]
+    if (f.read_exact r).is_err
+      sync.sleep_ms 50
+      continue
+    mut acc = 0x50
+    for b in r[:10]
+      mut a = acc
+      acc = a ^ b
+    sum = acc
+    if ((r[2] != 0x02) or (r[4] != code)) or (sum != r[10])
+      last = "garbled reply over DDC/CI"
+      continue
+    if r[3] != 0
+      return Err "the monitor doesn't support VCP ${_ben_fmt_hex (code as i64) 2 false}"
+    return Ok (u16.from_be_bytes [r[8], r[9]], u16.from_be_bytes [r[6], r[7]])
+  Err last
+
+pub def set bus:u32 code:u8 value:u16 -> Result[(), String]
+  mut f = (open bus)?
+  unpacked = value.to_be_bytes
+  mut h = unpacked[0]
+  mut l = unpacked[1]
+  ((f.write_all (packet [0x03, code, h, l])).map_err (fn (e) = e))?
+  sync.sleep_ms 50
+  Ok ()
+
+pub def brightness_line bus:u32 -> Result[String, String]
+  (get bus BRIGHTNESS).map (fn ((a, b)) = "VCP 10 C ${a} ${b}")
+
+pub def set_brightness bus:u32 value:u16 -> Result[(), String]
+  set bus BRIGHTNESS value
+

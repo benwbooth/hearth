@@ -411,7 +411,26 @@ MouseArea {
         command: ["hearth-sys", "call", "com.benwbooth.treetop", "/treetop", "com.benwbooth.treetop", "Top"]
         stdout: StdioCollector {
             onStreamFinished: {
-                try { root.topData = JSON.parse(JSON.parse(text).data[0]); }
+                try {
+                    const outer = JSON.parse(text);
+                    const payload = outer && outer.data && outer.data.length ? outer.data[0] : null;
+                    const parsed = typeof payload === "string" ? JSON.parse(payload) : payload;
+                    if (!parsed) throw new Error("no top data");
+                    root.topData = parsed;
+                } catch (e) {
+                    // No treetop window (or its D-Bus service) is running:
+                    // ask the treetop CLI for one standalone sample instead.
+                    if (!topDirect.running) topDirect.running = true;
+                }
+            }
+        }
+    }
+    Process {
+        id: topDirect
+        command: ["treetop", "--top"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { root.topData = JSON.parse(text); }
                 catch (e) { root.topData = null; }
             }
         }

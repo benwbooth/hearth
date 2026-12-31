@@ -1,0 +1,226 @@
+## Native libvips integration through dynamic FFI (`libvips.so.42`, zero CLI).
+import env
+import ffi
+import libc
+import fs
+
+const INTERESTING_ATTENTION: i64 = 3
+const SIZE_BOTH: i64 = 0
+static mut VIPS_HANDLE: i64 = -1
+static mut VIPS_INIT_DONE: bool = false
+
+def _probe_store_lib root:String soname:String pattern:String -> i64
+  mut h: i64 = 0
+  if fs.path_exists root
+    if let Ok(ents) = fs.read_dir root
+      for ent in ents
+        if let Ok(e) = ent
+          nm = e.entry_name
+          if nm.contains pattern or nm.starts_with "vips-" or nm.starts_with "libvips"
+            cand = "$root/$nm/lib/$soname"
+            if fs.path_exists cand
+              unsafe
+                h = ffi.dlopen cand
+              if h != 0
+                return h
+  h
+
+def _vips_is_benos_env -> bool
+  not (env.get "BENOS_SESSION" ?? "").is_empty or not (fs.path_exists "/run/current-system/sw/lib")
+
+def _find_lib soname:String pattern:String -> i64
+  benos_env = _vips_is_benos_env
+  mut h: i64 = 0
+  unsafe
+    h = ffi.dlopen soname
+    if benos_env
+      if h == 0
+        h = ffi.dlopen "/ben/profiles/system/sw/lib/$soname"
+    if h == 0
+      h = ffi.dlopen "/run/current-system/sw/lib/$soname"
+  if h != 0
+    return h
+  if benos_env
+    h = _probe_store_lib "/ben/store" soname pattern
+    if h != 0
+      return h
+  _probe_store_lib "/nix/store" soname pattern
+
+def _vips_lib -> i64
+  if VIPS_HANDLE < 0
+    VIPS_HANDLE = _find_lib "libvips.so.42" "-vips-"
+  VIPS_HANDLE
+
+def _sym h:i64 name:String -> i64
+  mut p: i64 = 0
+  if h != 0
+    unsafe
+      p = ffi.dlsym h name
+  p
+
+def _vips_ready -> bool
+  if VIPS_INIT_DONE
+    return true
+  h = _vips_lib
+  if h == 0
+    return false
+  fn_init = _sym h "vips_init"
+  if fn_init == 0
+    return false
+  mut ok = false
+  unsafe
+    cp = ffi.cstr "hearth"
+    rc = ffi.call1 fn_init cp
+    ffi.free cp
+    ok = rc == 0
+  if ok
+    VIPS_INIT_DONE = true
+  ok
+
+def _error -> String
+  h = _vips_lib
+  if h == 0
+    return "libvips unavailable"
+  fn_buf = _sym h "vips_error_buffer"
+  fn_clear = _sym h "vips_error_clear"
+  mut s = ""
+  unsafe
+    if fn_buf != 0
+      p = ffi.call0 fn_buf
+      if p != 0
+        s = (ffi.read_cstr p).trim
+    if fn_clear != 0
+      _ = ffi.call0 fn_clear
+  if s.is_empty
+    "libvips failed"
+  else
+    s
+
+def _unref img:i64 -> ()
+  if img == 0
+    return ()
+  mut gh = _find_lib "libgobject-2.0.so.0" "-glib-"
+  if gh == 0
+    gh = _vips_lib
+  fn_unref = _sym gh "g_object_unref"
+  if fn_unref != 0
+    unsafe
+      _ = ffi.call1 fn_unref img
+
+def _new_from_file path:String -> i64
+  h = _vips_lib
+  fptr = _sym h "vips_image_new_from_file"
+  if fptr == 0
+    return 0
+  mut img: i64 = 0
+  unsafe
+    cp = ffi.cstr path
+    img = ffi.call2 fptr cp 0
+    ffi.free cp
+  img
+
+def _write_file img:i64 dest:String -> Result[(), String]
+  h = _vips_lib
+  fptr = _sym h "vips_image_write_to_file"
+  if fptr == 0
+    return Err "libvips symbol missing"
+  mut ok = false
+  unsafe
+    dp = ffi.cstr dest
+    rc = ffi.call3 fptr img dp 0
+    ffi.free dp
+    ok = rc == 0
+  if ok
+    Ok ()
+  else
+    Err _error
+
+## Width and height from the file's header; None if libvips can't read it as a picture.
+pub def size path:String -> Option[(i64, i64)]
+  if not (_vips_ready)
+    return None
+  h = _vips_lib
+  img = _new_from_file path
+  if img == 0
+    _ = _error
+    return None
+  fw = _sym h "vips_image_get_width"
+  fh = _sym h "vips_image_get_height"
+  mut w: i64 = 0
+  mut hh: i64 = 0
+  unsafe
+    if fw != 0
+      w = ffi.call1 fw img
+    if fh != 0
+      hh = ffi.call1 fh img
+  _unref img
+  if w > 0 and hh > 0
+    Some (w, hh)
+  else
+    None
+
+## `vips thumbnail SRC DEST WIDTH [--height H --crop attention --size both]`.
+pub def thumbnail src:String dest:String width:i32 height:Option[i32] crop:bool -> Result[(), String]
+  if not (_vips_ready)
+    return Err "libvips unavailable"
+  h = _vips_lib
+  fptr = _sym h "vips_thumbnail"
+  if fptr == 0
+    return Err "libvips thumbnail symbol missing"
+  hh = if height.is_some then height.unwrap else width
+  mut box: i64 = 0
+  mut rc: i64 = 0
+  unsafe
+    box = ffi.alloc 8
+    ffi.write_i64 box 0 0
+    sp = ffi.cstr src
+    kh = ffi.cstr "height"
+    kc = ffi.cstr "crop"
+    ks = ffi.cstr "size"
+    if crop
+      rc = ffi.call10 fptr sp box (width as i64) kh (hh as i64) kc INTERESTING_ATTENTION ks SIZE_BOTH 0
+    else
+      rc = ffi.call6 fptr sp box (width as i64) kh (hh as i64) 0
+    ffi.free ks
+    ffi.free kc
+    ffi.free kh
+    ffi.free sp
+  mut out: i64 = 0
+  if box != 0
+    unsafe
+      out = ffi.read_i64 box 0
+      ffi.free box
+  if rc != 0 or out == 0
+    return Err _error
+  res = _write_file out dest
+  _unref out
+  res
+
+## `vips copy SRC DEST`: converts (DEST's suffix picks the format).
+pub def convert src:String dest:String -> Result[(), String]
+  if not (_vips_ready)
+    return Err "libvips unavailable"
+  img = _new_from_file src
+  if img == 0
+    return Err _error
+  res = _write_file img dest
+  _unref img
+  res
+
+## How many pages (top-level images: a HEIC's frames) the file holds.
+pub def pages path:String -> Result[i64, String]
+  if not (_vips_ready)
+    return Err "libvips unavailable"
+  h = _vips_lib
+  img = _new_from_file path
+  if img == 0
+    return Err _error
+  fptr = _sym h "vips_image_get_n_pages"
+  mut n: i64 = 1
+  unsafe
+    if fptr != 0
+      n = ffi.call1 fptr img
+  _unref img
+  if n < 1
+    n = 1
+  Ok n

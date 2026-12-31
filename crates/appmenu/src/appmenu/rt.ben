@@ -1,0 +1,248 @@
+## Event loop, native D-Bus signal subscriptions and timers for appmenu.
+import json
+import dbus
+import sync
+import util
+import zbus.blocking
+import zbus.message
+from zbus.message import Message
+from dbus import ZbusConn as Connection
+
+pub enum Ev
+  Stdin(Option[String])
+  Sig(Message)
+  Registered(u32)
+  Worker(String)
+
+@derive(Default)
+pub struct Rule
+  sender: Option[String]
+  path: Option[String]
+  iface: String
+  member: String
+  arg0: Option[String]
+
+impl Rule
+  pub def default -> Rule
+    Rule
+      sender: None
+      path: None
+      iface: ""
+      member: ""
+      arg0: None
+  pub def default_val -> Rule = Rule.default
+  pub def new iface:String member:String -> Rule
+    Rule { sender: None, path: None, iface: iface, member: member, arg0: None }
+  def text self -> String
+    mut s = "type='signal'"
+    if self.sender.is_some
+      s += ",sender='${self.sender.unwrap}'"
+    if not self.iface.is_empty
+      s += ",interface='${self.iface}'"
+    if not self.member.is_empty
+      s += ",member='${self.member}'"
+    if self.path.is_some
+      s += ",path='${self.path.unwrap}'"
+    if self.arg0.is_some
+      s += ",arg0='${self.arg0.unwrap}'"
+    s
+
+type Callback = fn (Message) -> ()
+
+static mut RT_CONN: Mutex[Option[dbus.ZbusConn]] = Mutex.new None
+static mut RT_TX: Mutex[Option[Channel[Ev]]] = Mutex.new None
+static mut RT_NEXT: Mutex[u64] = Mutex.new 1
+static mut RT_TIMERS: Mutex[Array[(i64, u64, fn () -> ())]] = Mutex.new []
+static mut RT_SUBS: Mutex[Array[(u64, Rule, Callback)]] = Mutex.new []
+static mut QUIT_FLAG: Mutex[bool] = Mutex.new false
+
+def next_id -> u64
+  id = RT_NEXT.get
+  RT_NEXT.set (id + 1)
+  id
+
+pub def init conn:dbus.ZbusConn -> Channel[Ev]
+  ch = make_chan[Ev] 64
+  (tx, rx) = (ch, ch)
+  RT_CONN.set (Some conn)
+  RT_TX.set (Some tx)
+  QUIT_FLAG.set false
+  it_res = zbus.blocking.MessageIterator.r_from conn
+  if it_res.is_ok
+    it = it_res.unwrap
+    _rd_sp = fn ()
+      while not QUIT_FLAG.get
+        _nx = it.next
+        if _nx.is_none
+          break
+        if (tx.send (Ev.Sig _nx.unwrap)).is_err
+          break
+      ()
+    spawn _rd_sp
+  rx
+
+pub def conn -> dbus.ZbusConn
+  RT_CONN.get ?? (dbus.ZbusConn { bus_type: 0 })
+
+pub def sender -> Channel[Ev]
+  RT_TX.get ?? (make_chan[Ev] 0)
+
+pub def quit -> ()
+  QUIT_FLAG.set true
+
+pub def is_quit -> bool
+  QUIT_FLAG.get
+
+pub def later ms:u64 f:fn () -> () -> ()
+  id = next_id
+  mut ts = RT_TIMERS.raw_lock
+  ts.push (os_monotonic_ms + (trunc_i64 ms), id, f)
+  RT_TIMERS.raw_store ts
+  RT_TIMERS.unlock
+
+pub def spawn[T] work:fn () -> T then:fn (T) -> () -> ()
+  _wk = fn ()
+    v = work ()
+    then v
+    ()
+  spawn _wk
+
+def raw_call conn:dbus.ZbusConn dest:String path:String iface:String method:String body_val:Any -> Result[Message, String]
+  r = conn.call_method (Some dest) path (Some iface) method body_val
+  match r
+    Ok(rep) ->
+      mut items: Array[json.Json] = []
+      for st in rep.body.items
+        match json.try_parse st
+          Ok(j) -> items.push j
+          Err(_) -> items.push (json.from_str st)
+      Ok (zbus.message.Message { body: zbus.message.Body { items: items }, header: zbus.message.Header {} })
+    Err(e) -> Err e
+
+pub def call[B] dest:String path:String iface:String method:String body:B then:fn (Result[Message, String]) -> () -> ()
+  conn_v = conn
+  _cb = fn () = then (raw_call conn_v dest path iface method body)
+  spawn _cb
+
+pub def call_report[B] dest:String path:String iface:String method:String body:B -> ()
+  conn_v = conn
+  _cb = fn ()
+    match raw_call conn_v dest path iface method body
+      Err(e) -> util.err e
+      Ok(_) -> ()
+    ()
+  spawn _cb
+
+pub def call_sync[B] dest:String path:String iface:String method:String body:B limit:i64 -> Result[Message, String]
+  conn_v = conn
+  ch = make_chan[Result[Message, String]] 0
+  (tx, rx) = (ch, ch)
+  _cb = fn ()
+    tx.send (raw_call conn_v dest path iface method body)
+    ()
+  spawn _cb
+  match rx.recv_timeout limit
+    Some(r) -> r
+    None -> Err "Did not receive a reply"
+
+pub def resolve name:String -> Result[String, String]
+  if (name.starts_with ":") or (name == "org.freedesktop.DBus")
+    return Ok name
+  bus_type = conn.bus_type
+  match dbus.call_sig_json bus_type "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "GetNameOwner" "s" [name] 25000
+    Ok(v) ->
+      match v.as_str
+        Some(s) -> Ok s
+        None -> Err "GetNameOwner returned not a string"
+    Err(e) -> Err e
+
+pub def subscribe rule_in:Rule cb:fn (Message) -> () -> u64
+  mut rule = rule_in
+  if rule.sender.is_some
+    match resolve rule.sender.unwrap
+      Ok(u) -> rule.sender = Some u
+      Err(_) -> ()
+  bus_type = conn.bus_type
+  _ = dbus.add_match bus_type rule.text
+  id = next_id
+  mut sups = RT_SUBS.raw_lock
+  sups.push (id, rule, cb)
+  RT_SUBS.raw_store sups
+  RT_SUBS.unlock
+  id
+
+pub def unsubscribe id:u64 -> ()
+  bus_type = conn.bus_type
+  mut sups = RT_SUBS.raw_lock
+  mut keep: Array[(u64, Rule, Callback)] = []
+  mut keep_rule: Option[Rule] = None
+  for t in sups
+    if t.0 == id
+      keep_rule = Some t.1
+    else
+      keep.push t
+  RT_SUBS.raw_store keep
+  RT_SUBS.unlock
+  if keep_rule.is_some
+    _ = dbus.remove_match bus_type keep_rule.unwrap.text
+
+pub def guarded f:fn () -> () -> ()
+  f ()
+
+def dispatch_signal m:Message -> ()
+  h = m.r_header
+  mut arg0_opt: Option[String] = None
+  if not m.body.items.is_empty
+    arg0_opt = m.body.items[0].as_str
+  sups = RT_SUBS.get
+  for t in sups
+    (sid, r, cb) = t
+    _ = sid
+    mut ok = (h.interface == Some r.iface) and (h.member == Some r.member)
+    if r.sender.is_some
+      ok = ok and (h.sender == r.sender)
+    if r.path.is_some
+      ok = ok and (h.path == r.path)
+    if r.arg0.is_some
+      ok = ok and (arg0_opt == r.arg0)
+    if ok
+      guarded (fn () = cb m)
+
+pub def run rx:Channel[Ev] other_in:fn (Ev) -> () -> ()
+  while not QUIT_FLAG.get
+    now = os_monotonic_ms
+    mut ts = RT_TIMERS.raw_lock
+    mut due: Array[fn () -> ()] = []
+    mut keep: Array[(i64, u64, fn () -> ())] = []
+    for t in ts
+      if t.0 <= now
+        due.push t.2
+      else
+        keep.push t
+    RT_TIMERS.raw_store keep
+    RT_TIMERS.unlock
+    for f in due
+      guarded f
+    if QUIT_FLAG.get
+      break
+    cur = RT_TIMERS.get
+    mut next_at: Option[i64] = None
+    for t in cur
+      if next_at.is_none or t.0 < next_at.unwrap
+        next_at = Some t.0
+    mut ev_opt: Option[Ev] = None
+    if next_at.is_some
+      mut wait = next_at.unwrap - os_monotonic_ms
+      if wait < 0
+        wait = 0
+      ev_opt = rx.recv_timeout wait
+    else
+      ev_opt = rx.recv
+    if ev_opt.is_none
+      if next_at.is_none
+        break
+      continue
+    ev = ev_opt.unwrap
+    match ev
+      Ev.Sig(m) -> dispatch_signal m
+      _ -> other_in ev

@@ -1,0 +1,805 @@
+import rc as Rc
+from rc import Weak
+## Auto-ported from craft.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import env
+import path
+import process
+import net
+import regex
+import hearth_common
+import appmenu
+import hearth_common.apps
+from appmenu.extras import send_keys_later
+import appmenu.rt as rt
+import libc
+from util import as_int
+from util import err
+from util import item
+from util import out
+from util import separator
+from util import set
+from util import submenu
+from util import truthy
+from regex import Regex
+from json import Json as J
+from net import TcpStream
+from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
+
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+struct A
+  label: String
+  kids: Array[Result[i64, Node]]
+
+
+def fold inout arena:Array[A] i:i64 -> Array[Node]
+  kids = arena[i].kids
+  kids.map fn (k)
+    match k
+      Ok(n) ->
+        children = fold arena n
+        Node.Sub arena[n].label children
+      Err(node) -> node
+
+
+def conv nodes:Array[J] -> Array[Node]
+  nodes.map fn (n:J)
+    kind = (n.get_opt "kind").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if kind == (Some "separator")
+      Node.Sep
+    elif (n.get_opt "children").is_some or (kind == (Some "submenu"))
+      Node.Sub (s n "label") (conv ((((n.get_opt "children").and_then (fn (_jv:json.Json) = _jv.as_array)).map (fn (_v) = _v)) ?? []))
+    else
+      cmd = (((n.get_opt "command").filter (fn (c:json.Json) = truthy (Some c))).or_else (fn () = n.get_opt "id")) ?? json.null_val
+      mut params: Dict[String, json.Json] = Dict {}
+      params.insert "command" cmd
+      if truthy (n.get_opt "params")
+        params.insert "params" n["params"]
+      has = truthy (Some cmd)
+      Node.Item (s n "label") (craft_shortcut (n.get_opt "shortcut")) ((((n.get_opt "enabled").map (fn (e:json.Json) = truthy (Some e))) ?? true) and has) (checked_of n) (if (has) == true then Some (Run.Method "ui.menu.invoke" (json.from_map params)) else None)
+
+
+def conv items:Array[J] -> Result[Array[Node], String]
+  crs_val = items.map fn (it:J)
+    branch_val = do
+      if truthy (it.get_opt "separator")
+        Node.Sep
+      elif let Some(sub) = it.get_opt "items"
+        Node.Sub (s it "label") ((conv ((sub.as_array.map (fn (_v) = _v)) ?? []))?)
+      else
+        let Some(r) = it.get_opt "run" else
+          return Err "'run'"
+        run = do
+          if let Some(k) = r.get_opt "keys"
+            Run.Keys (k.as_str ?? "")
+          elif let Some(u) = r.get_opt "url"
+            Run.Url (u.as_str ?? "")
+          else
+            opt_val = (r.get_opt "method").and_then (fn (_jv:json.Json) = _jv.as_str)
+            opt_val_2 = r.get_opt "params"
+            Run.Method ((if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err "'method'")?) ((if (opt_val_2.is_some) == true then Ok (opt_val_2.unwrap) else Err "'params'")?)
+        Node.Item (s it "label") (s it "shortcut") true None (Some run)
+    Ok branch_val
+  crv_val = do
+    mut cro_val: Array[Node.Sub] = []
+    mut cre_val: Option[String] = None
+    for crx_val in crs_val
+      if crx_val.is_err
+        cre_val = Some (crx_val.unwrap_err)
+        break
+      cro_val.push crx_val.unwrap
+    if (cre_val.is_some) == true then Err (cre_val.unwrap) else Ok cro_val
+  crv_val
+
+
+struct A
+  label: String
+  kids: Array[Result[i64, Node]]
+
+
+def fold inout arena:Array[A] i:i64 -> Node
+  kids = arena[i].kids
+  children = kids.map fn (k)
+    match k
+      Ok(n) -> fold arena n
+      Err(n) -> n
+  Node.Sub arena[i].label children
+
+
+def conv nodes:Array[Node] inout counter:i64 inout runs:Dict[i64, Option[Run]] -> Array[J]
+  mut res = []
+  for n in nodes
+    nid = counter
+    counter -= 1
+    match n
+      Node.Sep ->
+        res.push (separator nid)
+      Node.Sub(label, children) ->
+        kids = conv children counter runs
+        if not kids.is_empty
+          res.push (submenu nid label kids)
+      Node.Item(label, shortcut, enabled, checked, run) ->
+        mut it = item nid label
+        set it "shortcut" shortcut
+        set it "enabled" (enabled and run.is_some)
+        if let Some(c) = checked
+          set it "toggleType" "checkmark"
+          set it "toggleState" (if (c) == true then 1 else 0)
+        runs.insert nid run
+        res.push it
+  res
+
+
+const CRAFT_TIMEOUT: i64 = 4 * 1000
+def craft_dir -> Path
+  ((((hearth_common.env "XDG_RUNTIME_DIR").map (fn (_p) = Path _p)) ?? "/tmp").join "hearth").join "craft"
+
+@derive(Eq)
+enum Auth
+  None
+  Handshake
+  KeyHandshake
+  PerRequest
+
+def auth_of app:String -> Option[Auth]
+  match_val = match app
+    "deckcraft" -> Auth.None
+    "figcraft" -> Auth.None
+    "designcraft" -> Auth.None
+    "effectcraft" -> Auth.None
+    "lightcraft" -> Auth.None
+    "soundcraft" -> Auth.None
+    "vectorcraft" -> Auth.None
+    "pdfcraft" -> Auth.Handshake
+    "gridcraft" -> Auth.Handshake
+    "photocraft" -> Auth.Handshake
+    "wordcraft" -> Auth.KeyHandshake
+    "cadcraft" -> Auth.PerRequest
+    "filmcraft" -> Auth.PerRequest
+    _ -> return None
+  Some match_val
+
+def info_ok info:Map[String, J] -> bool
+  (((info.get "app").and_then (fn (_jv:json.Json) = _jv.as_str)).and_then auth_of).is_some and ((((as_int (info.get "port")) ?? 0) > 0) or (truthy (info.get "control_file")))
+
+## The control endpoint hearth's launcher recorded for this process.
+pub def control_for_pid pid:i64 -> Option[Map[String, J]]
+  if pid == 0
+    return None
+  text = (fs.read_text (craft_dir.join "$pid.json")).ok?
+  parsed = json.try_parse text
+  if parsed.is_err
+    return None
+  j = parsed.unwrap
+  if not j.is_object
+    return None
+  mut info = j.as_object.unwrap
+  if (info.get "port").is_some_and (fn (p:J) = ((p.to_i64 != 0) and (as_int (Some p)).is_none) and (truthy (Some p)))
+    return None
+  if not (info_ok info)
+    return None
+  info.insert "pid" (json.empty_obj pid)
+  Some info
+
+## "Cmd+Shift+S" as shown off the Mac: Ctrl+Shift+S.
+def craft_shortcut s:Option[J] -> String
+  if s.is_none
+    return ""
+  v = s.unwrap
+  if v.is_null
+    return ""
+  t: String = v.as_str ?? (json.stringify v)
+  if t.is_empty
+    return ""
+  ((t.split "+").map (fn (p:String) = if ((p == "Cmd") or (p == "Command") or (p == "Super")) == true then "Ctrl" else p)).join "+"
+
+## One app's control server: a request per connection, on a worker
+## thread (the helper's loop never waits on an app).
+pub struct CraftConn
+  app: String
+  port: u16
+  token: String
+
+impl CraftConn
+  pub def new info:Map[String, J] -> Result[CraftConn, String]
+    app = ((info.get "app").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    mut port = (as_int (info.get "port")) ?? 0
+    mut token = ((info.get "token").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    if let Some(cf) = ((info.get "control_file").and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (s:String) = not s.is_empty)
+      c: J = (json.try_parse ((fs.read_text cf)?))?
+      let Some(port) = as_int (c.get_opt "port") else
+        return Err "'port'"
+      let Some(token) = (c.get_opt "token").and_then (fn (_jv:json.Json) = _jv.as_str) else
+        return Err "'token'"
+    if (app == "wordcraft") and token.is_empty
+      pid = (as_int (info.get "pid")) ?? 0
+      call_res = (fs.read_bytes "/proc/$pid/environ").ok.map fn (b:Array[u8])
+        text = libc.bytes_to_string b
+        (text.split "\x00").filter_map fn (x:String)
+          split_src = x
+          delim = "="
+          split_idx = str_index_of split_src delim
+          (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).map (fn ((a, b)) = (a, b))
+      _env_l21: Dict[String, String] = call_res ?? Dict {}
+      call_res_2 = ((_env_l21.get "XDG_CONFIG_HOME").filter (fn (s:String) = not s.is_empty)).or_else fn ()
+        ((_env_l21.get "HOME").filter (fn (s:String) = not s.is_empty)).map (fn (h:String) = "$h/.config")
+      cfg = call_res_2 ?? hearth_common.config_home
+      if let Ok(t) = fs.read_text (((Path cfg).join "wordcraft").join "control-key.local-$port")
+        token = t.trim
+    if (app == "cadcraft") and token.is_empty
+      rd = (env.var "XDG_RUNTIME_DIR") ?? ""
+      if let Ok(t) = fs.read_text ((Path rd).join "cadcraft-control-$port.token")
+        token = t.trim
+    Ok (CraftConn { app: app, port: trunc_u16 port, token: token })
+
+  pub def call self method:String params:J -> Result[J, String]
+    let Some(style) = auth_of self.app else
+      return Err "unknown craft app"
+    addr: SocketAddr = SocketAddr.new (IpAddr.V4 (Ipv4Addr.new 127 0 0 1)) (trunc_i64 self.port)
+    sock = (TcpStream.connect_timeout addr CRAFT_TIMEOUT)?
+    (sock.set_read_timeout (Some CRAFT_TIMEOUT))?
+    (sock.set_write_timeout (Some CRAFT_TIMEOUT))?
+    mut w = sock.try_clone?
+    mut r = sock
+    helper = fn (obj_in:J) -> Result[J, String]
+      mut obj = obj_in
+      if self.app == "pdfcraft"
+        obj["jsonrpc"] = "2.0"
+      (w.write_all "$obj\n".bytes)?
+      w.flush?
+      mut line = ""
+      if ((r.read_line line)?) == 0
+        return (Err "${self.app}: connection closed")
+      Ok ((json.try_parse line)?)
+    mut send = helper
+    if (style == Auth.Handshake) or (style == Auth.KeyHandshake)
+      field = if (style == Auth.KeyHandshake) == true then "key" else "token"
+      r_val = (send (Dict { "id": 1, "method": "auth", "params": Dict { "field": self.token } }))?
+      arg_val = do
+        mut r: J = r_val
+        ((r_val.get_opt "ok") == (Some (json.from_bool false))) or (r_val.get_opt "error").is_some
+      if (arg_val and true)
+        formatted = ((r_val.get_opt "error").map (fn (e:J) = json.stringify e)) ?? "None"
+        return (Err "${self.app}: $formatted")
+    mut req = Dict { "id": 2, "method": method, "params": if (params == 0) == true then (Dict {}) else params }
+    if style == Auth.PerRequest
+      req["token"] = self.token
+    r_val_2 = (send req)?
+    arg_val_2 = do
+      mut r: J = r_val_2
+      ((r_val_2.get_opt "ok") == (Some (json.from_bool false))) or (r_val_2.get_opt "error").is_some
+    if (arg_val_2 and true)
+      formatted_2 = ((r_val_2.get_opt "error").map (fn (e:J) = json.stringify e)) ?? "None"
+      return (Err "${self.app} $method: $formatted_2")
+    Ok ((r_val_2.get_opt "result") ?? json.null_val)
+
+
+## How an item runs.
+@derive(Debug, Eq)
+pub enum Run
+  Method(String, J)
+  Keys(String)
+  Url(String)
+
+## A node: a separator, a submenu, or an item.
+@derive(Debug, Eq)
+pub enum Node
+  Sep
+  Sub(label: String, children: Array[Node])
+  Item(label: String, shortcut: String, enabled: bool, checked: Option[bool], run: Option[Run])
+
+def s r:J k:String -> String
+  ((r.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+
+def rows v:J -> Array[J]
+  (v.as_array ?? [])
+
+## Flat rows with a path of menu titles into nested nodes, in order.
+def tree_from_paths rows:Array[J] key_path:fn (J) -> Array[String] make:fn (J) -> Option[Node] -> Array[Node]
+  mut arena: Array[A] = [A { label: "", kids: [] }]
+  mut index: Dict[Array[String], i64] = Dict {}
+  for r in rows
+    path = key_path r
+    if path.is_empty
+      continue
+    mut (parent, sofar) = (0, [])
+    for t in path
+      sofar.push t
+      node = match index.get sofar
+        Some(n) -> n
+        None ->
+          arena.push (A { label: t, kids: [] })
+          n = arena.length - 1
+          index.insert sofar n
+          arena[parent].kids.push (Ok n)
+          n
+      parent = node
+    if let Some(n) = make r
+      arena[parent].kids.push (Err n)
+  fold arena 0
+
+def checked_of r:J -> Option[bool]
+  (r.get_opt "checked").and_then (fn (_jv:json.Json) = _jv.as_bool)
+
+def flat rows:Array[J] run:fn (J) -> Option[Run] sep_id:Option[String] -> Array[Node]
+  callback = fn (r)
+    p = ((r.get "path").filter (fn (p) = truthy (Some p))).or_else (fn () = r.get "menu")
+    call_res = (p.and_then (fn (_jv:json.Json) = _jv.as_array)).map fn (a:Array[json.Json])
+      a.map fn (x:json.Json)
+        (x.as_str.map (fn (_x) = "$_x")) ?? "$x"
+    call_res ?? []
+  tree_from_paths rows callback fn (r)
+    if sep_id.is_some and (((r.get "id").and_then (fn (_jv:json.Json) = _jv.as_str)) == sep_id)
+      return Some Node.Sep
+    Some (Node.Item (s r "label") (craft_shortcut (r.get "shortcut")) (((r.get "enabled").map (fn (e) = truthy (Some e))) ?? true) (checked_of r) (run r))
+
+def id_with_params r:J base_in:Map[String, J] -> J
+  mut base = base_in
+  if truthy (r.get_opt "params")
+    base.insert "params" r["params"]
+  json.from_map base
+
+def photocraft c:CraftConn -> Result[Array[Node], String]
+  rows = rows ((c.call "ui.menu.list" json.null_val)?)
+  callback = fn (r)
+    mut m: Dict[String, json.Json] = Dict {}
+    m.insert "id" ((r.get "id") ?? json.null_val)
+    m.insert "wait" (json.from_bool false)
+    Some (Run.Method "ui.menu.invoke" (id_with_params r m))
+  Ok (flat rows callback (Some "---"))
+
+def idparams c:CraftConn -> Result[Array[Node], String]
+  rows = rows ((c.call "ui.menu.list" json.null_val)?)
+  callback = fn (r)
+    mut m: Dict[String, json.Json] = Dict {}
+    m.insert "id" ((r.get "id") ?? json.null_val)
+    Some (Run.Method "ui.menu.invoke" (id_with_params r m))
+  Ok (flat rows callback None)
+
+def vectorcraft c:CraftConn -> Result[Array[Node], String]
+  rows = rows ((c.call "ui.menu.list" json.null_val)?)
+  callback = fn (r)
+    cmd = ((r.get "command").filter (fn (c) = truthy (Some c)))?
+    params = (r.get "params") ?? json.null_val
+    label = s r "label"
+    if (label.ends_with "…") and (truthy (Some params))
+      return Some (Run.Method "ui.menu.invoke" (Dict { "command": "ui.paramDialog", "params": Dict { "command": cmd, "label": _ben_trim_end_matches label "…", "params": params } }))
+    Some (Run.Method "ui.menu.invoke" (Dict { "command": cmd, "params": if (truthy (Some params)) == true then params else (Dict {}) }))
+  mut tree = flat rows callback None
+  disable_unrunnable tree
+  Ok tree
+
+def disable_unrunnable inout nodes:Array[Node] -> ()
+  for n in nodes
+    match n
+      Node.Sub(_, children) ->
+        mut ch = children
+        disable_unrunnable ch
+      Node.Item(_, _, mut enabled, _, None) -> enabled = false
+      _ -> ()
+def nested c:CraftConn method:String -> Result[Array[Node], String]
+  Ok (conv (rows ((c.call method json.null_val)?)))
+
+def soundcraft c:CraftConn -> Result[Array[Node], String]
+  rows = rows ((c.call "ui.menu.list" json.null_val)?)
+  for r in rows
+    if ((r.get_opt "path").and_then (fn (_jv:json.Json) = _jv.as_str)).is_none
+      return (Err "'path'")
+  callback = fn (r)
+    p: Array[String] = ((s r "path").split " > ").map (fn (_x) = "$_x")
+    p[:p.length - 1].to_vec
+  call_res = tree_from_paths rows callback fn (r)
+    path = s r "path"
+    label = (path.split " > ").last ?? ""
+    cmd = (r.get_opt "command").filter (fn (c:json.Json) = truthy (Some c))
+    run = cmd.map fn (cmd:json.Json)
+      mut m: Dict[String, String] = Dict {}
+      m.insert "path" path
+      m.insert "id" cmd
+      Run.Method "ui.menu.invoke" (json.from_map m)
+    Some (Node.Item label "" cmd.is_some None run)
+  Ok call_res
+
+## ui.menu.list is the static table (ids only, "-" separators, ">Name"
+## … "<" submenus); labels and enabled from engine.commands, as its Mac
+## menu takes them.
+def designcraft c:CraftConn -> Result[Array[Node], String]
+  table = rows ((c.call "ui.menu.list" json.null_val)?)
+  mut labels: Dict[String, J] = Dict {}
+  for cmd in rows ((c.call "engine.commands" json.null_val)?)
+    cid_opt = (cmd.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if cid_opt.is_none or cid_opt.unwrap.is_empty
+      continue
+    cid = cid_opt.unwrap
+    if (truthy (cmd.get_opt "ui")) or (not (labels.contains_key cid))
+      labels.insert cid cmd
+  mut out: Array[Node.Sub] = []
+  for entry in table
+    if not entry.is_array
+      return Err "bad menu table"
+    a = entry.as_array.unwrap
+    if a.length != 2
+      return Err "bad menu table"
+    title = a[0].as_str ?? ""
+    entries = rows a[1]
+    mut stack: Array[(String, Array[Node])] = [(title, [])]
+    for e in entries
+      e_val = e.as_str ?? ""
+      if e_val == "-"
+        stack.last_mut.unwrap.1.push Node.Sep
+      else
+        if e_val.starts_with ">"
+          name = e_val[1:]
+          stack.push (name, [])
+        elif e_val == "<"
+          if stack.length > 1
+            (l, kids) = stack.pop_opt.unwrap
+            stack.last_mut.unwrap.1.push (Node.Sub l kids)
+        else
+          mut ident = e_val
+          ci = str_index_of e_val ":"
+          if ci >= 0
+            r_after = e_val[(ci + 1):]
+            ident = (r_after.split "|").next ?? ""
+          parts: Array[String] = e_val.split "|"
+          fixed = parts.get 1 ?? ""
+          mut params: Option[J] = None
+          if parts.length >= 3
+            pres = json.try_parse parts[2]
+            if pres.is_err
+              return Err pres.unwrap_err
+            params = Some pres.unwrap
+          if (ident == "window.panel") or (ident == "window.workspace") or (ident == "window.brightness")
+            continue
+          info = (labels.get ident) ?? json.from_map (Dict {})
+          mut run: Dict[String, J] = Dict {}
+          run.insert "command" (json.from_str ident)
+          if params.is_some and truthy (Some params.unwrap)
+            run.insert "params" params.unwrap
+          label = do
+            if not fixed.is_empty
+              fixed
+            else
+              ((((info.get_opt "label").and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (s:String) = not s.is_empty))) ?? ident
+          stack.last_mut.unwrap.1.push (Node.Item label (craft_shortcut (info.get_opt "shortcut")) (((info.get_opt "enabled").map (fn (e:json.Json) = truthy (Some e))) ?? true) None (Some (Run.Method "ui.menu.invoke" (json.from_map run))))
+    while stack.length > 1
+      (l, kids) = stack.pop_opt.unwrap
+      stack.last_mut.unwrap.1.push (Node.Sub l kids)
+    (l, kids) = stack.pop_opt.unwrap
+    out.push (Node.Sub l kids)
+  Ok out
+
+## gridcraft lists no menu: its Mac menu's static table, generated from
+## its source (menus/craft/gridcraft.json, gen-craft-mac-menu.py).
+def gridcraft _c:CraftConn -> Result[Array[Node], String]
+  data: J = (json.try_parse ((fs.read_text ((appmenu.extras.catalog_dir.join "craft").join "gridcraft.json"))?))?
+  opt_val = (data.get_opt "menus").and_then (fn (_jv:json.Json) = _jv.as_array)
+  crs_val = ((if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err "'menus'")?).map fn (m:json.Json)
+    Ok (Node.Sub (s m "title") ((conv ((((m.get_opt "items").and_then (fn (_jv:json.Json) = _jv.as_array)).map (fn (_v) = _v)) ?? []))?))
+  crv_val = do
+    mut cro_val: Array[Node.Sub] = []
+    mut cre_val: Option[String] = None
+    for crx_val in crs_val
+      if crx_val.is_err
+        cre_val = Some (crx_val.unwrap_err)
+        break
+      cro_val.push crx_val.unwrap
+    if (cre_val.is_some) == true then Err (cre_val.unwrap) else Ok cro_val
+  crv_val
+
+const ORDER_FIRST: Array[String] = ["File", "Edit"]
+const ORDER_LAST: Array[String] = ["Window", "Help"]
+## Whether a catalog command's params description ("{theme?: name,
+## size?: [w,h]}", '{"text": string, "raw"?: bool}') names a required
+## one: such a command can't run from a menu click (deckcraft and
+## wordcraft run commands as scripts do, with no dialog asking).
+pub def required_params desc:Option[J] -> bool
+  PARAM: Regex = (Regex.new "^\\s*\"?([A-Za-z_][\\w.]*)\"?\\s*(\\?)?\\s*:").unwrap
+  let Some(mut desc) = (desc.and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (d:String) = not d.is_empty) else
+    return false
+  let Some(mut start) = desc.find "{" else
+    return false
+  mut depth = 0
+  mut part = ""
+  mut parts: Array[String] = []
+  for ch in _ben_utf8_chars desc[start + 1:]
+    if "{[(".contains ch
+      depth += 1
+    elif "}])".contains ch
+      if depth == 0
+        break
+      depth -= 1
+    if (ch == ",") and (depth == 0)
+      parts.push part
+    else
+      part += ch
+  parts.push part
+  parts.any fn (p:String)
+    (PARAM.captures p).is_some_and (fn (m) = (m.get 2).is_none)
+
+def from_catalog rows:Array[J] path_of:fn (J) -> Array[String] run_of:fn (J) -> Option[Run] tabs:Option[Array[String]] -> Array[Node]
+  mut arena: Array[A] = []
+  mut tops: Array[i64] = []
+  mut index: Dict[Array[String], i64] = Dict {}
+  for r in rows
+    path = path_of r
+    if path.is_empty
+      continue
+    let Some(mut run) = run_of r else
+      continue
+    mut parent: Option[i64] = None
+    mut sofar = []
+    for t in path
+      sofar.push t
+      node = match index.get sofar
+        Some(n) -> n
+        None ->
+          arena.push (A { label: t, kids: [] })
+          n = arena.length - 1
+          index.insert sofar n
+          match parent
+            None ->
+              tops.push n
+            Some(p) ->
+              arena[p].kids.push (Ok n)
+          n
+      parent = Some node
+    call_res = (((r.get_opt "label").filter (fn (l:json.Json) = truthy (Some l))).or_else (fn () = r.get_opt "id")).map fn (l:json.Json)
+      (l.as_str.map (fn (_x) = "$_x")) ?? "$l"
+    label = call_res ?? ""
+    arena[parent.unwrap].kids.push (Err (Node.Item label (craft_shortcut (r.get_opt "shortcut")) (((r.get_opt "enabled").map (fn (e:json.Json) = truthy (Some e))) ?? true) None (Some run)))
+  mut menus: Array[Node] = tops.map (fn (t) = fold arena t)
+  helper = fn (m:Node)
+    match m
+      Node.Sub(label, _) -> label
+      _ -> ""
+  label = helper
+  helper_2 = fn (m:Node)
+    t_val = do
+      mut m: Node = m
+      match m
+        Node.Sub(label, _) -> label
+        _ -> ""
+    if let Some(i) = ORDER_FIRST.position (fn (x) = x == t_val)
+      (0, i)
+    elif let Some(mut i) = ORDER_LAST.position (fn (x) = x == t_val)
+      (2, i)
+    else
+      (1, 0)
+  rank = helper_2
+  menus.sort_by_key rank
+  if let Some(mut tabs) = tabs
+    main: Array[Node] = tabs.filter_map fn (t:String)
+      menus.find fn (m:Node)
+        arg_val = do
+          mut m: Node = m
+          match m
+            Node.Sub(label, _) -> label
+            _ -> ""
+        arg_val == t
+    tail: Array[Node] = menus.filter fn (m:Node)
+      arg_val_2 = do
+        mut m: Node = m
+        match m
+          Node.Sub(label, _) -> label
+          _ -> ""
+      mut cond = (ORDER_LAST.contains arg_val_2)
+      if cond
+        arg_val_3 = do
+          mut m: Node = m
+          match m
+            Node.Sub(label, _) -> label
+            _ -> ""
+        cond = (not (tabs.contains arg_val_3))
+      cond
+    more: Array[Node] = menus.filter fn (m:Node)
+      arg_val_4 = do
+        mut m: Node = m
+        match m
+          Node.Sub(label, _) -> label
+          _ -> ""
+      (not (tabs.contains arg_val_4)) and (not (tail.contains m))
+    menus = main
+    if not more.is_empty
+      menus.push (Node.Sub "More" more)
+    menus.extend tail
+  menus
+
+## A menu path as a list: "Home › Font" (sep "›"), "Text/Alignment"
+## (sep "/") or a list.
+def split_path p:Option[J] sep:String -> Array[String]
+  if p.is_none
+    return []
+  v = p.unwrap
+  if v.is_null
+    return []
+  if let Some(s) = v.as_str
+    return ((((s.split sep).map (fn (_x:String) = _x.trim)).filter (fn (x:String) = not x.is_empty)).map (fn (_x:String) = "$_x"))
+  if let Some(a) = v.as_array
+    mut out: Array[String] = []
+    for x in a
+      out.push (x.as_str ?? (json.stringify x))
+    return out
+  []
+
+def deckcraft c:CraftConn -> Result[Array[Node], String]
+  rows = rows ((c.call "engine.commands" json.null_val)?)
+  Ok (from_catalog rows (fn (r) = split_path (r.get "menu") "›") (fn (r) = if ((not (required_params (r.get "params")))) == true then Some (Run.Method "engine.execute" (Dict { "command": r.get "id" })) else None) (Some ["File", "Edit", "Home", "Insert", "Draw", "Design", "Transitions", "Animations", "Slide Show", "Review", "View", "Arrange"]))
+
+def wordcraft c:CraftConn -> Result[Array[Node], String]
+  rows = rows ((c.call "engine.commands" json.null_val)?)
+  Ok (from_catalog rows (fn (r) = split_path (r.get "location") "›") (fn (r) = if ((not (required_params (r.get "params")))) == true then Some (Run.Method "engine.execute" (Dict { "command": r.get "id" })) else None) (Some ["File", "Editing", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Developer"]))
+
+def figcraft c:CraftConn -> Result[Array[Node], String]
+  rows = rows ((c.call "engine.commands" json.null_val)?)
+  Ok (from_catalog rows (fn (r) = split_path (r.get "menu") "/") (fn (r) = Some (Run.Method "ui.menu.invoke" (Dict { "id": r.get "id" }))) None)
+
+def pdfcraft c:CraftConn -> Result[Array[Node], String]
+  r = (c.call "ui.commands" json.null_val)?
+  rows = if r.is_object and (r.as_object.unwrap.contains_key "commands") then (rows (r.get "commands")) else (rows r)
+  Ok (from_catalog rows (fn (r) = split_path (r.get "menu") "/") (fn (r) = Some (Run.Method "ui.command" (Dict { "id": r.get "id" }))) None)
+
+def reader app:String -> fn (CraftConn) -> Result[Array[Node], String]
+  match app
+    "deckcraft" ->
+      deckcraft
+    "figcraft" ->
+      figcraft
+    "pdfcraft" ->
+      pdfcraft
+    "wordcraft" ->
+      wordcraft
+    "cadcraft" ->
+      fn (c) = nested c "ui.menu.list"
+    "designcraft" ->
+      designcraft
+    "effectcraft" ->
+      idparams
+    "filmcraft" ->
+      idparams
+    "gridcraft" ->
+      gridcraft
+    "lightcraft" ->
+      fn (c) = nested c "ui.menu.tree"
+    "photocraft" ->
+      photocraft
+    "soundcraft" ->
+      soundcraft
+    _ ->
+      vectorcraft
+
+const FIRST_ID: i64 = -7000
+## A craft app window's menus from its control server: read when the
+## window is focused and again when a menu opens (enabled/checked states
+## are live), items run through the server (keys through arbor for the
+## few its Mac menu sends as keys).
+pub struct CraftMenu
+  key: String
+  info: Map[String, J]
+  window: i64
+  alive: bool
+  conn: CraftConn
+  runs: Dict[i64, Option[Run]]
+  busy: bool
+  again: bool
+
+impl CraftMenu
+  pub def new key:String info:Map[String, J] window:i64 -> Result[CraftMenu, String]
+    conn = (CraftConn.new info)?
+    me = CraftMenu { key: key, info: info, window: window, alive: true, conn: conn, runs: Dict {}, busy: false, again: false }
+    CraftMenu.fetch me
+    Ok me
+
+  pub def app self -> String
+    ((self.info.get "app").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+
+  pub def request self -> J
+    Dict { "cmd": "watch", "key": self.key, "kind": "craft", "app": self.app }
+
+  pub def stop inout self -> ()
+    self.alive = false
+
+  pub def fetch me:CraftMenu -> ()
+    block_val = do
+      mut b = me
+      if b.busy
+        b.again = true
+        return ()
+      b.busy = true
+      (b.conn, b.app)
+    (conn, app) = block_val
+    w = Rc.downgrade me
+    read = reader app
+    callback = fn ()
+      (read conn).map_err (fn (e) = "craft menu $app: $e")
+    rt.spawn callback fn (r)
+      let Some(mut me) = w.upgrade else
+        return ()
+      match r
+        Ok(tree) ->
+          CraftMenu.emit me tree
+        Err(msg) ->
+          mut b = me
+          b.busy = false
+          err msg
+          if b.alive and b.runs.is_empty
+            out (Dict { "type": "none", "key": b.key })
+            ()
+          else
+            ()
+
+  def emit me:CraftMenu tree:Array[Node] -> ()
+    again = do
+      mut b = me
+      b.busy = false
+      b.again
+    if (again and true)
+      CraftMenu.fetch me
+    mut b = me
+    if not b.alive
+      return ()
+    b.runs = Dict {}
+    mut counter = FIRST_ID
+    mut runs = Dict {}
+    kids = conv tree counter runs
+    b.runs = runs
+    mut root = item 0 ""
+    set root "children" kids
+    out (Dict { "type": "menu", "key": b.key, "source": "craft", "menu": root })
+
+  pub def click me:CraftMenu nid:i64 -> ()
+    block_val = do
+      b = me
+      let Some(Some(mut run)) = b.runs.get nid else
+        return ()
+      (run, b.window, b.conn)
+    (run, window, conn) = block_val
+    match run
+      Run.Keys(k) ->
+        if window != 0
+          send_keys_later window k
+      Run.Url(u) ->
+        if u.starts_with "https://"
+          hearth_common.apps.open u
+      Run.Method(method, params) ->
+        w = Rc.downgrade me
+        rt.later 120 fn ()
+          callback = fn ()
+            (conn.call method params).map_err (fn (e) = e)
+          rt.spawn callback fn (r)
+            match r
+              Ok(_) ->
+                if let Some(m) = w.upgrade
+                  CraftMenu.fetch m
+                else
+                  ()
+              Err(e) -> err e
+          ()
+
+

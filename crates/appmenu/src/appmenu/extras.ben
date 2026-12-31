@@ -1,0 +1,1225 @@
+import rc as Rc
+from rc import Weak
+## Auto-ported from extras.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import path
+import log
+import serde_yaml
+import dbus
+import regex
+import hearth_common.arbor
+import hearth_common
+import hearth_common.apps
+import zvariant
+import util
+import appmenu
+import hearth_common.gvdb
+import miniz_oxide.inflate
+import roxmltree
+import electron
+from appmenu import X11Window
+from appmenu.menus import ActionGroup
+from appmenu.menus import GroupOwner
+from appmenu.menus import json_of
+from appmenu.menus import v_bool
+import appmenu.rt as rt
+from appmenu.rt import Rule
+from util import ancestors
+from util import err
+from util import flatpak_proxies
+from util import gtk_accel_text
+from util import item
+from util import out
+from util import separator
+from util import set
+from util import submenu
+from util import truthy
+from indexmap import IndexMap
+from regex import Regex
+from json import Json as J
+from electron import Entry
+
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+def conv items:Array[Entry] inout nid:i64 inout ids:Dict[i64, String] -> Array[J]
+  mut out = []
+  for it in items
+    nid -= 1
+    id = nid
+    mut matched = false
+    if not matched
+      if (it == Entry.Separator)
+        matched = true
+        out.push (separator id)
+    if not matched
+      match it
+        Entry.Sub(label, items) ->
+          matched = true
+          kids = conv items nid ids
+          out.push (submenu id label kids)
+        _ -> ()
+    if not matched
+      match it
+        Entry.Item(label, keys) ->
+          matched = true
+          ids.insert id keys
+          mut x = item id label
+          set x "shortcut" keys
+          out.push x
+        _ -> ()
+  out
+
+
+## `arbor msg action send-keys` to the window, after hearth's menu has
+## closed and given the keyboard back.
+pub def send_keys_later window:i64 keys:String -> ()
+  rt.later 120 fn ()
+    hearth_common.arbor.action "SendKeys" (Dict { "id": window, "keys": keys })
+    ()
+
+const MODULE_SCHEMA: String = "hearth-menu-module/1"
+const ACTION_KINDS: Array[String] = ["keys", "gtk_action", "open_help"]
+const ITEM_KEYS: Array[String] = ["id", "label", "shortcut", "do", "enabled", "checked", "items", "separator", "place", "safe", "names"]
+## hearth's own menus folder: share/hearth/menus next to the helpers
+## folder this was started from (the link's folder, not the binary's),
+## or the checkout's menus/ when run from helpers-rs/target.
+pub def catalog_dir -> Path
+  DIR: Path = do
+    mut _dirs_l8: Array[Path] = []
+    argv0 = env.args.next ?? ""
+    if argv0.contains "/"
+      if let Some(d) = Some ((Path argv0).parent)
+        _dirs_l8.push d
+    elif let Some(path) = env.get "PATH"
+      if let Some(d) = (env.split_paths path).find (fn (d) = (d.join argv0).exists)
+        _dirs_l8.push d
+    if let Ok(exe) = env.current_exe
+      if let Some(d) = Some (exe.parent)
+        _dirs_l8.push d
+    if let Some(mut path) = env.get "PATH"
+      _dirs_l8.extend ((env.split_paths path).filter (fn (d) = (d.join "hearth-appmenu").exists))
+    cands: Array[Path] = _dirs_l8.flat_map (fn (d:Path) = [d.join "../menus", d.join "../../../menus"])
+    pick = ((cands.find (fn (c:Path) = c.is_dir)).or_else (fn () = cands.first)) ?? "menus"
+    normpath pick
+  DIR
+
+def normpath p:Path -> Path
+  mut parts: Array[String] = []
+  abs = p.raw.starts_with "/"
+  for c in p.components
+    if c == ".."
+      if not parts.is_empty
+        _ = parts.pop_opt
+    elif c != "."
+      parts.push c
+  body = parts.join "/"
+  if abs
+    Path "/$body"
+  elif body.is_empty
+    Path "."
+  else
+    Path body
+
+def module_dirs -> Array[Path]
+  [catalog_dir, (hearth_common.config_home.join "hearth").join "menus"]
+
+def module_files -> Dict[String, Path]
+  mut files = Dict {}
+  for d in module_dirs
+    let Ok(mut rd) = fs.read_dir d else
+      continue
+    mut names: Array[String] = rd.flatten.map (fn (e) = e.file_name)
+    names.sort
+    for f in names
+      if ((f.ends_with ".yaml") or (f.ends_with ".yml")) or (f.ends_with ".json")
+        split_src = f
+        delim = "."
+        split_idx = str_rfind split_src delim
+        stem = ((if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).map (fn (x) = x.0)) ?? f
+        files.insert stem (d.join f)
+  files
+
+def pyrepr v:J -> String
+  s = "$v"
+  (_ben_arr_take_str (_ben_utf8_chars s) (200 as i64)).string.join ""
+
+def check_items items:J depth:u32 -> Result[(), String]
+  let Some(mut list) = items.as_array.filter (fn (_) = depth <= 4) else
+    return Err "items must be a list (at most 4 levels)"
+  for it in list
+    if (it == "separator") or (it.is_object and (truthy (it.get_opt "separator")))
+      continue
+    let Some(mut label) = ((it.get_opt "label").and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (_) = it.is_object) else
+      return Err ((_ben_arr_take_str (_ben_utf8_chars "item without a label: ${pyrepr it}") (200 as i64)).string.join "")
+    mut bad: Array[String] = it.as_object.unwrap.keys.filter (fn (k) = not (ITEM_KEYS.contains k))
+    if not bad.is_empty
+      bad.sort
+      return Err "unknown item keys $bad in $label"
+    if let Some(sub) = it.get_opt "items"
+      (check_items sub (depth + 1))?
+    else
+      d_opt = (it.get_opt "do").and_then (fn (_jv:json.Json) = _jv.as_object)
+      if d_opt.is_none
+        return Err "$label: 'do' must be one of $ACTION_KINDS"
+      d = d_opt.unwrap
+      if d.length != 1
+        return Err "$label: 'do' must be one of $ACTION_KINDS"
+      kind = d.keys[0] ?? ""
+      if not ACTION_KINDS.contains kind
+        return Err "$label: 'do' must be one of $ACTION_KINDS"
+      vj = d[kind] ?? json.null_val
+      arg = vj.as_str ?? ""
+      if (_ben_utf8_chars arg).length > 200
+        return Err "$label: bad $kind argument"
+      if (kind == "open_help") and (not (arg.starts_with "https://"))
+        return Err "$label: open_help takes an https:// URL"
+  Ok ()
+
+pub def load_module path:Path -> Result[J, String]
+  meta = ((fs.metadata path).map_err (fn (e) = e))?
+  if meta.length > (256 * 1024)
+    return Err "module over 256 KB"
+  text = ((fs.read_text path).map_err (fn (e) = e))?
+  m: J = do
+    ext = path.extension
+    if (if (ext.is_empty) == true then None else Some ext).is_some_and (fn (e:String) = e == "json")
+      ((json.try_parse text).map_err (fn (e) = e))?
+    else
+      ((serde_yaml.from_str text).map_err (fn (e) = e))?
+  if ((m.get_opt "schema").and_then (fn (_jv:json.Json) = _jv.as_str)) != (Some MODULE_SCHEMA)
+    return Err "not a $MODULE_SCHEMA file"
+  let Some(mut menus) = (m.get_opt "menus").and_then (fn (_jv:json.Json) = _jv.as_array) else
+    return Err "no menus"
+  for menu in menus
+    if ((menu.get_opt "title").and_then (fn (_jv:json.Json) = _jv.as_str)).is_none
+      return Err "a menu needs a title"
+    (check_items ((menu.get_opt "items") ?? []) 0)?
+  Ok m
+
+## An app id as modules match it: case-insensitive, without .desktop,
+## and without Nix's wrapper renaming (Tk/X11 apps take their class from
+## the program name: ".xmaxima-wrapped").
+pub def module_key s:String -> String
+  VER: Regex = (Regex.new r"[-_ ]v?\d+(\.\d+)+$").unwrap
+  mut s = s.to_lower
+  lhs_val = s
+  suffix_str = ".desktop"
+  if let Some(mut x) = if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None
+    s = x
+  if (s.starts_with ".") and (s.ends_with "-wrapped")
+    s = s[1:s.length - "-wrapped".length]
+  VER.replace s ""
+
+type Found = (J, String)
+## The module whose app.match names this app id (or desktop/flatpak
+## id), reloading the catalog when a file changed.
+pub def module_for app_id:String -> Option[Found]
+  if app_id.is_empty
+    return None
+  files = module_files
+  mut stamp: Array[(String, Path, i64)] = []
+  for k in files.keys
+    p = files[k]
+    md = fs.metadata p
+    mut ns: i64 = 0
+    if md.is_ok
+      m = md.unwrap
+      if m.modified.is_some
+        ns = trunc_i64 (m.modified.unwrap.as_nanos % 9223372036854775807)
+    stamp.push (k, p, ns)
+  stamp.sort
+  (cached_stamp, cached_map) = MODULES
+  if cached_stamp.is_some and cached_stamp == Some stamp
+    return cached_map.get (module_key app_id)
+  mut by_key: Dict[String, Found] = Dict {}
+  for name in files.keys
+    path = files[name]
+    res_mod = load_module path
+    if res_mod.is_err
+      err "menu module ${path.display}: ${res_mod.unwrap_err}"
+      continue
+    r_module = res_mod.unwrap
+    mut keys = [name]
+    mt = (r_module.get "app").get "match"
+    if mt.is_object
+      for k in ["app_id", "desktop", "flatpak"]
+        vj = mt.get k
+        if vj.is_null
+          continue
+        if let Some(s) = vj.as_str
+          if s.is_empty
+            continue
+        if let Some(a) = vj.as_array
+          for x in a
+            keys.push (jstr x)
+        else
+          keys.push (jstr vj)
+    for k in keys
+      by_key.insert (module_key k) (r_module, path)
+  MODULES = (Some stamp, by_key)
+  by_key.get (module_key app_id)
+
+def jstr v:J -> String
+  if let Some(s) = v.as_str
+    return s
+  json.stringify v
+
+## The module named like the window's program, for windows that report
+## no usable id (FLTK's ZynAddSubFX sets no WM_CLASS).
+pub def module_for_pid pid:i64 -> Option[Found]
+  exe = (fs.read_link "/proc/$pid/exe").ok?
+  module_for (exe.file_name?)
+
+## A window's menus from its module. Items act on that window only:
+## keys through arbor (SendKeys: the window is focused, the chord goes
+## straight to it), GTK actions over org.gtk.Actions on the window's own
+## bus name, help pages in the browser. Enabled/checked states follow the
+## app's GTK actions where the module names one (live: Changed signals).
+pub struct ModuleMenu
+  key: String
+  r_module: J
+  path: String
+  window: i64
+  alive: bool
+  groups: Dict[String, ActionGroup]
+  actions: Dict[i64, (String, String)]
+
+const MOD_FIRST_ID: i64 = -5000
+impl GroupOwner for ModuleMenu
+  def group inout self key:String -> Option[ActionGroup]
+    self.groups.get_mut key
+  def rebuild me:ModuleMenu -> ()
+    me.rebuild
+
+impl ModuleMenu
+  pub def new key:String r_module:J path:String window:i64 gtk:Option[(String, String, String)] -> ModuleMenu
+    me = ModuleMenu { key: key, r_module: r_module, path: path, window: window, alive: true, groups: Dict {}, actions: Dict {} }
+    (gbus, gapp, gwin) = gtk ?? ("", "", "")
+    for (mut prefix, mut p) in [("app", gapp), ("win", gwin)]
+      if (not gbus.is_empty) and (not p.is_empty)
+        match ActionGroup.new me prefix gbus p
+          Ok(g) ->
+            me.groups.insert prefix g
+          Err(e) ->
+            err e
+    me.rebuild
+    me
+
+  pub def request self -> J
+    Dict { "cmd": "watch", "key": self.key, "kind": "module", "path": self.path }
+
+  def state self name:String -> Option[Action]
+    split_src = name
+    delim = "."
+    split_idx = str_index_of split_src delim
+    (prefix, act) = (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None) ?? (name, "")
+    ((self.groups.get prefix)?).actions.get act
+
+  def convert inout self items:Array[J] inout counter:i64 -> Array[J]
+    mut res = []
+    for it in items
+      if (it == "separator") or (it.is_object and (truthy (it.get_opt "separator")))
+        res.push (separator counter)
+        counter -= 1
+        continue
+      nid = counter
+      counter -= 1
+      mut x = item nid (((it.get_opt "label").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "")
+      set x "shortcut" ((it.get_opt "shortcut") ?? "")
+      if let Some(sub) = it.get_opt "items"
+        set x "submenu" true
+        kids = self.convert ((sub.as_array.map (fn (_v) = _v)) ?? []) counter
+        set x "children" kids
+      else
+        d_opt = (it.get_opt "do").and_then (fn (_jv:json.Json) = _jv.as_object)
+        if d_opt.is_some
+          d = d_opt.unwrap
+          if d.length >= 1
+            kind = d.keys[0] ?? ""
+            vj = d[kind] ?? json.null_val
+            arg = vj.as_str ?? ""
+            self.actions.insert nid (kind, arg)
+            if kind == "gtk_action"
+              if let Some(st) = self.state arg
+                (en, checked) = (st.enabled, st.state.first.map (fn (s) = v_bool s))
+                set x "enabled" en
+                if let Some(c) = checked
+                  set x "toggleType" "checkmark"
+                  set x "toggleState" (if (c) == true then 1 else 0)
+              elif not self.groups.is_empty
+                set x "enabled" false
+      res.push x
+    res
+
+  pub def rebuild inout self -> ()
+    if not self.alive
+      return ()
+    self.actions = Dict {}
+    mut counter = MOD_FIRST_ID
+    r_module = self.r_module
+    mut tops = []
+    for menu in (((r_module.get_opt "menus").and_then (fn (_jv:json.Json) = _jv.as_array)).map (fn (_v) = _v)) ?? []
+      nid = counter
+      counter -= 1
+      kids = self.convert ((((menu.get "items").and_then (fn (_jv:json.Json) = _jv.as_array)).map (fn (_v) = _v)) ?? []) counter
+      tops.push (submenu nid (((menu.get "title").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "") kids)
+    mut root = item 0 ""
+    set root "children" tops
+    out (Dict { "type": "menu", "key": self.key, "source": "module", "menu": root })
+
+  pub def click self nid:i64 -> ()
+    let Some((mut kind, mut arg)) = self.actions.get nid else
+      return ()
+    mut matched = false
+    if not matched
+      if (kind == "keys")
+        if (self.window != 0)
+          matched = true
+          send_keys_later self.window arg
+    if not matched
+      if (kind == "gtk_action")
+        matched = true
+        split_src = arg
+        delim = "."
+        split_idx = str_index_of split_src delim
+        (prefix, act) = (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None) ?? (arg, "")
+        if let Some(g) = self.groups.get prefix
+          g.activate act None
+    if not matched
+      if (kind == "open_help")
+        matched = true
+        hearth_common.apps.open arg
+    if not matched
+      matched = true
+      ()
+
+  pub def stop inout self -> ()
+    self.alive = false
+    for g in self.groups.values
+      g.stop
+
+
+## A name compared loosely: lower case, letters and digits only.
+def norm_name s:String -> String
+  mut out = ""
+  for c in _ben_utf8_chars s
+    if c.is_alphanumeric
+      out += c.to_lower
+  out
+
+pub def pid_of service:String -> i64
+  pres = rt.call_sync "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "GetConnectionUnixProcessID" (service,) (2 * 1000)
+  if pres.is_ok
+    pm = pres.unwrap
+    if not pm.body.items.is_empty
+      return trunc_i64 (pm.body.items[0].as_i64 ?? 0)
+  0
+
+const MPRIS_ROOT: String = "org.mpris.MediaPlayer2"
+const MPRIS_PLAYER: String = "org.mpris.MediaPlayer2.Player"
+const MPRIS_PATH: String = "/org/mpris/MediaPlayer2"
+const MPRIS_FIRST_ID: i64 = -6000
+@derive(Debug)
+pub enum MprisAct
+  Call(String)
+  Set(String, J)
+
+## A Playback menu for any media player: the window's process (or a
+## parent/child, or its Flatpak sandbox's D-Bus proxy) owns an
+## org.mpris.MediaPlayer2.* name. Built from the player's own properties
+## (Can*, PlaybackStatus, Shuffle, LoopStatus), kept live through
+## PropertiesChanged, and found again when a player appears or leaves
+## (a browser starts playing). Sent as an extra top-level menu
+## ("extramenus"), next to whatever else the window has.
+pub struct Mpris
+  pid: i64
+  names: Array[String]
+  alive: bool
+  sink: Weak[X11Window]
+  name: Option[String]
+  props: Map[String, J]
+  matches: Array[u64]
+  ids: Dict[i64, MprisAct]
+  sent: Option[Array[J]]
+  owner_match: u64
+
+impl Mpris
+  pub def new pid:i64 appid:String title:String sink:Weak[X11Window] -> Mpris
+    words: Array[String] = title.split_whitespace
+    lhs_val = appid
+    suffix_str = ".bin"
+    mut raw = [appid, (if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None) ?? appid, (appid.rsplit ".").next ?? "", title]
+    if let Some(w0) = words.first
+      raw.push w0
+    if words.length >= 2
+      raw.push "${words[0]}${words[1]}"
+    mut names: Array[String] = []
+    for s in raw
+      n = norm_name s
+      if (n.length >= 3) and (not (names.contains n))
+        names.push n
+    me = Rc.new_cyclic fn (w:Weak[Mpris])
+      owner_match = rt.subscribe (Rule.new "org.freedesktop.DBus" "NameOwnerChanged") fn (m)
+        let Some(mut me) = w.upgrade else
+          return ()
+        if m.body.items.is_empty
+          return ()
+        mut name = m.body.items[0].as_str ?? ""
+        if (name.starts_with "$MPRIS_ROOT.") and me.alive
+          w_val = Rc.downgrade me
+          rt.later 200 fn ()
+            if let Some(mut m) = w_val.upgrade
+              Mpris.find m
+            else
+              ()
+          ()
+        else
+          ()
+      Mpris { pid: pid, names: names, alive: true, sink: sink, name: None, props: Dict {}, matches: [], ids: Dict {}, sent: None, owner_match: owner_match }
+    w = Rc.downgrade me
+    rt.later 0 fn ()
+      if let Some(m) = w.upgrade
+        Mpris.find m
+      else
+        ()
+    me
+
+  def find me:Mpris -> ()
+    pid = do
+      mut b = me
+      if (not b.alive) or (b.pid == 0)
+        return ()
+      b.pid
+    mut mine: Array[i64] = ancestors pid
+    mine.extend (flatpak_proxies pid)
+    by_name = is_satellite pid
+    want = me.names
+    lres = rt.call_sync "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "ListNames" () (2 * 1000)
+    mut names: Array[String] = []
+    if lres.is_ok
+      lm = lres.unwrap
+      if not lm.body.items.is_empty
+        names = (lm.body.items[0].as_array ?? []).map (fn (x:json.Json) = x.as_str ?? "")
+    mut names: Array[String] = names.filter (fn (n:String) = n.starts_with "$MPRIS_ROOT.")
+    names.sort
+    mut found = None
+    for n in names
+      p = pid_of n
+      if (p != 0) and ((mine.contains p) or ((ancestors p).contains pid))
+        found = Some n
+        break
+      if by_name and (p != 0)
+        tail = n[MPRIS_ROOT.length + 1:]
+        mut cands: Array[String] = (((tail.split ".").filter (fn (s) = not (s.starts_with "instance"))).map norm_name).filter (fn (s) = s.length >= 3)
+        helper = fn (c:String)
+          want.any (fn (w:String) = (c == w) or ((w.length >= 4) and (c.starts_with w)))
+        call_res = cands.any fn (c:String)
+          do
+            mut c: String = c
+            want.any (fn (w:String) = (c == w) or ((w.length >= 4) and (c.starts_with w)))
+        if (call_res and true)
+          found = Some n
+          break
+        gres = rt.call_sync n MPRIS_PATH "org.freedesktop.DBus.Properties" "GetAll" (MPRIS_ROOT,) 300
+        if gres.is_ok
+          m = gres.unwrap
+          if not m.body.items.is_empty
+            d = m.body.items[0]
+            for k in ["Identity", "DesktopEntry"]
+              call_res_2 = (d.get k).and_then fn (v)
+                (json_of v).map (fn (_x) = "$_x")
+              if let Some(mut v) = call_res_2
+                nv = norm_name v
+                if nv.length >= 3
+                  cands.push nv
+            call_res_3 = cands.any fn (c:String)
+              do
+                mut c: String = c
+                want.any (fn (w:String) = (c == w) or ((w.length >= 4) and (c.starts_with w)))
+            if (call_res_3 and true)
+              found = Some n
+              break
+    if found == me.name
+      return ()
+    old: Array[u64] = do
+      mut b = me
+      b.name = found
+      b.props = Dict {}
+      b.matches
+    for m in old
+      rt.unsubscribe m
+    match found
+      Some(n) ->
+        w = Rc.downgrade me
+        base_val = Rule.new "org.freedesktop.DBus.Properties" "PropertiesChanged"
+        mut updated = base_val
+        updated.sender = Some n
+        updated.path = Some MPRIS_PATH
+        rule = updated
+        id = rt.subscribe rule fn (m)
+          let Some(mut me) = w.upgrade else
+            return ()
+          if m.body.items.length < 2
+            return ()
+          changed_obj = m.body.items[1].as_object ?? Dict {}
+          invalidated = m.body.items[2].as_array ?? []
+          mut b = me
+          for k in changed_obj.keys
+            b.props[k] = json_of changed_obj[k]
+          if invalidated.is_empty
+            Mpris.emit me
+          else
+            Mpris.read me
+        me.matches.push id
+        Mpris.read me
+      None ->
+        Mpris.emit me
+
+  def read me:Mpris -> ()
+    let Some(mut name) = me.name else
+      return ()
+    for iface in [MPRIS_ROOT, MPRIS_PLAYER]
+      w = Rc.downgrade me
+      rt.call name MPRIS_PATH "org.freedesktop.DBus.Properties" "GetAll" (iface,) fn (r)
+        let Some(mut me) = w.upgrade else
+          return ()
+        if r.is_err
+          return ()
+        rm = r.unwrap
+        if rm.body.items.is_empty
+          return ()
+        d = rm.body.items[0].as_object ?? Dict {}
+        mut b = me
+        for k in d.keys
+          b.props[k] = json_of d[k]
+        Mpris.emit me
+        ()
+
+  def emit me:Mpris -> ()
+    block_val = do
+      mut b = me
+      if not b.alive
+        return ()
+      mut menus = []
+      if b.name.is_some
+        pr = b.props
+        mut ids: Dict[i64, MprisAct] = Dict {}
+        mut items = []
+        helper = fn (items_in:Array[J], label:String, action:MprisAct, enabled:bool, extra:Array[(String, J)])
+          mut items = items_in
+          nid = MPRIS_FIRST_ID - (trunc_i64 ids.length)
+          ids.insert nid action
+          mut it = item nid label
+          set it "enabled" enabled
+          for (mut k, mut v) in extra
+            set it k v
+          items.push it
+          ()
+        helper_2 = fn (k:String)
+          arg_val = do
+            mut k: String = k
+            pr.get k
+          (arg_val.map (fn (v) = truthy (Some v))) ?? true
+        arg_val_2 = do
+          mut k: String = "PlaybackStatus"
+          pr.get k
+        playing = (arg_val_2.and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some "Playing")
+        branch_val = do
+          if (playing and true)
+            do
+              mut k: String = "CanPause"
+              arg_val_3 = do
+                mut k: String = k
+                pr.get k
+              (arg_val_3.map (fn (v) = truthy (Some v))) ?? true
+          else
+            do
+              mut k: String = "CanPlay"
+              arg_val_4 = do
+                mut k: String = k
+                pr.get k
+              (arg_val_4.map (fn (v) = truthy (Some v))) ?? true
+        do
+          mut items: Array[J] = items
+          mut label: String = if (playing) == true then "Pause" else "Play"
+          mut action: MprisAct = MprisAct.Call (if (playing) == true then "Pause" else "Play")
+          mut enabled: bool = branch_val
+          mut extra: Array[(String, J)] = []
+          nid = MPRIS_FIRST_ID - (trunc_i64 ids.length)
+          ids.insert nid action
+          mut it = item nid label
+          set it "enabled" enabled
+          for (mut k, mut v) in extra
+            set it k v
+          items.push it
+          ()
+        mut cond = do
+          mut k: String = "CanControl"
+          arg_val_5 = do
+            mut k: String = k
+            pr.get k
+          (arg_val_5.map (fn (v) = truthy (Some v))) ?? true
+        if cond
+          arg_val_6 = do
+            mut k: String = "PlaybackStatus"
+            pr.get k
+          cond = ((arg_val_6.and_then (fn (_jv:json.Json) = _jv.as_str)) != (Some "Stopped"))
+        do
+          mut items: Array[J] = items
+          mut label: String = "Stop"
+          mut action: MprisAct = MprisAct.Call "Stop"
+          mut enabled: bool = cond
+          mut extra: Array[(String, J)] = []
+          nid = MPRIS_FIRST_ID - (trunc_i64 ids.length)
+          ids.insert nid action
+          mut it = item nid label
+          set it "enabled" enabled
+          for (mut k, mut v) in extra
+            set it k v
+          items.push it
+          ()
+        items.push (separator (MPRIS_FIRST_ID - 100))
+        arg_val_7 = do
+          mut k: String = "CanGoNext"
+          pr.get k
+        do
+          mut items: Array[J] = items
+          mut label: String = "Next"
+          mut action: MprisAct = MprisAct.Call "Next"
+          mut enabled: bool = truthy arg_val_7
+          mut extra: Array[(String, J)] = []
+          nid = MPRIS_FIRST_ID - (trunc_i64 ids.length)
+          ids.insert nid action
+          mut it = item nid label
+          set it "enabled" enabled
+          for (mut k, mut v) in extra
+            set it k v
+          items.push it
+          ()
+        arg_val_8 = do
+          mut k: String = "CanGoPrevious"
+          pr.get k
+        do
+          mut items: Array[J] = items
+          mut label: String = "Previous"
+          mut action: MprisAct = MprisAct.Call "Previous"
+          mut enabled: bool = truthy arg_val_8
+          mut extra: Array[(String, J)] = []
+          nid = MPRIS_FIRST_ID - (trunc_i64 ids.length)
+          ids.insert nid action
+          mut it = item nid label
+          set it "enabled" enabled
+          for (mut k, mut v) in extra
+            set it k v
+          items.push it
+          ()
+        if (pr.contains_key "Shuffle") or (pr.contains_key "LoopStatus")
+          items.push (separator (MPRIS_FIRST_ID - 101))
+        arg_val_9 = do
+          mut k: String = "Shuffle"
+          pr.get k
+        if let Some(mut sh) = arg_val_9
+          on = truthy (Some sh)
+          do
+            mut items: Array[J] = items
+            mut label: String = "Shuffle"
+            mut action: MprisAct = MprisAct.Set "Shuffle" (json.from_bool (not on))
+            mut enabled: bool = true
+            mut extra: Array[(String, J)] = [("toggleType", "checkmark"), ("toggleState", if (on) == true then 1 else 0)]
+            nid = MPRIS_FIRST_ID - (trunc_i64 ids.length)
+            ids.insert nid action
+            mut it = item nid label
+            set it "enabled" enabled
+            for (mut k, mut v) in extra
+              set it k v
+            items.push it
+            ()
+        arg_val_10 = do
+          mut k: String = "LoopStatus"
+          pr.get k
+        if let Some(mut ls) = arg_val_10
+          for (mut status, mut label) in [("None", "Repeat Off"), ("Track", "Repeat One"), ("Playlist", "Repeat All")]
+            do
+              mut items: Array[J] = items
+              mut label: String = label
+              mut action: MprisAct = MprisAct.Set "LoopStatus" status
+              mut enabled: bool = true
+              mut extra: Array[(String, J)] = [("toggleType", "radio"), ("toggleState", if (ls == status) == true then 1 else 0)]
+              nid = MPRIS_FIRST_ID - (trunc_i64 ids.length)
+              ids.insert nid action
+              mut it = item nid label
+              set it "enabled" enabled
+              for (mut k, mut v) in extra
+                set it k v
+              items.push it
+              ()
+        arg_val_11 = do
+          mut k: String = "CanRaise"
+          pr.get k
+        mut cond_2 = (truthy arg_val_11)
+        if not cond_2
+          arg_val_12 = do
+            mut k: String = "CanQuit"
+            pr.get k
+          cond_2 = (truthy arg_val_12)
+        if (cond_2 and true)
+          items.push (separator (MPRIS_FIRST_ID - 102))
+        arg_val_13 = do
+          mut k: String = "CanRaise"
+          pr.get k
+        if truthy arg_val_13
+          do
+            mut items: Array[J] = items
+            mut label: String = "Show Player"
+            mut action: MprisAct = MprisAct.Call "Raise"
+            mut enabled: bool = true
+            mut extra: Array[(String, J)] = []
+            nid = MPRIS_FIRST_ID - (trunc_i64 ids.length)
+            ids.insert nid action
+            mut it = item nid label
+            set it "enabled" enabled
+            for (mut k, mut v) in extra
+              set it k v
+            items.push it
+            ()
+        b.ids = ids
+        menus = [submenu (MPRIS_FIRST_ID - 200) "Playback" items]
+      if b.sent == (Some menus)
+        return ()
+      b.sent = Some menus
+      (menus, b.sink)
+    mut (menus, sink) = block_val
+    if let Some(x) = sink.upgrade
+      X11Window.set_extra x "mpris" menus
+
+  pub def click self nid:i64 -> ()
+    let (Some(mut action), Some(mut name)) = (self.ids.get nid, self.name) else
+      return ()
+    match action
+      MprisAct.Set(prop, value) ->
+        v = if let Some(b) = value.as_bool
+          zvariant.Value.from_bool b
+        elif let Some(n) = value.as_i64
+          zvariant.Value.from_i64 n
+        else
+          zvariant.Value.r_from (value.as_str ?? "")
+        rt.call_report name MPRIS_PATH "org.freedesktop.DBus.Properties" "Set" (MPRIS_PLAYER, "$prop", v)
+      MprisAct.Call(m) ->
+        iface = if (m == "Raise") == true then MPRIS_ROOT else MPRIS_PLAYER
+        rt.call_report name MPRIS_PATH iface m ()
+
+  pub def stop inout self -> ()
+    self.alive = false
+    rt.unsubscribe self.owner_match
+    for m in self.matches.drain 0..9223372036854775807
+      rt.unsubscribe m
+
+
+type Sections = Array[(String, Array[(String, String, String)])]
+
+static mut MODULES: (Option[Array[(String, Path, i64)]], Dict[String, Found]) = (None, Dict {})
+static mut SHORTCUTS: Dict[String, Sections] = Dict {}
+static mut ELECTRON: Dict[String, Array[electron.Menu]] = Dict {}
+const SC_FIRST_ID: i64 = -7000
+const SC_FOLD: Array[(String, Array[String])] = [("File", ["window", "tab", "document", "file", "project", "session", "print", "open", "save"]), ("Edit", ["copy", "paste", "clipboard", "undo", "redo", "edit", "select", "delet", "find", "search", "replace", "text", "format"]), ("View", ["zoom", "view", "display", "panel", "sidebar", "fullscreen", "layout", "appearance"]), ("Go", ["navigat", "movement", "go", "history", "jump"])]
+const NAV: Array[String] = ["Left", "Right", "Up", "Down", "Home", "End", "PgUp", "PgDown", "Tab", "Return", "Space"]
+## Menus from the shortcuts window a GTK app ships in its binary
+## (GtkShortcutsWindow help-overlay / AdwShortcutsDialog, in the GResource
+## of /proc/PID/exe): every documented command with its title, section and
+## accelerator. Sections fold into File / Edit / View / Go by their title
+## (the rest keep theirs, at most six menus); pure cursor movement is left
+## out. An item runs the action it names when the app exports it, else its
+## accelerator through arbor send-keys. Read on a thread (gresource), once
+## per binary.
+pub struct Shortcuts
+  window: i64
+  sink: Weak[X11Window]
+  alive: bool
+  ids: Dict[i64, (String, String)]
+  gtk: (String, String, String)
+  exe: String
+
+impl Shortcuts
+  pub def new pid:i64 window:i64 gtk:Option[(String, String, String)] sink:Weak[X11Window] -> Shortcuts
+    mut exe = ((fs.canonicalize "/proc/$pid/exe").map (fn (p) = p)) ?? "/proc/$pid/exe"
+    mut read_path = ""
+    if (exe.starts_with "/app/") or (Path "/proc/$pid/root/.flatpak-info").exists
+      read_path = "/proc/$pid/exe"
+    elif ((exe.starts_with "/nix/store/") or (exe.starts_with "/usr/")) or (exe.starts_with "/opt/")
+      read_path = exe
+    else
+      exe = ""
+      read_path = ""
+    me = Shortcuts { window: window, sink: sink, alive: true, ids: Dict {}, gtk: gtk ?? ("", "", ""), exe: exe }
+    w = Rc.downgrade me
+    callback = (fn (c) = c.contains_key exe)
+    if callback SHORTCUTS
+      rt.later 0 fn ()
+        if let Some(m) = w.upgrade
+          Shortcuts.emit m
+        else
+          ()
+    elif not exe.is_empty
+      rt.spawn (fn () = harvest read_path) fn (pair:(Sections, Option[String]))
+        mut sections = pair.0
+        mut e = pair.1
+        if let Some(e) = e
+          err "shortcuts of $exe: $e"
+        callback_2 = (fn (c) = c.insert exe sections)
+        callback_2 SHORTCUTS
+        if let Some(m) = w.upgrade
+          Shortcuts.emit m
+          ()
+        else
+          ()
+    me
+
+  def emit me:Shortcuts -> ()
+    block_val = do
+      mut b = me
+      if not b.alive
+        return ()
+      callback = (fn (c) = c.get b.exe)
+      sections = (callback SHORTCUTS) ?? ""
+      mut menus: Dict[String, Array[J]] = Dict {}
+      mut order: Array[String] = []
+      b.ids = Dict {}
+      mut nid = SC_FIRST_ID
+      helper = fn ()
+        nid -= 1
+        nid
+      for (mut title, mut items) in sections
+        low = title.to_lower
+        call_res = SC_FOLD.find fn (pair)
+          mut ws = pair.1
+          ws.any (fn (w) = low.contains w)
+        name = (call_res.map (fn (f) = f.0)) ?? (if (title.is_empty) == true then "Commands" else title)
+        mut entries = []
+        for (mut label, mut accel, mut action) in items
+          text = if (accel.is_empty) == true then "" else (gtk_accel_text accel)
+          if ((not text.is_empty) and (not ((_ben_trim_end_matches text "+").contains "+"))) and (NAV.contains text)
+            continue
+          parts: Array[String] = text.split "+"
+          if (((NAV.contains parts.last.unwrap) and (parts.length == 2)) and (text.starts_with "Ctrl+")) and (label.contains "Move")
+            continue
+          i = do
+            nid -= 1
+            nid
+          b.ids.insert i (action, text)
+          mut it = item i (util.cap_first label)
+          set it "shortcut" text
+          entries.push it
+        if entries.is_empty
+          continue
+        if not (menus.contains_key name)
+          menus.insert name []
+          order.push name
+        elif not menus[name].is_empty
+          arg_val = do
+            nid -= 1
+            nid
+          s = separator arg_val
+          (menus.get_mut name).unwrap.push s
+        (menus.get_mut name).unwrap.extend entries
+      known: Array[String] = SC_FOLD.map (fn (f) = f.0)
+      order.sort_by_key fn (m)
+        (known.position (fn (k) = k == m)) ?? known.length
+      if order.length > 6
+        rest = order[6:]
+        order = order[:6]
+        more: Array[J] = rest.map fn (m)
+          arg_val_2 = do
+            nid -= 1
+            nid
+          submenu arg_val_2 m menus[m]
+        menus.insert "More" more
+        order.push "More"
+      tops: Array[J] = order.map fn (m:String)
+        arg_val_3 = do
+          nid -= 1
+          nid
+        submenu arg_val_3 m menus[m]
+      (tops, b.sink)
+    mut (tops, sink) = block_val
+    if let Some(x) = sink.upgrade
+      X11Window.set_extra x "shortcuts" tops
+
+  pub def click self nid:i64 -> ()
+    let Some((mut action, mut keys)) = self.ids.get nid else
+      return ()
+    (gbus, gapp, gwin) = self.gtk
+    split_src = action
+    delim = "."
+    split_idx = str_index_of split_src delim
+    (prefix, name) = (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None) ?? (action, "")
+    path = match prefix
+      "app" -> gapp
+      "win" -> gwin
+      _ -> ""
+    if ((not gbus.is_empty) and (not path.is_empty)) and (not name.is_empty)
+      mut vec_val: Array[json.Json] = []
+      rt.call_report gbus path appmenu.menus.GTK_ACTIONS "Activate" (name, vec_val, Dict {})
+    elif (not keys.is_empty) and (self.window != 0)
+      send_keys_later self.window keys
+
+  pub def stop inout self -> ()
+    self.alive = false
+
+
+def harvest read_path:String -> (Sections, Option[String])
+  helper = fn () -> Result[Sections, String]
+    bin = ((fs.read_bytes read_path).map_err (fn (e) = "$read_path: $e"))?
+    for (mut name, mut data) in gresources bin
+      if ["shortcuts-dialog.ui", "help-overlay.ui", "shortcuts.ui", "shortcuts-window.ui"].any (fn (e) = name.ends_with e)
+        return parse_shortcuts data
+    Ok []
+  r = helper ()
+  match r
+    Ok(s) ->
+      (s, None)
+    Err(e) ->
+      ([], Some e)
+
+pub def debug_gresources path:String -> ()
+  bin = (fs.read_bytes path) ?? []
+  for (mut name, mut data) in gresources bin
+    print "$name\t${data.length} bytes"
+  (sections, err) = harvest path
+  formatted = err ?? ""
+  print "shortcut sections: ${sections.length} $formatted"
+
+## The files bundled in a program's GResources (`gresource list` +
+## `extract`, in process): its ELF `.gresource.*` sections, or the file
+## itself when it is a .gresource bundle. Compressed entries inflated.
+def gresources bin:Array[u8] -> Array[(String, Array[u8])]
+  mut blobs: Array[Array[u8]] = []
+  if ((bin.starts_with [127, 69, 76, 70]) and ((bin.get 4) == (Some 2))) and ((bin.get 5) == (Some 1))
+    helper = fn (o:i64)
+      (bin.get o..(o + 2)).map (fn (b:u8) = trunc_i64 (u16.from_le_bytes [b[0], b[1]]))
+    helper_2 = fn (o:i64)
+      (bin.get o..(o + 4)).map (fn (b:u8) = trunc_i64 (u32.from_le_bytes b.try_into.unwrap))
+    helper_3 = fn (o:i64)
+      (bin.get o..(o + 8)).map (fn (b:u8) = trunc_i64 (u64.from_le_bytes b.try_into.unwrap))
+    arg_val = do
+      mut o: i64 = 0x28
+      (bin.get o..(o + 8)).map (fn (b:u8) = trunc_i64 (u64.from_le_bytes b.try_into.unwrap))
+    arg_val_2 = do
+      mut o: i64 = 0x3a
+      (bin.get o..(o + 2)).map (fn (b:u8) = trunc_i64 (u16.from_le_bytes [b[0], b[1]]))
+    arg_val_3 = do
+      mut o: i64 = 0x3c
+      (bin.get o..(o + 2)).map (fn (b:u8) = trunc_i64 (u16.from_le_bytes [b[0], b[1]]))
+    arg_val_4 = do
+      mut o: i64 = 0x3e
+      (bin.get o..(o + 2)).map (fn (b:u8) = trunc_i64 (u16.from_le_bytes [b[0], b[1]]))
+    if let (Some(mut shoff), Some(mut shent), Some(mut shnum), Some(mut shstr)) = (arg_val, arg_val_2, arg_val_3, arg_val_4)
+      helper_4 = fn (i:i64) -> Option[(i64, i64, i64)]
+        o = shoff + (i * shent)
+        arg_val_5 = do
+          mut o: i64 = o
+          (bin.get o..(o + 4)).map (fn (b:u8) = trunc_i64 (u32.from_le_bytes b.try_into.unwrap))
+        arg_val_6 = do
+          mut o: i64 = o + 0x18
+          (bin.get o..(o + 8)).map (fn (b:u8) = trunc_i64 (u64.from_le_bytes b.try_into.unwrap))
+        arg_val_7 = do
+          mut o: i64 = o + 0x20
+          (bin.get o..(o + 8)).map (fn (b:u8) = trunc_i64 (u64.from_le_bytes b.try_into.unwrap))
+        Some (arg_val_5?, arg_val_6?, arg_val_7?)
+      sec = helper_4
+      if let Some(entry) = sec shstr
+        mut stroff = entry.1
+        for i in 0..shnum
+          let Some((mut name, mut off, mut size)) = sec i else
+            continue
+          call_res = (bin.get (stroff + name)..9223372036854775807).map fn (b:Array[u8])
+            mut sl: Array[u8] = []
+            for c in b
+              if c == 0
+                break
+              sl.push c
+            sl
+          n = call_res ?? []
+          if n.starts_with [46, 103, 114, 101, 115, 111, 117, 114, 99, 101, 46]
+            if let Some(mut b) = bin.get (off..(off + size))
+              blobs.push b
+  else
+    blobs.push bin
+  mut out = []
+  for blob in blobs
+    let Some((mut swap, mut items)) = hearth_common.gvdb.values blob else
+      continue
+    for (mut name, mut v) in items
+      helper_5 = fn (o:i64)
+        (v.get o..(o + 4)).map fn (b)
+          a: Array[u8] = b.try_into.unwrap
+          trunc_i64 (if (swap) == true then (u32.from_be_bytes a) else (u32.from_le_bytes a))
+      arg_val_8 = do
+        mut o: i64 = 0
+        (v.get o..(o + 4)).map fn (b)
+          a: Array[u8] = b.try_into.unwrap
+          trunc_i64 (if (swap) == true then (u32.from_be_bytes a) else (u32.from_le_bytes a))
+      arg_val_9 = do
+        mut o: i64 = 4
+        (v.get o..(o + 4)).map fn (b)
+          a: Array[u8] = b.try_into.unwrap
+          trunc_i64 (if (swap) == true then (u32.from_be_bytes a) else (u32.from_le_bytes a))
+      let (Some(mut size), Some(mut flags)) = (arg_val_8, arg_val_9) else
+        continue
+      min_val = 8
+      min_val_2 = v.length
+      rest = v[if (min_val < min_val_2) == true then min_val else min_val_2:]
+      data = do
+        if (flags & 1) != 0
+          match miniz_oxide.inflate.decompress_to_vec_zlib rest
+            Ok(d) ->
+              d
+            Err(_) ->
+              continue
+        else
+          min_val_3 = rest.length
+          rest[:if (size < min_val_3) == true then size else min_val_3].to_vec
+      out.push (name, data)
+  out
+
+pub def parse_shortcuts xml:String -> Result[Sections, String]
+  doc = ((roxmltree.Document.parse xml).map_err (fn (e) = e))?
+  helper = fn (o:roxmltree.Node, name:String) -> String
+    ((o.children.find (fn (p) = (p.has_tag_name "property") and ((p.attribute "name") == (Some name)))).map (fn (p) = (p.text ?? "").trim)) ?? ""
+  mut sections = []
+  for sec in doc.root_element.descendants.filter (fn (n) = n.has_tag_name "object")
+    scrutinee = sec.attribute "class"
+    if not ((scrutinee.is_some) and (((scrutinee.unwrap) == "AdwShortcutsSection") or ((scrutinee.unwrap) == "GtkShortcutsGroup")))
+      continue
+    mut items = []
+    for o in sec.descendants.filter (fn (n) = n.has_tag_name "object")
+      scrutinee_2 = o.attribute "class"
+      if not ((scrutinee_2.is_some) and (((scrutinee_2.unwrap) == "AdwShortcutsItem") or ((scrutinee_2.unwrap) == "GtkShortcutsShortcut")))
+        continue
+      title = do
+        mut o: roxmltree.Node = o
+        mut name: String = "title"
+        ((o.children.find (fn (p) = (p.has_tag_name "property") and ((p.attribute "name") == (Some name)))).map (fn (p) = (p.text ?? "").trim)) ?? ""
+      arg_val = do
+        mut o: roxmltree.Node = o
+        mut name: String = "accelerator"
+        ((o.children.find (fn (p) = (p.has_tag_name "property") and ((p.attribute "name") == (Some name)))).map (fn (p) = (p.text ?? "").trim)) ?? ""
+      accel = (arg_val.split " ").next ?? ""
+      action = do
+        mut o: roxmltree.Node = o
+        mut name: String = "action-name"
+        ((o.children.find (fn (p) = (p.has_tag_name "property") and ((p.attribute "name") == (Some name)))).map (fn (p) = (p.text ?? "").trim)) ?? ""
+      if (not title.is_empty) and ((not accel.is_empty) or (not action.is_empty))
+        items.push (title, accel, action)
+    if not items.is_empty
+      arg_val_2 = do
+        mut o: roxmltree.Node = sec
+        mut name: String = "title"
+        ((o.children.find (fn (p) = (p.has_tag_name "property") and ((p.attribute "name") == (Some name)))).map (fn (p) = (p.text ?? "").trim)) ?? ""
+      sections.push (arg_val_2, items)
+  Ok sections
+
+const EL_FIRST_ID: i64 = -8000
+## An Electron app's menu bar from its own code (crate::electron: the Menu
+## template in its app.asar, labels through its translations), for an
+## Electron app that exports none. Items run their accelerator (or their
+## role's default key) through arbor send-keys. Read on a thread, once per
+## app archive.
+pub struct ElectronMenus
+  window: i64
+  sink: Weak[X11Window]
+  alive: bool
+  ids: Dict[i64, String]
+  path: String
+
+impl ElectronMenus
+  pub def new pid:i64 window:i64 sink:Weak[X11Window] -> ElectronMenus
+    path = electron.app_path pid
+    me = ElectronMenus { window: window, sink: sink, alive: true, ids: Dict {}, path: path }
+    if path.is_empty
+      return me
+    w = Rc.downgrade me
+    callback = (fn (c) = c.contains_key path)
+    if callback ELECTRON
+      rt.later 0 fn ()
+        if let Some(m) = w.upgrade
+          ElectronMenus.emit m
+        else
+          ()
+    else
+      p2 = path
+      rt.spawn (fn () = electron.menus_for p2) fn (menus)
+        callback_2 = (fn (c) = c.insert path menus)
+        callback_2 ELECTRON
+        if let Some(m) = w.upgrade
+          ElectronMenus.emit m
+          ()
+        else
+          ()
+    me
+
+  def emit me:ElectronMenus -> ()
+    block_val = do
+      mut b = me
+      if not b.alive
+        return ()
+      mut nid = EL_FIRST_ID
+      mut ids = Dict {}
+      callback = (fn (c) = c.get b.path)
+      menus = (callback ELECTRON) ?? ""
+      mut tops = []
+      for m in menus
+        nid -= 1
+        id = nid
+        kids = conv m.items nid ids
+        mut top = submenu id m.title kids
+        set top "fallback" true
+        tops.push top
+      b.ids = ids
+      (tops, b.sink)
+    mut (tops, sink) = block_val
+    if let Some(x) = sink.upgrade
+      X11Window.set_extra x "electron" tops
+
+  pub def click self nid:i64 -> ()
+    if let Some(keys) = self.ids.get nid
+      if self.window != 0
+        send_keys_later self.window keys
+
+  pub def stop inout self -> ()
+    self.alive = false
+
+

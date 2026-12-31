@@ -1,0 +1,68 @@
+## POSIX shell word splitting (`shlex.split`) in pure BenLang.
+pub def split s:String -> Array[String]
+  mut out: Array[String] = []
+  mut cur = ""
+  mut have = false
+  mut quote = ""
+  mut i: i64 = 0
+  mut escape = false
+  n = s.length
+  while i < n
+    c = s[i:i + 1]
+    if escape
+      cur += c
+      have = true
+      escape = false
+      i += 1
+      continue
+    if quote == "'"
+      if c == "'"
+        quote = ""
+      else
+        cur += c
+        have = true
+      i += 1
+      continue
+    if quote == "\""
+      if c == "\""
+        quote = ""
+      elif c == "\\"
+        escape = true
+      else
+        cur += c
+        have = true
+      i += 1
+      continue
+    if c == "\\"
+      escape = true
+      have = true
+    elif c == "'" or c == "\""
+      quote = c
+      have = true
+    elif c == " " or c == "\t" or c == "\n" or c == "\r"
+      if have
+        out.push cur
+        cur = ""
+        have = false
+    elif c == "#" and not have
+      break
+    else
+      cur += c
+      have = true
+    i += 1
+  if have
+    out.push cur
+  out
+
+pub def quote s:String -> String
+  if s.is_empty
+    return "''"
+  mut safe = true
+  for i in 0..s.length
+    b = str_byte_at s i
+    if not ((b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 95 or b == 45 or b == 46 or b == 47 or b == 58)
+      safe = false
+      break
+  if safe
+    return s
+  "'" + (s.replace "'" "'\"'\"'") + "'"

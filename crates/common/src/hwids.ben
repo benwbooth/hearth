@@ -1,0 +1,203 @@
+## PCI and USB names from hwdata pci.ids / usb.ids, native BenLang.
+import fs
+import env
+import path
+import lib
+
+def hwdata_file name:String -> Option[Path]
+  mut dirs: Array[Path] = []
+  if let Some(d) = env.get "HEARTH_HWDATA"
+    dirs.push (Path d)
+  if let Some(d) = lib.env "HEARTH_HWDATA"
+    dirs.push (Path d)
+  for d in ["/run/current-system/sw/share/hwdata", "/etc/profiles/per-user/ben/share/hwdata", "/home/ben/.nix-profile/share/hwdata", "/usr/share/hwdata", "/usr/share/misc", "/usr/share/misc"]
+    dirs.push (Path d)
+  for d in dirs
+    p = d.join name
+    if p.is_file
+      return Some p
+  # Fallback: locate an hwdata package in the Nix store when not on the profile.
+  if fs.path_exists "/nix/store"
+    if let Ok(ents) = fs.read_dir "/nix/store"
+      for ent in ents
+        if let Ok(e) = ent
+          nm = e.entry_name
+          if nm.contains "-hwdata"
+            p = Path "/nix/store/$nm/share/hwdata/$name"
+            if p.is_file
+              return Some p
+  None
+
+def _hex s:String -> String
+  mut t = s.trim
+  if t.starts_with "0x"
+    t = t[2:]
+  t.to_lower
+
+def _trimmed s:String -> String = s.trim
+
+def _split_ws s:String -> Array[String]
+  mut out: Array[String] = []
+  mut cur = ""
+  for i in 0..s.length
+    c = s[i:i+1]
+    if c == " " or c == "\t"
+      if not cur.is_empty
+        out.push cur
+        cur = ""
+    else
+      cur += c
+  if not cur.is_empty
+    out.push cur
+  out
+
+pub def pci_names vendor:String device:String subvendor:String subdevice:String -> (String, String)
+  v = _hex vendor
+  d = _hex device
+  sv = _hex subvendor
+  sd = _hex subdevice
+  p = hwdata_file "pci.ids"
+  if p.is_none
+    return ("", "")
+  txt = (fs.read_to_string p.unwrap.as_str) ?? ""
+  mut in_vendor = false
+  mut in_device = false
+  mut dev_name = ""
+  mut sub_name = ""
+  for line in txt.split "\n"
+    if line.is_empty or line.starts_with "#"
+      continue
+    if not line.starts_with "\t"
+      if in_vendor
+        break
+      if line.length >= 4
+        in_vendor = line[0:4].to_lower == v
+      continue
+    if not in_vendor
+      continue
+    if line.starts_with "\t\t"
+      if in_device
+        rest = line[2:]
+        toks = _split_ws rest
+        if toks.length >= 2 and toks[0].to_lower == sv and toks[1].to_lower == sd
+          idx = rest.find "  "
+          if idx >= 0
+            sub_name = rest[(idx + 2):].trim
+    else
+      if in_device
+        break
+      rest = line[1:]
+      if rest.length >= 4
+        in_device = rest[0:4].to_lower == d
+        if in_device and rest.length > 4
+          dev_name = rest[4:].trim
+  (dev_name, sub_name)
+
+pub def usb_names vendor:String product:String -> (String, String)
+  v = vendor.trim.to_lower
+  p = product.trim.to_lower
+  f = hwdata_file "usb.ids"
+  if f.is_none
+    return ("", "")
+  txt = (fs.read_to_string f.unwrap.as_str) ?? ""
+  mut in_vendor = false
+  mut vname = ""
+  mut pname = ""
+  for line in txt.split "\n"
+    if line.is_empty or line.starts_with "#"
+      continue
+    if not line.starts_with "\t"
+      if in_vendor
+        break
+      if line.starts_with "C "
+        break
+      if line.length >= 4 and line[0:4].to_lower == v
+        in_vendor = true
+        if line.length > 4
+          vname = line[4:].trim
+    elif in_vendor and not line.starts_with "\t\t"
+      if line.length >= 5 and line[1:5].to_lower == p
+        if line.length > 5
+          pname = line[5:].trim
+        break
+  (vname, pname)
+
+pub struct PciDb
+  vendors: Dict[String, String]
+  devices: Dict[(String, String), String]
+  classes: Dict[String, String]
+  subclasses: Dict[(String, String), String]
+
+impl PciDb
+  pub def default -> PciDb
+    PciDb { vendors: Dict {}, devices: Dict {}, classes: Dict {}, subclasses: Dict {} }
+
+  pub def default_val -> PciDb = PciDb.default
+
+  pub def load -> PciDb
+    mut db = PciDb.default_val
+    p = hwdata_file "pci.ids"
+    if p.is_none
+      return db
+    txt = (fs.read_to_string p.unwrap.as_str) ?? ""
+    mut vendor = ""
+    mut r_class: Option[String] = None
+    for line in txt.split "\n"
+      if line.is_empty or line.starts_with "#"
+        continue
+      if line.starts_with "C "
+        rest = line[2:]
+        toks = _split_ws rest
+        if toks.length >= 1
+          cid = toks[0].to_lower
+          mut cname = ""
+          if rest.length > toks[0].length
+            cname = rest[toks[0].length:].trim
+          db.classes[cid] = cname
+          r_class = Some cid
+      elif not line.starts_with "\t"
+        r_class = None
+        if line.length >= 4
+          vendor = line[0:4].to_lower
+          mut vname = ""
+          if line.length > 4
+            vname = line[4:].trim
+          db.vendors[vendor] = vname
+      elif not line.starts_with "\t\t"
+        rest = line[1:]
+        toks = _split_ws rest
+        if toks.length >= 1
+          id = toks[0].to_lower
+          mut nm = ""
+          if rest.length > toks[0].length
+            nm = rest[toks[0].length:].trim
+          if r_class.is_some
+            db.subclasses[(r_class.unwrap, id)] = nm
+          else
+            db.devices[(vendor, id)] = nm
+    db
+
+  def h s:String -> String = _hex s
+
+  pub def vendor self v:String -> String
+    hv = _hex v
+    if let Some(n) = self.vendors.get hv
+      return n
+    "Device $hv"
+
+  pub def device self v:String d:String -> String
+    hv = _hex v
+    hd = _hex d
+    if let Some(n) = self.devices.get (hv, hd)
+      return n
+    "Device $hd"
+
+  pub def r_class self r_class:String -> String
+    c = _hex r_class
+    cc = if c.length >= 2 then c[0:2] else c
+    sc = if c.length >= 4 then c[2:4] else ""
+    if let Some(n) = self.subclasses.get (cc, sc)
+      return n
+    if let Some(n) = self.classes.get cc
+      return n
+    "Class $cc$sc"

@@ -1,0 +1,59 @@
+## `zbus` compatibility layer backed by BenLang's native libdbus (`dbus.ben`).
+import dbus
+import json
+import zvariant
+import zbus.message
+import zbus.names
+import zbus.fdo
+import zbus.blocking
+import zbus.blocking.connection
+import zbus.blocking.fdo
+
+pub enum Error
+  FDO(fdo.Error)
+  InputOutput(String)
+  MethodError(String, String)
+  Other(String)
+
+impl Error
+  pub def r_from e:String -> Error
+    Error.Other e
+
+  pub def to_string self -> String
+    match self
+      Error.FDO(f) -> f.to_string
+      Error.InputOutput(s) -> s
+      Error.MethodError(n, m) -> "$n: $m"
+      Error.Other(s) -> s
+
+pub struct MatchRule
+  kind: message.Type = message.Type.Signal
+  sender: String = ""
+  path: String = ""
+  interface: String = ""
+  member: String = ""
+
+pub struct MatchRuleBuilder
+  kind: message.Type = message.Type.Signal
+  sender: String = ""
+  path: String = ""
+  interface: String = ""
+  member: String = ""
+
+impl MatchRule
+  pub def builder -> MatchRuleBuilder
+    MatchRuleBuilder {}
+
+impl MatchRuleBuilder
+  pub def msg_type self t:message.Type -> MatchRuleBuilder
+    MatchRuleBuilder { kind: t, sender: self.sender, path: self.path, interface: self.interface, member: self.member }
+  pub def sender self s:String -> Result[MatchRuleBuilder, String]
+    Ok (MatchRuleBuilder { kind: self.kind, sender: s, path: self.path, interface: self.interface, member: self.member })
+  pub def path self p:String -> Result[MatchRuleBuilder, String]
+    Ok (MatchRuleBuilder { kind: self.kind, sender: self.sender, path: p, interface: self.interface, member: self.member })
+  pub def interface self i:String -> Result[MatchRuleBuilder, String]
+    Ok (MatchRuleBuilder { kind: self.kind, sender: self.sender, path: self.path, interface: i, member: self.member })
+  pub def member self m:String -> Result[MatchRuleBuilder, String]
+    Ok (MatchRuleBuilder { kind: self.kind, sender: self.sender, path: self.path, interface: self.interface, member: m })
+  pub def build self -> MatchRule
+    MatchRule { kind: self.kind, sender: self.sender, path: self.path, interface: self.interface, member: self.member }

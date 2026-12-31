@@ -1,0 +1,129 @@
+## AES-CBC with PKCS7 padding via OpenSSL EVP (real libcrypto FFI).
+import libc
+import ffi
+
+def _crypto -> i64
+  mut h: i64 = 0
+  unsafe
+    h = ffi.dlopen "libcrypto.so.3"
+    if h == 0
+      h = ffi.dlopen "libcrypto.so"
+  h
+
+def _aes_cbc key:Array[u8] iv:Array[u8] data:Array[u8] encrypt:bool -> Result[Array[u8], String]
+  lib = _crypto
+  if lib == 0
+    return Err "libcrypto unavailable"
+  if key.length != 16 and key.length != 32
+    return Err "AES key must be 16 or 32 bytes"
+  if iv.length != 16
+    return Err "AES IV must be 16 bytes"
+  mut out_bytes: Array[u8] = []
+  mut err = ""
+  unsafe
+    fn_ctx_new = ffi.dlsym lib "EVP_CIPHER_CTX_new"
+    fn_ctx_free = ffi.dlsym lib "EVP_CIPHER_CTX_free"
+    fn_enc_init = ffi.dlsym lib "EVP_EncryptInit_ex"
+    fn_enc_upd = ffi.dlsym lib "EVP_EncryptUpdate"
+    fn_enc_fin = ffi.dlsym lib "EVP_EncryptFinal_ex"
+    fn_dec_init = ffi.dlsym lib "EVP_DecryptInit_ex"
+    fn_dec_upd = ffi.dlsym lib "EVP_DecryptUpdate"
+    fn_dec_fin = ffi.dlsym lib "EVP_DecryptFinal_ex"
+    fn_aes128 = ffi.dlsym lib "EVP_aes_128_cbc"
+    fn_aes256 = ffi.dlsym lib "EVP_aes_256_cbc"
+    if fn_ctx_new == 0 or fn_enc_init == 0 or fn_dec_init == 0
+      err = "libcrypto EVP symbols missing"
+    else
+      ctx = ffi.call0 fn_ctx_new
+      cipher = if key.length == 16 then ffi.call0 fn_aes128 else ffi.call0 fn_aes256
+      kp = libc.bytes_to_ptr key
+      ivp = libc.bytes_to_ptr iv
+      inp = libc.bytes_to_ptr data
+      outcap = data.length + 32
+      outp = ffi.alloc outcap
+      lenp = ffi.alloc 8
+      ffi.write_i32 lenp 0 0
+      if ctx == 0 or cipher == 0 or outp == 0 or lenp == 0
+        err = "allocation failed"
+      else
+        if encrypt
+          rc_i = ffi.call5 fn_enc_init ctx cipher 0 kp ivp
+          if rc_i != 1
+            err = "EVP_EncryptInit_ex failed"
+          else
+            rc_u = ffi.call5 fn_enc_upd ctx outp lenp inp data.length
+            if rc_u != 1
+              err = "EVP_EncryptUpdate failed"
+            else
+              l1 = ffi.read_i32 lenp 0
+              finp = ffi.alloc 8
+              rc_f = ffi.call3 fn_enc_fin ctx (outp + l1) finp
+              l2 = if finp != 0 then ffi.read_i32 finp 0 else 0
+              if finp != 0
+                ffi.free finp
+              if rc_f != 1
+                err = "EVP_EncryptFinal_ex failed"
+              else
+                out_bytes = libc.ptr_to_bytes outp (l1 + l2)
+        else
+          rc_i = ffi.call5 fn_dec_init ctx cipher 0 kp ivp
+          if rc_i != 1
+            err = "EVP_DecryptInit_ex failed"
+          else
+            rc_u = ffi.call5 fn_dec_upd ctx outp lenp inp data.length
+            if rc_u != 1
+              err = "EVP_DecryptUpdate failed"
+            else
+              l1 = ffi.read_i32 lenp 0
+              finp = ffi.alloc 8
+              rc_f = ffi.call3 fn_dec_fin ctx (outp + l1) finp
+              l2 = if finp != 0 then ffi.read_i32 finp 0 else 0
+              if finp != 0
+                ffi.free finp
+              if rc_f != 1
+                err = "bad padding"
+              else
+                out_bytes = libc.ptr_to_bytes outp (l1 + l2)
+      if outp != 0
+        ffi.free outp
+      if lenp != 0
+        ffi.free lenp
+      if inp != 0
+        ffi.free inp
+      if kp != 0
+        ffi.free kp
+      if ivp != 0
+        ffi.free ivp
+      if ctx != 0 and fn_ctx_free != 0
+        ffi.call1 fn_ctx_free ctx
+  if not err.is_empty
+    return Err err
+  Ok out_bytes
+
+pub struct Encryptor
+  key: Array[u8]
+  iv: Array[u8]
+
+impl Encryptor
+  pub def new key:Array[u8] iv:Array[u8] -> Encryptor
+    Encryptor { key: key, iv: iv }
+
+  pub def encrypt_padded_vec_mut self data:Array[u8] -> Array[u8]
+    match _aes_cbc self.key self.iv data true
+      Ok(b) -> b
+      Err(_) -> []
+
+pub struct Decryptor
+  key: Array[u8]
+  iv: Array[u8]
+
+impl Decryptor
+  pub def new_from_slices key:Array[u8] iv:Array[u8] -> Result[Decryptor, String]
+    if key.length != 16 and key.length != 32
+      return Err "bad key length"
+    if iv.length != 16
+      return Err "bad iv length"
+    Ok (Decryptor { key: key, iv: iv })
+
+  pub def decrypt_padded_mut self data:Array[u8] -> Result[Array[u8], String]
+    _aes_cbc self.key self.iv data false

@@ -14,9 +14,12 @@ import string
 import sync
 import sys_io
 import sys_services
+import ui
+import ui_canvas
 import ui_core
 import ui_items
 import ui_js
+import ui_scene
 
 static mut G_REGISTERED: bool = false
 static mut G_SCREEN_W: f64 = 1440.0
@@ -25,7 +28,11 @@ static mut G_HEADLESS: bool = false
 static mut G_SHELL_DIR: String = ""
 static mut G_SELF_EXE: String = ""
 static mut G_ROOT_CONTENT: i64 = -1
+static mut G_QUICKSHELL_OBJ: i64 = -1
 static mut G_PRIMARY_SCREEN_OBJ: i64 = -1
+static mut G_LIVE_SCREEN_COUNT: i64 = 0
+static mut G_SCREEN_CACHE: Dict[String, i64] = Dict.new
+static mut G_LOCK_SURFACES: Array[i64] = []
 static mut G_LAST_CLOCK_SEC: i64 = -1
 static mut G_LAST_CLOCK_MIN: i64 = -1
 static mut G_LAYOUT_NEEDS_SYNC: bool = true
@@ -38,7 +45,11 @@ static mut G_VARIANTS: Array[i64] = []
 static mut G_LAZY: Array[i64] = []
 static mut G_CLOCKS: Array[i64] = []
 static mut G_SHADERS: Array[i64] = []
+static mut G_IPC_HANDLERS: Array[i64] = []
+static mut G_MONTH_GRIDS: Array[i64] = []
+static mut G_DOW_ROWS: Array[i64] = []
 static mut G_FILE_TEXTS: Dict[i64, String] = Dict.new
+static mut G_FILE_LOAD_GEN: Dict[i64, i64] = Dict.new
 static mut G_LAZY_DONE: Dict[String, bool] = Dict.new
 
 ## Cached icon theme roots and icon lookup table
@@ -403,6 +414,8 @@ def qs_exec_detached r:ui_js.HostReq -> ui_js.Val
 def _fileview_load obj:i64 -> ()
   if obj < 0 or not (ui_core.alive obj)
     return ()
+  prev_g = if G_FILE_LOAD_GEN.contains obj then G_FILE_LOAD_GEN[obj] else 0
+  G_FILE_LOAD_GEN[obj] = prev_g + 1
   p = ui_core.peek_str obj "path"
   if p.is_empty
     return ()
@@ -452,11 +465,24 @@ def fv_reload r:ui_js.HostReq -> ui_js.Val
   _fileview_load r.h
   U
 
+def _fileview_sync_watch obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  p = ui_core.peek_str obj "path"
+  w = ui_core.peek_bool obj "watchChanges"
+  sys_io.file_watch_sync obj p w
+
 def fv_complete obj:i64 -> ()
   _ = ui_core.connect obj "pathChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _fileview_sync_watch obj
     _fileview_load obj
     U
   ) false
+  _ = ui_core.connect obj "watchChangesChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _fileview_sync_watch obj
+    U
+  ) false
+  _fileview_sync_watch obj
   _fileview_load obj
 
 ## ── Process / StdioCollector / SplitParser ──────────────────────────────────
@@ -610,6 +636,7 @@ def session_lock_complete obj:i64 -> ()
     sys_services.session_lock_set obj true G_HEADLESS
 
 def session_lock_surface_init obj:i64 -> ()
+  G_LOCK_SURFACES.push obj
   ui_core.write_raw obj "visible" (B false)
   if not (ui_js.is_null G_PRIMARY_SCREEN)
     ui_core.write_raw obj "screen" G_PRIMARY_SCREEN
@@ -657,24 +684,30 @@ def _sync_variant obj:i64 -> ()
   ui_core.set_value obj "width" (N G_SCREEN_W)
   ui_core.set_value obj "height" (N G_SCREEN_H)
   if shown
+    mut vkids: Array[i64] = []
     for ch in ui_core.children_of obj
+      vkids.push ch
+    for ch in ui_core.OBJS[obj].data
+      if not (vkids.contains ch)
+        vkids.push ch
+    for ch in vkids
       if ui_core.alive ch
         if (ui_core.slot_of ch "modelData") >= 0
           cur = ui_core.peek ch "modelData"
-          if ui_js.is_undef cur or ui_js.is_null cur
+          if not (ui_js.is_undef first_val) and not (ui_core.same_value cur first_val)
             ui_core.set_value ch "modelData" first_val
 
 def _sync_lazy obj:i64 -> ()
   if obj < 0 or not (ui_core.alive obj)
     return ()
   act = ui_js.truthy (ui_core.peek obj "active")
-  if act and G_ROOT_CONTENT >= 0 and ui_core.OBJS[obj].vparent < 0
+  if G_HEADLESS and act and G_ROOT_CONTENT >= 0 and ui_core.OBJS[obj].vparent < 0
     ui_core.set_parent_item obj G_ROOT_CONTENT
     ui_core.set_value obj "z" (N 280.0)
   ui_core.set_value obj "visible" (B act)
   ui_core.set_value obj "width" (N G_SCREEN_W)
   ui_core.set_value obj "height" (N G_SCREEN_H)
-  chs = ui_core.children_of obj
+  chs = ui_core.OBJS[obj].data
   if act and chs.length > 0
     fw = chs[0]
     ui_core.set_value obj "item" (ui_js.ref fw)
@@ -685,10 +718,18 @@ def _sync_lazy obj:i64 -> ()
       cur_h = ui_core.peek_num fw "height"
       tw = if cur_w > 1.0 then cur_w else (if iw > 1.0 then iw else 920.0)
       th = if cur_h > 1.0 then cur_h else (if ih > 1.0 then ih else 640.0)
-      ui_core.set_value fw "width" (N tw)
-      ui_core.set_value fw "height" (N th)
-      ui_core.set_value fw "x" (N ((G_SCREEN_W - tw) * 0.5))
-      ui_core.set_value fw "y" (N ((G_SCREEN_H - th) * 0.5))
+      if cur_w <= 1.0
+        ui_core.set_value fw "width" (N tw)
+      if cur_h <= 1.0
+        ui_core.set_value fw "height" (N th)
+      if G_HEADLESS
+        ui_core.set_value fw "x" (N ((G_SCREEN_W - tw) * 0.5))
+        ui_core.set_value fw "y" (N ((G_SCREEN_H - th) * 0.5))
+      else
+        ui_core.write_raw fw "x" (N 0.0)
+        ui_core.write_raw fw "y" (N 0.0)
+        if ui_core.OBJS[fw].vparent >= 0
+          ui_core.set_parent_item fw -1
       ui_core.set_value fw "visible" (B true)
       ui_core.mark_layout_dirty
   else
@@ -769,24 +810,41 @@ def _sync_panel obj:i64 -> ()
     y = sh - mb - h
   else
     y = (sh - h) / 2.0
-  ui_core.write_raw obj "x" (N x)
-  ui_core.write_raw obj "y" (N y)
-  ui_core.write_raw obj "width" (N w)
-  ui_core.write_raw obj "height" (N h)
+  if G_HEADLESS
+    ui_core.write_raw obj "x" (N x)
+    ui_core.write_raw obj "y" (N y)
+    ui_core.write_raw obj "width" (N w)
+    ui_core.write_raw obj "height" (N h)
+  else
+    ui_core.write_raw obj "x" (N 0.0)
+    ui_core.write_raw obj "y" (N 0.0)
+    cur_w = ui_core.peek_num obj "width"
+    cur_h = ui_core.peek_num obj "height"
+    if not (a_left and a_right) or cur_w <= 0.5
+      ui_core.write_raw obj "width" (N w)
+    if not (a_top and a_bot) or cur_h <= 0.5
+      ui_core.write_raw obj "height" (N h)
   ## Keep closed BarPopups hidden and detached from parent layouts;
-  ## attach open BarPopups and Scope-wrapped PanelWindows to G_ROOT_CONTENT.
+  ## in headless mode attach open BarPopups and PanelWindows to G_ROOT_CONTENT;
+  ## in live SHELL_MODE each PanelWindow is its own Wayland surface so detach vparent.
   if ui_core.inherits obj "BarPopup"
     if ui_js.truthy (ui_core.peek obj "open")
       ui_core.write_raw obj "visible" (B true)
       ui_core.write_raw obj "painted" (B true)
-      if G_ROOT_CONTENT >= 0 and ui_core.OBJS[obj].vparent != G_ROOT_CONTENT
-        ui_core.set_parent_item obj G_ROOT_CONTENT
+      if G_HEADLESS
+        if G_ROOT_CONTENT >= 0 and ui_core.OBJS[obj].vparent != G_ROOT_CONTENT
+          ui_core.set_parent_item obj G_ROOT_CONTENT
+      elif ui_core.OBJS[obj].vparent >= 0
+        ui_core.set_parent_item obj -1
     else
       ui_core.write_raw obj "visible" (B false)
       if ui_core.OBJS[obj].vparent >= 0
         ui_core.set_parent_item obj -1
-  elif G_ROOT_CONTENT >= 0 and ui_core.OBJS[obj].vparent < 0
-    ui_core.set_parent_item obj G_ROOT_CONTENT
+  elif G_HEADLESS
+    if G_ROOT_CONTENT >= 0 and ui_core.OBJS[obj].vparent < 0
+      ui_core.set_parent_item obj G_ROOT_CONTENT
+  elif ui_core.OBJS[obj].vparent >= 0
+    ui_core.set_parent_item obj -1
   ## Z-order from WlrLayershell.layer + namespace
   att = ui_core.attached_opt obj "WlrLayershell"
   mut z = 50.0
@@ -837,6 +895,267 @@ def shader_init obj:i64 -> ()
   G_SHADERS.push obj
   ui_core.write_raw obj "color" (ui_js.color 0)
 
+def _clamp_u8 v:i64 -> i64
+  if v < 0
+    return 0
+  if v > 255
+    return 255
+  v
+
+def _shader_parent_icon_src item:i64 -> String
+  p = ui_js.get (ui_js.ref item) "parent"
+  if not (ui_js.is_ref p)
+    return ""
+  ph = ui_js.raw_ref p
+  if ph < 0 or not (ui_core.alive ph)
+    return ""
+  src = ui_core.peek_str ph "source"
+  if not src.is_empty
+    return src
+  nm = ui_core.peek_str ph "name"
+  if not nm.is_empty
+    return _resolve_icon_path nm
+  ""
+
+def _paint_glass_shader item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
+  mut px = sx
+  mut py = sy
+  mut pw = w
+  mut ph = h
+  pane_v = ui_core.peek item "pane"
+  if ui_js.is_obj pane_v
+    ox = ui_js.to_num (ui_js.get pane_v "x")
+    oy = ui_js.to_num (ui_js.get pane_v "y")
+    ow = ui_js.to_num (ui_js.get pane_v "width")
+    oh = ui_js.to_num (ui_js.get pane_v "height")
+    if ow > 0.5 and oh > 0.5
+      px = sx + ox
+      py = sy + oy
+      pw = ow
+      ph = oh
+  else
+    p = ui_js.get (ui_js.ref item) "parent"
+    if ui_js.is_ref p
+      ph_obj = ui_js.raw_ref p
+      if ph_obj >= 0 and (ui_core.alive ph_obj) and (ui_core.inherits ph_obj "GlassFrame")
+        sp = ui_core.peek_num ph_obj "shadowPad"
+        gw = ui_core.peek_num ph_obj "width"
+        gh = ui_core.peek_num ph_obj "height"
+        if gw > 0.5 and gh > 0.5
+          px = sx + sp
+          py = sy + sp
+          pw = gw
+          ph = gh
+  if pw < 1.0 or ph < 1.0
+    return ()
+  rad = ui_core.peek_num item "radius"
+  ix = px as i64
+  iy = py as i64
+  iw = pw as i64
+  ih = ph as i64
+  mut irad = rad as i64
+  max_r = (if iw < ih then iw else ih) / 2
+  if irad > max_r
+    irad = max_r
+  if irad < 0
+    irad = 0
+
+  ## 1. Soft drop shadow
+  sh_v = ui_core.peek item "shadowColor"
+  sh_argb = ui_js.to_argb sh_v
+  sh_a = ui_js.color_a sh_argb
+  if sh_a > 2
+    sh_blur = ui_core.peek_num item "shadowBlur"
+    sh_y = ui_core.peek_num item "shadowY"
+    spread = if sh_blur > 2.0 then (sh_blur as i64) else 12
+    sy_off = sh_y as i64
+    ui.ui_fill_shadow_color cid ix (iy + sy_off) iw ih irad spread (ui_js.color_r sh_argb) (ui_js.color_g sh_argb) (ui_js.color_b sh_argb) (_clamp_u8 sh_a)
+
+  ## 2. Frosted glass body (uses BenUI native glass / backdrop blur)
+  mut tint_v = ui_core.peek item "tint"
+  if ui_js.is_undef tint_v or ui_js.is_null tint_v
+    p2 = ui_js.get (ui_js.ref item) "parent"
+    if ui_js.is_ref p2
+      ph2 = ui_js.raw_ref p2
+      if ph2 >= 0 and (ui_core.alive ph2)
+        tint_v = ui_core.peek ph2 "tint"
+  argb = ui_js.to_argb tint_v
+  r = ui_js.color_r argb
+  g = ui_js.color_g argb
+  b = ui_js.color_b argb
+  a0 = ui_js.color_a argb
+  a = if a0 < 16 then 168 else a0
+  dark = (ui_core.peek_num item "dark") >= 0.5
+  ui.ui_fill_glass cid ix iy iw ih irad r g b a dark
+
+  ## 3. Upper sheen gradient (when sheen > 0)
+  sheen = ui_core.peek_num item "sheen"
+  if sheen > 0.01 and ih > 4
+    sa = _clamp_u8 ((sheen * (if dark then 70.0 else 110.0)) as i64)
+    sh_h = ih / 2
+    if sh_h >= 2
+      ui.ui_fill_gradient cid ix iy iw sh_h irad 255 255 255 sa 255 255 255 0 true
+
+  ## 4. Subtle inner edge glow (lensing)
+  glow = ui_core.peek_num item "glow"
+  if glow > 0.01 and iw > 6 and ih > 6
+    ga = _clamp_u8 ((glow * (if dark then 55.0 else 80.0)) as i64)
+    ui.ui_stroke_rect cid (ix + 1) (iy + 1) (iw - 2) (ih - 2) (if irad > 1 then irad - 1 else 0) 255 255 255 ga
+
+  ## 5. Specular rim & hairline outline
+  rim = ui_core.peek_num item "rim"
+  outline = ui_core.peek_num item "outline"
+  if rim > 0.01 or outline > 0.01
+    ra = _clamp_u8 (((if rim > 0.01 then rim * 140.0 else 44.0) + (if outline > 0.01 then 24.0 else 0.0)) as i64)
+    if dark
+      ui.ui_stroke_rect cid ix iy iw ih irad 255 255 255 ra
+    else
+      ui.ui_stroke_rect cid ix iy iw ih irad 0 0 0 (_clamp_u8 (ra / 3))
+
+def _gpu_fill_circle cid:i64 cx:f64 cy:f64 rad:f64 r:i64 g:i64 b:i64 a:i64 -> ()
+  d = (rad * 2.0) as i64
+  if d < 2 or a <= 0
+    return ()
+  ui.ui_fill_rect cid ((cx - rad) as i64) ((cy - rad) as i64) d d (d / 2) r g b a
+
+def _gpu_stroke_ring cid:i64 cx:f64 cy:f64 rad:f64 bw:f64 r:i64 g:i64 b:i64 a:i64 -> ()
+  mut layers = (bw as i64)
+  if layers < 1
+    layers = 1
+  if layers > 6
+    layers = 6
+  mut k: i64 = 0
+  while k < layers
+    rk = rad - (k as f64)
+    d = (rk * 2.0) as i64
+    if d >= 2
+      ui.ui_stroke_rect cid ((cx - rk) as i64) ((cy - rk) as i64) d d (d / 2) r g b a
+    k += 1
+
+def _paint_siri_shader item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
+  if w < 2.0 or h < 2.0
+    return ()
+  t = ui_core.peek_num item "time"
+  lvl = ui_core.peek_num item "level"
+  rad = ui_core.peek_num item "radius"
+  bw0 = ui_core.peek_num item "bandWidth"
+  thinking = ui_core.peek_num item "thinking"
+  op = ui_core.peek_num item "opacity"
+  if op <= 0.01
+    return ()
+  bw = if bw0 > 1.0 then bw0 else 8.0
+  amp = 0.35 + (if lvl > 0.0 then (if lvl > 1.0 then 1.0 else lvl) else 0.0) * 0.65
+  spd = if thinking > 0.5 then 2.4 else 1.1
+  ph = t * spd
+  ## Animated Apple-Intelligence-style palette cycling (cyan / magenta / violet / orange)
+  r0 = _clamp_u8 ((155.0 + 95.0 * (math.sin ph)) as i64)
+  g0 = _clamp_u8 ((115.0 + 95.0 * (math.sin (ph + 2.094))) as i64)
+  b0 = _clamp_u8 ((205.0 + 50.0 * (math.sin (ph + 4.188))) as i64)
+  r1 = _clamp_u8 ((165.0 + 85.0 * (math.sin (ph + 1.57))) as i64)
+  g1 = _clamp_u8 ((125.0 + 85.0 * (math.sin (ph + 3.66))) as i64)
+  b1 = _clamp_u8 ((215.0 + 40.0 * (math.sin (ph + 5.75))) as i64)
+  ix = sx as i64
+  iy = sy as i64
+  iw = w as i64
+  ih = h as i64
+  irad = rad as i64
+  ## Circular orb when radius ~= width/2 and square
+  is_orb = (math.abs (w - h)) < 4.0 and rad >= (w * 0.42)
+  if is_orb
+    cx = sx + w * 0.5
+    cy = sy + h * 0.5
+    a_outer = _clamp_u8 ((150.0 * amp * op) as i64)
+    a_inner = _clamp_u8 ((220.0 * amp * op) as i64)
+    _gpu_stroke_ring cid cx cy (w * 0.46) (bw * 0.9) r0 g0 b0 a_outer
+    _gpu_stroke_ring cid cx cy (w * 0.40) (bw * 0.55) r1 g1 b1 a_inner
+  else
+    mut step: i64 = 0
+    while step < 3
+      inset = step * 3
+      sw_i = iw - inset * 2
+      sh_i = ih - inset * 2
+      if sw_i > 4 and sh_i > 4
+        fade = 1.0 - ((step as f64) * 0.30)
+        al = _clamp_u8 ((175.0 * amp * op * fade) as i64)
+        cr = if step % 2 == 0 then r0 else r1
+        cg = if step % 2 == 0 then g0 else g1
+        cb = if step % 2 == 0 then b0 else b1
+        rr = if irad > inset then irad - inset else 0
+        ui.ui_stroke_rect cid (ix + inset) (iy + inset) sw_i sh_i rr cr cg cb al
+        if step == 0 and sw_i > 6 and sh_i > 6
+          ui.ui_stroke_rect cid (ix + inset + 1) (iy + inset + 1) (sw_i - 2) (sh_i - 2) (if rr > 1 then rr - 1 else 0) cr cg cb al
+      step += 1
+
+def _paint_wallpaper_shader frag:String item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
+  if w < 2.0 or h < 2.0
+    return ()
+  ix = sx as i64
+  iy = sy as i64
+  iw = w as i64
+  ih = h as i64
+  t = (ui_core.peek_num item "time") + (ui_core.peek_num item "u_time")
+  lf = frag.to_lower
+  if lf.contains "aurora"
+    ui.ui_fill_gradient cid ix iy iw ih 0 8 16 34 255 12 36 56 255 true
+    cx1 = sx + w * (0.30 + 0.10 * (math.sin (t * 0.25)))
+    cy1 = sy + h * 0.32
+    cx2 = sx + w * (0.72 + 0.08 * (math.cos (t * 0.20)))
+    cy2 = sy + h * 0.48
+    _gpu_fill_circle cid cx1 cy1 (w * 0.34) 24 210 155 72
+    _gpu_fill_circle cid cx2 cy2 (w * 0.30) 90 120 245 64
+    _gpu_fill_circle cid (sx + w * 0.52) (sy + h * 0.24) (w * 0.22) 70 235 190 54
+  elif lf.contains "dunes"
+    ui.ui_fill_gradient cid ix iy iw ih 0 28 22 48 255 196 112 72 255 true
+    _gpu_fill_circle cid (sx + w * 0.72) (sy + h * 0.28) (w * 0.16) 255 204 128 86
+    ui.ui_fill_gradient cid ix (iy + (ih * 55 / 100)) iw (ih * 45 / 100) 0 158 78 56 235 44 24 38 255 true
+  elif lf.contains "liquid"
+    ui.ui_fill_gradient cid ix iy iw ih 0 14 24 58 255 22 68 118 255 true
+    cx1 = sx + w * (0.35 + 0.12 * (math.sin (t * 0.3)))
+    cy1 = sy + h * (0.45 + 0.08 * (math.cos (t * 0.25)))
+    cx2 = sx + w * (0.68 + 0.10 * (math.cos (t * 0.28)))
+    cy2 = sy + h * (0.58 + 0.08 * (math.sin (t * 0.22)))
+    _gpu_fill_circle cid cx1 cy1 (w * 0.32) 56 178 248 92
+    _gpu_fill_circle cid cx2 cy2 (w * 0.28) 128 102 246 86
+  elif lf.contains "nebula"
+    ui.ui_fill_gradient cid ix iy iw ih 0 10 8 26 255 28 14 48 255 true
+    _gpu_fill_circle cid (sx + w * 0.34) (sy + h * 0.42) (w * 0.30) 176 58 214 78
+    _gpu_fill_circle cid (sx + w * 0.66) (sy + h * 0.52) (w * 0.28) 64 148 245 72
+    _gpu_fill_circle cid (sx + w * 0.50) (sy + h * 0.36) (w * 0.18) 244 108 168 62
+  else
+    ui.ui_fill_gradient cid ix iy iw ih 0 18 24 38 255 32 46 72 255 true
+
+def _paint_icon_shader item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
+  src = _shader_parent_icon_src item
+  if src.is_empty or w < 1.0 or h < 1.0
+    return ()
+  op_f = ui_core.peek_num item "opacity"
+  op = _clamp_u8 ((if op_f > 0.0 then op_f * 255.0 else 255.0) as i64)
+  ui.ui_draw_image_ex cid src (sx as i64) (sy as i64) (w as i64) (h as i64) 1 0 op
+
+def _paint_shader_effect item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
+  if item < 0 or not (ui_core.alive item) or w < 0.5 or h < 0.5
+    return ()
+  frag = ui_core.peek_str item "fragmentShader"
+  lf = frag.to_lower
+  if lf.contains "glass.frag"
+    _paint_glass_shader item cid sx sy w h
+    return ()
+  if lf.contains "siri.frag"
+    _paint_siri_shader item cid sx sy w h
+    return ()
+  if lf.contains "monoicon.frag" or lf.contains "trayicon.frag"
+    _paint_icon_shader item cid sx sy w h
+    return ()
+  if lf.contains "aurora" or lf.contains "dunes" or lf.contains "liquid" or lf.contains "nebula" or lf.contains ".qsb" or lf.contains ".frag"
+    _paint_wallpaper_shader frag item cid sx sy w h
+    return ()
+  ## Fallback: check if parent is GlassFrame
+  p = ui_js.get (ui_js.ref item) "parent"
+  if ui_js.is_ref p
+    ph = ui_js.raw_ref p
+    if ph >= 0 and (ui_core.alive ph) and (ui_core.inherits ph "GlassFrame")
+      _paint_glass_shader item cid sx sy w h
+
 def _sync_shader obj:i64 -> ()
   if obj < 0 or not (ui_core.alive obj)
     return ()
@@ -845,27 +1164,14 @@ def _sync_shader obj:i64 -> ()
     return ()
   ph = ui_js.raw_ref p
   if ph >= 0 and (ui_core.alive ph) and (ui_core.inherits ph "GlassFrame")
-    tint_v = ui_core.peek ph "tint"
-    rad = ui_core.peek_num obj "radius"
+    sp = ui_core.peek_num ph "shadowPad"
     pw = ui_core.peek_num ph "width"
     phh = ui_core.peek_num ph "height"
-    argb = ui_js.to_argb tint_v
-    a0 = ui_js.color_a argb
-    a = if a0 < 120 then 168 else a0
-    r = ui_js.color_r argb
-    g = ui_js.color_g argb
-    b = ui_js.color_b argb
-    col = (a * 16777216) + (r * 65536) + (g * 256) + b
-    ui_core.write_raw obj "x" (N 0.0)
-    ui_core.write_raw obj "y" (N 0.0)
-    ui_core.write_raw obj "width" (N pw)
-    ui_core.write_raw obj "height" (N phh)
-    ui_core.write_raw obj "color" (ui_js.color col)
-    ui_core.write_raw obj "radius" (N rad)
-    bdr = ui_core.peek_ref obj "border"
-    if bdr >= 0
-      ui_core.write_raw bdr "color" (ui_js.color (ui_js.parse_color "#38ffffff"))
-      ui_core.write_raw bdr "width" (N 1.0)
+    if pw > 0.5 and phh > 0.5
+      ui_core.write_raw obj "x" (N (-sp))
+      ui_core.write_raw obj "y" (N (-sp))
+      ui_core.write_raw obj "width" (N (pw + 2.0 * sp))
+      ui_core.write_raw obj "height" (N (phh + 2.0 * sp))
 
 def _sync_script_model obj:i64 -> ()
   if obj < 0 or not (ui_core.alive obj)
@@ -951,15 +1257,430 @@ def floating_init obj:i64 -> ()
   ui_core.write_raw obj "visible" (B false)
   ui_core.write_raw obj "z" (N 300.0)
 
+def _popup_update_anchor _c:ui_js.Call -> ui_js.Val
+  G_LAYOUT_NEEDS_SYNC = true
+  ui_core.mark_layout_dirty
+  U
+
 def popup_init obj:i64 -> ()
   G_POPUPS.push obj
   ui_core.write_raw obj "visible" (B false)
   ui_core.write_raw obj "z" (N 350.0)
-  anc = ui_js.obj_of ["window", "edges", "gravity", "adjustment", "rect"] [
+  upd_fn = ui_js.fun "updateAnchor" _popup_update_anchor
+  anc = ui_js.obj_of ["window", "edges", "gravity", "adjustment", "rect", "margins", "updateAnchor"] [
     NL, (N 0.0), (N 0.0), (N 0.0),
-    (ui_js.obj_of ["x", "y", "width", "height"] [(N 0.0), (N 0.0), (N 0.0), (N 0.0)])
+    (ui_js.obj_of ["x", "y", "width", "height"] [(N 0.0), (N 0.0), (N 0.0), (N 0.0)]),
+    (ui_js.obj_of ["left", "right", "top", "bottom"] [(N 0.0), (N 0.0), (N 0.0), (N 0.0)]),
+    upd_fn
   ]
   ui_core.write_raw obj "anchor" anc
+
+## ── IpcHandler server dispatch ──────────────────────────────────────────────
+
+def ipc_handler_init obj:i64 -> ()
+  G_IPC_HANDLERS.push obj
+
+pub def start_ipc_server -> bool
+  sys_io.ipc_start_server
+
+pub def stop_ipc_server -> ()
+  sys_io.ipc_stop_server
+
+def _ipc_parse_arg s:String -> ui_js.Val
+  if s == "true"
+    return B true
+  if s == "false"
+    return B false
+  ## Parse canonical decimal/integer numbers (avoid leading-zero strings like "007")
+  n = s.length
+  if n > 0
+    mut i: i64 = 0
+    if (str_byte_at s 0) == 45
+      i = 1
+    if i < n
+      b0 = str_byte_at s i
+      mut ok_num = b0 >= 48 and b0 <= 57
+      if ok_num and b0 == 48 and (i + 1) < n and (str_byte_at s (i + 1)) != 46
+        ok_num = false
+      mut seen_dot = false
+      mut j = i + 1
+      while ok_num and j < n
+        bj = str_byte_at s j
+        if bj == 46
+          if seen_dot or (j + 1) >= n
+            ok_num = false
+          seen_dot = true
+        elif bj < 48 or bj > 57
+          ok_num = false
+        j += 1
+      if ok_num
+        if let Some(fv) = s.parse[f64].ok
+          return N fv
+  S s
+
+def _ipc_handler_methods h:i64 -> Array[String]
+  mut out: Array[String] = []
+  if h < 0 or not (ui_core.alive h)
+    return out
+  e = ui_core.OBJS[h].ext_id
+  if e >= 0
+    for k in ui_core.OBJ_EXTS[e].methods.keys
+      out.push k
+  out
+
+def _ipc_val_to_reply v:ui_js.Val -> String
+  if ui_js.is_undef v or ui_js.is_null v
+    return "{\"ok\":true,\"kind\":\"void\",\"value\":null}"
+  match v
+    ui_js.Val.Bool b ->
+      return json.stringify (json.from_entries [
+        ("ok", json.from_bool true),
+        ("kind", json.from_str "bool"),
+        ("value", json.from_bool b)
+      ])
+    _ -> ()
+  if ui_js.is_num v
+    nv = ui_js.to_num v
+    iv = nv as i64
+    if (iv as f64) == nv
+      return json.stringify (json.from_entries [
+        ("ok", json.from_bool true),
+        ("kind", json.from_str "num"),
+        ("value", json.from_i64 iv)
+      ])
+    return json.stringify (json.from_entries [
+      ("ok", json.from_bool true),
+      ("kind", json.from_str "num"),
+      ("value", json.from_f64 nv)
+    ])
+  if ui_js.is_str v
+    return json.stringify (json.from_entries [
+      ("ok", json.from_bool true),
+      ("kind", json.from_str "str"),
+      ("value", json.from_str (ui_js.to_str v))
+    ])
+  js_s = ui_js.to_str (ui_js.json_stringify v)
+  json.stringify (json.from_entries [
+    ("ok", json.from_bool true),
+    ("kind", json.from_str "json"),
+    ("value", json.from_str js_s)
+  ])
+
+def _handle_ipc_req req:sys_io.IpcReq -> ()
+  if req.op == "show"
+    mut tmap: Dict[String, Array[String]] = Dict.new
+    for h in G_IPC_HANDLERS
+      if not (ui_core.alive h)
+        continue
+      if not (ui_js.truthy (ui_core.read h "enabled"))
+        continue
+      tgt = ui_js.to_str (ui_core.read h "target")
+      if tgt.is_empty
+        continue
+      ms = _ipc_handler_methods h
+      if tmap.contains tgt
+        mut prev = tmap[tgt]
+        for m in ms
+          if not (prev.contains m)
+            prev.push m
+        tmap[tgt] = prev
+      else
+        tmap[tgt] = ms
+    mut entries: Array[(String, json.Json)] = []
+    for k in tmap.keys
+      mut arr_j: Array[json.Json] = []
+      for m in tmap[k]
+        arr_j.push (json.from_str m)
+      entries.push (k, json.from_array arr_j)
+    rep = json.stringify (json.from_entries [
+      ("ok", json.from_bool true),
+      ("targets", json.from_entries entries)
+    ])
+    req.reply_ch.send rep
+    return ()
+  if req.op == "call"
+    mut found_h: i64 = -1
+    for h in G_IPC_HANDLERS
+      if not (ui_core.alive h)
+        continue
+      if not (ui_js.truthy (ui_core.read h "enabled"))
+        continue
+      tgt = ui_js.to_str (ui_core.read h "target")
+      if tgt != req.target
+        continue
+      e = ui_core.OBJS[h].ext_id
+      if e >= 0 and ui_core.OBJ_EXTS[e].methods.contains req.method
+        found_h = h
+        break
+    if found_h < 0
+      rep = json.stringify (json.from_entries [
+        ("ok", json.from_bool false),
+        ("error", json.from_str "no enabled IPC target '${req.target}' with method '${req.method}'")
+      ])
+      req.reply_ch.send rep
+      return ()
+    mut js_args: Array[ui_js.Val] = []
+    for a in req.args
+      js_args.push (_ipc_parse_arg a)
+    res = ui_js.call_method (ui_js.ref found_h) req.method js_args
+    G_LAYOUT_NEEDS_SYNC = true
+    ui_core.mark_layout_dirty
+    req.reply_ch.send (_ipc_val_to_reply res)
+    return ()
+  req.reply_ch.send "{\"ok\":false,\"error\":\"unsupported IPC op\"}"
+
+## ── QsMenuOpener ────────────────────────────────────────────────────────────
+
+def _sync_menu_opener obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  mv = ui_core.peek obj "menu"
+  if ui_js.is_obj mv
+    bn = ui_js.to_str (ui_js.get mv "busName")
+    mp = ui_js.to_str (ui_js.get mv "menuPath")
+    pid = ui_js.to_i64 (ui_js.get mv "parentId")
+    sys_services.dbusmenu_open obj bn mp pid G_HEADLESS
+  else
+    ui_core.set_value obj "children" (ui_js.obj_of ["values"] [(ui_js.arr [])])
+
+def menu_opener_complete obj:i64 -> ()
+  _ = ui_core.connect obj "menuChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _sync_menu_opener obj
+    U
+  ) false
+  _sync_menu_opener obj
+
+## ── DayOfWeekRow & MonthGrid ────────────────────────────────────────────────
+
+def _locale_monday_first loc:ui_js.Val -> bool
+  if ui_js.is_obj loc
+    nm = (ui_js.to_str (ui_js.get loc "name")).to_lower
+    if nm.starts_with "en_us" or nm.starts_with "en-us"
+      return false
+    if not nm.is_empty
+      return true
+  true
+
+def _days_in_month year:i64 month0:i64 -> i64
+  m = month0 + 1
+  if m == 1 or m == 3 or m == 5 or m == 7 or m == 8 or m == 10 or m == 12
+    return 31
+  if m == 4 or m == 6 or m == 9 or m == 11
+    return 30
+  leap = ((year % 4) == 0 and (year % 100) != 0) or ((year % 400) == 0)
+  if leap then 29 else 28
+
+def _civil_to_days y:i64 m1:i64 d:i64 -> i64
+  yr = if m1 <= 2 then y - 1 else y
+  era = (if yr >= 0 then yr else yr - 399) / 400
+  yoe = yr - era * 400
+  mp = if m1 > 2 then m1 - 3 else m1 + 9
+  doy = (153 * mp + 2) / 5 + d - 1
+  doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  era * 146097 + doe - 719468
+
+def _date_for_ymd y:i64 month0:i64 day:i64 -> ui_js.Val
+  days = _civil_to_days y (month0 + 1) day
+  ## Noon UTC avoids timezone day-boundary drift across all offsets (-11..+12)
+  ms = (days * 86400 + 43200) * 1000
+  ui_js.new_date (ms as f64)
+
+def _clear_visual_children parent:i64 -> ()
+  chs = ui_core.children_of parent
+  for ch in chs
+    if ui_core.alive ch
+      ui_core.set_parent_item ch -1
+      ui_core.destroy ch
+
+def _layout_dow_row obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  chs = ui_core.children_of obj
+  if chs.length == 0
+    return ()
+  mut w = ui_core.peek_num obj "width"
+  if w < 7.0
+    w = ui_core.peek_num obj "implicitWidth"
+  if w < 7.0
+    w = 238.0
+  cell_w = w / 7.0
+  mut max_h = 20.0
+  mut i: i64 = 0
+  while i < chs.length
+    ch = chs[i]
+    if ui_core.alive ch
+      ih = ui_core.peek_num ch "implicitHeight"
+      if ih > max_h
+        max_h = ih
+    i += 1
+  i = 0
+  while i < chs.length
+    ch = chs[i]
+    if ui_core.alive ch
+      ui_core.write_raw ch "x" (N ((i as f64) * cell_w))
+      ui_core.write_raw ch "y" (N 0.0)
+      ui_core.write_raw ch "width" (N cell_w)
+      ui_core.write_raw ch "height" (N max_h)
+    i += 1
+  ui_core.write_raw obj "implicitHeight" (N max_h)
+  cur_h = ui_core.peek_num obj "height"
+  if cur_h < 1.0
+    ui_core.write_raw obj "height" (N max_h)
+
+def _rebuild_dow_row obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  del = ui_core.peek obj "delegate"
+  if ui_core.comp_of del < 0
+    return ()
+  _clear_visual_children obj
+  mon_first = _locale_monday_first (ui_core.peek obj "locale")
+  shorts = if mon_first then ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] else ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+  narrows = if mon_first then ["M", "T", "W", "T", "F", "S", "S"] else ["S", "M", "T", "W", "T", "F", "S"]
+  longs = if mon_first then ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] else ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+  mut i: i64 = 0
+  while i < 7
+    en = ["index", "shortName", "narrowName", "longName", "modelData"]
+    ev = [N (i as f64), S shorts[i], S narrows[i], S longs[i], S shorts[i]]
+    inst = ui_core.instantiate del obj U en ev
+    if inst >= 0
+      ui_core.set_required inst en ev
+      ui_core.set_parent_item inst obj
+    i += 1
+  _layout_dow_row obj
+  ui_core.mark_layout_dirty
+
+def dow_row_complete obj:i64 -> ()
+  G_DOW_ROWS.push obj
+  _ = ui_core.connect obj "localeChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _rebuild_dow_row obj
+    U
+  ) false
+  _ = ui_core.connect obj "delegateChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _rebuild_dow_row obj
+    U
+  ) false
+  _ = ui_core.connect obj "widthChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _layout_dow_row obj
+    U
+  ) false
+  _rebuild_dow_row obj
+
+def _layout_month_grid obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  chs = ui_core.children_of obj
+  if chs.length == 0
+    return ()
+  mut w = ui_core.peek_num obj "width"
+  if w < 7.0
+    w = ui_core.peek_num obj "implicitWidth"
+  if w < 7.0
+    w = 238.0
+  mut h = ui_core.peek_num obj "height"
+  if h < 6.0
+    h = ui_core.peek_num obj "implicitHeight"
+  if h < 6.0
+    h = 204.0
+  cw = w / 7.0
+  ch_h = h / 6.0
+  mut i: i64 = 0
+  while i < chs.length and i < 42
+    c = chs[i]
+    if ui_core.alive c
+      col = i % 7
+      row = i / 7
+      ui_core.write_raw c "x" (N ((col as f64) * cw))
+      ui_core.write_raw c "y" (N ((row as f64) * ch_h))
+      ui_core.write_raw c "width" (N cw)
+      ui_core.write_raw c "height" (N ch_h)
+    i += 1
+
+def _rebuild_month_grid obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  del = ui_core.peek obj "delegate"
+  if ui_core.comp_of del < 0
+    return ()
+  _clear_visual_children obj
+  now_dt = datetime.now_local
+  mut year = ui_js.to_i64 (ui_core.read obj "year")
+  if year <= 0
+    year = now_dt.year
+  mut month0 = ui_js.to_i64 (ui_core.read obj "month")
+  if month0 < 0 or month0 > 11
+    month0 = now_dt.month - 1
+  mon_first = _locale_monday_first (ui_core.peek obj "locale")
+  first_days = _civil_to_days year (month0 + 1) 1
+  ## 1970-01-01 was Thursday (iso=4, sun0=4)
+  wd_sun0 = ((first_days + 4) % 7 + 7) % 7
+  lead = if mon_first then ((wd_sun0 + 6) % 7) else wd_sun0
+  prev_y = if month0 == 0 then year - 1 else year
+  prev_m0 = if month0 == 0 then 11 else month0 - 1
+  prev_dim = _days_in_month prev_y prev_m0
+  cur_dim = _days_in_month year month0
+  next_y = if month0 == 11 then year + 1 else year
+  next_m0 = if month0 == 11 then 0 else month0 + 1
+  ty = now_dt.year
+  tm0 = now_dt.month - 1
+  td = now_dt.day
+  mut i: i64 = 0
+  while i < 42
+    mut cy = year
+    mut cm0 = month0
+    mut cd = 1
+    if i < lead
+      cy = prev_y
+      cm0 = prev_m0
+      cd = prev_dim - lead + i + 1
+    elif i < lead + cur_dim
+      cd = i - lead + 1
+    else
+      cy = next_y
+      cm0 = next_m0
+      cd = i - lead - cur_dim + 1
+    is_today = (cy == ty) and (cm0 == tm0) and (cd == td)
+    dval = _date_for_ymd cy cm0 cd
+    m_obj = ui_js.obj_of ["date", "day", "month", "year", "today"] [
+      dval, (N (cd as f64)), (N (cm0 as f64)), (N (cy as f64)), (B is_today)
+    ]
+    en = ["index", "model", "modelData"]
+    ev = [N (i as f64), m_obj, m_obj]
+    inst = ui_core.instantiate del obj U en ev
+    if inst >= 0
+      ui_core.set_required inst en ev
+      ui_core.set_parent_item inst obj
+    i += 1
+  _layout_month_grid obj
+  ui_core.mark_layout_dirty
+
+def month_grid_complete obj:i64 -> ()
+  G_MONTH_GRIDS.push obj
+  _ = ui_core.connect obj "monthChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _rebuild_month_grid obj
+    U
+  ) false
+  _ = ui_core.connect obj "yearChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _rebuild_month_grid obj
+    U
+  ) false
+  _ = ui_core.connect obj "localeChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _rebuild_month_grid obj
+    U
+  ) false
+  _ = ui_core.connect obj "delegateChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _rebuild_month_grid obj
+    U
+  ) false
+  _ = ui_core.connect obj "widthChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _layout_month_grid obj
+    U
+  ) false
+  _ = ui_core.connect obj "heightChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _layout_month_grid obj
+    U
+  ) false
+  _rebuild_month_grid obj
 
 ## ── SystemClock ─────────────────────────────────────────────────────────────
 
@@ -1067,6 +1788,95 @@ pub def on_window_resize win:i64 -> ()
   sync_layout
   ui_core.mark_layout_dirty
 
+pub def primary_screen_w -> f64 = G_SCREEN_W
+pub def primary_screen_h -> f64 = G_SCREEN_H
+
+def _sync_primary_from_screens -> ()
+  if G_QUICKSHELL_OBJ < 0 or not (ui_core.alive G_QUICKSHELL_OBJ)
+    return ()
+  sv = ui_core.peek G_QUICKSHELL_OBJ "screens"
+  if not (ui_js.is_arr sv)
+    return ()
+  items = (ui_js.arr_ptr sv).items
+  G_LIVE_SCREEN_COUNT = items.length
+  mut i: i64 = 0
+  while i < items.length
+    if ui_js.is_ref items[i]
+      sh = ui_js.raw_ref items[i]
+      if sh >= 0 and (ui_core.alive sh)
+        nm = ui_core.peek_str sh "name"
+        if not nm.is_empty
+          G_SCREEN_CACHE[nm] = sh
+        if i == 0
+          G_PRIMARY_SCREEN_OBJ = sh
+          G_PRIMARY_SCREEN = ui_js.ref sh
+          ui_core.set_extra ui_core.root_ctx "modelData" G_PRIMARY_SCREEN
+          sw0 = ui_core.peek_num sh "width"
+          sh0 = ui_core.peek_num sh "height"
+          if sw0 > 0.5
+            G_SCREEN_W = sw0
+          if sh0 > 0.5
+            G_SCREEN_H = sh0
+    i += 1
+  G_LAYOUT_NEEDS_SYNC = true
+
+pub def sync_outputs_from_wayland -> bool
+  if G_HEADLESS
+    return false
+  if G_QUICKSHELL_OBJ < 0 or not (ui_core.alive G_QUICKSHELL_OBJ)
+    return false
+  if ui.output_count <= 0
+    _ = ui.wl_connect_only
+  cnt = ui.output_count
+  if cnt <= 0
+    return false
+  mut scr_vals: Array[ui_js.Val] = []
+  mut i: i64 = 0
+  while i < cnt
+    raw_nm = ui.output_name i
+    nm = if not raw_nm.is_empty then raw_nm else "WL-${i + 1}"
+    ow = math.max_i64 1 (ui.output_w i)
+    oh = math.max_i64 1 (ui.output_h i)
+    ox = ui.output_x i
+    oy = ui.output_y i
+    osc = math.max_i64 1 (ui.output_scale i)
+    rf = ui.output_refresh_mhz i
+    hz = if rf > 0 then (rf as f64) / 1000.0 else 60.0
+    omk = ui.output_make i
+    omo = ui.output_model i
+    ods = ui.output_desc i
+    wl_id = ui.output_wl_id i
+    mut sobj: i64 = -1
+    if G_SCREEN_CACHE.contains nm
+      cand = G_SCREEN_CACHE[nm]
+      if cand >= 0 and (ui_core.alive cand)
+        sobj = cand
+    if sobj < 0 and i == 0 and G_PRIMARY_SCREEN_OBJ >= 0 and (ui_core.alive G_PRIMARY_SCREEN_OBJ)
+      sobj = G_PRIMARY_SCREEN_OBJ
+    if sobj < 0
+      sobj = ui_core.create "QsScreen" ui_core.root_ctx -1
+    if sobj >= 0 and (ui_core.alive sobj)
+      G_SCREEN_CACHE[nm] = sobj
+      ui_core.set_value sobj "name" (S nm)
+      ui_core.set_value sobj "width" (N (ow as f64))
+      ui_core.set_value sobj "height" (N (oh as f64))
+      ui_core.set_value sobj "x" (N (ox as f64))
+      ui_core.set_value sobj "y" (N (oy as f64))
+      ui_core.set_value sobj "devicePixelRatio" (N (osc as f64))
+      ui_core.set_value sobj "refreshRate" (N hz)
+      ui_core.set_value sobj "model" (S (if not omo.is_empty then omo else nm))
+      ui_core.set_value sobj "manufacturer" (S omk)
+      ui_core.set_value sobj "serialNumber" (S ods)
+      ui_core.write_raw sobj "@wl_output_id" (N (wl_id as f64))
+      scr_vals.push (ui_js.ref sobj)
+    i += 1
+  if scr_vals.length == 0
+    return false
+  G_LIVE_SCREEN_COUNT = scr_vals.length
+  ui_core.set_value G_QUICKSHELL_OBJ "screens" (ui_js.arr scr_vals)
+  _sync_primary_from_screens
+  true
+
 pub def sync_layout -> ()
   G_LAYOUT_NEEDS_SYNC = false
   _detach_indicator_popups
@@ -1076,21 +1886,63 @@ pub def sync_layout -> ()
     _sync_lazy l
   for p in G_PANELS
     _sync_panel p
+  for ls in G_LOCK_SURFACES
+    if ui_core.alive ls
+      if (ui_js.is_nullish (ui_core.peek ls "screen")) and not (ui_js.is_null G_PRIMARY_SCREEN)
+        ui_core.write_raw ls "screen" G_PRIMARY_SCREEN
+      if not G_HEADLESS and ui_core.OBJS[ls].vparent >= 0
+        ui_core.set_parent_item ls -1
   for fl in G_FLOATINGS
-    if ui_core.alive fl and G_ROOT_CONTENT >= 0 and ui_core.OBJS[fl].vparent < 0
-      ui_core.set_parent_item fl G_ROOT_CONTENT
+    if ui_core.alive fl
+      if G_HEADLESS
+        if G_ROOT_CONTENT >= 0 and ui_core.OBJS[fl].vparent < 0
+          ui_core.set_parent_item fl G_ROOT_CONTENT
+      elif ui_core.OBJS[fl].vparent >= 0
+        ui_core.set_parent_item fl -1
   for pop in G_POPUPS
-    if ui_core.alive pop and G_ROOT_CONTENT >= 0 and ui_core.OBJS[pop].vparent < 0
-      ui_core.set_parent_item pop G_ROOT_CONTENT
+    if ui_core.alive pop
+      if G_HEADLESS
+        if G_ROOT_CONTENT >= 0 and ui_core.OBJS[pop].vparent < 0
+          ui_core.set_parent_item pop G_ROOT_CONTENT
+      elif ui_core.OBJS[pop].vparent >= 0
+        ui_core.set_parent_item pop -1
   for s in G_SHADERS
     _sync_shader s
+  for dr in G_DOW_ROWS
+    _layout_dow_row dr
+  for mg in G_MONTH_GRIDS
+    _layout_month_grid mg
 
 pub def pump -> bool
   mut changed = false
+  if not G_HEADLESS and (ui.take_outputs_dirty or (G_LIVE_SCREEN_COUNT == 0 and ui.output_count > 0))
+    if sync_outputs_from_wayland
+      changed = true
+      G_LAYOUT_NEEDS_SYNC = true
+      ui_core.mark_layout_dirty
   if sys_io.pump
     changed = true
   if sys_services.pump
     changed = true
+  if _xhr_pump
+    changed = true
+  ## Drain FileView inotify change notifications on UI thread
+  fw_objs = sys_io.file_watch_drain
+  for fobj in fw_objs
+    if fobj >= 0 and (ui_core.alive fobj)
+      gen_before = if G_FILE_LOAD_GEN.contains fobj then G_FILE_LOAD_GEN[fobj] else 0
+      ui_core.emit fobj "fileChanged" []
+      gen_after = if G_FILE_LOAD_GEN.contains fobj then G_FILE_LOAD_GEN[fobj] else 0
+      if gen_after == gen_before
+        _fileview_load fobj
+      changed = true
+  ## Drain incoming IpcHandler requests on UI thread
+  while true
+    match sys_io.ipc_try_recv
+      Some req ->
+        _handle_ipc_req req
+        changed = true
+      None -> break
   sn = datetime.now_unix_secs_nanos
   sec = if sn.length >= 1 then sn[0] else 0
   min = sec / 60
@@ -1148,8 +2000,123 @@ def item_get_screen _obj:i64 -> ui_js.Val
 
 def _pad2 n:i64 -> String = if n < 10 then "0$n" else "$n"
 
-def _fmt_qt_dt _d:ui_js.Val fmt:String -> String
-  dt = datetime.now_local
+def _md5_rotl x:i64 n:i64 -> i64
+  u = x & 4294967295
+  (((u << n) | (u >> (32 - n))) & 4294967295)
+
+def _hex_byte b:i64 -> String
+  digits = "0123456789abcdef"
+  hi = (b >> 4) & 15
+  lo = b & 15
+  digits[hi:(hi + 1)] + digits[lo:(lo + 1)]
+
+def _md5_hex input:String -> String
+  bs = input.bytes
+  orig_len = bs.length
+  mut msg: Array[i64] = []
+  mut i: i64 = 0
+  while i < orig_len
+    msg.push (bs[i] as i64)
+    i += 1
+  msg.push 128
+  while (msg.length % 64) != 56
+    msg.push 0
+  bit_len = orig_len * 8
+  mut b_i: i64 = 0
+  while b_i < 8
+    msg.push ((bit_len >> (b_i * 8)) & 255)
+    b_i += 1
+  s_tab: Array[i64] = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21
+  ]
+  k_tab: Array[i64] = [
+    3614090360, 3905402710, 606105819, 3250441966,
+    4118548399, 1200080426, 2821735955, 4249261313,
+    1770035416, 2336552879, 4294925233, 2304563134,
+    1804603682, 4254626195, 2792965006, 1236535329,
+    4129170786, 3225465664, 643717713, 3921069994,
+    3593408605, 38016083, 3634488961, 3889429448,
+    568446438, 3275163606, 4107603335, 1163531501,
+    2850285829, 4243563512, 1735328473, 2368359562,
+    4294588738, 2272392833, 1839030562, 4259657740,
+    2763975236, 1272893353, 4139469664, 3200236656,
+    681279174, 3936430074, 3572445317, 76029189,
+    3654602809, 3873151461, 530742520, 3299628645,
+    4096336452, 1126891415, 2878612391, 4237533241,
+    1700485571, 2399980690, 4293915773, 2240044497,
+    1873313359, 4264355552, 2734768916, 1309151649,
+    4149444226, 3174756917, 718787259, 3951481745
+  ]
+  mut a0: i64 = 1732584193
+  mut b0: i64 = 4023233417
+  mut c0: i64 = 2562383102
+  mut d0: i64 = 271733878
+  mut off: i64 = 0
+  while off < msg.length
+    mut m: Array[i64] = []
+    mut wi: i64 = 0
+    while wi < 16
+      idx = off + wi * 4
+      w = msg[idx] | (msg[idx + 1] << 8) | (msg[idx + 2] << 16) | (msg[idx + 3] << 24)
+      m.push (w & 4294967295)
+      wi += 1
+    mut a = a0
+    mut b = b0
+    mut c = c0
+    mut d = d0
+    mut r: i64 = 0
+    while r < 64
+      mut f: i64 = 0
+      mut g: i64 = 0
+      if r < 16
+        f = ((b & c) | (((4294967295 - b) & 4294967295) & d)) & 4294967295
+        g = r
+      elif r < 32
+        f = ((d & b) | (((4294967295 - d) & 4294967295) & c)) & 4294967295
+        g = (5 * r + 1) % 16
+      elif r < 48
+        f = (b ^ c ^ d) & 4294967295
+        g = (3 * r + 5) % 16
+      else
+        f = (c ^ (b | ((4294967295 - d) & 4294967295))) & 4294967295
+        g = (7 * r) % 16
+      f = (f + a + k_tab[r] + m[g]) & 4294967295
+      a = d
+      d = c
+      c = b
+      b = (b + (_md5_rotl f s_tab[r])) & 4294967295
+      r += 1
+    a0 = (a0 + a) & 4294967295
+    b0 = (b0 + b) & 4294967295
+    c0 = (c0 + c) & 4294967295
+    d0 = (d0 + d) & 4294967295
+    off += 64
+  mut out = ""
+  for word in [a0, b0, c0, d0]
+    out += _hex_byte (word & 255)
+    out += _hex_byte ((word >> 8) & 255)
+    out += _hex_byte ((word >> 16) & 255)
+    out += _hex_byte ((word >> 24) & 255)
+  out
+
+def _dt_from_js_val d:ui_js.Val -> datetime.DateTime
+  if ui_js.is_obj d
+    o = ui_js.obj_ptr d
+    if o.cls == "Date" and o.num == o.num
+      secs = (math.floor (o.num / 1000.0)) as i64
+      return ui_js.local_dt secs
+  elif ui_js.is_num d
+    nv = ui_js.to_num d
+    if nv == nv
+      secs = (math.floor (nv / 1000.0)) as i64
+      return ui_js.local_dt secs
+  datetime.now_local
+
+def _fmt_qt_dt d:ui_js.Val fmt:String -> String
+  dt = _dt_from_js_val d
   wds = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
   wdf = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
   mos = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -1184,10 +2151,184 @@ def _fmt_qt_dt _d:ui_js.Val fmt:String -> String
   s = s.replace "h:" "${h12}:"
   s
 
+def _qt_locale_fn c:ui_js.Call -> ui_js.Val
+  req_nm = if c.args.length > 0 and not (ui_js.is_undef c.args[0]) then (ui_js.to_str c.args[0]) else "en_US"
+  loc_nm = if req_nm.is_empty then "en_US" else req_nm
+  fdow = if loc_nm.to_lower.starts_with "en_us" then 7.0 else 1.0
+  ui_js.obj_of ["name", "firstDayOfWeek", "dateFormat", "timeFormat"] [
+    (S loc_nm),
+    (N fdow),
+    (ui_js.fun "dateFormat" (fn (_c_val:ui_js.Call) -> ui_js.Val = S "M/d/yy")),
+    (ui_js.fun "timeFormat" (fn (_c_val:ui_js.Call) -> ui_js.Val = S "HH:mm"))
+  ]
+
+struct _XhrResult
+  id: i64
+  status: i64
+  body: String
+
+static mut G_XHR_NEXT_ID: i64 = 1
+static mut G_XHR_OBJS: Dict[i64, Arc[ui_js.JsObj]] = Dict {}
+static mut G_XHR_CH: Option[Channel[_XhrResult]] = None
+
+def _xhr_ch -> Channel[_XhrResult]
+  if G_XHR_CH.is_none
+    G_XHR_CH = Some (make_chan[_XhrResult] 128)
+  G_XHR_CH.unwrap
+
+def _xhr_worker id:i64 method:String url:String body:String hdrs:Array[String] timeout_s:i64 ch:Channel[_XhrResult] -> ()
+  if url.is_empty or (not (url.starts_with "http://") and not (url.starts_with "https://"))
+    ch.send (_XhrResult { id: id, status: 0, body: "" })
+    return ()
+  ts = if timeout_s > 0 then timeout_s else 15
+  mut args: Array[String] = ["-sS", "-L", "--max-time", "$ts", "-X", (if method.is_empty then "GET" else method)]
+  for h in hdrs
+    args.push "-H"
+    args.push h
+  if not body.is_empty
+    args.push "--data-raw"
+    args.push body
+  args.push "-w"
+  args.push "\n__XHR_STATUS__:%{http_code}"
+  args.push url
+  mut c = process.Command.new "curl"
+  c = c.args args
+  mut out = ""
+  match c.output
+    Ok o -> out = o.stdout
+    Err _ -> out = ""
+  marker = "\n__XHR_STATUS__:"
+  mut status: i64 = 0
+  mut resp_body = out
+  parts = out.split marker
+  if parts.length >= 2
+    code_s = parts[parts.length - 1].trim
+    if let Some(cv) = code_s.parse[i64].ok
+      status = cv
+    resp_body = out[0:(out.length - marker.length - parts[parts.length - 1].length)].string
+  ch.send (_XhrResult { id: id, status: status, body: resp_body })
+
+def _xhr_pump -> bool
+  if G_XHR_CH.is_none
+    return false
+  ch = G_XHR_CH.unwrap
+  mut changed = false
+  while true
+    match ch.try_recv
+      Some res ->
+        if G_XHR_OBJS.contains res.id
+          o = G_XHR_OBJS[res.id]
+          _ = G_XHR_OBJS.remove res.id
+          if not (ui_js.truthy (ui_js.obj_get o "@aborted"))
+            ui_js.obj_put o "status" (N (res.status as f64))
+            ui_js.obj_put o "statusText" (S (if res.status == 200 then "OK" else ""))
+            ui_js.obj_put o "responseText" (S res.body)
+            ui_js.obj_put o "response" (S res.body)
+            ui_js.obj_put o "readyState" (N 4.0)
+            cb = ui_js.obj_get o "onreadystatechange"
+            if ui_js.is_fun cb
+              _ = ui_js.call_fn cb (ui_js.Val.Obj o) []
+            if res.status > 0
+              lcb = ui_js.obj_get o "onload"
+              if ui_js.is_fun lcb
+                _ = ui_js.call_fn lcb (ui_js.Val.Obj o) []
+            else
+              ecb = ui_js.obj_get o "onerror"
+              if ui_js.is_fun ecb
+                _ = ui_js.call_fn ecb (ui_js.Val.Obj o) []
+            changed = true
+      None -> break
+  changed
+
+def _xhr_open o:Arc[ui_js.JsObj] c:ui_js.Call -> ui_js.Val
+  m = ui_js.to_str (ui_js.arg c.args 0)
+  u = ui_js.to_str (ui_js.arg c.args 1)
+  ui_js.obj_put o "@method" (S m)
+  ui_js.obj_put o "@url" (S u)
+  ui_js.obj_put o "@aborted" (B false)
+  ui_js.obj_put o "readyState" (N 1.0)
+  U
+
+def _xhr_set_header o:Arc[ui_js.JsObj] c:ui_js.Call -> ui_js.Val
+  k = ui_js.to_str (ui_js.arg c.args 0)
+  v = ui_js.to_str (ui_js.arg c.args 1)
+  hv = ui_js.obj_get o "@headers"
+  if ui_js.is_arr hv
+    _ = ui_js.call_method hv "push" [S "$k: $v"]
+  U
+
+def _xhr_abort o:Arc[ui_js.JsObj] id:i64 -> ui_js.Val
+  ui_js.obj_put o "@aborted" (B true)
+  _ = G_XHR_OBJS.remove id
+  U
+
+def _xhr_send o:Arc[ui_js.JsObj] id:i64 c:ui_js.Call -> ui_js.Val
+  m = ui_js.to_str (ui_js.obj_get o "@method")
+  u = ui_js.to_str (ui_js.obj_get o "@url")
+  b = if c.args.length > 0 and not (ui_js.is_nullish c.args[0]) then ui_js.to_str c.args[0] else ""
+  tms = ui_js.to_i64 (ui_js.obj_get o "timeout")
+  ts = if tms >= 1000 then (tms / 1000) else (if tms > 0 then 1 else 15)
+  mut hdrs: Array[String] = []
+  hv = ui_js.obj_get o "@headers"
+  if ui_js.is_arr hv
+    hlen = ui_js.to_i64 (ui_js.get hv "length")
+    mut hi: i64 = 0
+    while hi < hlen
+      hdrs.push (ui_js.to_str (ui_js.get hv "$hi"))
+      hi += 1
+  hdrs_ro = hdrs
+  G_XHR_OBJS[id] = o
+  ch = _xhr_ch
+  _ = spawn (fn () -> () = _xhr_worker id m u b hdrs_ro ts ch)
+  U
+
+def _xhr_new -> ui_js.Val
+  o = ui_js.new_obj
+  id = G_XHR_NEXT_ID
+  G_XHR_NEXT_ID += 1
+  ui_js.obj_put o "@id" (N (id as f64))
+  ui_js.obj_put o "@method" (S "GET")
+  ui_js.obj_put o "@url" (S "")
+  ui_js.obj_put o "@headers" (ui_js.arr [])
+  ui_js.obj_put o "@aborted" (B false)
+  ui_js.obj_put o "UNSENT" (N 0.0)
+  ui_js.obj_put o "OPENED" (N 1.0)
+  ui_js.obj_put o "HEADERS_RECEIVED" (N 2.0)
+  ui_js.obj_put o "LOADING" (N 3.0)
+  ui_js.obj_put o "DONE" (N 4.0)
+  ui_js.obj_put o "readyState" (N 0.0)
+  ui_js.obj_put o "status" (N 0.0)
+  ui_js.obj_put o "statusText" (S "")
+  ui_js.obj_put o "responseText" (S "")
+  ui_js.obj_put o "response" (S "")
+  ui_js.obj_put o "timeout" (N 0.0)
+  ui_js.obj_put o "onreadystatechange" NL
+  ui_js.obj_put o "onload" NL
+  ui_js.obj_put o "onerror" NL
+  ui_js.obj_put o "open" (ui_js.fun "open" (fn (c:ui_js.Call) -> ui_js.Val = _xhr_open o c))
+  ui_js.obj_put o "setRequestHeader" (ui_js.fun "setRequestHeader" (fn (c:ui_js.Call) -> ui_js.Val = _xhr_set_header o c))
+  ui_js.obj_put o "abort" (ui_js.fun "abort" (fn (_c:ui_js.Call) -> ui_js.Val = _xhr_abort o id))
+  ui_js.obj_put o "send" (ui_js.fun "send" (fn (c:ui_js.Call) -> ui_js.Val = _xhr_send o id c))
+  ui_js.Val.Obj o
+
+def _register_xhr_global -> ()
+  f = ui_js.fun "XMLHttpRequest" (fn (_c:ui_js.Call) -> ui_js.Val = _xhr_new)
+  st = ui_js.new_obj
+  ui_js.obj_put st "UNSENT" (N 0.0)
+  ui_js.obj_put st "OPENED" (N 1.0)
+  ui_js.obj_put st "HEADERS_RECEIVED" (N 2.0)
+  ui_js.obj_put st "LOADING" (N 3.0)
+  ui_js.obj_put st "DONE" (N 4.0)
+  ui_js.set_global "@static:XMLHttpRequest" (ui_js.Val.Obj st)
+  ui_js.set_global "XMLHttpRequest" f
+
 def _patch_qt_global -> ()
   qt = ui_js.global "Qt"
   if ui_js.is_obj qt
     qto = ui_js.obj_ptr qt
+    ui_js.obj_put qto "md5" (ui_js.fun "md5" (fn (c:ui_js.Call) -> ui_js.Val
+      S (_md5_hex (ui_js.to_str (ui_js.arg c.args 0)))
+    ))
     ui_js.obj_put qto "formatDate" (ui_js.fun "formatDate" (fn (c:ui_js.Call) -> ui_js.Val
       S (_fmt_qt_dt (ui_js.arg c.args 0) (ui_js.to_str (ui_js.arg c.args 1)))
     ))
@@ -1197,13 +2338,7 @@ def _patch_qt_global -> ()
     ui_js.obj_put qto "formatDateTime" (ui_js.fun "formatDateTime" (fn (c:ui_js.Call) -> ui_js.Val
       S (_fmt_qt_dt (ui_js.arg c.args 0) (ui_js.to_str (ui_js.arg c.args 1)))
     ))
-    ui_js.obj_put qto "locale" (ui_js.fun "locale" (fn (_c:ui_js.Call) -> ui_js.Val
-      ui_js.obj_of ["name", "dateFormat", "timeFormat"] [
-        (S "en_US"),
-        (ui_js.fun "dateFormat" (fn (c_val:ui_js.Call) -> ui_js.Val = S "M/d/yy")),
-        (ui_js.fun "timeFormat" (fn (c_val:ui_js.Call) -> ui_js.Val = S "HH:mm"))
-      ]
-    ))
+    ui_js.obj_put qto "locale" (ui_js.fun "locale" _qt_locale_fn)
 
 def qswindow_get_window att_obj:i64 -> ui_js.Val
   owner = ui_core.peek_ref att_obj "@target"
@@ -1307,6 +2442,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.native_getter "Item" "Screen" item_get_screen
   _reg_enum "Locale" [("LongFormat", N 0.0), ("ShortFormat", N 1.0), ("NarrowFormat", N 2.0)]
   _patch_qt_global
+  _register_xhr_global
 
   ui_core.native_method "Instantiator" "objectAt" inst_object_at
 
@@ -1318,17 +2454,28 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "x" "real" (N 0.0),
     P "y" "real" (N 0.0),
     P "devicePixelRatio" "real" (N 1.0),
+    P "refreshRate" "real" (N 60.0),
     P "model" "string" (S "Display"),
     P "manufacturer" "string" (S ""),
-    P "serialNumber" "string" (S "")
+    P "serialNumber" "string" (S ""),
+    P "@wl_output_id" "int" (N 0.0)
   ]
-  scr_obj = ui_core.create "QsScreen" ui_core.root_ctx -1
-  G_PRIMARY_SCREEN_OBJ = scr_obj
-  scr = ui_js.ref scr_obj
-  G_PRIMARY_SCREEN = scr
-  ui_core.set_extra ui_core.root_ctx "modelData" scr
+  mut init_screens: Array[ui_js.Val] = []
+  if headless
+    scr_obj = ui_core.create "QsScreen" ui_core.root_ctx -1
+    G_PRIMARY_SCREEN_OBJ = scr_obj
+    scr = ui_js.ref scr_obj
+    G_PRIMARY_SCREEN = scr
+    G_SCREEN_CACHE["DP-1"] = scr_obj
+    G_LIVE_SCREEN_COUNT = 1
+    ui_core.set_extra ui_core.root_ctx "modelData" scr
+    init_screens.push scr
+  else
+    G_PRIMARY_SCREEN_OBJ = -1
+    G_PRIMARY_SCREEN = NL
+    G_LIVE_SCREEN_COUNT = 0
   ui_core.register_type "QuickshellSingleton" "QtObject" false [
-    P "screens" "var" (ui_js.arr [scr]),
+    P "screens" "var" (ui_js.arr init_screens),
     P "shellDir" "string" (S G_SHELL_DIR)
   ]
   ui_core.native_method "QuickshellSingleton" "env" qs_env
@@ -1337,7 +2484,14 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.native_method "QuickshellSingleton" "iconPath" qs_icon_path
   ui_core.native_method "QuickshellSingleton" "execDetached" qs_exec_detached
   qs_obj = ui_core.create "QuickshellSingleton" ui_core.root_ctx -1
+  G_QUICKSHELL_OBJ = qs_obj
   ui_core.register_singleton "Quickshell" qs_obj
+  _ = ui_core.connect qs_obj "screensChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    _sync_primary_from_screens
+    U
+  ) false
+  if not headless
+    _ = sync_outputs_from_wayland
 
   _load_desktop_entries
   ui_core.register_type "DesktopEntriesSingleton" "QtObject" false [
@@ -1442,10 +2596,10 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
 
   ## 3. Quickshell & Qt Component Types
   ui_core.register_type "ShellRoot" "Window" false [
-    P "width" "real" (N w),
-    P "height" "real" (N h),
+    P "width" "real" (N G_SCREEN_W),
+    P "height" "real" (N G_SCREEN_H),
     P "visible" "bool" (B true),
-    P "screen" "var" scr,
+    P "screen" "var" G_PRIMARY_SCREEN,
     P "color" "color" (ui_js.color (ui_js.parse_color "#101216"))
   ]
 
@@ -1491,6 +2645,12 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ]
   ui_core.type_complete "LazyLoader" lazy_complete
 
+  ui_core.register_type "VisibleArea" "QtObject" false [
+    P "xPosition" "real" (N 0.0),
+    P "yPosition" "real" (N 0.0),
+    P "widthRatio" "real" (N 1.0),
+    P "heightRatio" "real" (N 1.0)
+  ]
   ui_core.register_type "Scope" "QtObject" false []
   ui_core.register_type "Singleton" "QtObject" false []
   ui_core.register_type "PersistentProperties" "QtObject" false [
@@ -1572,6 +2732,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "target" "string" (S ""),
     P "enabled" "bool" (B true)
   ]
+  ui_core.type_init "IpcHandler" ipc_handler_init
   ui_core.register_type "Socket" "QtObject" false [
     P "path" "string" (S ""),
     P "connected" "bool" (B false),
@@ -1627,6 +2788,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "menu" "var" NL,
     P "children" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
   ]
+  ui_core.type_complete "QsMenuOpener" menu_opener_complete
   ui_core.register_type "ScreencopyView" "Item" true [
     P "captureSource" "var" NL,
     P "live" "bool" (B false),
@@ -1666,6 +2828,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "vertexShader" "string" (S "")
   ]
   ui_core.type_init "ShaderEffect" shader_init
+  ui_scene.register_painter "ShaderEffect" _paint_shader_effect
   ui_core.register_type "PathPolyline" "QtObject" false [
     P "path" "var" (ui_js.arr [])
   ]
@@ -1682,12 +2845,14 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "locale" "var" NL,
     P "delegate" "var" NL
   ]
+  ui_core.type_complete "DayOfWeekRow" dow_row_complete
   ui_core.register_type "MonthGrid" "Item" true [
     P "month" "int" (N 0.0),
     P "year" "int" (N 2026.0),
     P "locale" "var" NL,
     P "delegate" "var" NL
   ]
+  ui_core.type_complete "MonthGrid" month_grid_complete
   ui_core.register_type "CaptureSession" "QtObject" false [
     P "camera" "var" NL,
     P "imageCapture" "var" NL,

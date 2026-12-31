@@ -1,0 +1,107 @@
+## Auto-ported from ssh.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import fs
+import encoding
+import crypto
+import net
+import hearth_common
+from net import UnixStream
+from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
+
+const REQUEST_IDENTITIES: u8 = 11
+const IDENTITIES_ANSWER: u8 = 12
+const REMOVE_IDENTITY: u8 = 18
+const SUCCESS: u8 = 6
+def put_string inout buf:Array[u8] s:Array[u8] -> ()
+  buf.extend (trunc_u32 s.length).to_be_bytes
+  buf.extend s
+
+def take_string inout b:Array[u8] -> Option[Array[u8]]
+  n = trunc_i64 (u32.from_be_bytes (((b.get 0..4)?).try_into.ok?))
+  s = (b.get 4..(4 + n))?
+  b = b[4 + n:]
+  Some s
+
+def agent msg:Array[u8] -> Result[Array[u8], String]
+  let Some(path) = hearth_common.env "SSH_AUTH_SOCK" else
+    return Err "No SSH agent (SSH_AUTH_SOCK isn't set)."
+  mut s = ((UnixStream.connect path).map_err (fn (e) = "The SSH agent isn't answering: $e"))?
+  s.set_read_timeout (Some (10 * 1000))
+  mut out = (trunc_u32 msg.length).to_be_bytes.to_vec
+  out.extend msg
+  ((s.write_all out).map_err (fn (e) = e))?
+  mut len = [0; 4]
+  ((s.read_exact len).map_err (fn (e) = e))?
+  mut reply = [0; trunc_i64 (u32.from_be_bytes len)]
+  ((s.read_exact reply).map_err (fn (e) = e))?
+  Ok reply
+
+## "SHA256:..." for a public key blob, as ssh-keygen and ssh-add print it.
+pub def fingerprint blob:Array[u8] -> String
+  "SHA256:${encoding.STANDARD_NO_PAD.encode (crypto.sha256_bytes blob)}"
+
+## The fingerprints of the keys the agent holds (`ssh-add -l`).
+pub def agent_fingerprints -> Array[String]
+  let Ok(mut reply) = agent [REQUEST_IDENTITIES] else
+    return []
+  mut b = reply[:]
+  if b.first != (Some IDENTITIES_ANSWER)
+    return []
+  b = b[1:]
+  let Some(mut n) = ((b.get 0..4).and_then (fn (x) = x.try_into.ok)).map (fn (x) = u32.from_be_bytes x) else
+    return []
+  b = b[4:]
+  mut out: Array[String] = []
+  for _ in 0..n
+    let (Some(mut blob), Some(mut _comment)) = (take_string b, take_string b) else
+      break
+    out.push (fingerprint blob)
+  out
+
+## Removes the key in public key file `pub_path` from the agent (`ssh-add -d`).
+pub def agent_remove pub_path:String -> Result[(), String]
+  opt_val = read_public pub_path
+  (blob, _) = (if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err "$pub_path: not a public key")?
+  mut msg = [REMOVE_IDENTITY]
+  put_string msg blob
+  match ((agent msg)?).first
+    Some(SUCCESS) -> Ok ()
+    _ -> Err "The agent doesn't hold that key."
+
+## (blob, comment) of an OpenSSH public key file ("type base64 comment").
+def read_public path:String -> Option[(Array[u8], String)]
+  text = (fs.read_text path).ok?
+  line = ((str_lines text).find (fn (l:String) = (not l.trim.is_empty) and (not (l.starts_with "#"))))?
+  mut parts = line.split_whitespace
+  _ty = parts.next?
+  blob = (encoding.STANDARD.decode (parts.next?)).ok?
+  Some (blob, parts.join " ")
+
+## What `ssh-keygen -lf FILE` shows: (bits, fingerprint, comment, type),
+## type as "ED25519", "RSA", "ECDSA", ... Empty strings if unreadable.
+pub def describe pub_path:String -> (String, String, String, String)
+  let Some((mut blob, mut comment)) = read_public pub_path else
+    return ("", "", "", "")
+  mut b = blob[:]
+  mut algo = ""
+  match take_string b
+    Some(ab) -> algo = (String.from_utf8 ab) ?? ""
+    None -> algo = ""
+  match_val = match algo
+    "ssh-ed25519" -> (256, "ED25519")
+    "sk-ssh-ed25519@openssh.com" -> (256, "ED25519-SK")
+    "ssh-rsa" ->
+      _e = take_string b
+      n = (take_string b) ?? []
+      n_val = n[(n.position (fn (x) = x != 0)) ?? n.length:]
+      bits = if (n_val.is_empty) == true then 0 else (((n_val.length - 1) * 8) + (8 - (trunc_i64 n_val[0].leading_zeros)))
+      (bits, "RSA")
+    mut a if a.starts_with "ecdsa-sha2-nistp" ->
+      parsed = a["ecdsa-sha2-nistp".length:].parse[i64]
+      ((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error") ?? 0, "ECDSA")
+    mut a if a.starts_with "sk-ecdsa-sha2-nistp256" -> (256, "ECDSA-SK")
+    "ssh-dss" -> (1024, "DSA")
+    _ -> (0, "UNKNOWN")
+  (bits, ktype) = match_val
+  comment_val = if (comment.is_empty) == true then "no comment" else comment
+  ("$bits", fingerprint blob, comment_val, ktype)
+

@@ -171,13 +171,47 @@ ColumnLayout {
         SettingsDivider {}
         SettingsRow {
             label: "Use the computer"
-            note: "Let the assistant read your windows and click and type in apps to do what you ask."
-            tip: "It uses the same computer-use tools as Codex (codex-computer-use-linux). Ask: a card asks you once per request before it clicks or types (reading windows needs no OK). Always: it acts without asking. Off: it can't see or touch your apps."
+            note: "Let the assistant read your windows and click and type in apps using Arbor-native computer use (ben-computer-use)."
+            tip: "Uses ben-computer-use natively on Arbor (with codex-computer-use-linux as fallback). Ask: a card asks you once per request before it clicks or types (reading windows needs no OK). Always: it acts without asking. Off: it can't see or touch your apps."
             Dropdown {
                 implicitWidth: 160
                 options: [{ value: "ask", label: "Ask first" }, { value: "allow", label: "Always" }, { value: "off", label: "Off" }]
                 value: pane.cfg.computerUse || "ask"
                 onPicked: v => Settings.set("ai.computerUse", v)
+            }
+        }
+        SettingsDivider {}
+        SettingsRow {
+            label: "Live Activity HUD"
+            note: "Show the live Skydive HUD overlay while the assistant uses your desktop."
+            tip: "Displays the assistant's current task, thought, and actions on screen via ben-computer-use."
+            Toggle {
+                checked: pane.cfg.computerUseHud !== false
+                onToggled: c => {
+                    Settings.set("ai.computerUseHud", c);
+                    Ai.setComputerUseHud(c);
+                }
+            }
+        }
+        SettingsDivider {}
+        SettingsRow {
+            label: "Run App Test Suite"
+            note: Ai.lastStressSummary || "Run ben-computer-use stress tests across installed apps."
+            tip: "Sandbox Window opens an isolated nested Arbor window so you can watch tests live without affecting your desktop. Headless runs silently in the background."
+            RowLayout {
+                spacing: 6
+                PushButton {
+                    text: Ai.stressRunning ? "Running…" : "Sandbox Window"
+                    enabled: !Ai.stressRunning
+                    tooltip: "Watch app stress tests live inside an isolated nested Arbor sandbox window"
+                    onClicked: Ai.runStressTest("all", "window")
+                }
+                PushButton {
+                    text: "Headless"
+                    enabled: !Ai.stressRunning
+                    tooltip: "Run app stress tests silently in a headless Arbor session"
+                    onClicked: Ai.runStressTest("all", "headless")
+                }
             }
         }
         SettingsDivider {}

@@ -1,0 +1,86 @@
+## systemd journal reader backed by real journalctl output (per-user journal).
+import process
+import json
+import string
+
+pub struct Record
+  fields: Dict[String, String]
+
+impl Record
+  pub def get self key:String -> Option[String]
+    self.fields.get key
+
+pub struct OpenOptions
+  current_user: bool = false
+  system_flag: bool = true
+  local_only: bool = false
+
+impl OpenOptions
+  pub def default -> OpenOptions
+    OpenOptions { current_user: false, system_flag: true, local_only: false }
+
+  pub def default_val -> OpenOptions = OpenOptions.default
+
+  pub def current_user self v:bool -> OpenOptions
+    OpenOptions { current_user: v, system_flag: self.system_flag, local_only: self.local_only }
+
+  pub def system self v:bool -> OpenOptions
+    OpenOptions { current_user: self.current_user, system_flag: v, local_only: self.local_only }
+
+  pub def local_only self v:bool -> OpenOptions
+    OpenOptions { current_user: self.current_user, system_flag: self.system_flag, local_only: v }
+
+  pub def open self -> Result[Journal, String]
+    Ok (Journal { user: self.current_user, match_field: "", match_value: "", records: [], cursor: 0 })
+
+pub struct Journal
+  user: bool
+  match_field: String
+  match_value: String
+  records: Array[Record]
+  cursor: i64
+
+impl Journal
+  pub def match_add self field:String val:String -> Result[(), String]
+    self.match_field = field
+    self.match_value = val
+    Ok ()
+
+  pub def seek_tail inout self -> Result[(), String]
+    mut args: Array[String] = ["-o", "json", "--no-pager", "-n", "1000"]
+    if self.user
+      args.push "--user"
+    if not self.match_field.is_empty
+      args.push "${self.match_field}=${self.match_value}"
+    mut cmd = process.Command.new "journalctl"
+    cmd.args args
+    out = cmd.output?
+    mut items: Array[Record] = []
+    for line in out.stdout.split "\n"
+      t = line.trim
+      if t.is_empty
+        continue
+      if let Ok(j) = json.try_parse t
+        if j.is_object
+          mut fields: Dict[String, String] = Dict {}
+          for k in j.keys
+            v = j.get k
+            if v.is_string
+              fields[k] = (v.as_str) ?? ""
+            elif v.is_array
+              if let Some(a) = v.as_array
+                if not a.is_empty
+                  fields[k] = (a[0].as_str) ?? ""
+            else
+              fields[k] = (json.stringify v)
+          items.push (Record { fields: fields })
+    self.records = items
+    self.cursor = items.length - 1
+    Ok ()
+
+  pub def previous_entry inout self -> Result[Option[Record], String]
+    if self.cursor < 0
+      return Ok None
+    rec = self.records[self.cursor]
+    self.cursor -= 1
+    Ok (Some rec)

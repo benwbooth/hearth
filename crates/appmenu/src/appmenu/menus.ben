@@ -1,0 +1,947 @@
+import rc as Rc
+from rc import Weak
+## Auto-ported from menus.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import datetime
+import dbus
+import regex
+import hearth_common.bus
+import util
+import zvariant
+import zbus
+import appmenu.rt as rt
+from appmenu.rt import Rule
+from appmenu import X11Window
+from util import err
+from util import gtk_accel_text
+from util import item
+from util import out
+from util import separator
+from util import set
+from util import strip_mnemonic
+from util import submenu
+from util import upper_if_one
+from regex import Regex
+from json import Json as J
+from zbus import Error
+
+pub const DBUSMENU: String = "com.canonical.dbusmenu"
+pub const GTK_MENUS: String = "org.gtk.Menus"
+pub const GTK_ACTIONS: String = "org.gtk.Actions"
+## A variant's value (variants inside variants unwrapped).
+pub def unv v:json.Json -> json.Json
+  v
+
+pub def v_str v:json.Json -> String
+  uv = unv v
+  if let Some(s) = uv.as_str
+    return s
+  if uv.is_null
+    return ""
+  (json.stringify uv).trim
+
+pub def v_bool v:json.Json -> bool
+  util.truthy (Some (unv v))
+
+pub def v_int v:json.Json -> Option[i64]
+  uv = unv v
+  if let Some(n) = uv.as_i64
+    return Some n
+  if let Some(f) = uv.as_f64
+    return Some (trunc_i64 f)
+  if let Some(s) = uv.as_str
+    return s.trim.parse[i64]
+  None
+
+## A (uu) pair (GMenuModel's section and submenu links).
+def uu v:json.Json -> Option[(u32, u32)]
+  uv = unv v
+  if let Some(a) = uv.as_array
+    if a.length >= 2
+      i0 = v_int a[0]
+      i1 = v_int a[1]
+      if i0.is_some and i1.is_some
+        return Some (trunc_u32 i0.unwrap, trunc_u32 i1.unwrap)
+  None
+
+def dict_pairs v:json.Json -> Dict[String, json.Json]
+  (unv v).as_object ?? Dict {}
+
+pub def json_of v:json.Json -> J
+  unv v
+
+def keyname k:String -> String
+  match k
+    "Control" ->
+      "Ctrl"
+    "Super" ->
+      "Meta"
+    _ ->
+      k
+
+## [["Control", "S"]] -> "Ctrl+S" (Electron sends "n" for N).
+def shortcut_text v:Option[json.Json] -> String
+  let Some(Json.Array(mut combos)) = v.map unv else
+    return ""
+  mut out = []
+  for c in combos
+    let Json.Array(mut keys) = unv c else
+      return ""
+    out.push ((keys.map (fn (k) = upper_if_one (keyname (v_str k)))).join "+")
+  out.join ", "
+
+## Electron puts a chord it can't express in the label: "Open Folder...
+## [Ctrl+K Ctrl+O]" -> ("Open Folder...", "Ctrl+K, Ctrl+O").
+pub def label_chord label:String -> (String, String)
+  if (label.ends_with "]") and (label.contains " [")
+    split_src = label[:label.length - 1]
+    delim = " ["
+    split_idx = str_rfind split_src delim
+    (text, chord) = (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).unwrap
+    if chord.contains "+"
+      return (text, chord.replace " " ", ")
+  (label, "")
+
+## A dbusmenu layout node (ia{sv}av) as an item.
+pub def convert_layout node:json.Json -> Option[J]
+  uv = unv node
+  arr_opt = uv.as_array
+  if arr_opt.is_none
+    return None
+  arr = arr_opt.unwrap
+  if arr.length < 3
+    return None
+  nid = (v_int arr[0])?
+  props: Dict[String, json.Json] = dict_pairs arr[1]
+  kids_opt = arr[2].as_array
+  mut kids: Array[J] = []
+  if kids_opt.is_some
+    kids = kids_opt.unwrap.filter_map convert_layout
+  arg_val = do
+    mut k: String = "label"
+    props.get k
+  (label, chord) = label_chord (strip_mnemonic ((arg_val.map v_str) ?? ""))
+  mut it = item nid label
+  arg_val_2 = do
+    mut k: String = "enabled"
+    props.get k
+  set it "enabled" ((arg_val_2.map v_bool) ?? true)
+  arg_val_3 = do
+    mut k: String = "visible"
+    props.get k
+  set it "visible" ((arg_val_3.map v_bool) ?? true)
+  arg_val_4 = do
+    mut k: String = "type"
+    props.get k
+  set it "type" ((arg_val_4.map v_str) ?? "standard")
+  arg_val_5 = do
+    mut k: String = "toggle-type"
+    props.get k
+  set it "toggleType" ((arg_val_5.map v_str) ?? "")
+  arg_val_6 = do
+    mut k: String = "toggle-state"
+    props.get k
+  set it "toggleState" ((arg_val_6.and_then v_int) ?? -1)
+  arg_val_7 = do
+    mut k: String = "icon-name"
+    props.get k
+  set it "icon" ((arg_val_7.map v_str) ?? "")
+  arg_val_8 = do
+    mut k: String = "shortcut"
+    props.get k
+  sc = shortcut_text arg_val_8
+  set it "shortcut" (if (sc.is_empty) == true then chord else sc)
+  arg_val_9 = do
+    mut k: String = "children-display"
+    props.get k
+  set it "submenu" (((arg_val_9.map v_str) == (Some "submenu")) or (not kids.is_empty))
+  set it "children" kids
+  Some it
+
+## The layout node of a GetLayout reply.
+def layout_of m:Message -> Option[json.Json]
+  if m.body.items.is_empty
+    return None
+  v = m.body.items[0]
+  if v.as_array.is_some and (v.as_array.unwrap.length >= 2)
+    return Some v.as_array.unwrap[1]
+  Some v
+
+def layout_children l:json.Json -> Option[Array[json.Json]]
+  uv = unv l
+  if let Some(a) = uv.as_array
+    if a.length >= 3
+      if let Some(kids) = a[2].as_array
+        return Some kids
+    return Some []
+  None
+
+## com.canonical.dbusmenu at (service, path).
+pub struct DbusMenu
+  key: String
+  service: String
+  path: String
+  dest: String
+  subs: Array[u64]
+  pending: bool
+  alive: bool
+  wrap: bool
+  tops: Array[String]
+
+## Tray menus: the whole menu under one item, the bold app menu.
+pub const WRAP: i64 = -50
+impl DbusMenu
+  pub def new key:String service:String path:String wrap:bool -> Result[DbusMenu, String]
+    dest = (rt.resolve service)?
+    ((zvariant.ObjectPath.try_from path).map_err zbus.Error.r_from)?
+    me = DbusMenu { key: key, service: service, path: path, dest: dest, subs: [], pending: false, alive: true, wrap: wrap, tops: [] }
+    for sig in ["LayoutUpdated", "ItemsPropertiesUpdated", "ItemActivationRequested"]
+      w = Rc.downgrade me
+      base_val = Rule.new DBUSMENU sig
+      mut updated = base_val
+      updated.sender = Some dest
+      updated.path = Some path
+      rule = updated
+      id = rt.subscribe rule fn (_)
+        if let Some(m) = w.upgrade
+          DbusMenu.fetch m
+        else
+          ()
+      me.subs.push id
+    w = Rc.downgrade me
+    rt.call dest path DBUSMENU "AboutToShow" (0,) (fn (_) = after_root w)
+    Ok me
+
+  pub def request self -> J
+    Dict { "key": "d\n${self.service}\n${self.path}", "kind": "dbusmenu", "service": self.service, "path": self.path }
+
+  pub def stop inout self -> ()
+    self.alive = false
+    for s in self.subs.drain 0..9223372036854775807
+      rt.unsubscribe s
+
+  ## Fetch the whole layout and print it (debounced).
+  pub def fetch me:DbusMenu -> ()
+    mut b = me
+    if (not b.alive) or b.pending
+      return ()
+    b.pending = true
+    w = Rc.downgrade me
+    rt.later 40 fn ()
+      let Some(mut me) = w.upgrade else
+        return ()
+      block_val = do
+        mut b = me
+        b.pending = false
+        if not b.alive
+          return ()
+        (b.dest, b.path)
+      (dest, path) = block_val
+      w_val = Rc.downgrade me
+      mut vec_val: Array[String] = []
+      rt.call dest path DBUSMENU "GetLayout" (0, -1, vec_val) fn (r)
+        let Some(mut me) = w_val.upgrade else
+          return ()
+        block_val_2 = do
+          mut b = me
+          (b.alive, b.wrap, b.key)
+        (alive, wrap, key) = block_val_2
+        if not alive
+          return ()
+        match r
+          Ok(m) ->
+            let Some(mut l) = layout_of m else
+              return err "dbusmenu: bad layout"
+            let Some(mut menu) = convert_layout l else
+              return err "dbusmenu: bad layout"
+            if (wrap and true)
+              kids = menu["children"].as_array ?? []
+              mut wrapped = submenu WRAP "" []
+              set wrapped "children" kids
+              menu = item 0 ""
+              set menu "children" [wrapped]
+            else
+              me.tops = menu_titles menu
+            out (Dict { "type": "menu", "key": key, "source": if (wrap) == true then "tray" else "dbusmenu", "menu": menu })
+            ()
+          Err(e) ->
+            err e
+      ()
+
+  def about_to_show me:DbusMenu ids:Array[i64] then:Option[fn () -> ()] -> ()
+    if ids.is_empty
+      if let Some(f) = then
+        f
+      return ()
+    left = Mutex.new ids.length
+    block_val = do
+      b = me
+      (b.dest, b.path)
+    (dest, path) = block_val
+    for i in ids
+      mut (left, then) = (left, then)
+      rt.call dest path DBUSMENU "AboutToShow" (trunc_i32 i,) fn (_)
+        lhs_val = left.get
+        lhs_val_2 = 1
+        left.set (if (lhs_val > lhs_val_2) == true then (lhs_val - lhs_val_2) else 0)
+        if left.get == 0
+          if let Some(f) = then.take
+            f
+            ()
+          else
+            ()
+        else
+          ()
+
+  def event self nid:i64 name:String -> ()
+    nid_val = if (nid == WRAP) == true then 0 else nid
+    ts = trunc_u32 ((((Ok (datetime.now_utc.timestamp_millis - 0)).map (fn (d) = d / 1000)) ?? 0) & 0xFFFFFFFF)
+    rt.call_report self.dest self.path DBUSMENU "Event" (trunc_i32 nid_val, name, json.empty_obj 0, ts)
+
+  pub def open me:DbusMenu nid:i64 -> ()
+    me.event nid "opened"
+    w = Rc.downgrade me
+    call_res = Some fn ()
+      if let Some(m) = w.upgrade
+        DbusMenu.fetch m
+      else
+        ()
+    DbusMenu.about_to_show me [if (nid == WRAP) == true then 0 else nid] call_res
+
+  pub def close self nid:i64 -> ()
+    self.event nid "closed"
+
+  pub def click self nid:i64 -> ()
+    self.event nid "clicked"
+
+
+def after_root w:Weak[DbusMenu] -> ()
+  let Some(mut me) = w.upgrade else
+    return ()
+  block_val = do
+    b = me
+    (b.dest, b.path)
+  (dest, path) = block_val
+  mut vec_val: Array[String] = []
+  rt.call dest path DBUSMENU "GetLayout" (0, 1, vec_val) fn (r)
+    let Some(mut me) = w.upgrade else
+      return ()
+    ids: Option[Array[i64]] = ((r.ok.and_then (fn (m) = layout_of m)).and_then (fn (l:json.Json) = layout_children l)).map fn (kids:Array[json.Json])
+      kids.filter_map fn (c:json.Json)
+        ca = (unv c).as_array ?? []
+        if ca.is_empty
+          return None
+        v_int ca[0]
+    match ids
+      Some(ids) ->
+        w2 = Rc.downgrade me
+        call_res = Some fn ()
+          if let Some(m) = w2.upgrade
+            DbusMenu.fetch m
+          else
+            ()
+        DbusMenu.about_to_show me ids call_res
+        ()
+      None ->
+        DbusMenu.fetch me
+
+## Whether a dbusmenu at (service, path) has any top-level items.
+pub def has_menu service:String path:String -> bool
+  if (zvariant.ObjectPath.try_from path).is_err
+    return false
+  mut vec_val: Array[String] = []
+  let Ok(mut m) = rt.call_sync service path DBUSMENU "GetLayout" (0, 1, vec_val) 1500 else
+    return false
+  ((layout_of m).and_then (fn (l:json.Json) = layout_children l)).is_some_and (fn (k:Array[json.Json]) = not k.is_empty)
+
+## One action: enabled, parameter signature, state (empty: stateless).
+pub struct Action
+  enabled: bool
+  sig: String
+  state: Array[json.Json]
+
+type Described = Dict[String, (bool, Signature, Array[json.Json])]
+def action_of v:(bool, Signature, Array[json.Json]) -> Action
+  Action { enabled: v.0, sig: "${v.1}", state: v.2 }
+
+## Something that owns action groups and redraws when they change.
+pub protocol GroupOwner
+  def group inout self key:String -> Option[ActionGroup]
+  def rebuild me:GroupOwner -> ()
+
+## One org.gtk.Actions object: name -> action.
+pub struct ActionGroup
+  dest: String
+  path: String
+  actions: Dict[String, Action]
+  ready: bool
+  sub: u64
+
+impl ActionGroup
+  pub def new[O: GroupOwner] owner:O key:String bus:String path:String -> Result[ActionGroup, String]
+    dest = (rt.resolve bus)?
+    ((zvariant.ObjectPath.try_from path).map_err Error.r_from)?
+    w = Rc.downgrade owner
+    k = key
+    base_val = Rule.new GTK_ACTIONS "Changed"
+    mut updated = base_val
+    updated.sender = Some dest
+    updated.path = Some path
+    rule = updated
+    sub = rt.subscribe rule fn (m)
+      let Some(mut o) = w.upgrade else
+        return ()
+      b = o
+      let Some(mut g) = b.group k else
+        return ()
+      mut vals: Array[json.Json] = m.body.items
+      if vals.length == 1 and vals[0].as_array.is_some
+        vals = vals[0].as_array.unwrap
+      if vals.length >= 4
+        if let Some(rem) = vals[0].as_array
+          for rv in rem
+            g.actions.remove (v_str rv)
+        if let Some(em) = vals[1].as_object
+          for n in em.keys
+            if g.actions.contains_key n
+              mut a = g.actions[n]
+              a.enabled = em[n].as_bool ?? false
+              g.actions[n] = a
+        if let Some(sm) = vals[2].as_object
+          for n in sm.keys
+            if g.actions.contains_key n
+              mut a = g.actions[n]
+              if let Some(sv) = sm[n].as_array
+                a.state = sv
+              elif not sm[n].is_null
+                a.state = [sm[n]]
+              g.actions[n] = a
+        if let Some(am) = vals[3].as_object
+          for n in am.keys
+            av = am[n]
+            if let Some(tup) = av.as_array
+              if tup.length >= 3
+                g.actions[n] = Action { enabled: tup[0].as_bool ?? false, sig: v_str tup[1], state: tup[2].as_array ?? [] }
+      o.rebuild
+      ()
+    w_val = Rc.downgrade owner
+    k_val = key
+    rt.call dest path GTK_ACTIONS "DescribeAll" () fn (r)
+      let Some(mut o) = w_val.upgrade else
+        return ()
+      mut b = o
+      let Some(mut g) = b.group k_val else
+        return ()
+      if r.is_ok
+        msg = r.unwrap
+        if not msg.body.items.is_empty
+          d = msg.body.items[0]
+          if let Some(om) = d.as_object
+            for nm in om.keys
+              av = om[nm]
+              if let Some(tup) = av.as_array
+                if tup.length >= 3
+                  g.actions[nm] = Action { enabled: tup[0].as_bool ?? false, sig: v_str tup[1], state: tup[2].as_array ?? [] }
+      g.ready = true
+      o.rebuild
+      ()
+    Ok (ActionGroup { dest: dest, path: path, actions: Dict {}, ready: false, sub: sub })
+
+  pub def stop self -> ()
+    rt.unsubscribe self.sub
+
+  pub def activate self name:String target:Option[json.Json] -> ()
+    params: Array[json.Json] = match target
+      Some(tv) -> (tv.as_array ?? [])
+      None -> []
+    rt.call_report self.dest self.path GTK_ACTIONS "Activate" (name, params, Dict {})
+
+  pub def set_state self name:String value:bool -> ()
+    rt.call_report self.dest self.path GTK_ACTIONS "SetState" (name, json.empty_obj value, Dict {})
+
+
+## 'themed' GIcons ('themed', ['name', ...]) or a plain name.
+def gtk_icon v:Option[json.Json] -> String
+  if v.is_none
+    return ""
+  uv = unv v.unwrap
+  if let Some(s) = uv.as_str
+    if s.starts_with "/" or s.contains "://"
+      return ""
+    return s
+  if let Some(st) = uv.as_array
+    if st.length == 2 and (v_str st[0] == "themed")
+      inner = unv st[1]
+      if let Some(a) = inner.as_array
+        if not a.is_empty
+          return v_str a[0]
+  ""
+
+type Attrs = Dict[String, json.Json]
+## The org.gtk.Menus object at a path: subscribed groups -> menus.
+pub struct GtkModel
+  which: String
+  path: String
+  menus: Dict[(u32, u32), Array[Attrs]]
+  subscribed: Set[u32]
+  waiting: i32
+  ready: bool
+  sub: u64
+
+def links items:Array[Attrs] -> Set[u32]
+  mut gs = Set {}
+  for a in items
+    for k in [":section", ":submenu"]
+      if let Some(entry) = (a.get k).and_then (fn (v) = uu v)
+        mut g = entry.0
+        gs.insert g
+  gs
+
+struct ItemInfo
+  action: String
+  target: Option[json.Json]
+  submenu_action: String
+
+## A GMenuModel menu bar (org.gtk.Menus) and its actions (org.gtk.Actions).
+pub struct GtkMenu
+  key: String
+  bus: String
+  dest: String
+  menubar: String
+  appmenu: String
+  app: String
+  win: String
+  alive: bool
+  pending: bool
+  models: Array[GtkModel]
+  groups: Dict[String, ActionGroup]
+  ids: Dict[(String, u32, u32, i64), i64]
+  by_id: Dict[i64, ItemInfo]
+  next_id: i64
+
+impl GroupOwner for GtkMenu
+  def group inout self key:String -> Option[ActionGroup]
+    self.groups.get_mut key
+  def rebuild me:GtkMenu -> ()
+    GtkMenu.rebuild me
+
+impl GtkMenu
+  pub def new key:String bus:String menubar:String appmenu:String app:String win:String -> Result[GtkMenu, String]
+    dest = (rt.resolve bus)?
+    me = GtkMenu { key: key, bus: bus, dest: dest, menubar: menubar, appmenu: appmenu, app: app, win: win, alive: true, pending: false, models: [], groups: Dict {}, ids: Dict {}, by_id: Dict {}, next_id: 1 }
+    for (mut which, mut path) in [("menubar", menubar), ("appmenu", appmenu)]
+      if path.is_empty
+        continue
+      ((zvariant.ObjectPath.try_from path).map_err Error.r_from)?
+      w = Rc.downgrade me
+      base_val = Rule.new GTK_MENUS "Changed"
+      mut updated = base_val
+      updated.sender = Some dest
+      updated.path = Some path
+      rule = updated
+      sub = rt.subscribe rule fn (m)
+        let Some(mut me) = w.upgrade else
+          return ()
+        mut vals: Array[json.Json] = m.body.items
+        if vals.length == 1 and vals[0].as_array.is_some
+          vals = vals[0].as_array.unwrap
+        mut changes: Array[json.Json] = []
+        if vals.length >= 1 and vals[0].as_array.is_some
+          changes = vals[0].as_array.unwrap
+        mut more = Set {}
+        mut b = me
+        let Some(mut model) = b.models.find (fn (m:GtkModel) = m.which == which) else
+          return ()
+        for chg in changes
+          mut ca = chg.as_array ?? []
+          if ca.length < 5
+            continue
+          mut g = trunc_u32 (v_int ca[0] ?? 0)
+          mut mm = trunc_u32 (v_int ca[1] ?? 0)
+          mut pos = v_int ca[2] ?? 0
+          mut removed = v_int ca[3] ?? 0
+          mut added = ca[4].as_array ?? []
+          mut lst = ((model.menus.get (g, mm)) ?? [])
+          more.extend (links added)
+          min_val = pos
+          min_val_2 = lst.length
+          pos = if (min_val < min_val_2) == true then min_val else min_val_2
+          min_val_3 = pos + removed
+          min_val_4 = lst.length
+          r_end = if (min_val_3 < min_val_4) == true then min_val_3 else min_val_4
+          mut nlst: Array[json.Json] = []
+          mut qi: i64 = 0
+          while qi < pos
+            nlst.push lst[qi]
+            qi += 1
+          for ad in added
+            nlst.push ad
+          qi = r_end
+          while qi < lst.length
+            nlst.push lst[qi]
+            qi += 1
+          model.menus.insert (g, mm) nlst
+        GtkMenu.subscribe me which more
+        GtkMenu.rebuild me
+        ()
+      me.models.push (GtkModel { which: which, path: path, menus: Dict {}, subscribed: Set {}, waiting: 0, ready: false, sub: sub })
+      GtkMenu.subscribe me which [0]
+    mut paths: Array[String] = [app, win, menubar]
+    paths.retain (fn (p) = not p.is_empty)
+    paths.dedup
+    for p in paths
+      if me.groups.contains_key p
+        continue
+      g = (ActionGroup.new me p bus p)?
+      me.groups.insert p g
+    Ok me
+
+  def subscribe me:GtkMenu which:String groups:Array[u32] -> ()
+    block_val = do
+      mut b = me
+      dest = b.dest
+      let Some(mut m) = b.models.find (fn (m:GtkModel) = m.which == which) else
+        return ()
+      groups_val: Array[u32] = groups.filter (fn (g:u32) = not (m.subscribed.contains g))
+      if groups_val.is_empty
+        if m.waiting == 0
+          m.ready = true
+          GtkMenu.rebuild me
+        return ()
+      m.subscribed.extend groups_val
+      m.waiting += 1
+      (dest, m.path, groups_val)
+    mut (dest, path, groups) = block_val
+    w = Rc.downgrade me
+    rt.call dest path GTK_MENUS "Start" (groups,) fn (r)
+      let Some(mut me) = w.upgrade else
+        return ()
+      mut more = Set {}
+      mut b = me
+      let Some(mut m) = b.models.find (fn (m:GtkModel) = m.which == which) else
+        return ()
+      m.waiting -= 1
+      if r.is_err
+        err (r.unwrap_err)
+      else
+        msg = r.unwrap
+        mut menus: Array[json.Json] = msg.body.items
+        if menus.length == 1 and menus[0].as_array.is_some
+          menus = menus[0].as_array.unwrap
+        for em in menus
+          if let Some(ea) = em.as_array
+            if ea.length >= 3
+              g = trunc_u32 (v_int ea[0] ?? 0)
+              mm = trunc_u32 (v_int ea[1] ?? 0)
+              items_arr = ea[2].as_array ?? []
+              more.extend (links items_arr)
+              m.menus.insert (g, mm) items_arr
+      GtkMenu.subscribe me which more
+      ()
+
+  pub def request self -> J
+    Dict { "key": "g\n${self.bus}\n${self.menubar}\n${self.win}", "kind": "gtk", "bus": self.bus, "menubar": self.menubar, "appmenu": self.appmenu, "app": self.app, "win": self.win }
+
+  pub def same self o:GtkMenu -> bool
+    ((((o.bus == self.bus) and (o.menubar == self.menubar)) and (o.appmenu == self.appmenu)) and (o.app == self.app)) and (o.win == self.win)
+
+  pub def stop inout self -> ()
+    self.alive = false
+    for m in self.models
+      rt.unsubscribe m.sub
+      if not m.subscribed.is_empty
+        gs: Array[u32] = m.subscribed
+        rt.call self.dest m.path GTK_MENUS "End" (gs,) (fn (_) = ())
+    for g in self.groups.values
+      g.stop
+
+  ## The group holding `prefix.name`.
+  def group_for self prefix:String name:String -> Option[ActionGroup]
+    mut order: Array[String] = match prefix
+      "app" -> [self.app]
+      "win" -> [self.win]
+      _ -> []
+    order.extend [self.menubar, self.win, self.app]
+    (order.filter_map (fn (p:String) = self.groups.get p)).find (fn (g:ActionGroup) = g.actions.contains_key name)
+
+  def lookup self action:String -> Option[(ActionGroup, String)]
+    split_src = action
+    delim = "."
+    split_idx = str_index_of split_src delim
+    (prefix, name) = (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None)?
+    Some ((self.group_for prefix name)?, name)
+
+  pub def rebuild me:GtkMenu -> ()
+    mut b = me
+    if (not b.alive) or b.pending
+      return ()
+    b.pending = true
+    w = Rc.downgrade me
+    rt.later 30 fn ()
+      if let Some(m) = w.upgrade
+        m.emit
+      else
+        ()
+
+  def emit inout self -> ()
+    self.pending = false
+    if ((not self.alive) or (self.models.any (fn (m:GtkModel) = not m.ready))) or (self.groups.values.any (fn (g) = not g.ready))
+      return ()
+    models = self.models
+    mut root = item 0 ""
+    for mm0 in models
+      if mm0.which == "menubar"
+        set root "children" (self.convert mm0 (0, 0) 0)
+        break
+    for mm1 in models
+      if mm1.which == "appmenu"
+        kids = self.convert mm1 (0, 0) 0
+        if not kids.is_empty
+          root["children"].as_array_mut.unwrap.insert 0 (submenu -2 "" kids)
+        break
+    self.models = models
+    out (Dict { "type": "menu", "key": self.key, "source": "gtk", "menu": root })
+
+  def nid inout self k:(String, u32, u32, i64) -> i64
+    if let Some(id) = self.ids.get k
+      return id
+    id_val = self.next_id
+    self.next_id += 1
+    self.ids.insert k id_val
+    id_val
+
+  ## Items of menu `gm` (group, menu), with sections flattened.
+  def convert inout self model:GtkModel gm:(u32, u32) depth:u32 -> Array[J]
+    if depth > 12
+      return []
+    mut sections: Array[Array[J]] = []
+    mut cur = []
+    items = ((model.menus.get gm).map (fn (_v) = _v)) ?? []
+    for (mut idx, mut attrs) in items.enumerate
+      if let Some(sec) = attrs.get ":section"
+        if not cur.is_empty
+          sections.push cur
+        if let Some(mut sec) = uu sec
+          kids = self.convert model sec (depth + 1)
+          if not kids.is_empty
+            sections.push kids
+        continue
+      if let Some(it) = self.convert_item model gm idx attrs depth
+        cur.push it
+    if not cur.is_empty
+      sections.push cur
+    mut res = []
+    for (mut i, mut s) in sections.enumerate
+      if i > 0
+        res.push (separator (self.nid (model.which, gm.0, gm.1, -1 - (trunc_i64 i))))
+      res.extend s
+    res
+
+  def convert_item inout self model:GtkModel gm:(u32, u32) idx:i64 attrs:Attrs depth:u32 -> Option[J]
+    nid = self.nid (model.which, gm.0, gm.1, trunc_i64 idx)
+    helper = fn (k:String)
+      ((attrs.get k).map (fn (v) = v_str v)) ?? ""
+    s = helper
+    arg_val = do
+      mut k: String = "label"
+      ((attrs.get k).map (fn (v) = v_str v)) ?? ""
+    label = strip_mnemonic arg_val
+    action = do
+      mut k: String = "action"
+      ((attrs.get k).map (fn (v) = v_str v)) ?? ""
+    target = attrs.get "target"
+    arg_val_2 = do
+      mut k: String = "submenu-action"
+      ((attrs.get k).map (fn (v) = v_str v)) ?? ""
+    self.by_id.insert nid (ItemInfo { action: action, target: target, submenu_action: arg_val_2 })
+    hidden_when = do
+      mut k: String = "hidden-when"
+      ((attrs.get k).map (fn (v) = v_str v)) ?? ""
+    mut it = item nid label
+    set it "icon" (gtk_icon ((attrs.get "icon").or_else (fn () = attrs.get "verb-icon")))
+    arg_val_3 = do
+      mut k: String = "accel"
+      ((attrs.get k).map (fn (v) = v_str v)) ?? ""
+    set it "shortcut" (gtk_accel_text arg_val_3)
+    if let Some(sub) = attrs.get ":submenu"
+      set it "submenu" true
+      kids = ((uu sub).map (fn (g:(u32, u32)) = self.convert model g (depth + 1))) ?? ""
+      set it "children" kids
+      return Some it
+    if action.is_empty
+      set it "enabled" false
+      return Some it
+    let Some((mut g, mut name)) = self.lookup action else
+      if (hidden_when == "action-missing") or (hidden_when == "action-disabled")
+        return None
+      set it "enabled" false
+      return Some it
+    a = g.actions[name]
+    if (not a.enabled) and (hidden_when == "action-disabled")
+      return None
+    set it "enabled" a.enabled
+    if let Some(st) = a.state.first
+      s_val = json_of st
+      if let Some(t) = target
+        set it "toggleType" "radio"
+        set it "toggleState" (if (s_val == (json_of t)) == true then 1 else 0)
+      else
+        target_2 = s_val
+        if let Some(b) = target_2.as_bool
+          set it "toggleType" "checkmark"
+          set it "toggleState" (if b then 1 else 0)
+    Some it
+
+  pub def open self nid:i64 -> ()
+    if let Some(info) = (self.by_id.get nid).filter (fn (i:ItemInfo) = not i.submenu_action.is_empty)
+      self.set_state info.submenu_action true
+
+  pub def close self nid:i64 -> ()
+    if let Some(info) = (self.by_id.get nid).filter (fn (i:ItemInfo) = not i.submenu_action.is_empty)
+      self.set_state info.submenu_action false
+
+  def set_state self action:String value:bool -> ()
+    if let Some((mut g, mut name)) = self.lookup action
+      g.set_state name value
+
+  pub def click self nid:i64 -> ()
+    let Some(mut info) = (self.by_id.get nid).filter (fn (i:ItemInfo) = not i.action.is_empty) else
+      return ()
+    if let Some((mut g, mut name)) = self.lookup info.action
+      g.activate name info.target
+
+
+## A GTK window without menus (libadwaita apps: a ☰ instead) still
+## exports its actions (org.gtk.Actions at the app and window object paths
+## arbor reports). The ones every user expects in an app menu and that have
+## no hearth equivalent become a GNOME 3 style app menu (root child -2,
+## shown at the top of the bold app-name menu): Settings…, Keyboard
+## Shortcuts, Help. Activated over D-Bus, not by clicking the app.
+## About, New Window and Quit are hearth's own items already.
+pub struct AppActions
+  key: String
+  alive: bool
+  ids: Dict[i64, (String, String)]
+  sent: Option[J]
+  menus_sent: Option[J]
+  sink: Option[Weak[X11Window]]
+  groups: Dict[String, ActionGroup]
+
+const KNOWN: Array[(String, String, String)] = [("app", "preferences", "Settings…"), ("app", "settings", "Settings…"), ("app", "prefs", "Settings…"), ("app", "shortcuts", "Keyboard Shortcuts"), ("win", "show-help-overlay", "Keyboard Shortcuts"), ("app", "show-help-overlay", "Keyboard Shortcuts"), ("app", "help", "Help")]
+const AA_FIRST_ID: i64 = -3000
+impl GroupOwner for AppActions
+  def group inout self key:String -> Option[ActionGroup]
+    self.groups.get_mut key
+  def rebuild me:AppActions -> ()
+    AppActions.rebuild me
+
+impl AppActions
+  pub def new key:String bus:String app:String win:String sink:Option[Weak[X11Window]] -> AppActions
+    me = AppActions { key: key, alive: true, ids: Dict {}, sent: None, menus_sent: None, sink: sink, groups: Dict {} }
+    for (mut prefix, mut path) in [("app", app), ("win", win)]
+      if path.is_empty
+        continue
+      match ActionGroup.new me prefix bus path
+        Ok(g) ->
+          me.groups.insert prefix g
+        Err(e) ->
+          err e
+    me
+
+  pub def rebuild me:AppActions -> ()
+    block_val = do
+      mut b = me
+      if (not b.alive) or (not (b.groups.values.all (fn (g) = g.ready)))
+        return ()
+      mut items = []
+      mut seen = []
+      b.ids = Dict {}
+      for (mut prefix, mut name, mut label) in KNOWN
+        let Some(mut a) = (b.groups.get prefix).and_then (fn (g:ActionGroup) = g.actions.get name) else
+          continue
+        if (not a.sig.is_empty) or (seen.contains label)
+          continue
+        enabled = a.enabled
+        nid = AA_FIRST_ID - (trunc_i64 items.length)
+        b.ids.insert nid (prefix, name)
+        seen.push label
+        mut it = item nid label
+        set it "enabled" enabled
+        items.push it
+      menu = if (items.is_empty) == true then json.null_val else (submenu -2 "" items)
+      if b.sent != (Some menu)
+        b.sent = Some menu
+        out (Dict { "type": "appactions", "key": b.key, "menu": menu })
+      let Some(mut sink) = b.sink else
+        return ()
+      menus = json.from_array b.action_menus
+      if b.menus_sent == (Some menus)
+        return ()
+      b.menus_sent = Some menus
+      (menus, sink)
+    (menus, sink) = block_val
+    if let Some(x) = sink.upgrade
+      X11Window.set_extra x "gtkactions" (menus.as_array ?? [])
+
+  ## The window's other exported actions as menus (for a GTK window
+  ## with no menus and no shortcuts window): labels from the action
+  ## names, stateful booleans as checkmarks, folded into File / Edit /
+  ## View / Actions.
+  def action_menus inout self -> Array[J]
+    SKIP: Regex = (Regex.new r"(^|[-_.])(inspector|debug|show-help-overlay|shortcuts|about|preferences|settings|prefs|help|quit|new-window|activate|startup|dbus|test)([-_.]|$)").unwrap
+    SPLIT: Regex = (Regex.new r"[-_.]+").unwrap
+    FOLD: Array[(String, Array[String])] = [("File", ["new", "open", "save", "close", "print", "export", "import", "tab", "window", "file", "document", "reload", "rename"]), ("Edit", ["undo", "redo", "cut", "copy", "paste", "delete", "select", "find", "search", "replace", "edit", "clear"]), ("View", ["zoom", "fullscreen", "show", "hide", "toggle", "view", "sidebar", "panel", "sort", "mode", "theme", "layout"])]
+    mut menus: Dict[String, Array[J]] = Dict {}
+    mut order: Array[String] = []
+    mut seen_labels: Array[String] = []
+    for prefix in ["win", "app"]
+      let Some(mut g) = self.groups.get prefix else
+        continue
+      mut names: Array[String] = g.actions.keys
+      names.sort
+      mut adds = []
+      for name in names
+        a = g.actions[name]
+        if (not a.sig.is_empty) or (SKIP.is_match name)
+          continue
+        if self.ids.values.any (fn ((a, b)) = (a == prefix) and (b == name))
+          continue
+        label = (((SPLIT.split name).filter (fn (w) = not w.is_empty)).map util.cap_first).join " "
+        if label.is_empty or (seen_labels.contains label)
+          continue
+        seen_labels.push label
+        low = name.to_lower
+        call_res = FOLD.find fn (pair)
+          mut ks = pair.1
+          ks.any (fn (k) = low.contains k)
+        title = (call_res.map (fn (f) = f.0)) ?? "Actions"
+        nid = (AA_FIRST_ID - 50) - (trunc_i64 (self.ids.length + adds.length))
+        adds.push (nid, name)
+        mut it = item nid label
+        set it "enabled" a.enabled
+        if let Some(Json.Bool(mut b)) = a.state.first.map (fn (s) = unv s)
+          set it "toggleType" "checkmark"
+          set it "toggleState" (if (b) == true then 1 else 0)
+        if not (menus.contains_key title)
+          menus.insert title []
+          order.push title
+        (menus.get_mut title).unwrap.push it
+      for (mut nid, mut name) in adds
+        self.ids.insert nid (prefix, name)
+    known = ["File", "Edit", "View", "Actions"]
+    order.sort_by_key fn (t)
+      known.position (fn (k) = k == t)
+    (order.enumerate.filter (fn (pair) = menus[pair.1].length <= 40)).map (fn (pair) = submenu ((AA_FIRST_ID - 400) - (trunc_i64 pair.0)) pair.1 menus[pair.1])
+
+  pub def click self nid:i64 -> ()
+    let Some((mut prefix, mut name)) = self.ids.get nid else
+      return ()
+    if let Some(g) = self.groups.get prefix
+      g.activate name None
+
+  pub def stop inout self -> ()
+    self.alive = false
+    for g in self.groups.values
+      g.stop
+
+

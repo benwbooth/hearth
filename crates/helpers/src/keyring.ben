@@ -1,0 +1,635 @@
+## hearth-keyring: saved passwords through org.freedesktop.secrets and ssh-agent.
+import string
+import json
+import fs
+import env
+import path
+import libc
+import sync
+import process
+import crypto
+import dbus
+import hearth_common.bus as bus
+import hearth_common
+import ssh
+import clipboard
+from hearth_common import emit
+from hearth_common import json
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  mut u = val
+  mut out = ""
+  if u == 0
+    out = "0"
+  while u != 0
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = u >> 4
+  while out.length < width
+    out = "0$out"
+  out
+
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > s.length
+      end = s.length
+    out.push s[i:end]
+    i = end
+  out
+
+type ObjectPath = String
+type OwnedObjectPath = String
+const SS: String = "org.freedesktop.secrets"
+const SVC_PATH: String = "/org/freedesktop/secrets"
+const SVC: String = "org.freedesktop.Secret.Service"
+const COL: String = "org.freedesktop.Secret.Collection"
+const ITEM: String = "org.freedesktop.Secret.Item"
+const PROMPT: String = "org.freedesktop.Secret.Prompt"
+const CHROME: String = "chrome_libsecret_os_crypt_password_v2"
+
+type Secret = (String, Array[u8], Array[u8], String)
+
+def out fields:json.Json -> ()
+  mut m: Dict[String, json.Json] = Dict {}
+  if let Some(o) = fields.as_object
+    m = o
+  if not m.contains_key "ok"
+    m.insert "ok" (json.empty_obj true)
+  emit (json.empty_obj m)
+
+def r_fail msg:String -> ()
+  emit (json.empty_obj (Dict { "ok": false, "error": msg }))
+  process.exit 0
+  ()
+
+def message e:String -> String
+  if e.starts_with "dbus reply error: "
+    return e[18:]
+  idx = str_index_of e ": "
+  if idx >= 0
+    msg = e[(idx + 2):]
+    if not msg.is_empty
+      return msg
+    return e[0:idx]
+  e
+
+struct Ss
+  conn: dbus.ZbusConn
+
+impl Ss
+  def prop self path:String iface:String name:String -> Result[json.Json, String]
+    dbus.call_method_json self.conn.bus_type SS path "org.freedesktop.DBus.Properties" "Get" [json.empty_obj iface, json.empty_obj name] 5000
+
+  def callj self path:String iface:String method:String args:Array[json.Json] -> Result[json.Json, String]
+    dbus.call_method_json self.conn.bus_type SS path iface method args 10000
+
+
+  def session self -> Result[String, String]
+    if (dbus.connect self.conn.bus_type) == 0
+      return Err "session D-Bus unavailable"
+    mut msg = dbus.new_method_call SS SVC_PATH SVC "OpenSession"
+    if msg.ptr == 0
+      return Err "cannot build OpenSession"
+    mut it = dbus.iter_init_append msg
+    _ = it.append_string "plain"
+    _ = it.append_variant_string ""
+    it.free
+    rep = dbus.call_constructed_json self.conn.bus_type msg 5000
+    if rep.is_err
+      return Err rep.unwrap_err
+    v = rep.unwrap
+    if let Some(arr) = v.as_array
+      if arr.length >= 2
+        return Ok (arr[1].as_str ?? "/")
+    Err "bad OpenSession reply"
+
+  def close_session self path:String -> ()
+    if path.is_empty or path == "/"
+      return ()
+    _ = self.callj path "org.freedesktop.Secret.Session" "Close" []
+
+  def run_prompt self path:String -> Result[bool, String]
+    if path == "/" or path.is_empty
+      return Ok true
+    rule = "type='signal',interface='org.freedesktop.Secret.Prompt',member='Completed',path='$path'"
+    _ = dbus.add_match self.conn.bus_type rule
+    r = self.callj path PROMPT "Prompt" [json.empty_obj ""]
+    if r.is_err
+      _ = dbus.remove_match self.conn.bus_type rule
+      return Err r.unwrap_err
+    deadline = os_monotonic_ms + (300 * 1000)
+    while os_monotonic_ms < deadline
+      match dbus.poll_signal self.conn.bus_type 1000
+        Some(sig) ->
+          if sig.member == "Completed" and sig.path == path
+            _ = dbus.remove_match self.conn.bus_type rule
+            mut dismissed = true
+            if sig.json_args.length >= 1
+              dismissed = sig.json_args[0].as_bool ?? true
+            return Ok (not dismissed)
+        None -> ()
+    _ = dbus.remove_match self.conn.bus_type rule
+    Ok false
+
+  def default_collection self -> Result[String, String]
+    r = self.callj SVC_PATH SVC "ReadAlias" [json.empty_obj "default"]
+    if r.is_err
+      return Err r.unwrap_err
+    path = r.unwrap.as_str ?? "/"
+    if path != "/"
+      return Ok path
+    props = self.prop SVC_PATH SVC "Collections"
+    if props.is_err
+      return Err props.unwrap_err
+    if let Some(arr) = props.unwrap.as_array
+      if not arr.is_empty
+        return Ok (arr[0].as_str ?? "")
+    r_fail "The keyring has no collection yet."
+    Err ""
+
+  def get_secret self path:String -> Result[Array[u8], String]
+    s = self.session?
+    r = self.callj path ITEM "GetSecret" [json.empty_obj s]
+    self.close_session s
+    if r.is_err
+      return Err r.unwrap_err
+    v = r.unwrap
+    mut out_bytes: Array[u8] = []
+    if let Some(arr) = v.as_array
+      if arr.length >= 3
+        if let Some(bs) = arr[2].as_array
+          for b in bs
+            if let Some(n) = b.as_i64
+              out_bytes.push (trunc_u8 n)
+          return Ok out_bytes
+    Err "bad GetSecret reply"
+
+  def unlock self path:String -> Result[bool, String]
+    r = self.callj SVC_PATH SVC "Unlock" [json.from_array [json.empty_obj path]]
+    if r.is_err
+      return Err r.unwrap_err
+    v = r.unwrap
+    mut prompt_path = "/"
+    if let Some(arr) = v.as_array
+      if arr.length >= 1
+        if let Some(unlocked) = arr[0].as_array
+          if not unlocked.is_empty
+            return Ok true
+      if arr.length >= 2
+        prompt_path = arr[1].as_str ?? "/"
+    self.run_prompt prompt_path
+
+  def lock_collection self path:String -> Result[bool, String]
+    r = self.callj SVC_PATH SVC "Lock" [json.from_array [json.empty_obj path]]
+    if r.is_err
+      return Err r.unwrap_err
+    v = r.unwrap
+    mut prompt_path = "/"
+    if let Some(arr) = v.as_array
+      if arr.length >= 2
+        prompt_path = arr[1].as_str ?? "/"
+    self.run_prompt prompt_path
+
+  def set_secret self path:String session:String value:String -> Result[(), String]
+    mut msg = dbus.new_method_call SS path ITEM "SetSecret"
+    if msg.ptr == 0
+      return Err "cannot build SetSecret"
+    mut it = dbus.iter_init_append msg
+    mut st = it.open_container dbus.TYPE_STRUCT "" false
+    _ = st.append_object_path session
+    mut empty: Array[u8] = []
+    _ = st.append_bytes empty
+    _ = st.append_bytes value.bytes
+    _ = st.append_string "text/plain"
+    it.close_container st
+    it.free
+    rep = dbus.call_constructed_json self.conn.bus_type msg 5000
+    if rep.is_err
+      return Err rep.unwrap_err
+    Ok ()
+
+  def delete self path:String -> Result[bool, String]
+    r = self.callj path ITEM "Delete" []
+    if r.is_err
+      return Err r.unwrap_err
+    prompt_path = r.unwrap.as_str ?? "/"
+    self.run_prompt prompt_path
+
+  def search_items self col:String attrs:Dict[String, String] -> Result[Array[String], String]
+    mut msg = dbus.new_method_call SS col COL "SearchItems"
+    if msg.ptr == 0
+      return Err "cannot build SearchItems"
+    mut it = dbus.iter_init_append msg
+    mut arr = it.open_container dbus.TYPE_ARRAY "{ss}" true
+    for k in attrs.keys
+      mut e = arr.open_container dbus.TYPE_DICT_ENTRY "" false
+      _ = e.append_string k
+      _ = e.append_string (attrs[k] ?? "")
+      arr.close_container e
+    it.close_container arr
+    it.free
+    rep = dbus.call_constructed_json self.conn.bus_type msg 5000
+    if rep.is_err
+      return Err rep.unwrap_err
+    mut out_paths: Array[String] = []
+    if let Some(a) = rep.unwrap.as_array
+      for x in a
+        if let Some(s) = x.as_str
+          out_paths.push s
+    Ok out_paths
+
+  def create_item self col:String label:String attrs:Dict[String, String] value_bytes:Array[u8] replace:bool -> Result[(String, String), String]
+    mut msg = dbus.new_method_call SS col COL "CreateItem"
+    if msg.ptr == 0
+      return Err "cannot build CreateItem"
+    mut it = dbus.iter_init_append msg
+    mut props = it.open_container dbus.TYPE_ARRAY "{sv}" true
+    mut p1 = props.open_container dbus.TYPE_DICT_ENTRY "" false
+    _ = p1.append_string "org.freedesktop.Secret.Item.Label"
+    _ = p1.append_variant_string label
+    props.close_container p1
+    mut p2 = props.open_container dbus.TYPE_DICT_ENTRY "" false
+    _ = p2.append_string "org.freedesktop.Secret.Item.Attributes"
+    mut vat = p2.open_container dbus.TYPE_VARIANT "a{ss}" true
+    mut adict = vat.open_container dbus.TYPE_ARRAY "{ss}" true
+    for k in attrs.keys
+      mut e = adict.open_container dbus.TYPE_DICT_ENTRY "" false
+      _ = e.append_string k
+      _ = e.append_string (attrs[k] ?? "")
+      adict.close_container e
+    vat.close_container adict
+    p2.close_container vat
+    props.close_container p2
+    it.close_container props
+    mut s_st = it.open_container dbus.TYPE_STRUCT "" false
+    _ = s_st.append_object_path "/"
+    mut empty: Array[u8] = []
+    _ = s_st.append_bytes empty
+    _ = s_st.append_bytes value_bytes
+    _ = s_st.append_string "text/plain"
+    it.close_container s_st
+    _ = it.append_bool replace
+    it.free
+    rep = dbus.call_constructed_json self.conn.bus_type msg 10000
+    if rep.is_err
+      return Err rep.unwrap_err
+    v = rep.unwrap
+    if let Some(arr) = v.as_array
+      if arr.length >= 2
+        return Ok (arr[0].as_str ?? "/", arr[1].as_str ?? "/")
+    Err "bad CreateItem reply"
+
+  def set_label self path:String label:String -> Result[(), String]
+    mut msg = dbus.new_method_call SS path "org.freedesktop.DBus.Properties" "Set"
+    if msg.ptr == 0
+      return Err "cannot build Set"
+    mut it = dbus.iter_init_append msg
+    _ = it.append_string ITEM
+    _ = it.append_string "Label"
+    mut v = it.open_container dbus.TYPE_VARIANT "s" true
+    _ = v.append_string label
+    it.close_container v
+    it.free
+    rep = dbus.call_constructed_json self.conn.bus_type msg 5000
+    if rep.is_err
+      return Err rep.unwrap_err
+    Ok ()
+
+  def list_items self -> Result[(String, bool, Array[json.Json]), String]
+    col = self.default_collection?
+    mut locked = false
+    match self.prop col COL "Locked"
+      Ok(v) -> locked = v.as_bool ?? false
+      Err(_) -> ()
+    mut items: Array[json.Json] = []
+    if not locked
+      match self.prop col COL "Items"
+        Ok(v) ->
+          if let Some(arr) = v.as_array
+            for pj in arr
+              path_s = pj.as_str ?? ""
+              if path_s.is_empty or path_s == "/"
+                continue
+              all_res = self.callj path_s "org.freedesktop.DBus.Properties" "GetAll" [json.empty_obj ITEM]
+              if all_res.is_err
+                continue
+              all = all_res.unwrap
+              mut attrs: Array[(String, String)] = []
+              if let Some(attrs_v) = all.get_opt "Attributes"
+                if let Some(m) = attrs_v.as_object
+                  for k in m.keys
+                    mut vv = m[k]
+                    attrs.push (k, vv.as_str ?? "$vv")
+              attrs.sort_by_key (fn (kv:(String, String)) = kv.0)
+              mut label = ""
+              if let Some(lv) = all.get_opt "Label"
+                label = lv.as_str ?? ""
+              mut created: u64 = 0
+              if let Some(cv) = all.get_opt "Created"
+                if let Some(u) = cv.as_u64
+                  created = u
+                elif let Some(i) = cv.as_i64
+                  created = trunc_u64 i
+              mut modified: u64 = 0
+              if let Some(mv) = all.get_opt "Modified"
+                if let Some(u) = mv.as_u64
+                  modified = u
+                elif let Some(i) = mv.as_i64
+                  modified = trunc_u64 i
+              items.push (item_json path_s label attrs created modified)
+        Err(_) -> ()
+    sort_items items
+    Ok (col, locked, items)
+
+def get a:Array[(String, String)] k:String -> Option[String]
+  for kv in a
+    if kv.0 == k
+      return Some kv.1
+  None
+
+def nonempty a:Array[(String, String)] k:String -> Option[String]
+  (get a k).filter (fn (s:String) = not s.is_empty)
+
+def basename p:String -> String
+  (p.rsplit "/").next ?? p
+
+def capitalize s:String -> String
+  chars = _ben_utf8_chars s
+  if chars.is_empty
+    return ""
+  mut chars = chars
+  chars[0] = chars[0].to_upper
+  chars.join ""
+
+def classify label:String a:Array[(String, String)] -> (String, String, String)
+  schema = (get a "xdg:schema") ?? ""
+  if schema == CHROME
+    app = (get a "application") ?? ""
+    title = if app.is_empty then label else capitalize app
+    return ("appkeys", title, "Encrypts this app's saved sign-ins and cookies")
+  uniq = (get a "unique") ?? ""
+  if uniq.starts_with "ssh-store:"
+    key = uniq[10:]
+    return ("sshpass", basename key, key)
+  if (get a "server") == (Some "ksshaskpass")
+    user = (get a "user") ?? ""
+    b = basename user
+    return ("sshpass", if b.is_empty then user else b, user)
+  if let Some(app_id) = get a "app_id"
+    if a.length <= 3
+      return ("appkeys", app_id, "This app's own storage key (Flatpak)")
+  mut server: Option[String] = None
+  for k in ["server", "host", "domain", "url", "origin_url"]
+    if server.is_none
+      server = nonempty a k
+  mut user: Option[String] = None
+  for k in ["user", "username", "account", "username_value"]
+    if user.is_none
+      user = nonempty a k
+  if let Some(sv) = server
+    return ("passwords", sv, user ?? "")
+  mut app = schema
+  for k in ["application", "service"]
+    if let Some(v) = nonempty a k
+      app = v
+      break
+  title = if label.is_empty then app else label
+  ("other", title, if app != label then app else "")
+
+def item_json path:String label:String attrs:Array[(String, String)] created:u64 modified:u64 -> json.Json
+  (kind, title, sub) = classify label attrs
+  mut shown: Dict[String, json.Json] = Dict {}
+  for kv in attrs
+    if not kv.0.starts_with "xdg:"
+      shown[kv.0] = json.empty_obj kv.1
+  json.empty_obj (Dict { "path": path, "label": label, "kind": kind, "title": title, "subtitle": sub, "attributes": json.empty_obj shown, "created": created, "modified": modified })
+
+def sort_items inout items:Array[json.Json] -> ()
+  key = fn (i:json.Json) = (i["kind"].as_str ?? "", (i["title"].as_str ?? "").to_lower)
+  items.sort_by_key key
+
+def ssh_dir -> Path
+  hearth_common.home.join ".ssh"
+
+def ssh_keys items:Array[json.Json] -> Array[json.Json]
+  agent: Array[String] = ssh.agent_fingerprints
+  mut saved: Array[String] = []
+  for i in items
+    if let Some(a) = i.get_opt "attributes"
+      if let Some(u) = a["unique"].as_str
+        if u.starts_with "ssh-store:"
+          saved.push (u[10:])
+      if a["server"].as_str == (Some "ksshaskpass")
+        saved.push (a["user"].as_str ?? "")
+  dir = ssh_dir
+  mut names: Array[String] = []
+  match fs.read_dir dir
+    Ok(entries) ->
+      for er in entries
+        if let Ok(e) = er
+          names.push e.entry_name
+    Err(_) -> ()
+  names.sort
+  mut keys: Array[json.Json] = []
+  for n in names
+    if not n.ends_with ".pub"
+      continue
+    stem = n[0:(n.length - 4)]
+    priv_path = dir.join stem
+    if not priv_path.is_file
+      continue
+    priv_s = priv_path.to_string
+    (bits, fp, comment, ktype) = ssh.describe (dir.join n).to_string
+    keys.push (json.empty_obj (Dict { "name": stem, "path": priv_s, "fingerprint": fp, "comment": comment, "type": ktype, "bits": bits, "loaded": agent.contains fp, "saved": saved.contains priv_s }))
+  keys
+
+def stdin_line -> String
+  mut s = ""
+  _ = fs.stdin.read_line s
+  if s.ends_with "\n"
+    return s[0:(s.length - 1)]
+  s
+
+def sha256_hex data:Array[u8] -> String
+  mut out = ""
+  for b in crypto.sha256_bytes data
+    out += _ben_fmt_hex (b as i64) 2 false
+  out
+
+def copy text:String data:Array[u8] -> ()
+  if (clipboard.copy_text text true).is_err
+    r_fail "Couldn't copy to the clipboard."
+  digest = sha256_hex data
+  match env.current_exe
+    Ok(exe) ->
+      mut cmd = process.Command.new exe.to_string
+      cmd.args ["hearth-keyring", "clear-later", digest]
+      cmd.stdin 2
+      cmd.stdout 2
+      cmd.stderr 2
+      cmd.pre_exec (fn () = Ok ())
+      _ = cmd.spawn
+    Err(_) -> ()
+
+def arg args:Array[String] i:i64 -> Result[String, String]
+  match args.get i
+    Some(v) -> Ok v
+    None -> Err "missing argument"
+
+def service -> Ss
+  conn = match bus.session
+    Ok(c) -> c
+    Err(_) -> r_fail "The keyring isn't running."
+  mut up = false
+  match dbus.call_method_json conn.bus_type "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "NameHasOwner" [json.empty_obj SS] 3000
+    Ok(v) -> up = v.as_bool ?? false
+    Err(_) -> ()
+  if not up
+    match dbus.call_method_json conn.bus_type "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "StartServiceByName" [json.empty_obj SS, json.empty_obj 0] 10000
+      Ok(v) ->
+        if let Some(n) = v.as_i64
+          up = n != 0
+      Err(_) -> ()
+  if not up
+    r_fail "The keyring isn't running."
+  Ss { conn: conn }
+
+def run cmd:String args:Array[String] svc:Ss -> Result[i32, String]
+  if cmd == "list"
+    r = svc.list_items
+    if r.is_err
+      r_fail "Couldn't read the keyring: ${message r.unwrap_err}"
+    (col, locked, items) = r.unwrap
+    mut label = ""
+    match svc.prop col COL "Label"
+      Ok(v) -> label = v.as_str ?? ""
+      Err(_) -> ()
+    ssh_list = ssh_keys items
+    out (json.empty_obj (Dict { "service": true, "collection": label, "locked": locked, "items": json.from_array items, "ssh": json.from_array ssh_list }))
+    return Ok 0
+  if cmd == "lock" or cmd == "unlock"
+    col = svc.default_collection?
+    if cmd == "lock"
+      (svc.lock_collection col)?
+      out (json.empty_obj (Dict {}))
+    elif (svc.unlock col)?
+      out (json.empty_obj (Dict {}))
+    else
+      r_fail "Not unlocked."
+    return Ok 0
+  if cmd == "secret" or cmd == "copy"
+    path = (arg args 1)?
+    _ = (svc.unlock path)?
+    data = (svc.get_secret path)?
+    # text check
+    text = libc.bytes_to_string data
+    mut valid = true
+    mut i = 0
+    while i < data.length
+      b = data[i] as i64
+      if b == 0
+        valid = false
+        break
+      i += 1
+    if not valid
+      if cmd == "copy"
+        r_fail "This one isn't text, so it can't be copied."
+      out (json.empty_obj (Dict { "binary": true, "size": data.length }))
+      return Ok 0
+    if cmd == "secret"
+      out (json.empty_obj (Dict { "secret": text }))
+    else
+      copy text data
+      out (json.empty_obj (Dict {}))
+    return Ok 0
+  if cmd == "set-secret"
+    value = stdin_line
+    _ = (svc.unlock (arg args 1)?)?
+    s = svc.session?
+    for path in args[1:]
+      (svc.set_secret path s value)?
+    svc.close_session s
+    out (json.empty_obj (Dict {}))
+    return Ok 0
+  if cmd == "rename"
+    path = (arg args 1)?
+    label = (arg args 2)?
+    (svc.set_label path label)?
+    out (json.empty_obj (Dict {}))
+    return Ok 0
+  if cmd == "add"
+    label = (arg args 1)?
+    server = (arg args 2)?
+    user = (arg args 3)?
+    value = stdin_line
+    col = svc.default_collection?
+    _ = (svc.unlock col)?
+    mut attrs: Dict[String, String] = Dict {}
+    attrs.insert "xdg:schema" "org.gnome.keyring.NetworkPassword"
+    attrs.insert "server" server
+    if not user.is_empty
+      attrs.insert "user" user
+    title = if label.is_empty then server else label
+    (item, prompt_path) = (svc.create_item col title attrs value.bytes false)?
+    if item == "/" and not ((svc.run_prompt prompt_path)?)
+      r_fail "Not saved."
+    out (json.empty_obj (Dict {}))
+    return Ok 0
+  if cmd == "delete"
+    for path in args[1:]
+      if not ((svc.delete path)?)
+        r_fail "Not deleted."
+    out (json.empty_obj (Dict {}))
+    return Ok 0
+  if cmd == "ssh-forget"
+    key = (arg args 1)?
+    col = svc.default_collection?
+    _ = (svc.unlock col)?
+    mut gone = 0
+    mut a1: Dict[String, String] = Dict { "unique": "ssh-store:$key" }
+    mut a2: Dict[String, String] = Dict { "server": "ksshaskpass", "user": key }
+    for attrs in [a1, a2]
+      found = (svc.search_items col attrs)?
+      for path in found
+        (svc.delete path)?
+        gone += 1
+    out (json.empty_obj (Dict { "removed": gone }))
+    return Ok 0
+  if cmd == "ssh-lock"
+    pub_key = "${(arg args 1)?}.pub"
+    match ssh.agent_remove pub_key
+      Ok(_) -> out (json.empty_obj (Dict {}))
+      Err(e) -> r_fail e
+    return Ok 0
+  r_fail "unknown command $cmd"
+  Ok 0
+
+pub def main args:Array[String] -> Result[i32, String]
+  argv = args[1:]
+  if argv.is_empty
+    r_fail "no command"
+  cmd = argv[0]
+  if cmd == "clear-later"
+    sync.sleep_ms (45 * 1000)
+    digest = if argv.length >= 2 then argv[1] else ""
+    clipboard.clear_if digest
+    return Ok 0
+  svc = service
+  r = run cmd argv svc
+  match r
+    Ok(code) -> Ok code
+    Err(e) ->
+      r_fail (message e)
+      Ok 0

@@ -1,0 +1,1225 @@
+## Auto-ported from models.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import log
+import libc
+import regex
+import util
+import hearth_common
+import hearth_common.systemd
+import hearth_common.desktop
+from lib import re
+from fs import SeekFrom
+from regex import Regex
+
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+@derive(Default)
+struct E
+  vram: i64
+  gtt: i64
+  engine: i64
+  shared: i64
+
+impl E
+  pub def default -> E
+    E
+      vram: 0
+      gtt: 0
+      engine: 0
+      shared: 0
+  pub def default_val -> E = E.default
+
+
+pub def state_home -> String
+  hearth_common.state_home
+
+pub def cache_home -> String
+  hearth_common.cache_home
+
+pub def config_home -> String
+  hearth_common.config_home
+
+pub def state_file -> String
+  "$state_home/hearth/ai-models.json"
+
+pub def catalog_cache -> String
+  "$cache_home/hearth/ai-catalog.json"
+
+pub def magnitude_bin -> String
+  (hearth_common.env "HEARTH_MAGNITUDE_BIN") ?? "${util.home}/.magnitude/bin/magnitude"
+
+pub const CATEGORIES: Array[(String, String)] = [("llm", "Language"), ("embedding", "Embeddings"), ("stt", "Speech to text"), ("tts", "Text to speech"), ("image", "Image generation"), ("video", "Video generation"), ("audio", "Audio & music"), ("vision", "Vision"), ("other", "Other")]
+pub def category_label c:String -> String
+  ((CATEGORIES.find (fn (pair) = pair.0 == c)).map (fn (pair) = pair.1)) ?? "Other"
+
+def pipeline tag:String -> Option[String]
+  match_val = match tag
+    "text-generation" -> "llm"
+    "text2text-generation" -> "llm"
+    "image-text-to-text" -> "llm"
+    "conversational" -> "llm"
+    "any-to-any" -> "llm"
+    "visual-question-answering" -> "llm"
+    "feature-extraction" -> "embedding"
+    "sentence-similarity" -> "embedding"
+    "text-ranking" -> "embedding"
+    "automatic-speech-recognition" -> "stt"
+    "text-to-speech" -> "tts"
+    "text-to-audio" -> "audio"
+    "audio-to-audio" -> "audio"
+    "audio-classification" -> "audio"
+    "voice-activity-detection" -> "audio"
+    "text-to-image" -> "image"
+    "image-to-image" -> "image"
+    "unconditional-image-generation" -> "image"
+    "text-to-video" -> "video"
+    "image-to-video" -> "video"
+    "video-to-video" -> "video"
+    "image-segmentation" -> "vision"
+    "image-classification" -> "vision"
+    "object-detection" -> "vision"
+    "zero-shot-image-classification" -> "vision"
+    "depth-estimation" -> "vision"
+    "image-feature-extraction" -> "vision"
+    "mask-generation" -> "vision"
+    "image-to-text" -> "vision"
+    _ -> return None
+  Some match_val
+
+## Name patterns, checked in order (most models in caches carry no pipeline tag).
+static mut NAME_RULES: Array[(String, regex.Regex)] = ([("stt", r"whisper|parakeet|canary|wav2vec|\basr\b|-stt\b|moonshine|sensevoice"), ("tts", r"tts|kokoro|piper|chatterbox|voice|bark|xtts|\bf5\b|maya1|s2-pro|orpheus|snac|styletts|melo|dia-"), ("video", r"wan2|wan-ai|\bwan\b|hunyuan.?video|ltx|cogvideo|mochi|-video|video-|t2v|i2v|skyreels"), ("audio", r"musicgen|stable-audio|ace-step|audioldm|riffusion|ecapa|spkrec|accent-id|demucs|audiogen|yue"), ("image", r"sdxl|stable-diffusion|\bsd3|flux|z-image|ip-adapter|controlnet|imaje|qwen-image|hidream|pixart|kolors|lumina|\bvae\b|-vae|lora|playground"), ("embedding", r"embed|\bbge\b|bge-|\be5-|gte-|nomic|minilm|siglip|\bclip\b|colbert|rerank"), ("vision", r"birefnet|\bsam\b|sam2|segment|depth|yolo|detr|florence|rmbg|grounding")].map (fn ((a, b)) = (a, (Regex.new b).unwrap)))
+def gguf_arch a:String -> Option[String]
+  match_val = match a
+    "clip" -> "vision"
+    "whisper" -> "stt"
+    "bert" -> "embedding"
+    "nomic-bert" -> "embedding"
+    "jina-bert-v2" -> "embedding"
+    "t5encoder" -> "embedding"
+    "wavtokenizer-dec" -> "tts"
+    "outetts" -> "tts"
+    _ -> return None
+  Some match_val
+
+pub def classify name:String tag:String arch:String default:String -> String
+  if let Some(c) = pipeline tag
+    return c
+  low = name.to_lower
+  for (mut cat, mut rx) in NAME_RULES
+    if rx.is_match low
+      return cat
+  if let Some(mut c) = gguf_arch arch
+    return c
+  if (not arch.is_empty) and ((re r"ForCausalLM|ForConditionalGeneration|LMHead").is_match arch)
+    return "llm"
+  default
+
+def gguf_size t:u32 -> Option[u64]
+  match_val = match t
+    0 -> 1
+    1 -> 1
+    7 -> 1
+    2 -> 2
+    3 -> 2
+    4 -> 4
+    5 -> 4
+    6 -> 4
+    10 -> 8
+    11 -> 8
+    12 -> 8
+    _ -> return None
+  Some match_val
+
+## The first scalar metadata keys of a GGUF (stops at the tokenizer's big
+## arrays): general.architecture, general.name, general.size_label and
+## *.context_length. Empty if it isn't one.
+pub def gguf_meta path:String -> Map[String, json.Json]
+  mut out = Dict {}
+  helper = fn () -> Option[()]
+    mut f = (fs.File.open path).ok?
+    mut b4 = [0; 4]
+    mut b8 = [0; 8]
+    (f.read_exact b4).ok?
+    if (b4 != [71, 71, 85, 70])
+      return None
+    (f.read_exact b4).ok?
+    if (u32.from_le_bytes b4) < 2
+      return None
+    (f.read_exact b8).ok?
+    (f.read_exact b8).ok?
+    kvs = u64.from_le_bytes b8
+    helper_2 = fn (ff:File) -> Option[String]
+      mut f = ff
+      mut b8 = [0; 8]
+      (f.read_exact b8).ok?
+      n = u64.from_le_bytes b8
+      if n > (1 << 16)
+        return None
+      mut v = [0; trunc_i64 n]
+      (f.read_exact v).ok?
+      Some v
+    rstr = helper_2
+    min_val = 64
+    for _ in 0..(if (kvs < min_val) == true then kvs else min_val)
+      key = (rstr f)?
+      (f.read_exact b4).ok?
+      t = u32.from_le_bytes b4
+      val: json.Json = do
+        if t == 8
+          json.empty_obj ((rstr f)?)
+        elif t == 9
+          (f.read_exact b4).ok?
+          et = u32.from_le_bytes b4
+          (f.read_exact b8).ok?
+          n = u64.from_le_bytes b8
+          let Some(mut sz) = gguf_size et else
+            break
+          (f.seek (SeekFrom.Current (trunc_i64 (sz * n)))).ok?
+          continue
+          ()
+        elif let Some(sz) = gguf_size t
+          mut raw = [0; trunc_i64 sz]
+          (f.read_exact raw).ok?
+          match t
+            0 ->
+              json.empty_obj raw[0]
+            1 ->
+              json.empty_obj (trunc_i8 raw[0])
+            2 ->
+              json.empty_obj (u16.from_le_bytes [raw[0], raw[1]])
+            3 ->
+              json.empty_obj (i16.from_le_bytes [raw[0], raw[1]])
+            4 ->
+              json.empty_obj (u32.from_le_bytes (raw[:4].try_into.ok?))
+            5 ->
+              json.empty_obj (i32.from_le_bytes (raw[:4].try_into.ok?))
+            6 ->
+              util.fl ((trunc_i64 (f32.from_le_bytes (raw[:4].try_into.ok?))) as f64)
+            7 ->
+              json.empty_obj (raw[0] != 0)
+            10 ->
+              json.empty_obj (u64.from_le_bytes (raw[:8].try_into.ok?))
+            11 ->
+              json.empty_obj (i64.from_le_bytes (raw[:8].try_into.ok?))
+            _ ->
+              util.fl (f64.from_le_bytes (raw[:8].try_into.ok?))
+        else
+          break
+          ()
+      if (["general.architecture", "general.name", "general.size_label"].contains key) or (key.ends_with ".context_length")
+        out.insert key val
+      if key.starts_with "tokenizer."
+        break
+    Some ()
+  helper
+  out
+
+def rotational path:String -> bool
+  let Ok(mut m) = fs.metadata path else
+    return false
+  dev = m.dev
+  major = ((dev >> 8) & 0xfff) | ((dev >> 32) & ~0xfff)
+  minor = (dev & 0xff) | ((dev >> 12) & ~0xff)
+  d = util.realpath "/sys/dev/block/$major:$minor"
+  for x in [d, util.dirname d]
+    r = util.read "$x/queue/rotational"
+    r_val = r.trim
+    if not r_val.is_empty
+      return r_val == "1"
+  false
+
+## Bytes per second a cold load reads at, for load-time estimates.
+pub def load_speed path:String -> f64
+  if (not path.is_empty) and (rotational path)
+    160.0e6
+  else
+    1.6e9
+
+static mut GGUF_CACHE: Mutex[Dict[(String, u64), Map[String, json.Json]]] = Mutex.new (Dict {})
+def part_split stem:String -> Option[(String, String)]
+  c = ((re r"-(\d{5})-of-(\d{5})$").captures util.stem)?
+  Some ("${stem[:(c.get 0).unwrap.start]}", "${c[1]}")
+
+pub def scan_gguf dirs:Array[String] source:String -> Array[json.Json]
+  skip = re r"(?i)mmproj|dspark|dflash|draft|-mtp\b|imatrix|\.vocab"
+  mut out = []
+  for d in dirs
+    d_val = util.expanduser d
+    if not (util.is_dir d_val)
+      continue
+    mut order: Array[(String, String)] = []
+    mut groups: Dict[(String, String), (Array[String], u64, Option[String])] = Dict {}
+    for f in util.walk_files d_val (fn (n) = n.ends_with ".gguf")
+      base = util.basename f
+      st = util.stem base
+      if skip.is_match st
+        continue
+      match_val = match part_split st
+        Some((mut s, mut p)) -> (s, Some p)
+        None -> (st, None)
+        _ -> panic "non-exhaustive match"
+      (gstem, part) = match_val
+      key = (util.dirname f, gstem)
+      if not (groups.contains_key key)
+        order.push key
+      mut g = (groups.entry key).or_insert ([], 0, None)
+      g.1 += (util.file_size f) ?? 0
+      if part.is_none_or (fn (p) = p == "00001")
+        g.2 = Some f
+      g.0.push f
+    for key in order
+      (folder, st) = key
+      rem_key = key
+      rem_val = groups.get rem_key
+      _ = groups.remove rem_key
+      mut (files, size, first) = rem_val.unwrap
+      first_val = first ?? files[0]
+      mt = ((util.mtime first_val).map (fn (t) = t.to_bits)) ?? 0
+      meta = do
+        lock = GGUF_CACHE
+        mut c = lock.raw_lock
+        mut lock_held = true
+        defer
+          if lock_held
+            lock.raw_store c
+            lock.unlock
+        (c.entry (first_val, mt)).or_insert_with (fn () = gguf_meta first_val)
+      arch = ((meta.get "general.architecture").and_then (fn (v) = v)) ?? ""
+      ctx = ((meta.find (fn (pair) = pair.0.ends_with ".context_length")).map (fn (pair) = pair.1)) ?? (json.empty_obj 0)
+      quant = (((re r"(?i)(UD-)?(IQ\d_\w+|Q\d_\w+|Q\d+|F16|BF16|F32|NVFP4|MXFP4|FP8|PQ\d_\d|PTQ\d_\d)$").find st).map (fn (m) = m)) ?? ""
+      mut files = files
+      files.sort
+      files_j: Array[json.Json] = files.map (fn (f:String) = json.from_str f)
+      out.push (Dict { "key": "file:$first_val", "name": st, "family": util.basename folder, "category": classify "$st ${util.basename folder}" "" arch "llm", "source": source, "path": first_val, "folder": folder, "size": size, "sizeText": util.human_bytes ((trunc_i64 size) as f64), "arch": arch, "context": ctx, "quant": quant, "params": (meta.get "general.size_label") ?? (json.empty_obj ""), "deletable": true, "deletePaths": json.from_array files_j, "runners": [] })
+  out
+
+pub def hf_home -> String
+  (hearth_common.env "HF_HOME") ?? "$cache_home/huggingface"
+
+pub def hf_cache_dir -> String
+  if let Some(c) = hearth_common.env "HF_HUB_CACHE"
+    return c
+  "$hf_home/hub"
+
+static mut HF_CACHE: Mutex[Dict[String, (f64, json.Json)]] = Mutex.new (Dict {})
+def front_matter text:String -> Dict[String, String]
+  mut out: Dict[String, String] = Dict {}
+  if not (text.starts_with "---")
+    return out
+  head = (text.split "\n---").next ?? ""
+  for line in (str_lines head).skip 1
+    if let Some(c) = (re r"^(pipeline_tag|library_name):\s*(\S+)").captures line
+      ts_val = _ben_trim_end_matches (_ben_trim_start_matches c[2] (fn (c) = (c == "'") or (c == "\""))) (fn (c) = (c == "'") or (c == "\""))
+      out.insert "${c[1]}" "$ts_val"
+  out
+
+def arch_of cfg:json.Json -> String
+  if not cfg.is_object
+    return ""
+  a_val = ((((cfg.get_opt "architectures").and_then (fn (a:json.Json) = a.as_array)).and_then (fn (a:Array[json.Json]) = a.first)).and_then (fn (v:json.Json) = v.as_str)) ?? ""
+  if not a_val.is_empty
+    return a_val
+  ts_val = cfg.s "model_type"
+  "$ts_val"
+
+pub def scan_hf -> Array[json.Json]
+  hub = hf_cache_dir
+  mut out = []
+  for d in util.glob_names hub "models--*"
+    repo = (util.basename d)["models--".length:].replacen "--" "/" 1
+    blobs = util.join d "blobs"
+    let Some(mut mt) = util.mtime blobs else
+      continue
+    if let Some((mut t, mut item)) = HF_CACHE.with_lock (fn (guard) = guard.get d)
+      if t == mt
+        out.push item
+        continue
+    mut size = 0
+    mut incomplete = false
+    for name in util.listdir blobs
+      if name.ends_with ".incomplete"
+        incomplete = true
+        continue
+      size += ((fs.metadata (util.join blobs name)).map (fn (m) = m.length)) ?? 0
+    mut snaps = util.glob_names (util.join d "snapshots") "*"
+    snaps.sort_by (fn (a, b) = (Some (if (((util.mtime b) ?? 0.0) < ((util.mtime a) ?? 0.0)) == true then -1 else (if (((util.mtime b) ?? 0.0) > ((util.mtime a) ?? 0.0)) == true then 1 else 0))).unwrap)
+    snap = snaps.first ?? ""
+    fm = if (snap.is_empty) == true then (Dict {}) else (front_matter (util.read (util.join snap "README.md")))
+    cfg = if (snap.is_empty) == true then json.null_val else ((util.read_json (util.join snap "config.json")) ?? json.null_val)
+    arch = arch_of cfg
+    idx = if (snap.is_empty) == true then json.null_val else ((util.read_json (util.join snap "model_index.json")) ?? json.null_val)
+    mut tag = (fm.get "pipeline_tag") ?? ""
+    if (tag.is_empty and idx.is_object) and (idx.t "_class_name")
+      cn = idx.s "_class_name"
+      tag = if ((re r"Video|Wan|LTX|Mochi").is_match cn) == true then "text-to-video" else "text-to-image"
+    match_val = do
+      split_src = repo
+      delim = "/"
+      split_idx = str_index_of split_src delim
+      match if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+        Some((mut a, mut b)) -> ("$a", "$b")
+        None -> (repo, repo)
+        _ -> panic "non-exhaustive match"
+    (fam, name) = match_val
+    item = Dict { "key": "hf:$repo", "name": name, "family": fam, "repo": repo, "category": classify repo tag arch "other", "source": "Hugging Face cache", "path": d, "size": size, "sizeText": util.human_bytes ((trunc_i64 size) as f64), "arch": arch, "tag": tag, "library": (fm.get "library_name") ?? "", "incomplete": incomplete, "deletable": true, "deletePaths": [d], "runners": [] }
+    if (size < (1 << 20)) and (not incomplete)
+      continue
+    HF_CACHE.with_lock (fn (guard_2) = guard_2.insert d (mt, item))
+    out.push item
+  out
+
+## Model folders as text-generation-webui, TabbyAPI, vLLM and LocalAI keep
+## them: a directory with config.json and its weights (*.safetensors, *.bin,
+## EXL2 shards), one model each, one level down from each dir.
+pub def scan_weight_dirs dirs:Array[String] source:String -> Array[json.Json]
+  mut out = []
+  for root in dirs
+    mut cands = util.glob "$root/*/config.json"
+    cands.extend (util.glob "$root/*/*/config.json")
+    cands.sort
+    for c in cands
+      d = util.dirname c
+      files: Array[String] = (util.glob_names d "*").filter (fn (f) = ((re r"\.(safetensors|bin|pt|pth)$").is_match f) and (util.is_file f))
+      if files.is_empty
+        continue
+      size: i64 = (files.map (fn (f:String) = trunc_i64 ((util.file_size f) ?? 0))).sum
+      arch = arch_of ((util.read_json (util.join d "config.json")) ?? json.null_val)
+      name = util.basename d
+      out.push (Dict { "key": "file:$d", "name": name, "family": "", "category": classify name "" arch "llm", "source": source, "path": d, "size": size, "sizeText": util.human_bytes ((trunc_i64 size) as f64), "arch": arch, "deletable": true, "deletePaths": [d], "runners": [] })
+  out
+
+pub def comfy_roots -> Array[String]
+  h = util.home
+  mut roots = [(env.var "COMFYUI_PATH") ?? ""]
+  for p in ["ComfyUI", "src/ComfyUI", ".local/share/ComfyUI", "comfy/ComfyUI"]
+    roots.push (util.join h p)
+  roots.filter (fn (r) = (not r.is_empty) and (util.is_dir (util.join r "models")))
+
+pub def scan_misc -> Array[json.Json]
+  mut out = []
+  helper = fn (path:String, cat:String, source:String)
+    let Some(mut size) = util.file_size path else
+      return ()
+    out.push (Dict { "key": "file:$path", "name": util.basename (util.stem path), "family": "", "category": cat, "source": source, "path": path, "size": size, "sizeText": util.human_bytes ((trunc_i64 size) as f64), "deletable": true, "deletePaths": [path], "runners": [] })
+    ()
+  mut add = helper
+  for root in comfy_roots
+    for (mut sub, mut cat) in [("checkpoints", "image"), ("diffusion_models", "image"), ("unet", "image"), ("loras", "image"), ("upscale_models", "image")]
+      exts = [".safetensors", ".ckpt", ".pt", ".pth", ".gguf", ".bin"]
+      for f in util.walk_files "$root/models/$sub" (fn (n) = n.contains ".")
+        if exts.any (fn (e) = f.ends_with e)
+          n = util.basename f
+          c = if ((classify n "" "" "other") == "video") == true then "video" else cat
+          add f c "ComfyUI"
+  ch = cache_home
+  h = util.home
+  for f in util.glob_names "$ch/whisper" "*.pt"
+    add f "stt" "Whisper"
+  for d in ["$h/.local/share/piper", "$h/.local/share/piper-voices", "$ch/piper"]
+    for f in util.walk_files d (fn (n) = n.ends_with ".onnx")
+      if util.exists "$f.json"
+        add f "tts" "Piper"
+  for d in ["$h/.local/share/whisper.cpp", "$ch/whisper.cpp"]
+    for f in util.walk_files d (fn (n) = (n.starts_with "ggml-") and (n.ends_with ".bin"))
+      add f "stt" "whisper.cpp"
+  out
+
+const KNOWN_APPS: Array[(String, String)] = [(r"ollama", "Ollama"), (r"llama-server", "llama.cpp"), (r"magnitude-inference", "Magnitude"), (r"whisperlive|whisper_live|whisper-typer", "Whisper Typer"), (r"whisper", "Whisper"), (r"piper", "Piper"), (r"quickshell", "hearth"), (r"\barbor\b", "arbor (compositor)"), (r"[Xx]wayland", "Xwayland"), (r"comfy", "ComfyUI")]
+static mut KNOWN_RX: Array[(regex.Regex, String)] = KNOWN_APPS.map (fn ((a, b)) = ((Regex.new a).unwrap, b))
+## The systemd user unit a process runs in ("" outside user@'s tree).
+pub def unit_of pid:i64 -> String
+  cg = util.read "/proc/$pid/cgroup"
+  let Some(mut c) = (re r"(?m)/([^/\n]+\.(?:service|scope))\s*$").captures cg else
+    return ""
+  if cg.contains "/user@"
+    "${c[1]}"
+  else
+    ""
+
+## Process ids in /proc, ascending.
+pub def pids -> Array[i64]
+  call_res = (fs.read_dir "/proc").map fn (rd)
+    (rd.filter_map (fn (e) = e.ok)).filter_map fn (e)
+      e.file_name.to_str.and_then fn (s:String)
+        parsed = s.parse[i64]
+        (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+  mut v: Array[i64] = call_res ?? []
+  v.sort
+  v
+
+## [{pid, pci, vram, gtt, engineNs, name, comm, unit, models: [paths]}] for
+## processes with an open DRM device (amdgpu fdinfo), each DRM client counted
+## once. Processes of other users (Ollama runs as its own user) aren't
+## readable and are missing.
+pub def gpu_clients -> Array[json.Json]
+  mut order: Array[(i64, String)] = []
+  mut per: Dict[(i64, String), E] = Dict {}
+  for pid in pids
+    fdinfo = "/proc/$pid/fdinfo"
+    let Ok(mut rd) = fs.read_dir fdinfo else
+      continue
+    mut fds: Array[(i64, String)] = ((rd.filter_map (fn (e) = e.ok)).map (fn (e) = e.file_name)).map fn (n)
+      parsed = n.parse[i64]
+      ((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error") ?? 9223372036854775807, n)
+    fds.sort
+    mut seen = Set {}
+    for (_, mut fd) in fds
+      txt = util.read "$fdinfo/$fd"
+      if not (txt.contains "drm-client-id")
+        continue
+      cid = (((re r"drm-client-id:\s*(\d+)").captures txt).map (fn (c) = "${c[1]}")) ?? fd
+      pdev = (((re r"drm-pdev:\s*(\S+)").captures txt).map (fn (c) = "${c[1]}")) ?? ""
+      if not (seen.insert (cid, pdev))
+        continue
+      k = (pid, pdev)
+      if not (per.contains_key k)
+        order.push k
+      mut e = (per.entry k).or_default
+      mut tot: Dict[String, i64] = Dict {}
+      for c in (re r"drm-total-(vram|gtt):\s*(\d+)\s*KiB").captures_iter txt
+        parsed_2 = c[2].parse[i64]
+        tot.insert "${c[1]}" (((if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error") ?? 0) * 1024)
+      mut shr: Dict[String, i64] = Dict {}
+      for c in (re r"drm-shared-(vram|gtt):\s*(\d+)\s*(?:KiB)?").captures_iter txt
+        parsed_3 = c[2].parse[i64]
+        shr.insert "${c[1]}" (((if (parsed_3.is_some) == true then Ok (parsed_3.unwrap) else Err "parse error") ?? 0) * 1024)
+      if not tot.is_empty
+        max_val = ((tot.get "vram") ?? 0) - ((shr.get "vram") ?? 0)
+        max_val_2 = 0
+        e.vram += if (max_val > max_val_2) == true then max_val else max_val_2
+        max_val_3 = ((tot.get "gtt") ?? 0) - ((shr.get "gtt") ?? 0)
+        max_val_4 = 0
+        e.gtt += if (max_val_3 > max_val_4) == true then max_val_3 else max_val_4
+        e.shared += (shr.get "vram") ?? 0
+      else
+        for c in (re r"drm-memory-(vram|gtt):\s*(\d+)\s*KiB").captures_iter txt
+          parsed_4 = c[2].parse[i64]
+          n = ((if (parsed_4.is_some) == true then Ok (parsed_4.unwrap) else Err "parse error") ?? 0) * 1024
+          if c[1] == "vram"
+            e.vram += n
+          else
+            e.gtt += n
+      for c in (re r"drm-engine-(gfx|compute):\s*(\d+)\s*ns").captures_iter txt
+        parsed_5 = c[2].parse[i64]
+        e.engine += (if (parsed_5.is_some) == true then Ok (parsed_5.unwrap) else Err "parse error") ?? 0
+  mut out = []
+  for k in order
+    mut e = per[k]
+    mut (pid, pdev) = k
+    cmd = ((util.read "/proc/$pid/cmdline").replace "\0" " ").trim
+    comm = (util.read "/proc/$pid/comm").trim
+    if cmd.is_empty and comm.is_empty
+      continue
+    exe = if (cmd.is_empty) == true then comm else (util.basename ((cmd.split " ").next ?? ""))
+    mut label = _ben_trim_start_matches exe "."
+    lhs_val = label
+    suffix_str = "-wrapped"
+    if let Some(mut s) = if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None
+      label = "$s"
+    if label.is_empty
+      label = comm
+    hay = if (cmd.is_empty) == true then comm else cmd
+    for (mut rx, mut name) in KNOWN_RX
+      if rx.is_match hay
+        label = "$name"
+        break
+    models = if ((e.vram + e.gtt) >= (256 << 20)) == true then (process_models pid) else []
+    models_j: Array[json.Json] = models.map (fn (m:String) = json.from_str m)
+    short: String = (_ben_arr_take_str (_ben_utf8_chars cmd) (300 as i64)).string.join ""
+    out.push (Dict { "pid": pid, "pci": pdev, "name": label, "comm": comm, "cmd": short, "vram": e.vram, "gtt": e.gtt, "engineNs": e.engine, "sharedVram": e.shared, "vramText": util.human_bytes ((trunc_i64 e.vram) as f64), "gttText": if (e.gtt >= (64 << 20)) == true then (util.human_bytes ((trunc_i64 e.gtt) as f64)) else "", "unit": unit_of pid, "models": json.from_array models_j })
+  out.sort_by_key (fn (p) = -((p.i "vram") + (p.i "gtt")))
+  out
+
+## Model files a process has mapped or open: Hugging Face cache repos (as
+## "hf:<repo>") and model files by path.
+pub def process_models pid:i64 -> Array[String]
+  mut found: Array[String] = []
+  hub = hf_cache_dir
+  for line in str_lines (util.read "/proc/$pid/maps")
+    if not (line.contains "/")
+      continue
+    parts = util.split_ws_max line 5
+    p = if (parts.length == 6) == true then parts[5] else ""
+    add_model_path p hub found
+  for fd in util.listdir "/proc/$pid/fd"
+    if let Some(t) = util.readlink "/proc/$pid/fd/$fd"
+      add_model_path t hub found
+  argv: Array[String] = ((util.read "/proc/$pid/cmdline").split "\0").map (fn (_s) = "$_s")
+  lhs_val = argv.length
+  lhs_val_2 = 1
+  for i in 0..(if (lhs_val > lhs_val_2) == true then (lhs_val - lhs_val_2) else 0)
+    if ((argv[i] == "--model") or (argv[i] == "-m")) and (argv[i + 1].ends_with ".gguf")
+      v = "file:${argv[i + 1]}"
+      if not (found.contains v)
+        found.push v
+  found.sort
+  found
+
+def add_model_path p:String hub:String inout found:Array[String] -> ()
+  if (p.is_empty or (p.starts_with "[")) or (p.contains " (deleted)")
+    return ()
+  if let Some(c) = (re r"/models--([^/]+)").captures p
+    if p.starts_with hub
+      formatted = c[1].replacen "--" "/" 1
+      v = "hf:$formatted"
+      if not (found.contains v)
+        found.push v
+      return ()
+  if ((re r"\.(gguf|safetensors|onnx|ckpt|pth?)$").is_match p) and (not ((re r"/nix/store/|site-packages").is_match p))
+    v = "file:$p"
+    if not (found.contains v)
+      found.push v
+
+def unit_dirs -> Array[String]
+  ["$config_home/systemd/user"]
+
+## A user unit job (start/stop/restart), waited for like `systemctl`
+## (systemd over D-Bus, in process). Err is the reason, as a sentence.
+pub def unit_job verb:String unit:String timeout:f64 -> Result[(), String]
+  (hearth_common.systemd.Systemd.user?).job verb unit (trunc_i64 (timeout * 1000.0))
+
+## A user unit's ActiveState ("unknown" when systemd won't say).
+pub def unit_state unit:String -> String
+  (hearth_common.systemd.Systemd.user.map (fn (s) = s.active_state unit)) ?? "unknown"
+
+@derive(Debug, Default)
+pub struct Svc
+  unit: String
+  desc: String
+  script: String
+  env: String
+  body: String
+  socket: String
+
+impl Svc
+  pub def default -> Svc
+    Svc
+      unit: ""
+      desc: ""
+      script: ""
+      env: ""
+      body: ""
+      socket: ""
+  pub def default_val -> Svc = Svc.default
+
+static mut SVC_CACHE: Mutex[(f64, Array[Svc])] = Mutex.new (0.0, [])
+## The llama-server a model unit runs (its own llama.cpp build beside its
+## run script, e.g. ~/.local/share/inkling-2-mini/llama.cpp/bin/llama-server).
+pub def service_server_bin svc:Svc -> String
+  d = util.dirname svc.script
+  if d.is_empty
+    return ""
+  mut cands = util.glob "$d/*/bin/llama-server"
+  cands.extend (util.glob "$d/bin/llama-server")
+  for c in cands
+    if util.executable c
+      return c
+  for c in (re "(/[^\\s\"']*/llama-server)\\b").captures_iter svc.body
+    if util.executable c[1]
+      return "${c[1]}"
+  ""
+
+## The llama-server to run a GGUF nothing else runs: the build of a model
+## unit whose model sits in the same folder (a newer quant of the same model
+## needs the same build), else one whose model has the same architecture,
+## else the newest unit build or one on PATH. "" if none.
+pub def pick_llama_server path:String -> String
+  arch = (((gguf_meta path).get "general.architecture").and_then (fn (v) = v)) ?? ""
+  folder = util.dirname (util.realpath path)
+  mut (same_dir, same_arch, any_bin) = ("", "", [])
+  for svc in services
+    b = service_server_bin svc
+    if b.is_empty
+      continue
+    any_bin.push b
+    mp = service_model_path svc
+    if (not mp.is_empty) and ((util.dirname (util.realpath mp)) == folder)
+      if same_dir.is_empty
+        same_dir = b
+    elif ((not arch.is_empty) and (not mp.is_empty)) and ((((gguf_meta mp).get "general.architecture").and_then (fn (v) = v)) == (Some arch))
+      if same_arch.is_empty
+        same_arch = b
+  if not same_dir.is_empty
+    return same_dir
+  if not same_arch.is_empty
+    return same_arch
+  if not any_bin.is_empty
+    mut best = any_bin[0]
+    for b in any_bin
+      if ((util.mtime (util.realpath b)) ?? 0.0) > ((util.mtime (util.realpath best)) ?? 0.0)
+        best = b
+    return best
+  (util.which "llama-server") ?? ""
+
+## Servers that run one model per process: a user unit running one of them
+## is a model unit (Load starts it, Unload stops it). Multi-model runtimes
+## in a unit (LocalAI, LM Studio...) are found by runtimes.rs instead.
+const ONE_MODEL_SERVERS: String = r"llama-server|\bvllm\b|\bsglang\b|koboldcpp|llamafile"
+## User units that each serve one model: a unit whose ExecStart runs
+## llama-server (directly or from a run script) or calls itself an
+## inference server. Units managed by hearth itself are left out.
+pub def services -> Array[Svc]
+  now = util.now
+  lock = SVC_CACHE
+  mut c = lock.raw_lock
+  mut lock_held = true
+  defer
+    if lock_held
+      lock.raw_store c
+      lock.unlock
+  if (now - c.0) < 30.0
+    return c.1
+  h = util.home
+  mut units: Array[Svc] = []
+  for d in unit_dirs
+    for f in util.glob_names d "*.service"
+      name = util.basename f
+      if ((name.starts_with "hearth-") or (name.ends_with "-proxy.service")) or (name == "magnitude.service")
+        continue
+      text = util.read f
+      desc = (((re r"(?m)^Description=(.*)$").captures text).map (fn (c) = "${c[1]}")) ?? ""
+      execs: Array[String] = ((re r"(?m)^ExecStart=(.*)$").captures_iter text).map (fn (c) = "${c[1]}")
+      mut script = ""
+      for ex in execs
+        for tok in ex.split_whitespace
+          mtok = tok.replace "%h" h
+          if (((mtok.starts_with "/") and (util.is_file mtok)) and (not (mtok.starts_with "/nix/store"))) and (not (mtok.starts_with "/usr/bin/env"))
+            script = mtok
+      body = if ((not script.is_empty) and (((util.file_size script) ?? 0xffffffffffffffff) < (1 << 20))) == true then (util.read script) else ""
+      one = (Regex.new ONE_MODEL_SERVERS).unwrap
+      mut cond = ((re r"(?i)inference|model server|llm server").is_match desc)
+      if not cond
+        formatted = execs.join " "
+        cond = (one.is_match "$formatted $body")
+      if not cond
+        continue
+      envf = ((((re r"(?m)^EnvironmentFile=-?(.*)$").captures text).map (fn (c) = "${c[1]}")) ?? "").replace "%h" h
+      units.push (Svc { socket: proxy_socket name, unit: name, desc: desc, script: script, env: envf, body: body })
+  c = (now, units)
+  units
+
+## inkling-2-mini.service is started on demand through
+## inkling-2-mini-proxy.socket: report the socket.
+def proxy_socket unit:String -> String
+  lhs_val = unit
+  suffix_str = ".service"
+  base = (if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None) ?? unit
+  for d in unit_dirs
+    for cand in ["$base-proxy.socket", "$base.socket"]
+      if util.exists (util.join d cand)
+        return cand
+  ""
+
+## The GGUF a model service loads, from its environment file and the run
+## script's defaults (`model_dir="${X_MODEL_DIR:-/path}"`).
+pub def service_model_path svc:Svc -> String
+  mut _env_l78 = Dict {}
+  for line in str_lines (util.read svc.env)
+    if let Some(c) = (re r"^\s*([A-Z0-9_]+)=(.*)$").captures line
+      ts_val = _ben_trim_end_matches (_ben_trim_start_matches c[2].trim (fn (c) = (c == "'") or (c == "\""))) (fn (c) = (c == "'") or (c == "\""))
+      _env_l78.insert "${c[1]}" "$ts_val"
+  body = svc.body
+  mut vals: Array[(String, String)] = []
+  for c in (re "(?m)^\\s*(\\w+)=\"\\\$\\{(\\w+):-([^}]*)\\}\"").captures_iter body
+    v = (_env_l78.get c[2]) ?? "${c[3]}"
+    mut found_i: Option[i64] = None
+    mut vi: i64 = 0
+    while vi < vals.length
+      if vals[vi].0 == c[1]
+        found_i = Some vi
+        break
+      vi += 1
+    if found_i.is_some
+      vi = found_i.unwrap
+      vals[vi] = (vals[vi].0, v)
+    else
+      vals.push ("${c[1]}", v)
+  d = ((vals.find (fn (pair) = pair.0.ends_with "model_dir")).map (fn (pair) = pair.1)) ?? ""
+  f = ((vals.find (fn (pair) = pair.0.ends_with "model_file")).map (fn (pair) = pair.1)) ?? ""
+  if (not d.is_empty) and (not f.is_empty)
+    return util.join (util.expanduser d) f
+  if let Some(m) = (re "(?m)^\\s*model_path=\"\\\$\\{model_dir\\}/([^\"]+)\"").captures body
+    if not d.is_empty
+      return util.join (util.expanduser d) m[1]
+  (((re r"(?:--model|-m)\s+(\S+\.gguf)").captures body).map (fn (c) = "${c[1]}")) ?? ""
+
+pub def unit_info unit:String -> Map[String, json.Json]
+  (hearth_common.systemd.Systemd.user.map (fn (s) = s.props_text unit ["ActiveState", "MainPID", "ExecMainStartTimestampMonotonic", "ActiveEnterTimestampMonotonic", "InactiveExitTimestampMonotonic", "UnitFileState"])) ?? Dict {}
+
+## The split parts of a model unit's GGUF (`-00001-of-N.gguf` -> every part).
+pub def model_parts path:String -> Array[String]
+  ts_val = (re r"-00001-of-(\d+)\.gguf$").replace path "-*-of-\${1}.gguf"
+  pat = "$ts_val"
+  util.glob pat
+
+pub def magnitude_installed -> bool
+  util.executable magnitude_bin
+
+pub def magnitude_running timeout:f64 -> Option[json.Json]
+  raw = (util.request "GET" "http://127.0.0.1:10100/health" None [] (Some timeout)).ok?
+  t = libc.bytes_to_string raw
+  (json.try_parse (if t.is_empty then "{}" else t)).ok
+
+pub def magnitude args:Array[String] timeout:f64 -> Result[String, String]
+  bin = magnitude_bin
+  mut a = [bin]
+  a.extend_from_slice args
+  r = (util.run a timeout)?
+  if r.timed_out
+    return (Err "magnitude timed out")
+  if r.code != 0
+    t = do
+      if not r.stderr.is_empty
+        r.stderr
+      elif not r.stdout.is_empty
+        r.stdout
+      else
+        "magnitude failed"
+    formatted = util.last_line t "magnitude failed"
+    return (Err "$formatted")
+  Ok r.stdout
+
+## (installed, loaded) from `magnitude models list --json`.
+pub def magnitude_models -> (Array[json.Json], Array[json.Json])
+  let Ok(mut text) = magnitude ["models", "list", "--json"] 15.0 else
+    return ([], [])
+  let Ok(mut data) = json.try_parse text else
+    return ([], [])
+  mut (inst, loaded) = ([], [])
+  for m in data.arr "models"
+    pres = m.g "presentation"
+    acq = m.g "acquisitionState"
+    serving = m.g "servingState"
+    meta = serving.g "metadata"
+    assess = serving.g "assessment"
+    ts_val = (acq.g "residencyState").s "_tag"
+    resid = "$ts_val"
+    size = do
+      if m.t "storageBytes"
+        m.g "storageBytes"
+      elif meta.t "storageBytes"
+        meta.g "storageBytes"
+      else
+        json.empty_obj 0
+    origin = m.g "origin"
+    src = do
+      if (origin.s "_tag") == "Found"
+        ts_val_2 = (origin.g "source").s "_tag"
+        "$ts_val_2"
+      else
+        "Magnitude"
+    ts_val_3 = assess.s "_tag"
+    fit = "$ts_val_3"
+    note = do
+      if fit == "DoesNotFit"
+        formatted = util.human_bytes (assess.f "deficitBytes")
+        "Doesn't fit: needs $formatted more"
+      else
+        ""
+    served = (assess.g "served").g "contextLength"
+    ctx = do
+      if util.truthy served
+        served
+      elif meta.has "maximumContextLength"
+        meta.g "maximumContextLength"
+      else
+        json.empty_obj 0
+    name = if (pres.t "displayName") == true then (pres.s "displayName") else (m.s "modelId")
+    item = Dict { "id": m.s "modelId", "name": name, "quant": pres.s "variantLabel", "size": size, "sizeText": util.human_bytes (util.num_f size), "arch": meta.s "architecture", "context": ctx, "maxContext": if (meta.has "maximumContextLength") == true then (meta.g "maximumContextLength") else (json.empty_obj 0), "fits": fit, "note": note, "found": src != "Magnitude", "residency": resid, "vision": (serving.g "capabilities").t "vision" }
+    if ["Loaded", "Loading", "Resident", "Active", "Serving"].contains resid
+      loaded.push item
+    inst.push item
+  (inst, loaded)
+
+pub struct Memory
+  data: json.Json
+  dirty: bool
+  saved: f64
+
+impl Memory
+  pub def load -> Memory
+    opt = (util.read_json state_file).filter (fn (v:json.Json) = v.is_object)
+    mut data = if opt.is_some then opt.unwrap else json.from_map (Dict {})
+    if not (data.get "models").is_object
+      data.set "models" (json.from_map (Dict {}))
+    Memory { data: data, dirty: false, saved: 0.0 }
+
+  pub def models self -> Dict[String, json.Json]
+    (self.data.get "models").as_object ?? (Dict {})
+
+  pub def get inout self key:String -> json.Json
+    mut models_j = self.data.get "models"
+    if not models_j.is_object
+      models_j = json.from_map (Dict {})
+    mut rec = models_j.get key
+    if not rec.is_object
+      rec = json.from_map (Dict {})
+      models_j.set key rec
+      self.data.set "models" models_j
+    rec
+
+  pub def put inout self key:String rec:json.Json -> ()
+    mut models_j = self.data.get "models"
+    if not models_j.is_object
+      models_j = json.from_map (Dict {})
+    models_j.set key rec
+    self.data.set "models" models_j
+
+  ## A copy of a key's record ({} when new; created like Python's get()).
+  pub def peek inout self key:String -> json.Json
+    self.get key
+
+  pub def note inout self key:String kv:Array[(String, json.Json)] -> ()
+    mut m = self.get key
+    mut changed = false
+    for pr in kv
+      k = pr.0
+      v = pr.1
+      if m.get(k).found == false or (m.get k) != v
+        m.set k v
+        changed = true
+    if changed
+      self.put key m
+      self.dirty = true
+
+  pub def save inout self force:bool -> ()
+    if (not self.dirty) or ((not force) and ((util.now - self.saved) < 15.0))
+      return ()
+    f = state_file
+    fs.mkdir_p (util.dirname f)
+    tmp = "$f.tmp"
+    if (fs.write_text tmp (util.dumps self.data PY)).is_ok and (fs.rename tmp f).is_ok
+      self.dirty = false
+      self.saved = util.now
+
+## hearth's picks per category: well known models that run locally. Sizes
+## are fetched (Ollama registry, Hugging Face API) when the list is shown.
+def make_picks -> Array[json.Json]
+  arg_val = do
+    mut c: String = "llm"
+    mut pr: String = "ollama"
+    mut r: String = "qwen3.5:4b"
+    mut d: String = "Small, fast assistant with tools and vision"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_2 = do
+    mut c: String = "llm"
+    mut pr: String = "ollama"
+    mut r: String = "qwen3.5:9b"
+    mut d: String = "Stronger all-rounder, still quick"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_3 = do
+    mut c: String = "llm"
+    mut pr: String = "ollama"
+    mut r: String = "qwen4:35b-a3b"
+    mut d: String = "Big mixture-of-experts model, near-frontier quality at small-model speed"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_4 = do
+    mut c: String = "llm"
+    mut pr: String = "ollama"
+    mut r: String = "gemma3:12b"
+    mut d: String = "Google's open model, good writing"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_5 = do
+    mut c: String = "llm"
+    mut pr: String = "ollama"
+    mut r: String = "llama3.2:3b"
+    mut d: String = "Tiny and fast for simple tasks"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_6 = do
+    mut c: String = "llm"
+    mut pr: String = "ollama"
+    mut r: String = "qwen2.5-coder:14b"
+    mut d: String = "Code completion and edits"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_7 = do
+    mut c: String = "embedding"
+    mut pr: String = "ollama"
+    mut r: String = "nomic-embed-text"
+    mut d: String = "Text search embeddings"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_8 = do
+    mut c: String = "embedding"
+    mut pr: String = "ollama"
+    mut r: String = "mxbai-embed-large"
+    mut d: String = "Higher quality text embeddings"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_9 = do
+    mut c: String = "embedding"
+    mut pr: String = "hf"
+    mut r: String = "BAAI/bge-m3"
+    mut d: String = "Multilingual embeddings for search"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_10 = do
+    mut c: String = "stt"
+    mut pr: String = "hf"
+    mut r: String = "Systran/faster-whisper-large-v3"
+    mut d: String = "Whisper large-v3 for faster-whisper"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_11 = do
+    mut c: String = "stt"
+    mut pr: String = "hf"
+    mut r: String = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+    mut d: String = "Whisper turbo: nearly as good, much faster"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_12 = do
+    mut c: String = "stt"
+    mut pr: String = "hf"
+    mut r: String = "nvidia/parakeet-tdt-0.6b-v2"
+    mut d: String = "Very fast English transcription"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_13 = do
+    mut c: String = "tts"
+    mut pr: String = "hf"
+    mut r: String = "hexgrad/Kokoro-82M"
+    mut d: String = "Tiny, natural voices"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_14 = do
+    mut c: String = "tts"
+    mut pr: String = "hf"
+    mut r: String = "ResembleAI/chatterbox"
+    mut d: String = "Expressive voices, voice cloning"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_15 = do
+    mut c: String = "tts"
+    mut pr: String = "hf"
+    mut r: String = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+    mut d: String = "Multilingual voices"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_16 = do
+    mut c: String = "tts"
+    mut pr: String = "hf"
+    mut r: String = "microsoft/VibeVoice-1.5B"
+    mut d: String = "Long multi-speaker speech"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_17 = do
+    mut c: String = "image"
+    mut pr: String = "hf"
+    mut r: String = "Tongyi-MAI/Z-Image-Turbo"
+    mut d: String = "Fast, high quality images"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_18 = do
+    mut c: String = "image"
+    mut pr: String = "hf"
+    mut r: String = "black-forest-labs/FLUX.1-schnell"
+    mut d: String = "FLUX in a few steps"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_19 = do
+    mut c: String = "image"
+    mut pr: String = "hf"
+    mut r: String = "stabilityai/stable-diffusion-xl-base-1.0"
+    mut d: String = "SDXL, huge ecosystem of add-ons"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_20 = do
+    mut c: String = "video"
+    mut pr: String = "hf"
+    mut r: String = "Wan-AI/Wan2.1-T2V-1.3B-Diffusers"
+    mut d: String = "Small text-to-video model"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_21 = do
+    mut c: String = "video"
+    mut pr: String = "hf"
+    mut r: String = "Lightricks/LTX-Video"
+    mut d: String = "Fast video generation"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_22 = do
+    mut c: String = "audio"
+    mut pr: String = "hf"
+    mut r: String = "facebook/musicgen-small"
+    mut d: String = "Music from a description"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_23 = do
+    mut c: String = "audio"
+    mut pr: String = "hf"
+    mut r: String = "stabilityai/stable-audio-open-1.0"
+    mut d: String = "Sound effects and loops"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_24 = do
+    mut c: String = "vision"
+    mut pr: String = "hf"
+    mut r: String = "ZhengPeng7/BiRefNet"
+    mut d: String = "Background removal"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  arg_val_25 = do
+    mut c: String = "vision"
+    mut pr: String = "hf"
+    mut r: String = "facebook/sam2.1-hiera-large"
+    mut d: String = "Segment anything in images"
+    Dict { "category": c, "provider": pr, "ref": r, "desc": d }
+  [arg_val, arg_val_2, arg_val_3, arg_val_4, arg_val_5, arg_val_6, arg_val_7, arg_val_8, arg_val_9, arg_val_10, arg_val_11, arg_val_12, arg_val_13, arg_val_14, arg_val_15, arg_val_16, arg_val_17, arg_val_18, arg_val_19, arg_val_20, arg_val_21, arg_val_22, arg_val_23, arg_val_24, arg_val_25]
+pub static mut PICKS: Array[json.Json] = make_picks
+## Hugging Face pipeline tags searched for each category.
+def category_tags c:String -> Array[String]
+  match c
+    "llm" ->
+      ["text-generation", "image-text-to-text"]
+    "embedding" ->
+      ["feature-extraction", "sentence-similarity"]
+    "stt" ->
+      ["automatic-speech-recognition"]
+    "tts" ->
+      ["text-to-speech"]
+    "image" ->
+      ["text-to-image"]
+    "video" ->
+      ["text-to-video", "image-to-video"]
+    "audio" ->
+      ["text-to-audio"]
+    "vision" ->
+      ["image-segmentation", "object-detection", "depth-estimation"]
+    _ ->
+      []
+
+pub def http_json url:String timeout:f64 -> Result[json.Json, String]
+  mut h: Array[(String, String)] = [("Accept", "application/json")]
+  if url.starts_with "https://huggingface.co/"
+    if let Some(t) = hf_token
+      h.push ("Authorization", "Bearer $t")
+  hr: Array[(String, String)] = h.map (fn ((a, b)) = (a, b))
+  raw = (util.request "GET" url None hr (Some timeout))?
+  t = libc.bytes_to_string raw
+  Ok ((json.try_parse (if t.is_empty then "null" else t))?)
+
+## The user's Hugging Face token (HF_TOKEN, else `hf auth login`'s file),
+## for gated models.
+pub def hf_token -> Option[String]
+  if let Some(t) = hearth_common.env "HF_TOKEN"
+    return Some t
+  f = (hearth_common.env "HF_TOKEN_PATH") ?? "$hf_home/token"
+  t_val = (util.read f).trim
+  if t_val.is_empty
+    None
+  else
+    Some t_val
+
+pub def ollama_size r:String -> Result[i64, String]
+  split_src = r
+  delim = ":"
+  split_idx = str_index_of split_src delim
+  (name, tag) = (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None) ?? (r, "")
+  name_val = if (name.contains "/") == true then name else "library/$name"
+  formatted = if (tag.is_empty) == true then "latest" else tag
+  url = "https://registry.ollama.ai/v2/$name_val/manifests/$formatted"
+  raw = (util.request "GET" url None [("Accept", "application/vnd.docker.distribution.manifest.v2+json")] (Some 10.0))?
+  man: json.Json = (json.try_parse raw)?
+  Ok ((man.arr "layers").map (fn (l) = l.i "size")).sum
+
+pub def hf_info repo:String -> Result[json.Json, String]
+  formatted = util.quote repo "/"
+  d = (http_json "https://huggingface.co/api/models/$formatted?blobs=true" 10.0)?
+  size: i64 = ((d.arr "siblings").map (fn (s) = s.i "size")).sum
+  Ok (Dict { "size": size, "gated": d.t "gated", "tag": d.s "pipeline_tag", "downloads": (d.g "downloads").as_i64 ?? 0, "likes": (d.g "likes").as_i64 ?? 0 })
+
+## Sizes of the picks, cached a week.
+pub def catalog_sizes -> Map[String, json.Json]
+  opt_val = util.read_json catalog_cache
+  cache = if (opt_val.is_some) == true then opt_val.unwrap else util.obj
+  fresh = (util.now - (cache.f "time")) < (7.0 * 86400.0)
+  if fresh and (cache.t "sizes")
+    return cache["sizes"].as_object ?? Dict {}
+  mut sizes = (cache.g "sizes").as_object ?? Dict {}
+  for p in PICKS
+    formatted = p.s "provider"
+    formatted_2 = p.s "ref"
+    k = "$formatted:$formatted_2"
+    got = do
+      if (p.s "provider") == "ollama"
+        (ollama_size (p.s "ref")).map (fn (s) = Dict { "size": s })
+      else
+        hf_info (p.s "ref")
+    if let Ok(v) = got
+      sizes.insert k v
+  f = catalog_cache
+  fs.mkdir_p (util.dirname f)
+  fs.write_text f (util.dumps (Dict { "time": util.fl util.now, "sizes": sizes }) PY)
+  sizes
+
+pub def hf_search query:String category:String limit:i64 -> Array[json.Json]
+  tags: Array[String] = do
+    t = category_tags category
+    if t.is_empty
+      [""]
+    else
+      t.to_vec
+  mut out: Array[json.Json] = []
+  mut seen = Set {}
+  lim = "$limit"
+  for tag in tags
+    mut q = [("sort", "downloads"), ("direction", "-1"), ("limit", lim), ("full", "false")]
+    if not query.is_empty
+      q.push ("search", query)
+    if not tag.is_empty
+      q.push ("pipeline_tag", tag)
+    let Ok(mut res) = http_json "https://huggingface.co/api/models?${util.urlencode q}" 10.0 else
+      continue
+    for m in res.as_array ?? []
+      rid = do
+        if m.t "id"
+          ts_val = m.s "id"
+          "$ts_val"
+        else
+          ts_val_2 = m.s "modelId"
+          "$ts_val_2"
+      if rid.is_empty or (not (seen.insert rid))
+        continue
+      ptag = if (m.t "pipeline_tag") == true then (m.s "pipeline_tag") else tag
+      match_val = do
+        split_src = rid
+        delim = "/"
+        split_idx = str_index_of split_src delim
+        match if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+          Some((mut a, mut b)) -> ("$a", "$b")
+          None -> (rid, rid)
+          _ -> panic "non-exhaustive match"
+      (fam, name) = match_val
+      out.push (Dict { "provider": "hf", "ref": rid, "name": name, "family": fam, "category": classify rid ptag "" (if (category.is_empty) == true then "other" else category), "downloads": (m.g "downloads").as_i64 ?? 0, "likes": (m.g "likes").as_i64 ?? 0, "desc": "", "gguf": (m.arr "tags").any (fn (t) = t == (Some "gguf")) })
+  out.sort_by_key (fn (m) = -(m.i "downloads"))
+  out.truncate limit
+  out
+
+## Move to the trash (the freedesktop trash, in process), never delete outright.
+pub def trash paths:Array[String] -> Result[(), String]
+  for p in paths
+    ((hearth_common.desktop.trash p).map_err (fn (e) = e))?
+  Ok ()
+

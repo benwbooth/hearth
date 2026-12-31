@@ -167,7 +167,7 @@ Singleton {
         case "search_files": return "Searching for “" + (a.query || "") + "”" + (a.kind ? " (" + a.kind + ")" : "");
         case "open_file": return "Opening " + String(a.path || "").split("/").pop();
         case "reveal_file": return "Showing it in the file manager";
-        case "launch_app": return "Opening " + (a.name || "the app");
+        case "launch_app": return "Opening " + (a.name || a.app || "the app");
         case "set_volume": return "Volume " + Math.round(a.percent) + "%";
         case "change_volume": return a.delta >= 0 ? "Volume up" : "Volume down";
         case "mute": return a.muted ? "Muting" : "Unmuting";
@@ -184,8 +184,15 @@ Singleton {
         case "screenshot": return "Looking at the screen";
         case "activate_window": return "Switching to " + (a.title || a.app_id || "a window");
         case "click": return "Clicking " + (a.name || a.text || (a.element_index !== undefined ? "item " + a.element_index : "the screen"));
+        case "click_window": return "Clicking in window " + (a.window_id !== undefined ? a.window_id : "");
+        case "send_keys": return "Pressing " + (a.keys || a.chords || "keys");
         case "type_text": return "Typing “" + String(a.text || "").slice(0, 40) + (String(a.text || "").length > 40 ? "…" : "") + "”";
         case "press_key": return "Pressing " + (a.key || a.keys || "a key");
+        case "resize_window": return "Resizing window " + (a.window_id !== undefined ? a.window_id : "");
+        case "window_state": return "Updating window " + (a.window_id !== undefined ? a.window_id : "");
+        case "diff_screenshots": return "Comparing screenshots";
+        case "set_thought": return a.task || a.thought || "Updating activity HUD";
+        case "stress_test_app": return "Stress testing " + (a.app || "app");
         case "scroll": return "Scrolling";
         case "set_value": return "Filling in " + (a.name || "a field");
         case "perform_action": return (a.action || "Using") + " " + (a.name || "a control");

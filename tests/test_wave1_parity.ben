@@ -1,0 +1,292 @@
+## Repeatable pure-BenLang test suite verifying Wave 1 Hearth parity features:
+##   1. Qt.md5 RFC 1321 test vectors
+##   2. Qt.formatDate / Qt.formatDateTime formatting passed Date (not always now)
+##   3. IpcHandler Unix socket server + hearth-ipc client (show, call str/bool/num/void, disabled target)
+##   4. FileView.watchChanges shared inotify watcher (atomic rename -> fileChanged + loaded)
+##   5. DayOfWeekRow (7 delegates) & MonthGrid (42 delegates with date/day/month/year/today)
+##   6. Process stdinEnabled=false closes stdin (/dev/null) so `cat` exits immediately
+##   7. crash_reporter JSON parsing & heuristic diagnosis
+##
+## Build & run:
+##   cd /home/ben/src/hearth-ben
+##   BEN_NO_CRASH_UI=1 ben lang build tests/test_wave1_parity.ben -o out/test_wave1_parity
+##   ./out/test_wave1_parity
+
+import bridge
+import crash_reporter
+import env
+import ffi
+import fs
+import json
+import net
+import process
+import string
+import sync
+import sys_io
+import ui_controls_basic
+import ui_core
+import ui_items
+import ui_js
+
+static mut PASS_N: i64 = 0
+static mut FAIL_N: i64 = 0
+
+def check name:String ok:bool detail:String -> ()
+  if ok
+    PASS_N += 1
+    print "  PASS: $name ($detail)"
+  else
+    FAIL_N += 1
+    print "  FAIL: $name ($detail)"
+
+def _set_env k:String v:String -> ()
+  unsafe
+    h = ffi.dlopen ""
+    f = ffi.dlsym h "setenv"
+    if f != 0
+      ck = ffi.cstr k
+      cv = ffi.cstr v
+      _ = ffi.call3 f ck cv 1
+      ffi.free cv
+      ffi.free ck
+
+def _pump_until pred:fn () -> bool timeout_ms:i64 -> bool
+  mut elapsed: i64 = 0
+  while elapsed < timeout_ms
+    _ = bridge.pump
+    if pred ()
+      return true
+    sync.sleep_ms 10
+    elapsed += 10
+  _ = bridge.pump
+  pred ()
+
+## ── 1. Qt.md5 & Qt.formatDate ───────────────────────────────────────────────
+
+def test_qt_md5_and_dates -> ()
+  print "[1/7] Qt.md5 & Qt.formatDate"
+  qt = ui_js.global "Qt"
+  m0 = ui_js.to_str (ui_js.call_method qt "md5" [(ui_js.str "")])
+  m1 = ui_js.to_str (ui_js.call_method qt "md5" [(ui_js.str "hello")])
+  m2 = ui_js.to_str (ui_js.call_method qt "md5" [(ui_js.str "The quick brown fox jumps over the lazy dog")])
+  check "Qt.md5 empty" (m0 == "d41d8cd98f00b204e9800998ecf8427e") m0
+  check "Qt.md5 hello" (m1 == "5d41402abc4b2a76b9719d911017c592") m1
+  check "Qt.md5 fox" (m2 == "9e107d9d372bb6826bd81d3542a419d6") m2
+
+  ## 2024-01-15 12:00:00 UTC = 1705320000000 ms (2024-01-15 in every timezone)
+  d_past = ui_js.new_date 1705320000000.0
+  fd = ui_js.to_str (ui_js.call_method qt "formatDate" [d_past, (ui_js.str "yyyy-MM-dd")])
+  check "Qt.formatDate formats passed Date (2024-01-15)" (fd == "2024-01-15") fd
+  loc_gb = ui_js.call_method qt "locale" [(ui_js.str "en_GB")]
+  lnm = ui_js.to_str (ui_js.get loc_gb "name")
+  check "Qt.locale preserves requested name" (lnm == "en_GB") lnm
+
+## ── 2. IpcHandler Server + Client Roundtrip ─────────────────────────────────
+
+static mut IPC_LAST_ARG: String = ""
+static mut IPC_LAST_BOOL: bool = false
+
+def _ipc_echo c:ui_js.Call -> ui_js.Val
+  IPC_LAST_ARG = ui_js.to_str (ui_js.arg c.args 0)
+  ui_js.str "echo:$IPC_LAST_ARG"
+
+def _ipc_set_flag c:ui_js.Call -> ui_js.Val
+  IPC_LAST_BOOL = ui_js.truthy (ui_js.arg c.args 0)
+  ui_js.bool IPC_LAST_BOOL
+
+def _ipc_add c:ui_js.Call -> ui_js.Val
+  a = ui_js.to_num (ui_js.arg c.args 0)
+  b = ui_js.to_num (ui_js.arg c.args 1)
+  ui_js.num (a + b)
+
+def test_ipc_server_and_client -> ()
+  print "[2/7] IpcHandler server + client"
+  sock = "/tmp/hearth-ipc-test-${process.id}.sock"
+  _set_env "HEARTH_IPC_SOCKET" sock
+  _set_env "HEARTH_SESSION_DRYRUN" "1"
+
+  h1 = ui_core.create "IpcHandler" ui_core.root_ctx -1
+  ui_core.set_value h1 "target" (ui_js.str "demo")
+  ui_core.set_value h1 "enabled" (ui_js.bool true)
+  ui_core.declare_method h1 "echo" _ipc_echo
+  ui_core.declare_method h1 "setFlag" _ipc_set_flag
+  ui_core.declare_method h1 "add" _ipc_add
+
+  h2 = ui_core.create "IpcHandler" ui_core.root_ctx -1
+  ui_core.set_value h2 "target" (ui_js.str "disabled_tgt")
+  ui_core.set_value h2 "enabled" (ui_js.bool false)
+  ui_core.declare_method h2 "echo" _ipc_echo
+
+  started = bridge.start_ipc_server
+  check "IPC server started" started sock
+
+  done_ch = make_chan[Array[i32]] 1
+  sock_c = sock
+  client_task = fn () -> ()
+    r1 = sys_io.ipc_client_run ["--socket", sock_c, "show"]
+    r2 = sys_io.ipc_client_run ["--socket", sock_c, "call", "demo", "echo", "world"]
+    r3 = sys_io.ipc_client_run ["--socket", sock_c, "call", "demo", "setFlag", "false"]
+    r4 = sys_io.ipc_client_run ["--socket", sock_c, "call", "demo", "add", "17", "25"]
+    r5 = sys_io.ipc_client_run ["--socket", sock_c, "call", "disabled_tgt", "echo", "nope"]
+    done_ch.send [r1, r2, r3, r4, r5]
+  _ = spawn client_task
+
+  mut res_codes: Array[i32] = []
+  mut elapsed: i64 = 0
+  while elapsed < 3000
+    _ = bridge.pump
+    if let Some(rc) = done_ch.try_recv
+      res_codes = rc
+      break
+    sync.sleep_ms 10
+    elapsed += 10
+
+  bridge.stop_ipc_server
+  check "IPC client completed 5 calls" (res_codes.length == 5) "n=${res_codes.length}"
+  if res_codes.length == 5
+    check "IPC show exit 0" (res_codes[0] == 0) "rc=${res_codes[0]}"
+    check "IPC call echo exit 0 & arg received" (res_codes[1] == 0 and IPC_LAST_ARG == "world") "rc=${res_codes[1]} arg=$IPC_LAST_ARG"
+    check "IPC call bool false parsed as false" (res_codes[2] == 0 and not IPC_LAST_BOOL) "rc=${res_codes[2]} b=$IPC_LAST_BOOL"
+    check "IPC call add exit 0" (res_codes[3] == 0) "rc=${res_codes[3]}"
+    check "IPC disabled target rejected (exit 1)" (res_codes[4] == 1) "rc=${res_codes[4]}"
+
+## ── 3. FileView.watchChanges (inotify atomic rename) ────────────────────────
+
+static mut FV_CHANGED_N: i64 = 0
+static mut FV_LOADED_N: i64 = 0
+
+def _fv_on_changed _a:Array[ui_js.Val] -> ui_js.Val
+  FV_CHANGED_N += 1
+  ui_js.Val.Undef
+
+def _fv_on_loaded _a:Array[ui_js.Val] -> ui_js.Val
+  FV_LOADED_N += 1
+  ui_js.Val.Undef
+
+def test_fileview_watch_changes -> ()
+  print "[3/7] FileView.watchChanges (inotify atomic write)"
+  FV_CHANGED_N = 0
+  FV_LOADED_N = 0
+  dir = "/tmp/hearth-fv-test-${process.id}"
+  _ = fs.mkdir_p dir
+  fpath = "$dir/settings.json"
+  _ = fs.write_text fpath "{\"v\":1}"
+
+  ui_core.begin_create
+  fv = ui_core.create "FileView" ui_core.root_ctx -1
+  ui_core.set_value fv "path" (ui_js.str fpath)
+  ui_core.set_value fv "watchChanges" (ui_js.bool true)
+  _ = ui_core.connect fv "fileChanged" _fv_on_changed false
+  _ = ui_core.connect fv "loaded" _fv_on_loaded false
+  ui_core.end_create
+  sync.sleep_ms 60
+
+  ## Atomic rename write (simulating FileView atomicWrites / external editor)
+  tmp = "$fpath.new"
+  _ = fs.write_text tmp "{\"v\":2}"
+  _ = fs.rename tmp fpath
+
+  got = _pump_until (fn () -> bool = FV_CHANGED_N > 0 and FV_LOADED_N >= 2) 2000
+  txt = ui_js.to_str (ui_js.call_method (ui_js.ref fv) "text" [])
+  check "inotify fired fileChanged + loaded on atomic rename" (got and txt == "{\"v\":2}") "changed=$FV_CHANGED_N loaded=$FV_LOADED_N text=$txt"
+  _ = fs.remove_file fpath
+
+## ── 4. DayOfWeekRow & MonthGrid ─────────────────────────────────────────────
+
+def _dow_comp_build req:ui_core.BuildReq -> i64
+  o = ui_core.create "Item" req.ctx req.parent
+  _ = ui_core.declare o "shortName" "string" (ui_js.str "")
+  o
+
+def _mg_comp_build req:ui_core.BuildReq -> i64
+  o = ui_core.create "Item" req.ctx req.parent
+  _ = ui_core.declare o "model" "var" ui_js.Val.Null
+  o
+
+def test_calendar_grid -> ()
+  print "[4/7] DayOfWeekRow & MonthGrid"
+  qt = ui_js.global "Qt"
+  loc = ui_js.call_method qt "locale" [(ui_js.str "en_GB")]
+
+  ui_core.begin_create
+  dow = ui_core.create "DayOfWeekRow" ui_core.root_ctx -1
+  ui_core.set_value dow "width" (ui_js.num 280.0)
+  ui_core.set_value dow "locale" loc
+  dow_del = ui_core.component "Item" ui_core.root_ctx _dow_comp_build
+  ui_core.set_value dow "delegate" dow_del
+  ui_core.end_create
+  dchs = ui_core.children_of dow
+  first_dow = if dchs.length > 0 then (ui_core.peek_str dchs[0] "shortName") else ""
+  check "DayOfWeekRow created 7 weekday headers (Mon first for en_GB)" (dchs.length == 7 and first_dow == "Mon") "n=${dchs.length} first=$first_dow"
+
+  ui_core.begin_create
+  mg = ui_core.create "MonthGrid" ui_core.root_ctx -1
+  ui_core.set_value mg "width" (ui_js.num 280.0)
+  ui_core.set_value mg "height" (ui_js.num 204.0)
+  ui_core.set_value mg "year" (ui_js.num 2026.0)
+  ui_core.set_value mg "month" (ui_js.num 0.0)
+  ui_core.set_value mg "locale" loc
+  mg_del = ui_core.component "Item" ui_core.root_ctx _mg_comp_build
+  ui_core.set_value mg "delegate" mg_del
+  ui_core.end_create
+  mchs = ui_core.children_of mg
+  mut jan1_ok = false
+  if mchs.length == 42
+    ## 2026-01-01 is Thursday -> index 3 in Monday-first week
+    m3 = ui_core.peek mchs[3] "model"
+    d3 = ui_js.to_i64 (ui_js.get m3 "day")
+    mo3 = ui_js.to_i64 (ui_js.get m3 "month")
+    yr3 = ui_js.to_i64 (ui_js.get m3 "year")
+    jan1_ok = (d3 == 1) and (mo3 == 0) and (yr3 == 2026)
+  check "MonthGrid created 42 day cells with 2026-01-01 at Thu idx 3" (mchs.length == 42 and jan1_ok) "n=${mchs.length} jan1=$jan1_ok"
+
+## ── 5. Process stdinEnabled=false (/dev/null EOF) ───────────────────────────
+
+static mut P_EOF_EXITED: bool = false
+
+def _p_eof_exit _a:Array[ui_js.Val] -> ui_js.Val
+  P_EOF_EXITED = true
+  ui_js.Val.Undef
+
+def test_process_stdin_disabled -> ()
+  print "[5/7] Process stdinEnabled=false"
+  P_EOF_EXITED = false
+  pr = ui_core.create "Process" ui_core.root_ctx -1
+  ui_core.write_raw pr "command" (ui_js.strs ["cat"])
+  ui_core.write_raw pr "stdinEnabled" (ui_js.bool false)
+  _ = ui_core.connect pr "exited" _p_eof_exit false
+  ui_core.set_value pr "running" (ui_js.bool true)
+  exited = _pump_until (fn () -> bool = P_EOF_EXITED) 2000
+  check "cat exits immediately when stdinEnabled=false" exited "exited=$exited"
+
+## ── 6. crash_reporter JSON parse & diagnosis ────────────────────────────────
+
+def test_crash_reporter -> ()
+  print "[6/7] crash_reporter parse + heuristic diagnosis"
+  cpath = "/tmp/hearth-crash-test-${process.id}.json"
+  sample = "{\"app\":\"hearth-test\",\"exe\":\"/usr/bin/hearth-test\",\"timestamp\":\"2026-12-31T12:00:00Z\",\"signal\":\"SIGSEGV\",\"message\":\"null pointer dereference\",\"frames\":[\"#0 my_func (foo.ben:42)\",\"#1 main\"]}"
+  _ = fs.write_text cpath sample
+  rep = crash_reporter.parse_crash_report cpath
+  check "crash report parsed" (rep.loaded and rep.app == "hearth-test" and rep.signal == "SIGSEGV" and rep.frames.length == 2) "app=${rep.app} sig=${rep.signal} frames=${rep.frames.length}"
+  diag = crash_reporter.analyze_crash_report rep false true
+  check "crash diagnosis generated & saved" (diag.status == "ready" and not diag.root_cause.is_empty and fs.path_exists diag.saved_path) "prov=${diag.provider} saved=${diag.saved_path}"
+  _ = fs.remove_file cpath
+  if not diag.saved_path.is_empty
+    _ = fs.remove_file diag.saved_path
+
+## ── 7. Summary ──────────────────────────────────────────────────────────────
+
+def main -> ()
+  ui_controls_basic.init
+  bridge.register_hearth 1440.0 900.0 false
+  test_qt_md5_and_dates
+  test_ipc_server_and_client
+  test_fileview_watch_changes
+  test_calendar_grid
+  test_process_stdin_disabled
+  test_crash_reporter
+  print ""
+  print "RESULTS: $PASS_N passed, $FAIL_N failed"
+  if FAIL_N > 0
+    process.exit 1
+  process.exit 0

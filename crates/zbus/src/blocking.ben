@@ -1,0 +1,79 @@
+## `zbus::blocking` compatibility: MessageIterator over native signal polling.
+import dbus
+import zbus.message
+import zbus
+
+pub struct MessageIterator
+  conn: dbus.ZbusConn
+  rule: zbus.MatchRule
+  limit: i64 = 0
+  seen: i64 = 0
+
+pub struct MatchRule
+  kind: zbus.message.Type = zbus.message.Type.Signal
+  sender: String = ""
+  path: String = ""
+  interface: String = ""
+  member: String = ""
+
+impl MatchRule
+  pub def builder -> MatchRuleBuilder
+    MatchRuleBuilder {}
+
+pub struct MatchRuleBuilder
+  kind: zbus.message.Type = zbus.message.Type.Signal
+  sender: String = ""
+  path: String = ""
+  interface: String = ""
+  member: String = ""
+
+impl MatchRuleBuilder
+  pub def msg_type self t:zbus.message.Type -> MatchRuleBuilder
+    MatchRuleBuilder { kind: t, sender: self.sender, path: self.path, interface: self.interface, member: self.member }
+  pub def sender self s:String -> Result[MatchRuleBuilder, String]
+    Ok (MatchRuleBuilder { kind: self.kind, sender: s, path: self.path, interface: self.interface, member: self.member })
+  pub def path self p:String -> Result[MatchRuleBuilder, String]
+    Ok (MatchRuleBuilder { kind: self.kind, sender: self.sender, path: p, interface: self.interface, member: self.member })
+  pub def interface self i:String -> Result[MatchRuleBuilder, String]
+    Ok (MatchRuleBuilder { kind: self.kind, sender: self.sender, path: self.path, interface: i, member: self.member })
+  pub def member self m:String -> Result[MatchRuleBuilder, String]
+    Ok (MatchRuleBuilder { kind: self.kind, sender: self.sender, path: self.path, interface: self.interface, member: m })
+  pub def build self -> MatchRule
+    MatchRule { kind: self.kind, sender: self.sender, path: self.path, interface: self.interface, member: self.member }
+
+impl MessageIterator
+  pub def for_match_rule rule:zbus.MatchRule conn:dbus.ZbusConn limit:Option[i64] -> Result[MessageIterator, String]
+    mut lim: i64 = 0
+    if let Some(l) = limit
+      lim = l
+    Ok (MessageIterator { conn: conn, rule: rule, limit: lim, seen: 0 })
+
+  pub def r_from conn:dbus.ZbusConn -> Result[MessageIterator, String]
+    Ok (MessageIterator { conn: conn, rule: MatchRule {}, limit: 0, seen: 0 })
+
+  pub def next self -> Option[zbus.message.Message]
+    mut rule_s = "type='signal'"
+    if not self.rule.sender.is_empty
+      rule_s += ",sender='${self.rule.sender}'"
+    if not self.rule.interface.is_empty
+      rule_s += ",interface='${self.rule.interface}'"
+    if not self.rule.member.is_empty
+      rule_s += ",member='${self.rule.member}'"
+    if not self.rule.path.is_empty
+      rule_s += ",path='${self.rule.path}'"
+    _ = dbus.add_match self.conn.bus_type rule_s
+    while true
+      if let Some(sig) = dbus.poll_signal self.conn.bus_type 1000
+        if not self.rule.member.is_empty and sig.member != self.rule.member
+          continue
+        if not self.rule.interface.is_empty and sig.iface != self.rule.interface
+          continue
+        if not self.rule.path.is_empty and sig.path != self.rule.path
+          continue
+        mut items: Array[json.Json] = []
+        for a in sig.json_args
+          items.push a
+        _ = dbus.remove_match self.conn.bus_type rule_s
+        return Some (zbus.message.Message { body: zbus.message.Body { items: items }, header: zbus.message.Header { message_type: zbus.message.Type.Signal, path: Some sig.path, interface: Some sig.iface, member: Some sig.member, sender: Some sig.sender } })
+    _ = dbus.remove_match self.conn.bus_type rule_s
+    None

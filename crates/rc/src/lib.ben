@@ -1,0 +1,21 @@
+## Shared cyclic-reference compatibility layer (`Rc`/`Weak` API subset).
+import sync
+
+pub struct Weak[T]
+  cell: Mutex[Option[T]]
+
+impl Weak[T]
+  pub def upgrade self -> Option[T]
+    self.cell.get
+
+pub def downgrade[T] v:T -> Weak[T]
+  opt: Option[T] = Some v
+  cell: Mutex[Option[T]] = Mutex.new opt
+  Weak { cell: cell }
+
+pub def new_cyclic[T] f:fn (Weak[T]) -> T -> T
+  cell: Mutex[Option[T]] = Mutex.new None
+  w = Weak { cell: cell }
+  v = f w
+  cell.set (Some v)
+  v

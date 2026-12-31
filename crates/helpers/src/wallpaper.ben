@@ -1,0 +1,2461 @@
+## Auto-ported from wallpaper.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import path
+import libc
+import sync
+import datetime
+import process
+import regex
+import encoding
+import crypto
+import ureq
+import hearth_common.py as py
+import hearth_common
+import vips
+import roxmltree
+import regex.bytes
+import plist
+import rs_compat
+import launch
+import video
+import hearth_common.secrets
+from datetime import DateTime
+from datetime import Duration
+from datetime import Local
+from datetime import Utc
+from regex import Regex
+
+def _cp_to_str cp:i64 -> String
+  if cp <= 0
+    return ""
+  if cp < 128
+    return str_from_byte cp
+  if cp < 2048
+    return str_from_byte (192 | (cp >> 6)) + str_from_byte (128 | (cp & 63))
+  if cp < 65536
+    return str_from_byte (224 | (cp >> 12)) + str_from_byte (128 | ((cp >> 6) & 63)) + str_from_byte (128 | (cp & 63))
+  str_from_byte (240 | (cp >> 18)) + str_from_byte (128 | ((cp >> 12) & 63)) + str_from_byte (128 | ((cp >> 6) & 63)) + str_from_byte (128 | (cp & 63))
+
+def decode_html_entities s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    c = s[i:i + 1]
+    if c == "&"
+      semi = str_index_of s[(i + 1):] ";"
+      if semi >= 0 and semi <= 12
+        ent = s[(i + 1):(i + 1 + semi)]
+        mut repl = ""
+        if ent.starts_with "#"
+          rest = ent[1:]
+          mut ok = false
+          mut cp: i64 = 0
+          if rest.starts_with "x" or rest.starts_with "X"
+            h = rest[1:]
+            if not h.is_empty
+              p = h.parse[i64]
+              if p.is_some
+                cp = p.unwrap
+                ok = true
+          elif not rest.is_empty
+            p = rest.parse[i64]
+            if p.is_some
+              cp = p.unwrap
+              ok = true
+          if ok and cp > 0 and cp <= 1114111
+            repl = _cp_to_str cp
+        else
+          repl = decode_named_ent ent
+        if not repl.is_empty
+          out += repl
+          i = i + 1 + semi + 1
+          continue
+    out += c
+    i += 1
+  out
+
+def decode_named_ent name:String -> String
+  match name
+    "amp" -> "&"
+    "lt" -> "<"
+    "gt" -> ">"
+    "quot" -> "\""
+    "apos" -> "'"
+    "nbsp" -> " "
+    "mdash" -> "—"
+    "ndash" -> "–"
+    "hellip" -> "…"
+    "lsquo" -> "‘"
+    "rsquo" -> "’"
+    "ldquo" -> "“"
+    "rdquo" -> "”"
+    "copy" -> "©"
+    "reg" -> "®"
+    "trade" -> "™"
+    _ -> ""
+
+def _ben_fmt_float val:f64 prec:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0.0
+    neg = true
+    v = -v
+  mut scale: f64 = 1.0
+  mut p: i64 = 0
+  while p < prec
+    scale = scale * 10.0
+    p += 1
+  whole = trunc_i64 (math_floor v)
+  iscale = trunc_i64 scale
+  mut frac = trunc_i64 ((v - (whole as f64)) * scale + 0.5)
+  mut w_out = whole
+  if iscale > 0 and frac >= iscale
+    w_out += 1
+    frac -= iscale
+  sgn = if neg == true then "-" else ""
+  if prec <= 0
+    return "$sgn$w_out"
+  mut fs = "$frac"
+  while fs.length < prec
+    fs = "0$fs"
+  "$sgn$w_out.$fs"
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+def _ben_fmod a:f64 b:f64 -> f64
+  q = a / b
+  qt = if q >= 0.0 then (math_floor q) else (math_ceil q)
+  a - (qt * b)
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+const USAGE: String = @embed_str("wallpaper_usage.txt")
+const UA: String = "hearth-wallpaper/1.0 (+https://github.com/benwbooth/hearth; desktop wallpaper)"
+const IMAGE_EXT: Array[String] = [".jpg", ".jpeg", ".png", ".webp", ".jxl", ".avif", ".heic", ".bmp", ".tif", ".tiff", ".svg"]
+const VIDEO_EXT: Array[String] = [".mp4", ".webm", ".mkv", ".mov", ".m4v", ".avi"]
+const HISTORY_MAX: i64 = 40
+## What the Python helper raised: Fail("...") is shown as is; others came
+## out as "Type: message".
+@derive(Debug)
+struct Fail
+  _0: String
+
+def Fail _0:String -> Fail
+  Fail { _0 }
+
+type R[T] = Result[T, Fail]
+def r_fail[T] m:String -> R[T]
+  Err (Fail m)
+
+impl From[String] for Fail
+  def r_from e:String -> Fail
+    ty = match e.kind
+      ErrorKind.NotFound -> "FileNotFoundError"
+      ErrorKind.PermissionDenied -> "PermissionError"
+      _ -> "OSError"
+    msg = e
+    msg_val = do
+      found_idx = str_rfind msg " (os error"
+      match (Some libc.errno, if found_idx >= 0 then Some found_idx else None)
+        (Some(mut n), Some(mut i)) -> "[Errno $n] ${msg[:i]}"
+        _ -> msg
+    Fail "$ty: $msg_val"
+
+## An OS error about a file, as Python words it ("...: 'path'").
+def ioerr e:String path:String -> Fail
+  unpacked = Fail.r_from e
+  mut m = unpacked._0
+  Fail "$m: ${pyrepr path}"
+
+## repr() of a str: single quotes unless it holds one and no double quote.
+def pyrepr s:String -> String
+  q = if ((s.contains "'") and (not (s.contains "\""))) == true then "\"" else "'"
+  mut o = q
+  for c in _ben_utf8_chars s
+    mut matched = false
+    if not matched
+      if (c == "\\")
+        matched = true
+        o += "\\\\"
+    if not matched
+      if (c == "\n")
+        matched = true
+        o += "\\n"
+    if not matched
+      if (c == "\t")
+        matched = true
+        o += "\\t"
+    if not matched
+      if (c == "\r")
+        matched = true
+        o += "\\r"
+    if not matched
+      mut c = c
+      if (c == q)
+        matched = true
+        o += "\\"
+        o += c
+    if not matched
+      mut c = c
+      matched = true
+      o += c
+  o += q
+  o
+
+def index_error -> Fail
+  Fail "IndexError: list index out of range"
+
+def out v:json.Json -> ()
+  mut o = fs.stdout
+  o += "${py.dumps v}" + "\n"
+  Ok ()
+  o.flush
+
+def lower_ends s:String exts:Array[String] -> bool
+  l = s.to_lower
+  exts.any (fn (e:String) = l.ends_with e)
+
+## Python's `str(v)` when truthy, else "" (`v.get(k) or ""`).
+def s v:json.Json k:String -> String
+  match v.get_opt k
+    Some(mut x) if py.truthy x -> py.str x
+    _ -> ""
+
+def expanduser p:String -> String
+  if p == "~"
+    return hearth_common.home
+  text = p
+  prefix_str = "~/"
+  match if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+    Some(rest) ->
+      hearth_common.home.join rest
+    None ->
+      p
+
+def basename p:String -> String
+  (p.rsplit "/").next ?? p
+
+def dirname p:String -> String
+  found_idx = str_rfind p "/"
+  match if found_idx >= 0 then Some found_idx else None
+    Some(0) -> "/"
+    Some(mut i) -> p[:i]
+    None -> ""
+
+def join a:String b:String -> String
+  if (b.starts_with "/") or a.is_empty
+    b
+  elif a.ends_with "/"
+    "$a$b"
+  else
+    "$a/$b"
+
+## os.path.splitext: (root, ext), a leading dot not an extension.
+def splitext p:String -> (String, String)
+  found_idx = str_rfind p "/"
+  base_start = ((if found_idx >= 0 then Some found_idx else None).map (fn (i) = i + 1)) ?? 0
+  base = p[base_start:]
+  lead = base.length - (_ben_trim_start_matches base ".").length
+  found_idx_2 = str_rfind base[lead:] "."
+  if found_idx_2 >= 0
+    cut = (base_start + lead) + found_idx_2
+    return (p[:cut], p[cut:])
+  (p, "")
+
+def exists p:String -> bool
+  (not p.is_empty) and (Path p).exists
+
+def makedirs p:String -> R[()]
+  if not p.is_empty
+    (fs.mkdir_p p)?
+  Ok ()
+
+## os.path.getmtime as Python's float, and str() of it (cache keys).
+def mtime p:String -> R[f64]
+  m = ((fs.metadata p).map_err (fn (e) = ioerr e p))?
+  Ok (((trunc_i64 m.mtime) as f64) + (((trunc_i64 m.mtime_nsec) as f64) * 1.0e-9))
+
+def sha1_hex s:String -> String
+  (crypto.sha1_bytes s.bytes).map (fn (b) = "${_ben_fmt_hex (b as i64) 2 false}")
+
+def now_iso -> String
+  ts_val = datetime.Local.now.format "%Y-%m-%dT%H:%M:%S"
+  "$ts_val"
+
+def read_json p:String -> R[json.Json]
+  b = ((fs.read_bytes p).map_err (fn (e) = ioerr e p))?
+  (json.try_parse b).map_err (fn (e) = Fail "JSONDecodeError: $e")
+
+## Writes `text` to `path` through `path.tmp` (os.replace).
+def write_atomic path:String text:String -> R[()]
+  tmp = "$path.tmp"
+  (fs.write_text tmp text)?
+  (fs.rename tmp path)?
+  Ok ()
+
+## urllib.parse.quote: %XX for all but letters, digits, "_.-~" and `safe`.
+def quote s:String safe:String -> String
+  mut o = ""
+  for b in s.bytes
+    if ((((b >= 48) and (b <= 57)) or ((b >= 65) and (b <= 90)) or ((b >= 97) and (b <= 122))) or ([95, 46, 45, 126].contains b)) or (safe.bytes.contains b)
+      o += b as String
+    else
+      o += "%${_ben_fmt_hex (b as i64) 2 true}"
+  o
+
+## urllib.parse.urlencode (quote_plus for keys and values).
+def urlencode q:Array[(String, String)] -> String
+  call_res = q.map fn ((mut k, mut v))
+    arg_val = do
+      mut s: String = k
+      (quote s " ").replace " " "+"
+    arg_val_2 = do
+      mut s: String = v
+      (quote s " ").replace " " "+"
+    "$arg_val=$arg_val_2"
+  call_res.join "&"
+
+def set inout q:Array[(String, String)] k:String v:String -> ()
+  mut i: i64 = 0
+  while i < q.length
+    if q[i].0 == k
+      q[i] = (k, v)
+      return ()
+    i += 1
+  q.push (k, v)
+
+## (netloc, path) of a URL, as urlsplit gives them.
+def urlsplit url:String -> (String, String)
+  rest = do
+    scrutinee = url.find "://"
+    mut matched = false
+    mut match_result = None
+    if not matched
+      if (scrutinee.is_some)
+        mut i = (scrutinee.unwrap)
+        call_res = (_ben_utf8_chars url[:i]).all fn (c:String)
+          ch = c
+          ((((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 48) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 57)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 65) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 90)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 97) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 122))) or ("+-.".contains c)
+        if (call_res)
+          matched = true
+          match_result = Some (url[i + 3:])
+    if not matched
+      matched = true
+      return ("", (url.split ["?", "#"]).next ?? "")
+    match_result.unwrap
+  r_end = (rest.find ["/", "?", "#"]) ?? rest.length
+  path = (rest[r_end:].split ["?", "#"]).next ?? ""
+  ("${rest[:r_end]}", path)
+
+def unquote s:String -> String
+  b = s.bytes
+  mut out: Array[u8] = []
+  mut i = 0
+  while i < b.length
+    if ((b[i] == 37) and ((i + 2) < (b.length + 0))) and ((i + 2) <= (b.length - 1))
+      if let Ok(x) = _ben_from_str_radix_u8 s[i + 1:i + 3] (16 as i64)
+        out.push x
+        i += 3
+        continue
+    out.push b[i]
+    i += 1
+  out
+
+type Headers = Array[(String, String)]
+## GET url in process (ureq; follows redirects), one retry like curl
+## --retry 1. `limit`: the most bytes to take.
+def http_get url:String headers:Headers timeout:u32 retries:u32 limit:u64 -> R[Array[u8]]
+  agent: ureq.Agent = ((ureq.Agent.config_builder.timeout_global (Some ((trunc_u64 timeout) * 1000))).user_agent UA).build
+  mut last = ""
+  mut attempt: i64 = 0
+  while attempt <= (trunc_i64 retries)
+    if attempt > 0
+      sync.sleep_ms (1 * 1000)
+    mut req = agent.get url
+    for kv in headers
+      req = req.r_header kv.0 kv.1
+    res = req.call
+    if res.is_ok
+      resp = res.unwrap
+      mut body_reader = resp.body_mut
+      mut limited = body_reader.with_config.limit limit
+      body = limited.read_to_vec
+      match body
+        Ok(b) -> return Ok b
+        Err(e) -> last = "$e"
+    else
+      err = res.unwrap_err
+      mut fatal = false
+      match err
+        ureq.Error.Status(code, _resp) ->
+          if code >= 400 and code < 500
+            fatal = true
+            last = "HTTP $code"
+        ureq.Error.Transport(t) -> last = t.to_string
+      if fatal
+        break
+    attempt += 1
+  r_fail "${(urlsplit url).0}: $last"
+
+## GET url (follows redirects).
+def curl url:String headers:Headers timeout:u32 -> R[Array[u8]]
+  http_get url headers timeout 1 (64 << 20)
+
+def curl_text url:String -> R[String]
+  Ok (libc.bytes_to_string ((curl url [] 30)?))
+
+def get_json url:String headers:Headers -> R[json.Json]
+  b = libc.bytes_to_string ((curl url headers 30)?)
+  match json.try_parse b
+    Ok(v) -> Ok v
+    Err(_) -> r_fail "${(urlsplit url).0}: not JSON"
+
+def image_size path:String -> (i64, i64)
+  (vips.size path) ?? (0, 0)
+
+## Download to dest atomically; checks that it really is a picture.
+def download url:String dest:String headers:Headers -> R[(i64, i64)]
+  (makedirs (dirname dest))?
+  part = "$dest.part"
+  body = do
+    scrutinee = http_get url headers 300 2 (1 << 30)
+    mut matched = false
+    mut match_result = None
+    if not matched
+      if (scrutinee.is_ok)
+        mut b = (scrutinee.unwrap)
+        matched = true
+        match_result = Some (b)
+    if not matched
+      match scrutinee
+        Err(inner) ->
+          mut e = inner._0
+          matched = true
+          return r_fail "download failed: $e"
+        _ -> ()
+    match_result.unwrap
+  if let Err(e) = fs.write_text part body
+    fs.remove_file part
+    return Err e
+  (w, h) = image_size part
+  if w == 0
+    fs.remove_file part
+    return r_fail "download is not a picture: $url"
+  (fs.rename part dest)?
+  Ok (w, h)
+
+def strip_html s:String -> String
+  TAG: Regex = (Regex.new r"<[^>]+>").unwrap
+  WS: Regex = (Regex.new r"\s+").unwrap
+  t = TAG.replace_all s ""
+  t_val = decode_html_entities t
+  (WS.replace_all t_val " ").trim
+
+def ext_of url:String -> String
+  path = (urlsplit url).1.to_lower
+  for e in [".jpg", ".jpeg", ".png", ".webp"]
+    if path.ends_with e
+      return e
+  ".jpg"
+
+def safe_id s:String -> String
+  UNSAFE: Regex = (Regex.new r"[^A-Za-z0-9._-]+").unwrap
+  r: String = (_ben_arr_take_str (_ben_utf8_chars (UNSAFE.replace_all s "_")) (120 as i64)).string.join ""
+  if r.is_empty
+    "${(sha1_hex s)[:16]}"
+  else
+    r
+
+@derive(Default)
+struct Cand
+  id: String
+  url: String
+  title: String
+  copyright: String
+  link: String
+  date: String
+  desc: String
+  fallback: Option[String]
+  after: Option[(String, Headers)]
+  fit: Option[String]
+
+impl Cand
+  pub def default -> Cand
+    Cand
+      id: ""
+      url: ""
+      title: ""
+      copyright: ""
+      link: ""
+      date: ""
+      desc: ""
+      fallback: None
+      after: None
+      fit: None
+  pub def default_val -> Cand = Cand.default
+
+struct Ctx
+  o: json.Json
+  offset: i64
+  seen: Set[String]
+  min: (i64, i64)
+
+def rand_u64 -> u64
+  b = (crypto.random_bytes 8) ?? [0, 0, 0, 0, 0, 0, 0, 0]
+  mut v: u64 = 0
+  mut i: i64 = 0
+  while i < 8
+    v = (v << 8) | (b[i] as u64)
+    i += 1
+  v
+
+def rand_i64 lo:i64 hi:i64 -> i64
+  if hi <= lo
+    return lo
+  span = hi - lo
+  lo + (trunc_i64 ((rand_u64) % (trunc_u64 span)))
+
+def pick[T] v:Array[T] -> T
+  v[trunc_i64 ((rand_u64) % (trunc_u64 v.length))]
+
+def arr v:Option[json.Json] -> Array[json.Json]
+  (v.and_then (fn (_jv:json.Json) = _jv.as_array)) ?? []
+
+def p_bing c:Ctx -> R[Cand]
+  mkt = do
+    m = s c.o "market"
+    if m.is_empty
+      "en-US"
+    else
+      m
+  min_val = c.offset
+  min_val_2 = 7
+  j = (get_json "https://www.bing.com/HPImageArchive.aspx?format=js&idx=${if (min_val < min_val_2) == true then min_val else min_val_2}&n=1&mkt=$mkt" [])?
+  img = (arr (j.get "images")).next ?? json.null_val
+  base = s img "urlbase"
+  if base.is_empty
+    return r_fail "Bing: no picture"
+  date = s img "startdate"
+  call_res = (get_json "https://www.bing.com/hp/api/model?mkt=$mkt" []).ok.and_then fn (m)
+    (arr (m.get "MediaContents")).find fn (mc:json.Json)
+      mut cond = ((s mc "Ssd") == date)
+      if not cond
+        formatted = s mc "Name"
+        cond = (base.contains "OHR.${formatted}_")
+      cond
+  call_res_2 = call_res.and_then fn (mc:json.Json)
+    (mc.get_opt "ImageContent").map (fn (ic:json.Json) = s ic "Description")
+  desc = call_res_2 ?? ""
+  formatted_2 = ((img.get_opt "url").map py.str) ?? ""
+  Ok (Cand { id: (base.rsplit "id=").next ?? "", url: "https://www.bing.com${base}_UHD.jpg", title: s img "title", copyright: s img "copyright", link: s img "copyrightlink", date: date, desc: desc, fallback: Some "https://www.bing.com$formatted_2", after: None, fit: None })
+
+def p_apod c:Ctx -> R[Cand]
+  items = (get_json "https://science.nasa.gov/wp-json/wp/v2/apod-basic" [])?
+  imgs: Array[json.Json] = (arr (Some items)).filter fn (i:json.Json)
+    (((i.get_opt "media_type").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some "image")) and ((not (s i "hdurl").is_empty) or (not (s i "url").is_empty))
+  if imgs.is_empty
+    return r_fail "APOD: no picture (today's may be a video)"
+  min_val = trunc_i64 c.offset
+  min_val_2 = imgs.length - 1
+  i_val = imgs[if (min_val < min_val_2) == true then min_val else min_val_2]
+  helper = fn (a:String, b:String)
+    x = s i_val a
+    if x.is_empty
+      s i_val b
+    else
+      x
+  link = s i_val "permalink"
+  arg_val = do
+    mut a: String = "date"
+    mut b: String = "post_id"
+    x = s i_val a
+    if x.is_empty
+      s i_val b
+    else
+      x
+  arg_val_2 = do
+    mut a: String = "hdurl"
+    mut b: String = "url"
+    x = s i_val a
+    if x.is_empty
+      s i_val b
+    else
+      x
+  arg_val_3 = do
+    mut a: String = "credit"
+    mut b: String = "copyright"
+    x = s i_val a
+    if x.is_empty
+      s i_val b
+    else
+      x
+  Ok (Cand { id: "apod-$arg_val", url: arg_val_2, title: strip_html (s i_val "title"), copyright: strip_html arg_val_3, link: if (link.is_empty) == true then "https://apod.nasa.gov/apod/" else link, date: (s i_val "date").replace "-" "", desc: (_ben_trim_start_matches (strip_html (s i_val "explanation")) "Explanation:").trim, fallback: None, after: None, fit: None })
+
+def p_wikimedia c:Ctx -> R[Cand]
+  day = datetime.Utc.now.date_naive - (datetime.duration_days c.offset)
+  ts_val = day.format "%Y-%m-%d"
+  iso = "$ts_val"
+  api = "https://commons.wikimedia.org/w/api.php"
+  helper = fn (text:String) -> R[String]
+    q = urlencode [("action", "expandtemplates"), ("text", text), ("prop", "wikitext"), ("format", "json")]
+    j = (get_json "$api?$q" [])?
+    Ok ((((j.get "expandtemplates").and_then (fn (e:json.Json) = e.get "wikitext")).map py.str) ?? "").trim
+  expand = helper
+  name = (expand "{{Potd/$iso}}")?
+  if (name.is_empty or (name.contains "Template:")) or (name.contains "\n")
+    return r_fail "Wikimedia Commons: no picture for $iso"
+  LINK: Regex = (Regex.new r"\[\[(?:[^|\]]*\|)?([^\]]*)\]\]").unwrap
+  mut caption = match expand "{{Potd/$iso (en)}}"
+    Ok(t) -> strip_html (LINK.replace_all t "\$1")
+    Err(_) -> ""
+  if caption.contains "Template:"
+    caption = ""
+  mut credit = ""
+  q = urlencode [("action", "query"), ("titles", "File:$name"), ("prop", "imageinfo"), ("iiprop", "extmetadata"), ("format", "json")]
+  if let Ok(j) = get_json "$api?$q" []
+    qpages = j.get "query"
+    if qpages.is_object
+      mut pages = (qpages.as_object ?? Dict {})
+      for pg in pages.values
+        md = ((arr (pg.get_opt "imageinfo")).next.and_then (fn (i:json.Json) = i.get_opt "extmetadata")) ?? json.null_val
+        helper_2 = fn (k:String)
+          (((md.get_opt k).and_then (fn (x:json.Json) = x.get_opt "value")).map py.str) ?? ""
+        arg_val = do
+          mut k: String = "Artist"
+          (((md.get_opt k).and_then (fn (x:json.Json) = x.get_opt "value")).map py.str) ?? ""
+        arg_val_2 = do
+          mut k: String = "LicenseShortName"
+          (((md.get_opt k).and_then (fn (x:json.Json) = x.get_opt "value")).map py.str) ?? ""
+        parts: Array[String] = ([strip_html arg_val, strip_html arg_val_2].filter (fn (x) = not x.is_empty))
+        credit = parts.join ", "
+  max_val = c.min.0
+  max_val_2 = 3840
+  width = if (max_val > max_val_2) == true then max_val else max_val_2
+  formatted = quote name "/"
+  formatted_2 = quote (name.replace " " "_") "/"
+  ts_val_2 = day.format "%Y%m%d"
+  Ok (Cand { id: "wc-$iso", url: "https://commons.wikimedia.org/wiki/Special:FilePath/$formatted?width=$width", title: if (caption.is_empty) == true then ((splitext name).0.replace "_" " ") else caption, copyright: credit, link: "https://commons.wikimedia.org/wiki/File:$formatted_2", date: "$ts_val_2", desc: "", fallback: None, after: None, fit: None })
+
+def p_earthobs c:Ctx -> R[Cand]
+  s_ = (curl_text "https://earthobservatory.nasa.gov/feeds/image-of-the-day.rss")?
+  ITEM: Regex = (Regex.new r"(?s)<item>(.*?)</item>").unwrap
+  TITLE: Regex = (Regex.new r"(?s)<title>(.*?)</title>").unwrap
+  LINKT: Regex = (Regex.new r"(?s)<link>(.*?)</link>").unwrap
+  DATE: Regex = (Regex.new r"(?s)<pubDate>(.*?)</pubDate>").unwrap
+  DESC: Regex = (Regex.new r"(?s)<description>(.*?)</description>").unwrap
+  CDATA: Regex = (Regex.new r"<!\[CDATA\[|\]\]>").unwrap
+  IMG: Regex = (Regex.new "(https://assets\\.science\\.nasa\\.gov/content/dam/[^\"' ]+?/iotd/[^\"' ]+?\\.(?:jpe?g|png))").unwrap
+  THUMB: Regex = (Regex.new r"_th\.\w+$").unwrap
+  mut items = []
+  for m in ITEM.captures_iter s_
+    it = m[1]
+    if not (it.contains "CDATA[Earth Observatory]")
+      continue
+    helper = fn (r:Regex)
+      ((r.captures it).map (fn (c) = "${c[1]}")) ?? ""
+    arg_val = do
+      mut r: Regex = TITLE
+      ((r.captures it).map (fn (c) = "${c[1]}")) ?? ""
+    title = strip_html (CDATA.replace_all arg_val "")
+    arg_val_2 = do
+      mut r: Regex = LINKT
+      ((r.captures it).map (fn (c) = "${c[1]}")) ?? ""
+    link = arg_val_2.trim
+    arg_val_3 = do
+      mut r: Regex = DATE
+      ((r.captures it).map (fn (c) = "${c[1]}")) ?? ""
+    date = arg_val_3.trim
+    POSTED: Regex = (Regex.new r"\s*The post .* appeared first on [^.]*\.\s*$").unwrap
+    arg_val_4 = do
+      mut r: Regex = DESC
+      ((r.captures it).map (fn (c) = "${c[1]}")) ?? ""
+    desc = strip_html (decode_html_entities (CDATA.replace_all arg_val_4 ""))
+    desc_val = POSTED.replace desc ""
+    mut imgs: Array[String] = []
+    for u in IMG.captures_iter it
+      decoded_u = decode_html_entities u[1]
+      if not (imgs.contains decoded_u)
+        imgs.push decoded_u
+    imgs.retain (fn (u) = not (THUMB.is_match u))
+    if imgs.is_empty
+      continue
+    url = (imgs.find (fn (u:String) = u.contains "_lrg.")) ?? imgs[0]
+    items.push (title, link, date, url, desc_val)
+  if items.is_empty
+    return r_fail "Earth Observatory: no picture in the feed"
+  min_val = trunc_i64 c.offset
+  min_val_2 = items.length - 1
+  (title, link, date, url, desc) = items[if (min_val < min_val_2) == true then min_val else min_val_2]
+  d16: String = (_ben_arr_take_str (_ben_utf8_chars date) (16 as i64)).string.join ""
+  call_res = (datetime.NaiveDate.parse_from_str d16 "%a, %d %b %Y").map fn (d)
+    ts_val = d.format "%Y%m%d"
+    "$ts_val"
+  d = call_res ?? ""
+  Ok (Cand { id: "eo-${safe_id (basename (urlsplit url).1)}", url: url, title: title, copyright: "NASA Earth Observatory", link: link, date: d, desc: desc, fallback: None, after: None, fit: None })
+
+def p_noaa c:Ctx -> R[Cand]
+  sat = do
+    x = s c.o "satellite"
+    if x.is_empty
+      "GOES19"
+    else
+      x
+  name = match sat
+    "GOES19" -> "GOES-East"
+    "GOES18" -> "GOES-West"
+    _ ->
+      x = sat
+      x
+  ts_val = datetime.Utc.now.format "%Y%m%d%H%M"
+  stamp = "$ts_val"
+  formatted = (sat.get 4..9223372036854775807) ?? ""
+  Ok (Cand { id: "noaa-$sat-${stamp[:11]}", url: "https://cdn.star.nesdis.noaa.gov/$sat/ABI/FD/GEOCOLOR/5424x5424.jpg", title: "Earth right now from $name", copyright: "NOAA / NESDIS STAR (GeoColor)", link: "https://www.star.nesdis.noaa.gov/GOES/fulldisk.php?sat=G$formatted", date: "${stamp[:8]}", desc: "", fallback: None, after: None, fit: Some "fit" })
+
+def p_stalenhag c:Ctx -> R[Cand]
+  entry = (get_json "https://raw.githubusercontent.com/a-andreyev/simonstalenhag-se-metadata/main/entrypoint.json" [])?
+  mut pool = []
+  for url in arr (entry.get "simonstalenhag-se-entrypoint")
+    url_val = py.str url
+    if not (url_val.starts_with "https://")
+      continue
+    if let Ok(j) = get_json url_val []
+      pool.extend (arr (j.get "simonstalenhag.se"))
+  pool.retain (fn (p) = not (s p "imagebig").is_empty)
+  if pool.is_empty
+    return r_fail "Simon Stålenhag: no pictures"
+  helper = fn (p:json.Json)
+    formatted = safe_id (((p.get_opt "name").map py.str) ?? "")
+    "ss-$formatted"
+  fresh: Array[json.Json] = pool.filter fn (p)
+    arg_val = do
+      mut p: json.Json = p
+      formatted_2 = safe_id (((p.get_opt "name").map py.str) ?? "")
+      "ss-$formatted_2"
+    not (c.seen.contains arg_val)
+  p = pick (if (fresh.is_empty) == true then pool else fresh)
+  url_val_2 = (py.str p["imagebig"]).replacen "http://" "https://" 1
+  mut title = ((p.get "name").map py.str) ?? ""
+  section = s p "section"
+  if not section.is_empty
+    title = "${py_title section} – $title"
+  arg_val_2 = do
+    mut p: json.Json = p
+    formatted_3 = safe_id (((p.get_opt "name").map py.str) ?? "")
+    "ss-$formatted_3"
+  Ok (Cand { id: arg_val_2, url: url_val_2, title: title, copyright: "Simon Stålenhag", link: "https://www.simonstalenhag.se/", date: "", desc: "", fallback: None, after: None, fit: None })
+
+def p_davidrevoy c:Ctx -> R[Cand]
+  j = (get_json "https://autoconfig.kde.org/potd/davidrevoy-data.json" [])?
+  pool: Array[json.Json] = (arr (j.get "imageList")).filter (fn (p:json.Json) = not (s p "image").is_empty)
+  if pool.is_empty
+    return r_fail "David Revoy: no pictures"
+  helper = fn (p:json.Json)
+    k = s p "checksum"
+    formatted = safe_id (if (k.is_empty) == true then (py.str p["image"]) else k)
+    "dr-$formatted"
+  fresh: Array[json.Json] = pool.filter fn (p:json.Json)
+    arg_val = do
+      mut p: json.Json = p
+      k = s p "checksum"
+      formatted_2 = safe_id (if (k.is_empty) == true then (py.str p["image"]) else k)
+      "dr-$formatted_2"
+    not (c.seen.contains arg_val)
+  p_val = pick (if (fresh.is_empty) == true then pool else fresh)
+  link = do
+    l = s p_val "url"
+    if l.is_empty
+      ((j.get "defaultUrl").map py.str) ?? ""
+    else
+      l
+  arg_val_2 = do
+    mut p: json.Json = p_val
+    k = s p_val "checksum"
+    formatted_3 = safe_id (if (k.is_empty) == true then (py.str p_val["image"]) else k)
+    "dr-$formatted_3"
+  Ok (Cand { id: arg_val_2, url: py.str p_val["image"], title: ((p_val.get "name").map py.str) ?? "", copyright: "David Revoy (CC BY 4.0)", link: link, date: "", desc: "", fallback: None, after: None, fit: None })
+
+def p_spotlight c:Ctx -> R[Cand]
+  loc = do
+    m = s c.o "market"
+    if m.is_empty
+      "en-US"
+    else
+      m
+  country = (loc.rsplit "-").next ?? ""
+  j = (get_json "https://fd.api.iris.microsoft.com/v4/api/selection?placement=88000820&bcnt=4&country=$country&locale=$loc&fmt=json" [])?
+  ENC_URL: Regex = (Regex.new r"(?i)https?%3a%2f%2f[^&]+").unwrap
+  mut cands: Array[Cand] = []
+  batch = j.get "batchrsp"
+  for it in arr (batch.get_opt "items")
+    mut ad_opt: Option[json.Json] = None
+    if let Some(item_j) = it.get_opt "item"
+      if let Some(t) = item_j.as_str
+        if let Ok(vj) = json.try_parse t
+          if let Some(ad_val) = vj.get_opt "ad"
+            ad_opt = Some ad_val
+    if ad_opt.is_none
+      continue
+    mut ad = ad_opt.unwrap
+    mut url_opt: Option[String] = None
+    if let Some(li) = ad.get_opt "landscapeImage"
+      if let Some(asset) = li.get_opt "asset"
+        js = asset.as_str ?? ""
+        if not js.is_empty
+          url_opt = Some js
+    if url_opt.is_none
+      continue
+    mut url = url_opt.unwrap
+    hover_s = s ad "iconHoverText"
+    hover: Array[String] = hover_s.split "\r\n"
+    mut link = s ad "ctaUri"
+    if not (link.starts_with "http")
+      link = ((ENC_URL.find link).map (fn (m) = unquote m)) ?? ""
+    base_name = basename (urlsplit url).1
+    dot_i = str_rfind base_name "."
+    stem = if dot_i > 0 then base_name[:dot_i] else base_name
+    tail: String = do
+      ch: Array[String] = _ben_utf8_chars stem
+      lhs_val = ch.length
+      lhs_val_2 = 60
+      ch[if (lhs_val > lhs_val_2) == true then (lhs_val - lhs_val_2) else 0:]
+    title = do
+      t_val = s ad "title"
+      if t_val.is_empty
+        hover[0]
+      else
+        t_val
+    ts_val = datetime.Local.now.format "%Y%m%d"
+    cands.push (Cand { id: "sp-${safe_id tail}", url: url, title: title, copyright: ((_ben_arr_take_str hover (2 as i64)).filter (fn (x:String) = not x.is_empty)).join " – ", link: link, date: "$ts_val", desc: "", fallback: None, after: None, fit: None })
+  if cands.is_empty
+    return r_fail "Windows Spotlight: no pictures"
+  i = (cands.position (fn (x) = not (c.seen.contains x.id))) ?? 0
+  Ok (cands[i])
+
+def p_earthview c:Ctx -> R[Cand]
+  for _ in 0..25
+    n = rand_i64 1003 14801
+    if c.seen.contains "ev-$n"
+      continue
+    let Ok(mut meta) = get_json "https://www.gstatic.com/prettyearth/assets/data/v3/$n.json" [] else
+      continue
+    geo = ((meta.get "geocode").filter (fn (g) = py.truthy g)) ?? (Dict {})
+    first = do
+      l = s geo "locality"
+      if l.is_empty
+        s geo "administrative_area_level_1"
+      else
+        l
+    place: Array[String] = ([first, s geo "country"].filter (fn (x) = not x.is_empty))
+    place_val = place.join ", "
+    return Ok (Cand { id: "ev-$n", url: "https://www.gstatic.com/prettyearth/assets/full/$n.jpg", title: if (place_val.is_empty) == true then "Google Earth View" else place_val, copyright: ((meta.get "attribution").map py.str) ?? "", link: "https://earthview.withgoogle.com/$n", date: "", desc: "", fallback: None, after: None, fit: None })
+  r_fail "Google Earth View: no picture found (try again)"
+
+def opt_true o:json.Json k:String -> bool
+  ((o.get_opt k).map py.truthy) ?? true
+
+def or_def o:json.Json k:String d:String -> String
+  x = s o k
+  if x.is_empty
+    d
+  else
+    x
+
+def p_wallhaven c:Ctx -> R[Cand]
+  mut q: Array[(String, String)] = [("q", ((c.o.get_opt "query").map py.str) ?? ""), ("categories", or_def c.o "categories" "100"), ("purity", or_def c.o "purity" "100"), ("sorting", or_def c.o "sorting" "toplist"), ("order", "desc")]
+  sorting = q[3].1
+  if sorting == "toplist"
+    set q "topRange" (or_def c.o "topRange" "1w")
+  if sorting == "random"
+    set q "seed" (((0..6).map (fn (_) = (97 + (trunc_u8 (rand_i64 0 26))) as String)).string.join "")
+  if (c.min.0 != 0) and (opt_true c.o "atLeastScreen")
+    set q "atleast" "${c.min.0}x${c.min.1}"
+  ratios = s c.o "ratios"
+  if not ratios.is_empty
+    set q "ratios" ratios
+  mut headers: Headers = []
+  key = secret_get "wallhaven"
+  if not key.is_empty
+    headers.push ("X-API-Key", key)
+  else
+    p: Array[String] = _ben_utf8_chars q[2].1
+    if (p.last == (Some "1")) or ((p.get 1) == (Some "1"))
+      q[2].1 = "100"
+  for page in 1..=3
+    set q "page" "$page"
+    j = (get_json "https://wallhaven.cc/api/v1/search?${urlencode q}" headers)?
+    for w in arr (j.get "data")
+      wid = py.str w["id"]
+      if c.seen.contains "wh-$wid"
+        continue
+      mut title = "Wallhaven $wid"
+      mut credit = ""
+      if let Ok(d) = get_json "https://wallhaven.cc/api/v1/w/$wid" headers
+        d_val = d.get "data"
+        tags: Array[String] = ((arr (d_val.get_opt "tags")).take 4).map (fn (t:json.Json) = py.str t["name"])
+        if not tags.is_empty
+          title = py_capitalize (tags.join ", ")
+        up = (((d_val.get "uploader").and_then (fn (u:json.Json) = u.get "username")).filter (fn (u) = py.truthy u)).map py.str
+        parts: Array[String] = ([(up.map (fn (u) = "uploaded by $u")) ?? "", s d_val "source"].filter (fn (x) = not x.is_empty))
+        credit = parts.join " – "
+      created: String = (_ben_arr_take_str (_ben_utf8_chars (s w "created_at")) (10 as i64)).string.join ""
+      return Ok (Cand { id: "wh-$wid", url: py.str w["path"], title: title, copyright: credit, link: ((w.get_opt "url").map py.str) ?? "", date: created.replace "-" "", desc: "", fallback: None, after: None, fit: None })
+    if not (py.truthy (j.get "data"))
+      break
+  r_fail "Wallhaven: nothing new matches (loosen the search or resolution)"
+
+def num v:json.Json -> Option[f64]
+  match v
+    json.Json.Number(mut n) -> n.as_f64
+    json.Json.String(mut s) ->
+      parsed = s.trim.parse[i64]
+      (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+    json.Json.Bool(mut b) -> Some ((trunc_i64 (trunc_i64 b)) as f64)
+    _ -> None
+
+def p_reddit c:Ctx -> R[Cand]
+  BAD: Regex = (Regex.new r"[^A-Za-z0-9_+]").unwrap
+  subs = BAD.replace_all (((or_def c.o "subreddits" "EarthPorn").replace "," "+").replace " " "") ""
+  t = or_def c.o "top" "day"
+  minw = match (c.o.get_opt "minWidth").filter (fn (v:json.Json) = py.truthy v)
+    Some(v) ->
+      opt_val = (num v).map (fn (f:f64) = (trunc_i32 f) as i64)
+      (if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err (Fail "ValueError: invalid literal for int(): ${py.str v}"))?
+    None -> if (opt_true c.o "atLeastScreen") == true then c.min.0 else 0
+  minaspect = (((c.o.get_opt "minAspect").filter (fn (v:json.Json) = py.truthy v)).and_then num) ?? 0.0
+  j = ((get_json "https://www.reddit.com/r/$subs/top.json?t=$t&limit=100&raw_json=1" []).map_err (fn (e) = Fail "Reddit refused the request (${e.0}); Reddit blocks some networks without sign-in"))?
+  PIC: Regex = (Regex.new r"(?i)\.(jpe?g|png|webp)$").unwrap
+  DIMS: Regex = (Regex.new r"(\d{3,5})\s*[x×X]\s*(\d{3,5})").unwrap
+  jdata = j.get "data"
+  for ch in arr (jdata.get_opt "children")
+    d = (ch.get_opt "data") ?? (Dict {})
+    if ((d.get_opt "over_18").is_some_and py.truthy) or ((d.get_opt "is_video").is_some_and py.truthy)
+      continue
+    url = do
+      u = s d "url_overridden_by_dest"
+      if u.is_empty
+        s d "url"
+      else
+        u
+    if not (PIC.is_match (urlsplit url).1)
+      continue
+    src = d.pointer "/preview/images/0/source"
+    match_val = match src.and_then (fn (s:json.Json) = Some ((trunc_i32 ((num ((s.get_opt "width")?))?)) as i64, (trunc_i32 ((num ((s.get_opt "height")?))?)) as i64))
+      Some(x) -> x
+      None ->
+        call_res = (DIMS.captures (((d.get_opt "title").map py.str) ?? "")).map fn (m)
+          parsed = m[1].parse[i64]
+          parsed_2 = m[2].parse[i64]
+          ((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error") ?? 0, (if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error") ?? 0)
+        call_res ?? (0, 0)
+    (w, h) = match_val
+    if ((minw != 0) and (w != 0)) and (w < minw)
+      continue
+    mut cond = ((w != 0) and (h != 0))
+    if cond
+      max_val = 1.0
+      cond = ((((trunc_i64 w) as f64) / ((trunc_i64 h) as f64)) < (if (minaspect > max_val) == true then minaspect else max_val))
+    if (cond and true)
+      continue
+    pid = "rd-${((d.get_opt "id").map py.str) ?? (safe_id url)}"
+    if c.seen.contains pid
+      continue
+    created = ((d.get_opt "created_utc").and_then num) ?? 0.0
+    call_res_2 = (datetime.DateTime.from_timestamp ((trunc_i32 created) as i64) 0).map fn (t)
+      ts_val = t.to_local.format "%Y%m%d"
+      "$ts_val"
+    date = call_res_2 ?? ""
+    opt_val_2 = (d.get_opt "subreddit").map py.str
+    formatted = ((d.get_opt "author").map py.str) ?? ""
+    formatted_2 = ((d.get_opt "permalink").map py.str) ?? ""
+    return Ok (Cand { id: pid, url: url, title: ((d.get_opt "title").map py.str) ?? "", copyright: "u/$formatted in r/${opt_val_2 ?? subs}", link: "https://www.reddit.com$formatted_2", date: date, desc: "", fallback: None, after: None, fit: None })
+  r_fail "Reddit: nothing new in r/$subs matches the size filter"
+
+def p_unsplash c:Ctx -> R[Cand]
+  key = secret_get "unsplash"
+  if key.is_empty
+    return r_fail "Unsplash needs an access key (Settings > Wallpaper)"
+  mut q = [("orientation", "landscape"), ("content_filter", "high")]
+  query = s c.o "query"
+  if not query.is_empty
+    q.push ("query", query)
+  h: Headers = [("Authorization", "Client-ID $key"), ("Accept-Version", "v1")]
+  p = (get_json "https://api.unsplash.com/photos/random?${urlencode q}" h)?
+  max_val = c.min.0
+  max_val_2 = 3840
+  w = if (max_val > max_val_2) == true then max_val else max_val_2
+  user = (p.get "user") ?? (Dict {})
+  desc = do
+    d = s p "description"
+    if d.is_empty
+      or_def p "alt_description" "Unsplash photo"
+    else
+      d
+  html = (((p.get "links").map (fn (l) = s l "html")).filter (fn (x) = not x.is_empty)) ?? "https://unsplash.com"
+  dl = ((p.get "links").map (fn (l) = s l "download_location")) ?? ""
+  created: String = (_ben_arr_take_str (_ben_utf8_chars (s p "created_at")) (10 as i64)).string.join ""
+  formatted = py.str p["id"]
+  formatted_2 = py.str p["urls"]["raw"]
+  formatted_3 = ((user.get "name").map py.str) ?? ""
+  helper = fn ()
+    split_src = dl
+    delim = "://"
+    split_idx = str_index_of split_src delim
+    formatted_4 = ((if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).map (fn (x) = x.1)) ?? ""
+    ("https://$formatted_4", h)
+  split_src_2 = dl
+  delim_2 = "://"
+  split_idx_2 = str_index_of split_src_2 delim_2
+  formatted_5 = ((if split_idx_2 >= 0 then Some (split_src_2[0:split_idx_2], split_src_2[(split_idx_2 + delim_2.length):]) else None).map (fn (x) = x.1)) ?? ""
+  Ok (Cand { id: "us-$formatted", url: "$formatted_2&w=$w&fm=jpg&q=85", title: py_capitalize (strip_html desc), copyright: "Photo by $formatted_3 on Unsplash", link: "$html?utm_source=hearth&utm_medium=referral", date: created.replace "-" "", desc: "", fallback: None, after: if ((not dl.is_empty)) == true then Some ("https://$formatted_5", h) else None, fit: None })
+
+def p_pexels c:Ctx -> R[Cand]
+  key = secret_get "pexels"
+  if key.is_empty
+    return r_fail "Pexels needs an API key (Settings > Wallpaper)"
+  h: Headers = [("Authorization", key)]
+  query = s c.o "query"
+  url = do
+    if not query.is_empty
+      formatted = urlencode [("query", query), ("orientation", "landscape"), ("size", "large"), ("per_page", "60")]
+      "https://api.pexels.com/v1/search?$formatted"
+    else
+      "https://api.pexels.com/v1/curated?per_page=60"
+  photos = arr (((get_json url h)?).get "photos")
+  wide: Array[json.Json] = photos.filter fn (p:json.Json)
+    arg_val = do
+      mut p: json.Json = p
+      mut k: String = "width"
+      mut d: f64 = 0.0
+      ((p.get_opt k).and_then num) ?? d
+    arg_val_2 = do
+      mut p: json.Json = p
+      mut k: String = "height"
+      mut d: f64 = 1.0
+      ((p.get_opt k).and_then num) ?? d
+    mut cond = (arg_val > arg_val_2)
+    if cond
+      mut cond_2 = (c.min.0 == 0)
+      if not cond_2
+        arg_val_3 = do
+          mut p: json.Json = p
+          mut k: String = "width"
+          mut d: f64 = 0.0
+          ((p.get_opt k).and_then num) ?? d
+        cond_2 = (arg_val_3 >= (((trunc_i64 c.min.0) as f64) * 0.8))
+      cond = cond_2
+    cond
+  photos_val = if (wide.is_empty) == true then photos else wide
+  helper = fn (p:json.Json)
+    formatted_2 = py.str p["id"]
+    "px-$formatted_2"
+  fresh: Array[json.Json] = photos_val.filter fn (p:json.Json)
+    arg_val_4 = do
+      mut p: json.Json = p
+      formatted_3 = py.str p["id"]
+      "px-$formatted_3"
+    not (c.seen.contains arg_val_4)
+  fresh_val = if (fresh.is_empty) == true then photos_val else fresh
+  if fresh_val.is_empty
+    return r_fail "Pexels: no photos"
+  p_val = pick fresh_val
+  arg_val_5 = do
+    mut p: json.Json = p_val
+    formatted_4 = py.str p_val["id"]
+    "px-$formatted_4"
+  formatted_5 = ((p_val.get "photographer").map py.str) ?? ""
+  Ok (Cand { id: arg_val_5, url: py.str p_val["src"]["original"], title: or_def p_val "alt" "Pexels photo", copyright: "Photo by $formatted_5 on Pexels", link: ((p_val.get "url").map py.str) ?? "", date: "", desc: "", fallback: None, after: None, fit: None })
+
+def p_flickr c:Ctx -> R[Cand]
+  key = secret_get "flickr"
+  if key.is_empty
+    return r_fail "Flickr needs an API key (Settings > Wallpaper)"
+  day = datetime.Local.now.date_naive - (datetime.duration_days (2 + c.offset))
+  ts_val = day.format "%Y-%m-%d"
+  iso = "$ts_val"
+  q = urlencode [("method", "flickr.interestingness.getList"), ("api_key", key), ("date", iso), ("extras", "url_k,url_h,url_o,owner_name,o_dims"), ("per_page", "100"), ("format", "json"), ("nojsoncallback", "1")]
+  fjson = (get_json "https://api.flickr.com/services/rest/?$q" [])?
+  photos = arr ((fjson.get "photos").get_opt "photo")
+  mut best = []
+  for p in photos
+    for k in ["url_k", "url_h", "url_o"]
+      w = (((p.get_opt "width_${k[4:]}").filter (fn (v:json.Json) = py.truthy v)).and_then num) ?? 0.0
+      h = (((p.get_opt "height_${k[4:]}").filter (fn (v:json.Json) = py.truthy v)).and_then num) ?? 1.0
+      if (not (s p k).is_empty) and (((trunc_i32 w) as i64) > ((trunc_i32 h) as i64))
+        best.push (p, s p k)
+        break
+  helper = fn (p:json.Json)
+    formatted = py.str p["id"]
+    "fl-$formatted"
+  fresh: Array[(json.Json, String)] = best.filter fn (b)
+    arg_val = do
+      mut p: json.Json = b.0
+      formatted_2 = py.str p["id"]
+      "fl-$formatted_2"
+    not (c.seen.contains arg_val)
+  fresh_val = if (fresh.is_empty) == true then best else fresh
+  if fresh_val.is_empty
+    return r_fail "Flickr: no landscape photos for $iso"
+  mut (p, url) = pick fresh_val
+  arg_val_2 = do
+    mut p: json.Json = p
+    formatted_3 = py.str p["id"]
+    "fl-$formatted_3"
+  formatted_4 = ((p.get "ownername").map py.str) ?? ""
+  formatted_5 = ((p.get "owner").map py.str) ?? "None"
+  formatted_6 = py.str p["id"]
+  ts_val_2 = day.format "%Y%m%d"
+  Ok (Cand { id: arg_val_2, url: url, title: or_def p "title" "Flickr photo", copyright: "Photo by $formatted_4 on Flickr", link: "https://www.flickr.com/photos/$formatted_5/$formatted_6", date: "$ts_val_2", desc: "", fallback: None, after: None, fit: None })
+
+def provider name:String -> Option[fn (Ctx) -> R[Cand]]
+  match_val = match name
+    "bing" -> p_bing
+    "apod" -> p_apod
+    "wikimedia" -> p_wikimedia
+    "earthobs" -> p_earthobs
+    "noaa" -> p_noaa
+    "stalenhag" -> p_stalenhag
+    "davidrevoy" -> p_davidrevoy
+    "spotlight" -> p_spotlight
+    "earthview" -> p_earthview
+    "wallhaven" -> p_wallhaven
+    "reddit" -> p_reddit
+    "unsplash" -> p_unsplash
+    "pexels" -> p_pexels
+    "flickr" -> p_flickr
+    _ -> return None
+  Some match_val
+
+## str.title(): each run of letters starts upper case, the rest lower.
+def py_title s:String -> String
+  mut out = ""
+  mut prev_cased = false
+  for c in _ben_utf8_chars s
+    cased = c.is_lowercase or c.is_uppercase
+    if cased
+      if prev_cased
+        out += c.to_lower
+      else
+        out += c.to_upper
+    else
+      out += c
+    prev_cased = cased
+  out
+
+## str.capitalize(): the first character upper case, the rest lower.
+def py_capitalize s:String -> String
+  chars = _ben_utf8_chars s
+  if chars.is_empty
+    return ""
+  mut out = chars[0].to_upper
+  mut ci: i64 = 1
+  while ci < chars.length
+    out += chars[ci].to_lower
+    ci += 1
+  out
+
+## Pops the next argument (Python's args.pop(0)).
+def pop inout args:Array[String] -> R[String]
+  if args.is_empty
+    return Err (Fail "IndexError: pop from empty list")
+  Ok (args.remove 0)
+
+def int_arg s:String -> R[i64]
+  parsed = s.trim.parse[i64]
+  (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").map_err (fn (_) = Fail "ValueError: invalid literal for int() with base 10: '$s'")
+
+def float_arg s:String -> R[f64]
+  parsed = s.trim.parse[i64]
+  (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").map_err (fn (_) = Fail "ValueError: could not convert string to float: '$s'")
+
+def cmd_fetch args_in:Array[String] -> R[()]
+  mut args = args_in
+  source = (pop args)?
+  mut opts: json.Json = json.empty_obj (Dict {})
+  mut offset: i64 = 0
+  mut cache_opt: Option[String] = None
+  mut min: (i64, i64) = (0, 0)
+  while not args.is_empty
+    a = (pop args)?
+    match a
+      "--opts" ->
+        t = (pop args)?
+        opts = ((json.try_parse (if (t.is_empty) == true then "{}" else t)).map_err (fn (e) = Fail "JSONDecodeError: $e"))?
+      "--offset" ->
+        max_val = (int_arg ((pop args)?))?
+        max_val_2 = 0
+        offset = if (max_val > max_val_2) == true then max_val else max_val_2
+      "--dir" ->
+        cache_opt = Some ((pop args)?)
+      "--min" ->
+        MIN: Regex = (Regex.new r"^(\d+)x(\d+)").unwrap
+        mut m = (pop args)?
+        if let Some(c) = MIN.captures m
+          mw = (c[1].parse[i64]) ?? 0
+          mh = (c[2].parse[i64]) ?? 0
+          min = (mw, mh)
+      _ ->
+        ()
+  prov_opt = provider source
+  cache_ok = cache_opt.filter (fn (c:String) = not c.is_empty)
+  if prov_opt.is_none or cache_ok.is_none
+    return r_fail "unknown source $source"
+  mut p = prov_opt.unwrap
+  mut cache = cache_ok.unwrap
+  d = join cache source
+  (makedirs d)?
+  hist_path = join d "history.json"
+  mut hist: Array[json.Json] = ((read_json hist_path).ok.and_then (fn (v) = v.as_array)) ?? []
+  call_res = hist.filter fn (h:json.Json)
+    do
+      mut h: json.Json = h
+      exists (((h.get_opt "file").map py.str) ?? "")
+  seen: Set[String] = call_res.map (fn (h:json.Json) = ((h.get_opt "id").map py.str) ?? "")
+  c = (p (Ctx { o: opts, offset: offset, seen: seen, min: min }))?
+  mut hist: Array[(bool, json.Json)] = hist.map (fn (h:json.Json) = (false, h))
+  helper = fn (pair)
+    mut h = pair.1
+    mut cond = (((h.get_opt "id").map py.str) == (Some c.id))
+    if cond
+      cond = do
+        mut h: json.Json = h
+        exists (((h.get_opt "file").map py.str) ?? "")
+    cond
+  existing = hist.position fn (pair)
+    mut h = pair.1
+    mut cond = (((h.get_opt "id").map py.str) == (Some c.id))
+    if cond
+      cond = do
+        mut h: json.Json = h
+        exists (((h.get_opt "file").map py.str) ?? "")
+    cond
+  if let Some(i) = existing
+    if let json.Json.Object(mut m) = hist[i].1
+      m.insert "checked" now_iso
+      if not c.desc.is_empty
+        m.insert "description" c.desc
+    hist[i].0 = true
+  else
+    dest = join d "${safe_id c.id}${ext_of c.url}"
+    mut w: i64 = 0
+    mut hh: i64 = 0
+    dres = download c.url dest []
+    if dres.is_ok
+      dims = dres.unwrap
+      w = dims.0
+      hh = dims.1
+    else
+      e = dres.unwrap_err
+      if c.fallback.is_some and not c.fallback.unwrap.is_empty
+        dims2 = (download c.fallback.unwrap dest [])?
+        w = dims2.0
+        hh = dims2.1
+      else
+        return Err e
+    if let Some((mut u, mut hd)) = c.after
+      curl u hd 30
+    mut item: Dict[String, String] = Dict {}
+    for (mut k, mut v) in [("id", c.id), ("title", c.title), ("copyright", c.copyright), ("link", c.link), ("date", c.date), ("description", c.desc)]
+      item.insert k v
+    item.insert "source" source
+    item.insert "file" dest
+    item.insert "width" w
+    item.insert "height" hh
+    item.insert "fetched" now_iso
+    if let Some(f) = c.fit
+      item.insert "fit" f
+    hist.insert 0 (true, json.from_map item)
+    if ["bing", "apod", "wikimedia", "earthobs", "flickr"].contains source
+      hist.sort_by fn (a, b)
+        arg_val = do
+          mut h: json.Json = b.1
+          ((h.get_opt "date").map py.str) ?? ""
+        arg_val_2 = do
+          mut h: json.Json = a.1
+          ((h.get_opt "date").map py.str) ?? ""
+        if (arg_val < arg_val_2) == true then -1 else (if (arg_val > arg_val_2) == true then 1 else 0)
+  limit = if source == "noaa" then 6 else HISTORY_MAX
+  mut drop: Array[(bool, json.Json)] = []
+  if hist.length > limit
+    drop = hist[limit:]
+    hist = hist[:limit]
+  for (mut is_item, mut h) in drop
+    f = ((h.get_opt "file").map py.str) ?? ""
+    if (py.truthy (json.from_str f)) and (not is_item)
+      fs.remove_file f
+  mut item = (((hist.chain (fn (_x) = ())).find (fn (pair) = pair.0)).map (fn (pair) = pair.1)) ?? json.null_val
+  keep = json.from_array (hist.map (fn (pair) = pair.1))
+  (write_atomic hist_path (py.dumps_indent keep 1))?
+  out (Dict { "item": item, "history": keep })
+  Ok ()
+
+def run_cmd cmd:Array[String] -> R[(i32, String, String)]
+  o = (((process.Command.new cmd[0]).args cmd[1:]).stdin 2).output?
+  Ok (o.status.code ?? -1, o.stdout, o.stderr)
+
+## Resize and crop SRC to exactly W x H around its most interesting part
+## (libvips' attention: edges, skin tones and saturated colour).
+def cmd_crop args:Array[String] -> R[()]
+  helper = fn (i:i64)
+    match args.get i
+      Some(val) -> Ok val
+      None -> Err index_error
+  a = helper
+  arg_val = do
+    mut i: i64 = 0
+    match args.get i
+      Some(val) -> Ok val
+      None -> Err index_error
+  arg_val_2 = do
+    mut i: i64 = 1
+    match args.get i
+      Some(val) -> Ok val
+      None -> Err index_error
+  arg_val_3 = do
+    mut i: i64 = 2
+    match args.get i
+      Some(val) -> Ok val
+      None -> Err index_error
+  arg_val_4 = do
+    mut i: i64 = 3
+    match args.get i
+      Some(val) -> Ok val
+      None -> Err index_error
+  (src, w, h, dest) = (arg_val?, (int_arg (arg_val_2?))?, (int_arg (arg_val_3?))?, arg_val_4?)
+  (makedirs (dirname dest))?
+  part = "$dest.part.jpg"
+  if let Err(e) = vips.thumbnail src "$part[Q=92,optimize_coding]" (trunc_i32 w) (Some (trunc_i32 h)) true
+    return r_fail "crop failed: $e"
+  (fs.rename part dest)?
+  dir = dirname dest
+  mut crops: Array[(f64, String)] = ((((fs.read_dir (if (dir.is_empty) == true then "." else dir)).flatten.flatten.map (fn (e) = e.file_name)).filter (fn (n) = (n.ends_with ".jpg") and (not (n.starts_with ".")))).map (fn (n) = join dir n)).filter_map (fn (p) = Some ((mtime p).ok?, p))
+  crops.sort_by (fn (a, b) = (Some (if (b.0 < a.0) == true then -1 else (if (b.0 > a.0) == true then 1 else 0))) ?? 0)
+  for entry in crops.skip 200
+    mut old = entry.1
+    fs.remove_file old
+  out (Dict { "file": dest, "width": w, "height": h })
+  Ok ()
+
+## JPEG XL / HEIC / AVIF pictures Qt may not read: convert once with vips.
+def convert_for_qt src:String cache:String -> R[String]
+  if not (lower_ends src [".jxl", ".heic", ".avif", ".tif", ".tiff"])
+    return Ok src
+  key = (sha1_hex "$src${py.float ((mtime src)?)}")[:16]
+  dest = join (join cache "converted") "$key.jpg"
+  if not (exists dest)
+    (makedirs (dirname dest))?
+    if let Err(e) = vips.convert src "$dest.part.jpg[Q=94]"
+      return r_fail "can't read ${basename src}: $e"
+    (fs.rename "$dest.part.jpg" dest)?
+  Ok dest
+
+def hhmm v:json.Json -> R[i64]
+  HM: Regex = (Regex.new r"^(\d{1,2}):(\d{2})").unwrap
+  t = py.str v
+  let Some(c) = HM.captures t else
+    return Err (Fail "bad time $t")
+  parsed = c[1].parse[i64]
+  parsed_2 = c[2].parse[i64]
+  Ok (((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").unwrap * 3600) + ((if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error").unwrap * 60))
+
+def frame file:String start:i64 fade:i64 -> json.Json
+  Dict { "file": file, "start": start, "fade": fade }
+
+## ElementTree's .text: the text before the first child element (None when
+## there is none).
+def text_of n:roxmltree.Node -> Option[String]
+  mut t = ""
+  mut any = false
+  for c in n.children
+    if c.is_element
+      break
+    if let Some(x) = c.text.filter (fn (_) = c.is_text)
+      t += x
+      any = true
+  if (any) == true then Some t else None
+
+def child n:roxmltree.Node tag:String -> Option[roxmltree.Node]
+  n.children.find (fn (c) = c.is_element and (c.tag_name.name == tag))
+
+## Element.findtext(tag): None without the child, "" for an empty one.
+def findtext n:roxmltree.Node tag:String -> Option[String]
+  (child n tag).map (fn (c:roxmltree.Node) = (text_of c) ?? "")
+
+def parse_xml text:String -> R[roxmltree.Document]
+  mut updated = roxmltree.ParsingOptions.default
+  updated.allow_dtd = true
+  (roxmltree.Document.parse_with_options text updated).map_err (fn (e) = Fail "ParseError: $e")
+
+def ffloat s:Option[String] d:String -> R[f64]
+  float_arg (s ?? d)
+
+def gnome_timed path:String root:roxmltree.Node -> R[Map[String, json.Json]]
+  mut start = 0
+  if let Some(st) = child root "starttime"
+    start = ((((int_arg ((findtext st "hour") ?? "0"))?) * 3600) + (((int_arg ((findtext st "minute") ?? "0"))?) * 60)) + (trunc_i64 ((ffloat (findtext st "second") "0")?))
+  mut t = (trunc_i64 start) as f64
+  mut float_t = false
+  mut frames: Array[json.Json] = []
+  base = dirname path
+  helper = fn (f:Option[String])
+    f_val = (f ?? "").trim
+    if exists f_val
+      f_val
+    else
+      join base (basename f_val)
+  helper_2 = fn (x:f64)
+    mut m = _ben_fmod (x as f64) (86400.0 as f64)
+    if m < 0.0
+      m + 86400.0
+    else
+      m
+  for el in root.children.filter (fn (c) = c.is_element)
+    match el.tag_name.name
+      "static" ->
+        dur = (ffloat (findtext el "duration") "0")?
+        f = child el "file"
+        match_val = match f
+          Some(mut f) if (child f "size").is_some -> findtext f "size"
+          _ -> findtext el "file"
+        fname = do
+          mut f: Option[String] = match_val
+          f_val_2 = (f ?? "").trim
+          if exists f_val_2
+            f_val_2
+          else
+            join base (basename f_val_2)
+        if (frames.last.map (fn (l:json.Json) = l["file"] != fname)) ?? true
+          arg_val = do
+            mut x: f64 = t
+            mut m = _ben_fmod (x as f64) (86400.0 as f64)
+            if m < 0.0
+              m + 86400.0
+            else
+              m
+          arg_val_2 = do
+            mut x: f64 = arg_val
+            mut float_t: bool = float_t
+            if (float_t) == true then x else ((trunc_i32 x) as i64)
+          frames.push (Dict { "file": fname, "start": arg_val_2, "fade": 0 })
+        t += dur
+        float_t = true
+      "transition" ->
+        dur = (ffloat (findtext el "duration") "0")?
+        arg_val_3 = do
+          mut f: Option[String] = findtext el "to"
+          f_val_3 = (f ?? "").trim
+          if exists f_val_3
+            f_val_3
+          else
+            join base (basename f_val_3)
+        arg_val_4 = do
+          mut x: f64 = t
+          mut m = _ben_fmod (x as f64) (86400.0 as f64)
+          if m < 0.0
+            m + 86400.0
+          else
+            m
+        arg_val_5 = do
+          mut x: f64 = arg_val_4
+          mut float_t: bool = float_t
+          if (float_t) == true then x else ((trunc_i32 x) as i64)
+        frames.push (Dict { "file": arg_val_3, "start": arg_val_5, "fade": trunc_i64 dur })
+        t += dur
+        float_t = true
+      _ ->
+        ()
+  if frames.is_empty
+    return r_fail "no frames in $path"
+  mut m: Dict[String, String] = Dict {}
+  m.insert "kind" "time"
+  m.insert "frames" (json.from_array frames)
+  Ok m
+
+## Solar elevation in degrees (NOAA's approximation).
+def sun_altitude when:datetime.DateTime lat:f64 lon:f64 -> f64
+  utc = when.to_utc
+  doy = (trunc_i64 utc.ordinal) as f64
+  hour = ((trunc_i64 utc.hour) as f64) + (((trunc_i64 utc.minute) as f64) / 60.0)
+  g = ((2.0 * 3.141592653589793) / 365.0) * ((doy - 1.0) + ((hour - 12.0) / 24.0))
+  decl = (((((0.006918 - (0.399912 * (math_cos g))) + (0.070257 * (math_sin g))) - (0.006758 * (math_cos (2.0 * g)))) + (0.000907 * (math_sin (2.0 * g)))) - (0.002697 * (math_cos (3.0 * g)))) + (0.00148 * (math_sin (3.0 * g)))
+  eqt = 229.18 * ((((0.000075 + (0.001868 * (math_cos g))) - (0.032077 * (math_sin g))) - (0.014615 * (math_cos (2.0 * g)))) - (0.040849 * (math_sin (2.0 * g))))
+  tst = ((hour * 60.0) + eqt) + (4.0 * lon)
+  ha = ((tst / 4.0) - 180.0).to_radians
+  la = lat.to_radians
+  cz = ((math_sin la) * (math_sin decl)) + (((math_cos la) * (math_cos decl)) * (math_cos ha))
+  (if (cz < -1.0) == true then -1.0 else (if (cz > 1.0) == true then 1.0 else cz)).asin.to_degrees
+
+def pnum v:Option[plist.Value] -> Option[f64]
+  if v.is_none
+    return None
+  match v.unwrap
+    plist.Value.Integer(i) -> Some (i as f64)
+    plist.Value.Real(r) -> Some r
+    plist.Value.String(sv) ->
+      match sv.trim.parse[f64]
+        Some(x) -> Some x
+        None -> None
+    plist.Value.Boolean(b) -> Some (if b then 1.0 else 0.0)
+    _ -> None
+
+def frames_in d:String -> Array[String]
+  NUM: Regex = (Regex.new r"(\d+)\.jpg$").unwrap
+  mut files: Array[String] = (((fs.read_dir d).flatten.flatten.map (fn (e) = e.file_name)).filter (fn (n) = (n.starts_with "frame-") and (n.ends_with ".jpg"))).map (fn (n) = join d n)
+  files.sort_by_key fn (f)
+    call_res = (NUM.captures f).and_then fn (c)
+      parsed = c[1].parse[u64]
+      (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+    call_res ?? 0
+  files
+
+def heic_dynamic path:String cache:String lat:f64 lon:f64 -> R[Map[String, json.Json]]
+  data = ((fs.read_bytes path).map_err (fn (e) = ioerr e path))?
+  key = (sha1_hex "$path${py.float ((mtime path)?)}")[:16]
+  d = join (join cache "heic") key
+  mut files = frames_in d
+  if files.is_empty
+    (makedirs d)?
+    n = ((vips.pages path).map_err (fn (e) = Fail "${basename path}: $e"))?
+    mut page: i64 = 0
+    while page < n
+      formatted = join d "frame-${page + 1}.jpg"
+      ((vips.convert "$path[page=$page]" "$formatted[Q=92]").map_err (fn (e) = Fail "${basename path}: $e"))?
+      page += 1
+    files = frames_in d
+  if files.is_empty
+    return r_fail "no pictures in ${basename path}"
+  last = files.length - 1
+  at = fn (iv:f64) -> String
+    mut ix = trunc_i64 iv
+    if ix < 0
+      ix = 0
+    if ix > last
+      ix = last
+    files[ix]
+  plist_of = fn (attr:String) -> Option[plist.Dictionary]
+    a = regex.escape attr
+    r1 = (regex.bytes.Regex.new "apple_desktop:${a}=\"([A-Za-z0-9+/=]+)\"").unwrap
+    r2 = (regex.bytes.Regex.new "<apple_desktop:${a}>([A-Za-z0-9+/=]+)</apple_desktop:${a}>").unwrap
+    mut m = ((r1.captures data).or_else (fn () = r2.captures data))?
+    raw = (encoding.STANDARD.decode m[1]).ok?
+    ((plist.Value.from_reader (fs.Cursor.new raw)).ok?).into_dictionary
+  mut res: Dict[String, json.Json] = Dict {}
+  res["preview"] = json.from_str files[0]
+  apr = plist_of "apr"
+  if apr.is_some
+    a = apr.unwrap
+    if not a.is_empty
+      l_opt = pnum (a.get "l")
+      d_opt = pnum (a.get "d")
+      if l_opt.is_some and d_opt.is_some
+        res["kind"] = json.from_str "appearance"
+        res["light"] = json.from_str (at l_opt.unwrap)
+        res["dark"] = json.from_str (at d_opt.unwrap)
+  h24 = plist_of "h24"
+  if h24.is_some
+    ti_v = h24.unwrap.get "ti"
+    if ti_v.is_some
+      if ti_v.unwrap.as_array.is_some
+        entries = ti_v.unwrap.as_array.unwrap
+        if not entries.is_empty
+          mut frames: Array[(i64, json.Json)] = []
+          for e in entries
+            ed_opt = e.as_dictionary
+            if ed_opt.is_none
+              return r_fail "TypeError: bad h24 entry"
+            ed = ed_opt.unwrap
+            iv = pnum (ed.get "i")
+            if iv.is_none
+              return r_fail "KeyError: 'i'"
+            tv = pnum (ed.get "t")
+            if tv.is_none
+              return r_fail "KeyError: 't'"
+            start = (((trunc_i64 (tv.unwrap * 86400.0)) % 86400) + 86400) % 86400
+            frames.push (start, frame (at iv.unwrap) start 1800)
+          frames.sort_by_key (fn (f) = f.0)
+          res["kind"] = json.from_str "time"
+          res["frames"] = json.from_array (frames.map (fn (f:(i64, json.Json)) = f.1))
+          if apr.is_some
+            if res.contains_key "light"
+              res["light"] = res["light"]
+            if res.contains_key "dark"
+              res["dark"] = res["dark"]
+          return Ok res
+  solar = plist_of "solar"
+  if solar.is_some
+    si_v = solar.unwrap.get "si"
+    if si_v.is_some and si_v.unwrap.as_array.is_some
+      entries = si_v.unwrap.as_array.unwrap
+      if not entries.is_empty
+        now = datetime.Local.now
+        off = now.offset
+        today = ((now.to_local.date_naive.and_hms_opt 0 0 0).unwrap.and_local_timezone off).unwrap
+        mut noon_alt: f64 = -1.7976931348623157e308
+        mut mm: i64 = 0
+        while mm < 1440
+          aa = sun_altitude (today + (datetime.duration_minutes (trunc_i64 mm))) lat lon
+          if aa > noon_alt
+            noon_alt = aa
+          mm += 10
+        score_of = fn (ev:plist.Value, alt:f64, morning:bool) -> f64
+          ed_opt = ev.as_dictionary
+          ga = if ed_opt.is_some then (pnum (ed_opt.unwrap.get "a") ?? 0.0) else 0.0
+          gz = if ed_opt.is_some then (pnum (ed_opt.unwrap.get "z") ?? 180.0) else 180.0
+          math_fabs (ga - alt) + (if (gz < 180.0) == morning then 0.0 else 15.0)
+        mut frames: Array[json.Json] = []
+        mut minutes: i64 = 0
+        while minutes < 1440
+          alt = sun_altitude (today + (datetime.duration_minutes minutes)) lat lon
+          morning = minutes < 720
+          mut best = entries[0]
+          mut best_score = score_of best alt morning
+          for e in entries[1:]
+            sc = score_of e alt morning
+            if sc < best_score
+              best_score = sc
+              best = e
+          mut iv: f64 = 0.0
+          if best.as_dictionary.is_some
+            iv = pnum (best.as_dictionary.unwrap.get "i") ?? 0.0
+          fname = at iv
+          mut add = true
+          if not frames.is_empty
+            prev_file = frames[frames.length - 1].get("file").as_str ?? ""
+            if prev_file == fname
+              add = false
+          if add
+            frames.push (frame fname (minutes * 60) 1200)
+          minutes += 10
+        res["kind"] = json.from_str "time"
+        res["frames"] = json.from_array frames
+        res["solarDay"] = json.from_str (today.format "%Y%m%d")
+        mut rounded: f64 = 0.0
+        if let Some(rr) = "${_ben_fmt_float noon_alt 1}".parse[f64]
+          rounded = rr
+        res["noonAltitude"] = json.from_f64 rounded
+        return Ok res
+  if res.contains_key "kind"
+    return Ok res
+  if files.length >= 2
+    n = files.length
+    res["kind"] = json.from_str "time"
+    mut fr: Array[json.Json] = []
+    mut fi: i64 = 0
+    while fi < files.length
+      secs = trunc_i64 ((((trunc_i64 fi) as f64) * 86400.0) / ((trunc_i64 n) as f64))
+      fr.push (frame files[fi] secs 1800)
+      fi += 1
+    res["frames"] = json.from_array fr
+    return Ok res
+  res["kind"] = json.from_str "appearance"
+  res["light"] = json.from_str files[0]
+  res["dark"] = json.from_str files[0]
+  res["preview"] = json.from_str files[0]
+  Ok res
+
+def hearth_json path:String -> R[Map[String, json.Json]]
+  j = (read_json path)?
+  base = dirname path
+  mut res: Dict[String, String] = Dict {}
+  block_val = do
+    n_val = s j "name"
+    if n_val.is_empty
+      basename base
+    else
+      n_val
+  res.insert "name" block_val
+  (light, dark) = (s j "light", s j "dark")
+  if (not light.is_empty) or (not dark.is_empty)
+    res.insert "kind" "appearance"
+    arg_val = do
+      mut f: String = if (light.is_empty) == true then dark else light
+      join base f
+    res.insert "light" arg_val
+    arg_val_2 = do
+      mut f: String = if (dark.is_empty) == true then light else dark
+      join base f
+    res.insert "dark" arg_val_2
+  fr = arr (j.get "frames")
+  if not fr.is_empty
+    mut frames: Array[(i64, json.Json)] = []
+    for f in fr
+      opt_val = f.get_opt "time"
+      start = (hhmm ((if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err (Fail "KeyError: 'time'"))?))?
+      call_res = (f.get_opt "fade").map fn (v:json.Json)
+        match num v
+          Some(val) -> Ok val
+          None -> Err (Fail "ValueError: could not convert string to float: '${py.str v}'")
+      fade = ((rs_compat.transpose_opt_result call_res)?) ?? 30.0
+      let Some(file) = (f.get_opt "file").map py.str else
+        return Err (Fail "KeyError: 'file'")
+      arg_val_3 = do
+        mut f: String = file
+        join base f
+      frames.push (start, frame arg_val_3 start ((trunc_i32 (fade * 60.0)) as i64))
+    frames.sort_by_key (fn (f) = f.0)
+    res.insert "kind" "time"
+    res.insert "frames" (json.from_array (frames.map (fn (f:(i64, json.Json)) = f.1)))
+  if not (res.contains_key "kind")
+    return r_fail "dynamic.json needs \"frames\" or \"light\"/\"dark\""
+  Ok res
+
+## Directory entries matching a suffix, in directory order (glob's order).
+def glob_ext dir:String ext:String -> Array[String]
+  (((fs.read_dir dir).flatten.flatten.map (fn (e) = e.file_name)).filter (fn (n) = (n.ends_with ext) and (not (n.starts_with ".")))).map (fn (n) = join dir n)
+
+def load_dynamic path:String cache:String index:i64 lat:f64 lon:f64 -> R[Map[String, json.Json]]
+  if (Path path).is_dir
+    for n in ["dynamic.json", "hearth-dynamic.json"]
+      if exists (join path n)
+        return hearth_json (join path n)
+    if let Some(x) = (glob_ext path ".xml").first
+      return load_dynamic x cache index lat lon
+    if let Some(h) = (glob_ext path ".heic").first
+      return load_dynamic h cache index lat lon
+    return r_fail "no dynamic.json, XML or .heic in $path"
+  low = path.to_lower
+  if low.ends_with ".json"
+    return hearth_json path
+  if (low.ends_with ".heic") or (low.ends_with ".heif")
+    mut r = (heic_dynamic path cache lat lon)?
+    if not (r.contains_key "name")
+      r.insert "name" (splitext (basename path)).0
+    return Ok r
+  if low.ends_with ".xml"
+    text = ((fs.read_text path).map_err (fn (e) = ioerr e path))?
+    doc = (parse_xml text)?
+    root = doc.root_element
+    if root.tag_name.name == "background"
+      mut r = (gnome_timed path root)?
+      r.insert "name" (py_title ((splitext (basename path)).0.replace ["-", "_"] " "))
+      return Ok r
+    if root.tag_name.name == "wallpapers"
+      wps = root.children.filter (fn (c) = (c.is_element and (c.tag_name.name == "wallpaper")) and ((c.attribute "deleted") != (Some "true")))
+      if wps.is_empty
+        return Err index_error
+      max_val = 0
+      min_val = trunc_i64 (if (index > max_val) == true then index else max_val)
+      min_val_2 = wps.length - 1
+      w = wps[if (min_val < min_val_2) == true then min_val else min_val_2]
+      base = dirname path
+      helper = fn (f:Option[String]) -> String
+        f_val = (f ?? "").trim
+        if exists f_val
+          return f_val
+        for cand in [join (join base "../backgrounds/gnome") (basename f_val), join base (basename f_val)]
+          if exists cand
+            return launch.normpath_str cand
+        f_val
+      fix = helper
+      light = fix (findtext w "filename")
+      dark = fix (((findtext w "filename-dark").filter (fn (x:String) = not x.is_empty)).or_else (fn () = findtext w "filename"))
+      if light.to_lower.ends_with ".xml"
+        return load_dynamic light cache 0 lat lon
+      mut m: Dict[String, String] = Dict {}
+      m.insert "name" (((findtext w "name").filter (fn (x:String) = not x.is_empty)) ?? "Wallpaper")
+      m.insert "kind" "appearance"
+      m.insert "light" light
+      m.insert "dark" dark
+      return Ok m
+  r_fail "not a dynamic wallpaper: $path"
+
+def cmd_dynamic args_in:Array[String] -> R[()]
+  mut args = args_in
+  path = (pop args)?
+  mut (cache, index, lat, lon) = ("", 0, None, None)
+  while not args.is_empty
+    a = (pop args)?
+    match a
+      "--dir" ->
+        cache = (pop args)?
+      "--index" ->
+        index = (int_arg ((pop args)?))?
+      "--lat" ->
+        lat = Some ((float_arg ((pop args)?))?)
+      "--lon" ->
+        lon = Some ((float_arg ((pop args)?))?)
+      _ ->
+        ()
+  mut lon = lon ?? ((((trunc_i64 datetime.Local.now.offset.local_minus_utc) as f64) / 3600.0) * 15.0)
+  mut lat = lat ?? 40.0
+  mut r = (load_dynamic path cache index lat lon)?
+  if let Some(json.Json.Array(mut frames)) = r.get_mut "frames"
+    for found_idx in 0..frames.length
+      file = frames[found_idx]["file"].as_str ?? ""
+      frames[found_idx]["file"] = (convert_for_qt file cache)?
+  for k in ["light", "dark", "preview"]
+    if let Some(v) = ((r.get k).filter (fn (v) = py.truthy v)).map py.str
+      r.insert k ((convert_for_qt v cache)?)
+  if not (r.contains_key "preview")
+    p = match (r.get "light").filter (fn (v) = py.truthy v)
+      Some(l) -> l
+      None ->
+        match ((r.get "frames").and_then (fn (_jv:json.Json) = _jv.as_array)).filter (fn (f:Array[json.Json]) = not f.is_empty)
+          Some(f) -> f[f.length / 2]["file"]
+          None -> ""
+    r.insert "preview" p
+  r.insert "path" path
+  r.insert "index" index
+  out (json.from_map r)
+  Ok ()
+
+## Small JPEG for the Settings grid (Qt can't read JXL/HEIC itself).
+def thumb_for src:String cache:Option[String] -> String
+  if src.is_empty or (not (exists src))
+    return ""
+  let Some(mut cache) = cache.filter (fn (_) = not (lower_ends src [".jpg", ".jpeg", ".png", ".webp"])) else
+    return src
+  let Ok(mut m) = mtime src else
+    return ""
+  key = (sha1_hex "$src${py.float m}")[:16]
+  dest = join (join cache "thumbs") "$key.jpg"
+  if not (exists dest)
+    makedirs (dirname dest)
+    if (vips.thumbnail src "$dest.part.jpg[Q=85]" 480 None false).is_err
+      return ""
+    if (fs.rename "$dest.part.jpg" dest).is_err
+      return ""
+  dest
+
+def depth root:Path top:String -> i64
+  (((root.get top.length..9223372036854775807) ?? "").matches "/").length
+
+def cmd_scan_dynamic args_in:Array[String] -> R[()]
+  mut args = args_in
+  mut found: Array[Map[String, json.Json]] = []
+  mut cache = None
+  if let Some(i) = args.position (fn (a) = a == "--dir")
+    opt_val = args.get (i + 1)
+    cache = Some ((if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err index_error)?)
+    args.drain i..(i + 2)
+  helper = fn (path:String, index:i64, name:String, kind:String, preview:String)
+    mut m: Dict[String, String] = Dict {}
+    m.insert "path" path
+    m.insert "index" index
+    m.insert "name" name
+    m.insert "kind" kind
+    m.insert "preview" preview
+    m
+  for d in args
+    d_val = expanduser d
+    if not (Path d_val).is_dir
+      continue
+    mut err: Option[Fail] = None
+    launch.walk (Path d_val) fn (root, dirs_in, files)
+      mut dirs = dirs_in
+      if (depth root d_val) > 2
+        dirs.clear
+      root_s = root
+      if files.any (fn (f) = f == "dynamic.json")
+        if let Ok(j) = read_json (join root_s "dynamic.json")
+          first = (((arr (j.get "frames")).next.map (fn (f:json.Json) = s f "file")).filter (fn (x:String) = not x.is_empty)) ?? (s j "light")
+          name = do
+            n = s j "name"
+            if n.is_empty
+              basename root_s
+            else
+              n
+          kind = if py.truthy (j.get "frames") then "time" else "appearance"
+          arg_val = do
+            mut path: String = root_s
+            mut index: i64 = 0
+            mut name: String = name
+            mut kind: String = kind
+            mut preview: String = join root_s first
+            mut m: Dict[String, String] = Dict {}
+            m.insert "path" path
+            m.insert "index" index
+            m.insert "name" name
+            m.insert "kind" kind
+            m.insert "preview" preview
+            m
+          found.push arg_val
+        dirs.clear
+        return None
+      mut _fs_l349 = files.to_vec
+      _fs_l349.sort
+      for f in _fs_l349
+        p = join root_s f
+        low = f.to_lower
+        if (low.ends_with ".heic") or (low.ends_with ".heif")
+          arg_val_2 = do
+            mut path: String = p
+            mut index: i64 = 0
+            mut name: String = (splitext f).0
+            mut kind: String = "heic"
+            mut preview: String = ""
+            mut m: Dict[String, String] = Dict {}
+            m.insert "path" path
+            m.insert "index" index
+            m.insert "name" name
+            m.insert "kind" kind
+            m.insert "preview" preview
+            m
+          found.push arg_val_2
+        elif low.ends_with ".xml"
+          text = match fs.read_text p
+            Ok(t) -> t
+            Err(e) ->
+              err = Some e
+              return Some ()
+              ()
+          let Ok(mut doc) = parse_xml text else
+            continue
+          r = doc.root_element
+          if r.tag_name.name == "background"
+            first = (r.descendants.filter (fn (n) = n.is_element and (n.tag_name.name == "static"))).find_map (fn (st) = child st "file")
+            match_val = match first
+              Some(mut fl) if (child fl "size").is_some -> findtext fl "size"
+              Some(mut fl) -> text_of fl
+              None -> Some ""
+            prev = match_val ?? ""
+            mut prev = prev.trim
+            if (not prev.is_empty) and (not (exists prev))
+              prev = join root_s (basename prev)
+            mut m: Dict[String, String] = Dict {}
+            m.insert "path" p
+            m.insert "index" 0
+            m.insert "kind" "time"
+            m.insert "name" (py_title ((splitext f).0.replace ["-", "_"] " "))
+            m.insert "preview" prev
+            found.push m
+          elif r.tag_name.name == "wallpapers"
+            wps = r.children.filter (fn (c) = (c.is_element and (c.tag_name.name == "wallpaper")) and ((c.attribute "deleted") != (Some "true")))
+            for (mut i, mut w) in wps.enumerate
+              fname = ((findtext w "filename") ?? "").trim
+              if fname.to_lower.ends_with ".xml"
+                continue
+              dark = (findtext w "filename-dark").filter (fn (x:String) = not x.is_empty)
+              prev = if (exists fname) == true then fname else (launch.normpath_str (join (join root_s "../backgrounds/gnome") (basename fname)))
+              name = ((findtext w "name").filter (fn (x:String) = not x.is_empty)) ?? f
+              arg_val_3 = do
+                mut path: String = p
+                mut index: i64 = trunc_i64 i
+                mut name: String = name
+                mut kind: String = if (dark.is_some) == true then "appearance" else "still"
+                mut preview: String = prev
+                mut m: Dict[String, String] = Dict {}
+                m.insert "path" path
+                m.insert "index" index
+                m.insert "name" name
+                m.insert "kind" kind
+                m.insert "preview" preview
+                m
+              found.push arg_val_3
+      None
+    if let Some(e) = err
+      return Err e
+  mut seen = Set {}
+  mut res = []
+  for _f in found
+    mut f = _f
+    path = py.str f["path"]
+    preview = py.str f["preview"]
+    k = (py.str f["name"], basename (if (preview.is_empty) == true then path else preview))
+    if not (seen.insert k)
+      continue
+    src = do
+      if not preview.is_empty
+        preview
+      elif f["kind"] == "heic"
+        path
+      else
+        ""
+    f.insert "preview" (thumb_for src cache)
+    res.push (json.from_map f)
+  out (json.from_array res)
+  Ok ()
+
+## Steam library roots: the default install plus libraryfolders.vdf.
+def steam_libraries -> Array[String]
+  mut roots: Array[String] = []
+  VDF_PATH: Regex = (Regex.new "\"path\"\\s+\"([^\"]+)\"").unwrap
+  for base_in in ["~/.local/share/Steam", "~/.steam/steam", "~/.var/app/com.valvesoftware.Steam/data/Steam"]
+    base = launch.realpath (Path (expanduser base_in))
+    if (Path base).is_dir and (not (roots.contains base))
+      roots.push base
+      if let Ok(b) = fs.read_bytes (join base "steamapps/libraryfolders.vdf")
+        vdf = b
+        for m_cap in VDF_PATH.captures_iter vdf
+          m = launch.realpath (Path (m_cap[1].replace "\\\\" "/"))
+          if (Path m).is_dir and (not (roots.contains m))
+            roots.push m
+  roots
+
+def cmd_scan_we args:Array[String] -> R[()]
+  mut res = []
+  mut seen = Set {}
+  mut assets = ""
+  mut _dirs_l364: Array[String] = args.filter (fn (a:String) = a != "--steam")
+  if args.any (fn (a:String) = a == "--steam")
+    for lib in steam_libraries
+      we = join lib "steamapps/common/wallpaper_engine"
+      if (Path (join we "assets")).is_dir and assets.is_empty
+        assets = join we "assets"
+      _dirs_l364.extend [join we "projects/myprojects", join lib "steamapps/workshop/content/431960", join we "projects/defaultprojects"]
+  for d in _dirs_l364
+    d_val = expanduser d
+    if not (Path d_val).is_dir
+      continue
+    mut pjs: Array[String] = (((fs.read_dir d_val).flatten.flatten.filter (fn (e) = not (e.file_name.starts_with "."))).map (fn (e) = join (join d_val e.file_name) "project.json")).filter (fn (p) = exists p)
+    pjs.sort
+    for pj in pjs
+      proj = dirname pj
+      real = launch.realpath (Path proj)
+      if not (seen.insert real)
+        continue
+      let Ok(mut b) = fs.read_bytes pj else
+        continue
+      text = b
+      prefix_str = [239, 187, 191]
+      b_val = (if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None) ?? b
+      let Ok(mut j) = json.try_parse b_val else
+        continue
+      mut typ = (s j "type").to_lower
+      if typ.is_empty
+        f = (s j "file").to_lower
+        typ = do
+          if f.ends_with ".html"
+            "web"
+          elif lower_ends f VIDEO_EXT
+            "video"
+          else
+            "scene"
+      prev = s j "preview"
+      id = basename proj
+      mut m: Dict[String, String] = Dict {}
+      m.insert "id" id
+      m.insert "path" proj
+      block_val = do
+        t = s j "title"
+        if t.is_empty
+          id
+        else
+          t
+      m.insert "title" block_val
+      m.insert "type" typ
+      m.insert "preview" (if (prev.is_empty) == true then "" else (join proj prev))
+      block_val_2 = do
+        f = s j "file"
+        if f.is_empty
+          f
+        else
+          join proj f
+      m.insert "file" block_val_2
+      mut cond = (not id.is_empty)
+      if cond
+        cond = (_ben_utf8_chars id).all fn (c:String)
+          ch = c
+          ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 48) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 57)
+      m.insert "workshop" cond
+      m.insert "rating" (((j.get "contentrating").filter (fn (v) = py.truthy v)) ?? "")
+      m.insert "tags" (((j.get "tags").filter (fn (v) = py.truthy v)) ?? [])
+      res.push (json.from_map m)
+  out (Dict { "assets": assets, "projects": res })
+  Ok ()
+
+def cmd_scan_media args:Array[String] -> R[()]
+  mut res = []
+  for d in args
+    d_val = expanduser d
+    if not (Path d_val).is_dir
+      continue
+    launch.walk (Path d_val) fn (root, dirs_in, files)
+      mut dirs = dirs_in
+      if (depth root d_val) >= 1
+        dirs.clear
+      mut _fs_l378 = files.to_vec
+      _fs_l378.sort
+      root_s = root
+      for f in _fs_l378
+        kind = do
+          if lower_ends f VIDEO_EXT
+            "video"
+          elif lower_ends f [".frag", ".glsl"]
+            "shader"
+          else
+            continue
+        res.push (Dict { "path": join root_s f, "kind": kind, "name": (splitext f).0 })
+      None
+  out (json.from_array res)
+  Ok ()
+
+def cmd_scan_folder args:Array[String] -> R[()]
+  opt_val = args.first
+  d = expanduser ((if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err index_error)?)
+  recursive = args.any (fn (a:String) = a == "--recursive")
+  mut files = []
+  if (Path d).is_dir
+    launch.walk (Path d) fn (root, dirs_in, fs_in)
+      mut dirs = dirs_in
+      mut fs = fs_in
+      if (recursive and true)
+        dirs.retain (fn (x) = not (x.starts_with "."))
+        dirs.sort
+      else
+        dirs.clear
+      mut _fs_l381 = fs.to_vec
+      _fs_l381.sort
+      root_s = root
+      files.extend ((_fs_l381.filter (fn (f) = (lower_ends f IMAGE_EXT) and (not (f.starts_with ".")))).map (fn (f) = join root_s f))
+      None
+  out (Dict { "folder": d, "files": files })
+  Ok ()
+
+def cmd_poster args:Array[String] -> R[()]
+  let Some(video) = args.first else
+    return Err index_error
+  let Some(dest) = args.get 1 else
+    return Err index_error
+  if (exists dest) and (((mtime dest)?) >= ((mtime video)?))
+    out (Dict { "file": dest })
+    return Ok ()
+  (makedirs (dirname dest))?
+  part = "$dest.part.jpg"
+  mut err = ""
+  for ss in [1.0, 0.0]
+    match video.frame video ss None "$part[Q=90]"
+      Ok(()) if ((fs.metadata part).map (fn (m) = m.length > 0)) ?? false ->
+        (fs.rename part dest)?
+        out (Dict { "file": dest })
+        return Ok ()
+      Ok(()) -> ()
+      Err(e) -> err = "$e"
+      _ -> ()
+  r_fail "can't read the video: ${err.trim}"
+
+const SHADER_HEAD: String = "#version 440\n// Generated by hearth-wallpaper from a Shadertoy-style shader.\nlayout(location = 0) in vec2 qt_TexCoord0;\nlayout(location = 0) out vec4 hearth_fragColor;\nlayout(std140, binding = 0) uniform buf {\n    mat4 qt_Matrix;\n    float qt_Opacity;\n    float iTime;\n    vec2 res;\n    float dark;\n};\n#define iResolution vec3(res, 1.0)\n#define iMouse vec4(0.0)\n#define iFrame int(iTime * 60.0)\n#define iTimeDelta (1.0 / 60.0)\n#define iDate vec4(0.0)\n#define texture2D texture\n"
+const SHADER_TAIL: String = "\nvoid main() {\n    vec4 c = vec4(0.0, 0.0, 0.0, 1.0);\n    mainImage(c, vec2(qt_TexCoord0.x, 1.0 - qt_TexCoord0.y) * res);\n    hearth_fragColor = vec4(c.rgb, 1.0) * qt_Opacity;\n}\n"
+def cmd_shader args:Array[String] -> R[()]
+  let Some(src) = args.first else
+    return Err index_error
+  let Some(dest) = args.get 1 else
+    return Err index_error
+  code = ((fs.read_text src).map_err (fn (e) = ioerr e src))?
+  if code.contains "iChannel"
+    return r_fail "this shader reads textures (iChannel), which hearth doesn't provide"
+  (makedirs (dirname dest))?
+  VERSION: Regex = (Regex.new r"(?m)^\s*#version").unwrap
+  VERSION_LINE: Regex = (Regex.new r"(?m)^\s*#version.*$").unwrap
+  PRECISION: Regex = (Regex.new r"(?m)^\s*precision\s+\w+\s+float\s*;").unwrap
+  frag = do
+    if (VERSION.is_match code) and (code.contains "qt_TexCoord0")
+      code
+    else
+      c = VERSION_LINE.replace_all code ""
+      c_val = PRECISION.replace_all c ""
+      "$SHADER_HEAD$c_val$SHADER_TAIL"
+  td = env.temp_dir.join "hearth-wallpaper-${process.id}-${rand_u64}"
+  (fs.create_dir td)?
+  f = td.join "shader.frag"
+  helper = fn () -> R[()]
+    (fs.write_text f frag)?
+    qsb = ((hearth_common.which "qsb").map (fn (p) = p)) ?? "qsb"
+    mut (code, so, se) = (run_cmd [qsb, "--qt6", "-o", "$dest.part", f])?
+    if code != 0
+      msg = if (se.is_empty) == true then so else se
+      msg_val = msg.trim
+      tail: String = do
+        ch: Array[String] = _ben_utf8_chars msg_val
+        lhs_val = ch.length
+        lhs_val_2 = 600
+        ch[if (lhs_val > lhs_val_2) == true then (lhs_val - lhs_val_2) else 0:]
+      return r_fail "shader didn't compile: $tail"
+    Ok ()
+  r = helper
+  fs.remove_dir_all td
+  r?
+  (fs.rename "$dest.part" dest)?
+  out (Dict { "file": dest })
+  Ok ()
+
+def secret_file -> String
+  hearth_common.config_home.join "hearth/wallpaper-keys.json"
+
+def secret_get name:String -> String
+  if let Some(v) = hearth_common.secrets.get [("application", "hearth"), ("key", name)]
+    if not v.trim.is_empty
+      return v.trim
+  call_res = (read_json secret_file).ok.and_then fn (j)
+    ((j.get name).filter (fn (v) = py.truthy v)).map py.str
+  call_res ?? ""
+
+def cmd_secret args:Array[String] -> R[()]
+  let Some(op) = args.first else
+    return Err index_error
+  let Some(name) = args.get 1 else
+    return Err index_error
+  if op == "get"
+    out (Dict { "name": name, "set": not (secret_get name).is_empty })
+    return Ok ()
+  path = secret_file
+  mut data = match read_json path
+    Ok(json.Json.Object(mut m)) -> m
+    _ -> Dict {}
+  mut where_ = ""
+  if op == "delete"
+    hearth_common.secrets.remove [("application", "hearth"), ("key", name)]
+    data.remove name
+    where_ = "removed"
+  else
+    mut value = ""
+    (fs.stdin.read_to_string value)?
+    value_val = value.trim
+    label = "hearth wallpaper: $name API key"
+    if (hearth_common.secrets.set label [("application", "hearth"), ("key", name)] value_val).is_ok
+      where_ = "keyring"
+      data.remove name
+    else
+      where_ = "file"
+      data.insert name value_val
+  (makedirs (dirname path))?
+  mut f = (((((fs.OpenOptions.new.write true).create true).truncate true).mode 0o600).open "$path.tmp")?
+  (f.write_all (py.dumps (json.from_map data)))?
+  (fs.rename "$path.tmp" path)?
+  out (Dict { "name": name, "stored": where_ })
+  Ok ()
+
+## Copy the current wallpaper where the lock and login screens read it.
+##
+## JSONFILE is ~/.cache/hearth/wallpaper.json (already written by the
+## shell). With --system DIR (default /var/lib/hearth/wallpaper) the still
+## (and a video under 1 GB) are copied there with wallpaper.json pointing at
+## the copies, readable by the greeter user. A missing or read-only DIR is
+## reported, not an error.
+def cmd_export args:Array[String] -> R[()]
+  let Some(src) = args.first else
+    return Err index_error
+  helper = fn (flag:String) -> R[Option[String]]
+    match args.position (fn (a) = a == flag)
+      Some(i) ->
+        match (args.get (i + 1)).map Some
+          Some(val) -> Ok val
+          None -> Err index_error
+      None ->
+        Ok None
+  arg_val = do
+    mut flag: String = "--system"
+    match args.position (fn (a) = a == flag)
+      Some(i) ->
+        match (args.get (i + 1)).map Some
+          Some(val) -> Ok val
+          None -> Err index_error
+      None ->
+        Ok None
+  sysdir = (arg_val?) ?? "/var/lib/hearth/wallpaper"
+  j_val = do
+    arg_val_2 = do
+      mut flag: String = "--data"
+      match args.position (fn (a) = a == flag)
+        Some(i) ->
+          match (args.get (i + 1)).map Some
+            Some(val) -> Ok val
+            None -> Err index_error
+        None ->
+          Ok None
+    if let Some(mut data) = arg_val_2?
+      j: json.Json = ((json.try_parse data).map_err (fn (e) = Fail "JSONDecodeError: $e"))?
+      (makedirs (dirname src))?
+      (write_atomic src (py.dumps_indent j 2))?
+      j
+    else
+      (read_json src)?
+  mut status: Dict[String, String] = Dict {}
+  status.insert "system" "off"
+  if (j_val.get_opt "lockScreen") == (Some (json.from_bool false))
+    out (json.from_map status)
+    return Ok ()
+  if not (Path sysdir).is_dir
+    status.insert "system" "missing"
+    out (json.from_map status)
+    return Ok ()
+  if not (hearth_common.access (Path sysdir) libc.W_OK)
+    status.insert "system" "not-writable"
+    out (json.from_map status)
+    return Ok ()
+  libc.umask 0o002
+  mut res = match j_val
+    json.Json.Object(mut m) -> m
+    _ -> return Err (Fail "TypeError: wallpaper.json is not an object")
+  helper_2 = fn (name:String, keep:String)
+    for old in (glob_ext sysdir "").filter (fn (p:String) = (basename p).starts_with "$name.")
+      if (old != keep) and (not (old.ends_with ".json"))
+        fs.remove_file old
+    ()
+  helper_3 = fn (path:String, name:String) -> R[String]
+    if path.is_empty or (not (Path path).is_file)
+      return Ok ""
+    ext = do
+      e = (splitext path).1.to_lower
+      if e.is_empty
+        ".jpg"
+      else
+        e
+    dest = join sysdir "$name$ext"
+    helper_4 = fn () -> Option[bool]
+      (a, b) = ((fs.metadata dest).ok?, (fs.metadata path).ok?)
+      Some ((a.length == b.length) and (((mtime dest).ok?) >= ((mtime path).ok?)))
+    same = helper_4 ?? false
+    if not same
+      part = "$dest.part"
+      (fs.copy path part)?
+      (fs.set_permissions part (fs.from_mode 0o664))?
+      (fs.rename part dest)?
+    do
+      mut name: String = name
+      mut keep: String = dest
+      for old in (glob_ext sysdir "").filter (fn (p:String) = (basename p).starts_with "$name.")
+        if (old != keep) and (not (old.ends_with ".json"))
+          fs.remove_file old
+      ()
+    Ok dest
+  copy = helper_3
+  res.insert "path" ((copy (s j_val "path") "wallpaper")?)
+  video = s j_val "video"
+  if ((not video.is_empty) and (Path video).is_file) and (((fs.metadata video)?).length < (1 << 30))
+    res.insert "video" ((copy video "video")?)
+  else
+    res.insert "video" ""
+    do
+      mut name: String = "video"
+      mut keep: String = ""
+      for old in (glob_ext sysdir "").filter (fn (p:String) = (basename p).starts_with "$name.")
+        if (old != keep) and (not (old.ends_with ".json"))
+          fs.remove_file old
+      ()
+  shader = s j_val "shader"
+  if (not shader.is_empty) and (Path shader).is_file
+    res.insert "shader" ((copy shader "shader")?)
+  else
+    res.insert "shader" ""
+    do
+      mut name: String = "shader"
+      mut keep: String = ""
+      for old in (glob_ext sysdir "").filter (fn (p:String) = (basename p).starts_with "$name.")
+        if (old != keep) and (not (old.ends_with ".json"))
+          fs.remove_file old
+      ()
+  tmp = join sysdir ".wallpaper.json.tmp"
+  (fs.write_text tmp (py.dumps_indent (json.from_map res) 2))?
+  (fs.set_permissions tmp (fs.from_mode 0o664))?
+  (fs.rename tmp (join sysdir "wallpaper.json"))?
+  status.insert "system" "ok"
+  status.insert "dir" sysdir
+  out (json.from_map status)
+  Ok ()
+
+pub def main args:Array[String] -> Result[i32, String]
+  cmd = (args.get 1) ?? ""
+  rest = ((args.get 2..9223372036854775807).map (fn (r:String) = r.to_vec)) ?? ""
+  r_val = match cmd
+    "fetch" -> cmd_fetch rest
+    "crop" -> cmd_crop rest
+    "dynamic" -> cmd_dynamic rest
+    "scan-dynamic" -> cmd_scan_dynamic rest
+    "scan-we" -> cmd_scan_we rest
+    "scan-media" -> cmd_scan_media rest
+    "scan-folder" -> cmd_scan_folder rest
+    "poster" -> cmd_poster rest
+    "shader" -> cmd_shader rest
+    "secret" -> cmd_secret rest
+    "export" -> cmd_export rest
+    _ ->
+      eprint "$USAGE"
+      return Ok 2
+      ()
+  scrutinee = r_val
+  mut matched = false
+  mut match_result: Option[Result[i32, String]] = None
+  if not matched
+    if ((scrutinee.is_ok) and ((scrutinee.unwrap) == ()))
+      matched = true
+      match_result = Some (Ok 0)
+  if not matched
+    match scrutinee
+      Err(inner) ->
+        mut e = inner._0
+        matched = true
+        out (Dict { "error": e })
+        match_result = Some (Ok 1)
+      _ -> ()
+  match_result.unwrap
+

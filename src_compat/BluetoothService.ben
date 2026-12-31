@@ -1,0 +1,46 @@
+## Hearth service API:Bluetooth compatibility module (sysfs adapter state, BlueZ devices
+## are not exported through a CLI tool; adapter properties reflect /sys/class/bluetooth).
+import json
+import ui_services
+
+static mut _enabled_override: i64 = -1
+
+def _state -> ui_services.QsBluetoothState
+  ui_services.bluetooth_state
+
+def _adapter_obj st:ui_services.QsBluetoothState on:bool -> json.Json
+  json.from_entries [
+    ("name", json.from_str "hci0"),
+    ("adapterName", json.from_str "hci0"),
+    ("address", json.from_str "00:00:00:00:00:00"),
+    ("enabled", json.from_bool on),
+    ("powered", json.from_bool on),
+    ("discovering", json.from_bool false),
+    ("discoverable", json.from_bool false),
+    ("pairable", json.from_bool true),
+    ("devices", json.from_entries [("values", json.from_array [])]),
+    ("adapters", json.from_entries [("values", json.from_array [])]),
+    ("state", json.from_i64 (if on then 2 else 0)),
+  ]
+
+pub def defaultAdapter -> json.Json
+  st = _state
+  if not st.available
+    return json.null_val
+  mut on = st.powered
+  if _enabled_override >= 0
+    on = _enabled_override != 0
+  _adapter_obj st on
+
+pub def adapters -> json.Json
+  ad = defaultAdapter
+  if ad.is_truthy
+    return json.from_entries [("values", json.from_array [ad])]
+  json.from_entries [("values", json.from_array [])]
+
+pub def devices -> json.Json
+  json.from_entries [("values", json.from_array [])]
+
+pub def set_defaultAdapter_enabled on:bool -> ()
+  _enabled_override = if on then 1 else 0
+  _ = ui_services.bluetooth_set_power on

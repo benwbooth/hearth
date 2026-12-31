@@ -1,0 +1,207 @@
+## Native Apple XML plist parser (plist crate API surface).
+import xml
+import fs
+import libc
+import json
+
+pub enum Value
+  String(String)
+  Integer(i64)
+  Real(f64)
+  Boolean(bool)
+  Array(Array[Value])
+  Dictionary(Dictionary)
+  Data(Array[u8])
+  Date(String)
+
+pub struct Dictionary
+  entries: Array[(String, Value)] = []
+
+impl Dictionary
+  pub def new -> Dictionary
+    Dictionary { entries: [] }
+
+  pub def is_empty self -> bool = self.entries.is_empty
+  pub def len self -> i64 = self.entries.length
+  pub def length self -> i64 = self.entries.length
+
+  pub def get self key:String -> Option[Value]
+    for kv in self.entries
+      if kv.0 == key
+        return Some kv.1
+    None
+
+  pub def get_opt self key:String -> Option[Value]
+    self.get key
+
+  pub def contains_key self key:String -> bool
+    (self.get key).is_some
+
+  pub def keys self -> Array[String]
+    mut out: Array[String] = []
+    for kv in self.entries
+      out.push kv.0
+    out
+
+  pub def values self -> Array[Value]
+    mut out: Array[Value] = []
+    for kv in self.entries
+      out.push kv.1
+    out
+
+  pub def iter self -> Array[(String, Value)] = self.entries
+
+impl Value
+  pub def as_array self -> Option[Array[Value]]
+    match self
+      Value.Array(a) -> Some a
+      _ -> None
+
+  pub def as_string self -> Option[String]
+    match self
+      Value.String(s) -> Some s
+      _ -> None
+
+  pub def as_integer self -> Option[i64]
+    match self
+      Value.Integer(i) -> Some i
+      _ -> None
+
+  pub def as_real self -> Option[f64]
+    match self
+      Value.Real(r) -> Some r
+      _ -> None
+
+  pub def as_boolean self -> Option[bool]
+    match self
+      Value.Boolean(b) -> Some b
+      _ -> None
+
+  pub def as_dictionary self -> Option[Dictionary]
+    match self
+      Value.Dictionary(d) -> Some d
+      _ -> None
+
+  pub def into_dictionary self -> Option[Dictionary]
+    match self
+      Value.Dictionary(d) -> Some d
+      _ -> None
+
+  pub def get self key:String -> Option[Value]
+    match self
+      Value.Dictionary(d) -> d.get key
+      _ -> None
+
+  pub def get_opt self key:String -> Option[Value]
+    self.get key
+
+  pub def to_json self -> json.Json
+    match self
+      Value.String(s) -> json.from_str s
+      Value.Integer(i) -> json.from_i64 i
+      Value.Real(r) -> json.from_f64 r
+      Value.Boolean(b) -> json.from_bool b
+      Value.Data(d) -> json.from_str (libc.bytes_to_string d)
+      Value.Date(s) -> json.from_str s
+      Value.Array(a) ->
+        mut items: Array[json.Json] = []
+        for v in a
+          items.push (v.to_json)
+        json.from_array items
+      Value.Dictionary(d) ->
+        mut m: Dict[String, json.Json] = Dict {}
+        for kv in d.entries
+          m[kv.0] = kv.1.to_json
+        json.from_map m
+
+def _text_of doc:xml.XmlDocument id:i64 -> String
+  if id < 0 or id >= doc.nodes.length
+    return ""
+  nd = doc.nodes[id]
+  if nd.kind == 2 or nd.kind == 3
+    return nd.text_val
+  mut out = ""
+  for cid in nd.child_ids
+    out += _text_of doc cid
+  out
+
+def _tag_of doc:xml.XmlDocument id:i64 -> String
+  if id < 0 or id >= doc.nodes.length
+    return ""
+  nd = doc.nodes[id]
+  if not nd.local_name.is_empty
+    return nd.local_name
+  nd.raw_name
+
+def _element_children doc:xml.XmlDocument id:i64 -> Array[i64]
+  mut out: Array[i64] = []
+  if id < 0 or id >= doc.nodes.length
+    return out
+  for cid in doc.nodes[id].child_ids
+    if cid >= 0 and cid < doc.nodes.length and doc.nodes[cid].kind == 1
+      out.push cid
+  out
+
+def _parse_node doc:xml.XmlDocument id:i64 -> Result[Value, String]
+  tag = _tag_of doc id
+  if tag == "dict"
+    mut dict = Dictionary { entries: [] }
+    kids = _element_children doc id
+    mut i: i64 = 0
+    while i + 1 < kids.length
+      ktag = _tag_of doc kids[i]
+      if ktag != "key"
+        return Err "plist dict expected key, got $ktag"
+      key = _text_of doc kids[i]
+      v = (_parse_node doc kids[i + 1])?
+      dict.entries.push (key, v)
+      i += 2
+    return Ok (Value.Dictionary dict)
+  if tag == "array"
+    mut items: Array[Value] = []
+    for cid in (_element_children doc id)
+      items.push ((_parse_node doc cid)?)
+    return Ok (Value.Array items)
+  if tag == "string" or tag == "date"
+    s = _text_of doc id
+    if tag == "date"
+      return Ok (Value.Date s)
+    return Ok (Value.String s)
+  if tag == "integer"
+    s = _text_of doc id
+    pr = s.trim.parse[i64]
+    if pr.is_some
+      return Ok (Value.Integer pr.unwrap)
+    return Err "invalid plist integer: $s"
+  if tag == "real"
+    s = _text_of doc id
+    pr = s.trim.parse[f64]
+    if pr.is_some
+      return Ok (Value.Real pr.unwrap)
+    return Err "invalid plist real: $s"
+  if tag == "true"
+    return Ok (Value.Boolean true)
+  if tag == "false"
+    return Ok (Value.Boolean false)
+  if tag == "data"
+    s = _text_of doc id
+    return Ok (Value.Data (libc.string_to_bytes s))
+  Err "unknown plist element <$tag>"
+
+def _parse_text text:String -> Result[Value, String]
+  doc = (xml.parse text)?
+  root = doc.root_element
+  if root.is_none
+    return Err "empty plist"
+  rid = root.unwrap.id
+  if _tag_of doc rid != "plist"
+    return Err "plist root is <${_tag_of doc rid}>"
+  kids = _element_children doc rid
+  if kids.is_empty
+    return Err "empty plist"
+  _parse_node doc kids[0]
+
+impl Value
+  pub def from_reader cur:fs.Cursor -> Result[Value, String]
+    raw = cur.get_ref
+    _parse_text (libc.bytes_to_string raw)

@@ -1,0 +1,399 @@
+## Auto-ported from apps.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import path
+import env
+import libc
+import process
+import dbus
+import lib
+import xdg_mime
+import bus
+from xdg_mime import SharedMimeInfo
+
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+## $XDG_DATA_HOME and $XDG_DATA_DIRS, most important first.
+pub def data_dirs -> Array[Path]
+  mut v = [lib.data_home]
+  sys = (lib.env "XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"
+  v.extend (((sys.split ":").filter (fn (s) = not s.is_empty)).map (fn (_p) = Path _p))
+  v
+
+## The file of desktop id `id` ("org.gnome.Foo.desktop"; "a-b.desktop" may
+## be applications/a/b.desktop).
+pub def desktop_file id:String -> Option[Path]
+  if (id.contains "/") or id.is_empty
+    return None
+  for d in data_dirs
+    apps = d.join "applications"
+    direct = apps.join id
+    if direct.is_file
+      return Some direct
+    nested = apps.join (id.replacen "-" "/" 1)
+    if (id.contains "-") and nested.is_file
+      return Some nested
+  None
+
+## The [Desktop Entry] group's keys (unlocalised).
+pub def entry path:Path -> Dict[String, String]
+  mut out: Dict[String, String] = Dict {}
+  let Ok(mut text) = fs.read_text path else
+    return out
+  mut on = false
+  for l in str_lines text
+    l_val = l.trim
+    if l_val.starts_with "["
+      on = l_val == "[Desktop Entry]"
+      continue
+    if (not on) or (l_val.starts_with "#")
+      continue
+    split_src = l_val
+    delim = "="
+    split_idx = str_index_of split_src delim
+    if let Some((mut k, mut v)) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+      out.insert k.trim v.trim
+  out
+
+## A file's MIME type ("inode/directory" for a folder), by name and contents.
+pub def mime_of_file path:Path -> String
+  if path.is_dir
+    return "inode/directory"
+  db = xdg_mime.SharedMimeInfo.new
+  mut data: Array[u8] = []
+  if let Ok(bytes) = fs.read_bytes path.as_str
+    n = if bytes.length > 4096 then 4096 else bytes.length
+    mut i: i64 = 0
+    while i < n
+      data.push bytes[i]
+      i += 1
+  "${((db.guess_mime_type.file_name path.as_str).data data).guess.mime_type}"
+
+## What `target` is: (MIME type, the argument to hand the app: a path for
+## a local file, else the URI). URIs other than file:// are
+## x-scheme-handler/<scheme>.
+pub def classify target:String -> (String, String)
+  text = target
+  prefix_str = "file://"
+  if let Some(mut rest) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+    path = percent_decode ((rest.split ["?", "#"]).next ?? rest)
+    return (mime_of_file (Path path), path)
+  split_src = target
+  delim = ":"
+  split_idx = str_index_of split_src delim
+  if let Some(entry) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+    mut scheme = entry.0
+    s = scheme.to_lower
+    mut cond = (s.length > 1)
+    if cond
+      cond = (_ben_utf8_chars s).all fn (c:String)
+        ch = c
+        ((((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 48) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 57)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 65) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 90)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 97) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 122))) or ("+-.".contains c)
+    if (cond and true)
+      return ("x-scheme-handler/$s", target)
+  mut p = Path target
+  if not target.starts_with "/"
+    cwd = env.get_env_or "PWD" "/"
+    p = Path "$cwd/$target"
+  (mime_of_file p, p)
+
+def percent_decode s:String -> String
+  b = s.bytes
+  mut out: Array[u8] = []
+  mut i = 0
+  while i < b.length
+    if (b[i] == 37) and ((i + 2) < b.length)
+      if let Ok(v) = _ben_from_str_radix_u8 s[i + 1:i + 3] (16 as i64)
+        out.push v
+        i += 3
+        continue
+    out.push b[i]
+    i += 1
+  out
+
+## mimeapps.list files, most important first ($XDG_CONFIG_HOME, its
+## desktop-specific one, $XDG_CONFIG_DIRS, then the data dirs').
+def mimeapps_lists -> Array[Path]
+  mut v = []
+  desktops: Array[String] = ((((lib.env "XDG_CURRENT_DESKTOP") ?? "").split ":").filter (fn (s) = not s.is_empty)).map (fn (_x) = _x.to_lower)
+  mut cfgs = [lib.config_home]
+  sys = (lib.env "XDG_CONFIG_DIRS") ?? "/etc/xdg"
+  cfgs.extend (((sys.split ":").filter (fn (s) = not s.is_empty)).map (fn (_p) = Path _p))
+  for c in cfgs
+    for d in desktops
+      v.push (c.join "$d-mimeapps.list")
+    v.push (c.join "mimeapps.list")
+  for d in data_dirs
+    for de in desktops
+      v.push ((d.join "applications").join "$de-mimeapps.list")
+    v.push (d.join "applications/mimeapps.list")
+  v
+
+def list_groups path:Path -> Dict[String, Dict[String, Array[String]]]
+  mut out: Dict[String, Dict[String, Array[String]]] = Dict {}
+  let Ok(mut text) = fs.read_text path else
+    return out
+  mut group = ""
+  for l in str_lines text
+    l_val = l.trim
+    if l_val.starts_with "["
+      ts_val = (_ben_trim_end_matches (_ben_trim_start_matches l_val ["[", "]"]) ["[", "]"])
+      group = "$ts_val"
+      continue
+    split_src = l_val
+    delim = "="
+    split_idx = str_index_of split_src delim
+    if let Some((mut k, mut v)) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+      (out.entry group).or_default.insert k.trim ((((v.split ";").map (fn (_x) = _x.trim)).filter (fn (s) = not s.is_empty)).map (fn (_s) = "$_s"))
+  out
+
+## Apps for `mime`: (the default, if any, then every registered one) by
+## desktop id, as `gio mime` lists them; removed associations left out.
+pub def apps_for mime:String -> (Option[String], Array[String])
+  mut (default, all) = apps_for_one mime
+  if not (has_explicit_default mime)
+    db = SharedMimeInfo.new
+    mut parents: Array[String] = []
+    mut queue = [mime]
+    while let Some(m) = queue.pop
+      let Ok(mut parsed) = xdg_mime.Mime.from_str m else
+        continue
+      mut pars: Array[xdg_mime.Mime] = []
+      if let Some(ps) = db.get_parents parsed
+        pars = ps
+      for pm in pars
+        p = pm.to_str
+        if (p != m) and (not (parents.contains p))
+          parents.push p
+          queue.insert 0 p
+    if ((mime.starts_with "text/") and (not (parents.any (fn (p:String) = p == "text/plain")))) and (mime != "text/plain")
+      parents.push "text/plain"
+    if let Some(d) = (parents.find (fn (p:String) = has_explicit_default p)).and_then (fn (p:String) = (apps_for_one p).0)
+      default = Some d
+  (default, all)
+
+## Whether a mimeapps.list names a default for exactly this type.
+def has_explicit_default mime:String -> bool
+  mimeapps_lists.any fn (f:Path)
+    (((list_groups f).get "Default Applications").and_then (fn (m:Dict[String, Array[String]]) = m.get mime)).is_some_and fn (ids:Array[String])
+      ids.any (fn (id:String) = (desktop_file id).is_some)
+
+def apps_for_one mime:String -> (Option[String], Array[String])
+  mut default = None
+  mut added: Array[String] = []
+  mut removed: Array[String] = []
+  for f in mimeapps_lists
+    g = list_groups f
+    if default.is_none
+      if let Some(ids) = (g.get "Default Applications").and_then (fn (m:Dict[String, Array[String]]) = m.get mime)
+        default = ids.find (fn (id:String) = (desktop_file id).is_some and (not (removed.contains id)))
+    if let Some(ids) = (g.get "Added Associations").and_then (fn (m:Dict[String, Array[String]]) = m.get mime)
+      for id in ids
+        if (not (added.contains id)) and (not (removed.contains id))
+          added.push id
+    if let Some(mut ids) = (g.get "Removed Associations").and_then (fn (m:Dict[String, Array[String]]) = m.get mime)
+      removed.extend ids
+  mut registered: Array[String] = []
+  for d in data_dirs
+    apps = d.join "applications"
+    cache = list_groups (apps.join "mimeinfo.cache")
+    if let Some(ids) = (cache.get "MIME Cache").and_then (fn (m:Dict[String, Array[String]]) = m.get mime)
+      for id in ids
+        if not (registered.contains id)
+          registered.push id
+  mut all: Array[String] = added
+  for id in registered
+    if not (all.contains id)
+      all.push id
+  all.retain fn (id)
+    mut cond = (not (removed.contains id))
+    if cond
+      cond = (desktop_file id).is_some_and fn (p:Path)
+        e = entry p
+        (((e.get "Hidden").map (fn (_x) = _x)) != (Some "true")) and (e.contains_key "Exec")
+    cond
+  if default.is_none
+    default = all.first
+  (default, all)
+
+def _shlex_split s:String -> Result[Array[String], String]
+  mut out: Array[String] = []
+  mut cur = ""
+  mut quote: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if quote != 0
+      if b == quote
+        quote = 0
+      else
+        cur += s[i:i+1]
+    elif b == 39 or b == 34
+      quote = b
+    elif b == 92 and i + 1 < s.length
+      i += 1
+      cur += s[i:i+1]
+    elif b == 32 or b == 9 or b == 10
+      if not cur.is_empty
+        out.push cur
+        cur = ""
+    else
+      cur += s[i:i+1]
+    i += 1
+  if quote != 0
+    return Err "unterminated quote"
+  if not cur.is_empty
+    out.push cur
+  Ok out
+
+## The Exec line with its field codes filled in for `args` (paths or URIs),
+## split into argv (Desktop Entry spec: %f %F %u %U %i %c %k, %% a percent).
+pub def exec_argv entry:Dict[String, String] file:Path args:Array[String] -> Option[Array[String]]
+  exec = (entry.get "Exec")?
+  words = (_shlex_split (exec.replace "\\\\" "\\"))?
+  mut out: Array[String] = []
+  mut used = false
+  for w in words
+    match w
+      "%f" ->
+        if let Some(a) = args.first
+          out.push a
+        used = true
+      "%u" ->
+        if let Some(a) = args.first
+          out.push a
+        used = true
+      "%F" ->
+        out.extend args
+        used = true
+      "%U" ->
+        out.extend args
+        used = true
+      "%i" ->
+        if let Some(i) = entry.get "Icon"
+          out.push "--icon"
+          out.push i
+      "%c" ->
+        out.push ((entry.get "Name") ?? "")
+      "%k" ->
+        out.push file
+      "%d" ->
+        ()
+      "%D" ->
+        ()
+      "%n" ->
+        ()
+      "%N" ->
+        ()
+      "%v" ->
+        ()
+      "%m" ->
+        ()
+      _ ->
+        out.push (w.replace "%%" "%")
+  if not used
+    out.extend args
+  if ((not out.is_empty)) == true then Some out else None
+
+## Starts desktop entry `id` with `args`, detached, in its own systemd
+## scope (app-<id>-<pid>.scope, as launchers name them). Err says why not.
+pub def launch id:String args:Array[String] -> Result[(), String]
+  let Some(file) = desktop_file id else
+    return Err "$id isn't installed"
+  e = entry file
+  let Some(argv) = exec_argv e file args else
+    return Err "$id has no Exec line"
+  mut cmd = process.Command.new argv[0]
+  (((cmd.args argv[1:]).stdin 2).stdout 2).stderr 2
+  if let Some(dir) = (e.get "Path").filter (fn (p:String) = not p.is_empty)
+    cmd.current_dir dir
+  child = (cmd.spawn.map_err (fn (err) = "${argv[0]}: $err"))?
+  pid = child.id
+  task = fn ()
+    mut c = child
+    c.wait
+    ()
+  spawn task
+  tmp_val = (_ben_trim_end_matches id ".desktop").replace fn (c:String)
+    ch = c
+    ((not ((((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 48) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 57)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 65) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 90)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 97) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 122)))) and (c != ".")) and (c != "-") "_"
+  base = tmp_val
+  unit = "app-$base-$pid.scope"
+  if let Ok(conn) = bus.session
+    props: Array[(String, json.Json)] = [("PIDs", json.empty_obj [pid]), ("Slice", json.empty_obj "app.slice"), ("CollectMode", json.empty_obj "inactive-or-failed")]
+    aux: Array[(String, Array[(String, json.Json)])] = []
+    conn.call_method (Some "org.freedesktop.systemd1") "/org/freedesktop/systemd1" (Some "org.freedesktop.systemd1.Manager") "StartTransientUnit" (unit, "fail", props, aux)
+  Ok ()
+
+## Opens `target` (a path, file:// URI or other URI) with its default app
+## (`xdg-open`, `gio open`). Err says why not.
+pub def open target:String -> Result[(), String]
+  (mime, arg) = classify target
+  (default, all) = apps_for mime
+  call_res = (default.or_else (fn () = all.first)).or_else fn ()
+    (if ((mime.starts_with "text/")) == true then Some (apps_for "text/plain").0 else None).flatten
+  id = (if (call_res.is_some) == true then Ok (call_res.unwrap) else Err "no app opens $mime")?
+  launch id [arg]
+

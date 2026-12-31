@@ -1,0 +1,89 @@
+## org.freedesktop.Notifications client.
+import json
+import dbus
+import sync
+import bus
+import systemd
+
+@derive(Default)
+pub struct Note
+  app: String
+  icon: String
+  summary: String
+  body: String
+  actions: Array[(String, String)]
+  expire_ms: i32
+  urgency: Option[u8]
+  transient: bool
+  replaces: u32
+
+impl Note
+  pub def default -> Note
+    Note
+      app: ""
+      icon: ""
+      summary: ""
+      body: ""
+      actions: []
+      expire_ms: 0
+      urgency: None
+      transient: false
+      replaces: 0
+  pub def default_val -> Note = Note.default
+
+def urgency_i64 n:Note -> Option[i64]
+  if n.urgency.is_some
+    return Some ((n.urgency.unwrap) as i64)
+  None
+
+## Shows `n`; returns its id.
+pub def send _conn:dbus.ZbusConn n:Note -> Result[u32, String]
+  mut acts: Array[String] = []
+  for kv in n.actions
+    acts.push kv.0
+    acts.push kv.1
+  r = dbus.notify_call n.app (n.replaces as i64) n.icon n.summary n.body acts (urgency_i64 n) n.transient (n.expire_ms as i64)
+  match r
+    Ok(id) -> Ok (trunc_u32 id)
+    Err(e) -> Err (systemd.e e)
+
+## Fire and forget on a fresh session connection.
+pub def show app:String icon:String summary:String body:String -> Result[u32, String]
+  conn = (bus.session?)?
+  send conn (Note { app: app, icon: icon, summary: summary, body: body, actions: [], expire_ms: -1, urgency: None, transient: false, replaces: 0 })
+
+## Shows `n`, then calls `on_action` with each action key clicked until
+## the notification closes (`notify-send -w`). Blocks.
+pub def send_and_wait n:Note on_id:fn (u32) -> () on_action:fn (String) -> () -> Result[(), String]
+  mut acts: Array[String] = []
+  for kv in n.actions
+    acts.push kv.0
+    acts.push kv.1
+  r = dbus.notify_call n.app (n.replaces as i64) n.icon n.summary n.body acts (urgency_i64 n) n.transient (n.expire_ms as i64)
+  if r.is_err
+    return Err (systemd.e r.unwrap_err)
+  id = trunc_u32 r.unwrap
+  on_id id
+  rule_a = "type='signal',interface='org.freedesktop.Notifications',member='ActionInvoked'"
+  rule_c = "type='signal',interface='org.freedesktop.Notifications',member='NotificationClosed'"
+  _ = dbus.add_match 0 rule_a
+  _ = dbus.add_match 0 rule_c
+  mut deadline: i64 = 0
+  if n.expire_ms > 0
+    deadline = os_monotonic_ms + (n.expire_ms as i64)
+  while true
+    if deadline > 0 and os_monotonic_ms >= deadline
+      break
+    if let Some(sig) = dbus.poll_signal 0 100
+      if sig.member == "ActionInvoked" and sig.json_args.length >= 2
+        nid = sig.json_args[0].as_i64 ?? 0
+        if trunc_u32 nid == id
+          key = sig.json_args[1].as_str ?? ""
+          on_action key
+      elif sig.member == "NotificationClosed" and sig.json_args.length >= 1
+        nid = sig.json_args[0].as_i64 ?? 0
+        if trunc_u32 nid == id
+          break
+  _ = dbus.remove_match 0 rule_a
+  _ = dbus.remove_match 0 rule_c
+  Ok ()

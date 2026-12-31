@@ -1,0 +1,1961 @@
+## Auto-ported from accounts.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import fmt
+import json
+import fs
+import env
+import path
+import libc
+import sync
+import datetime
+import process
+import encoding
+import crypto
+import pty
+import ureq
+import dbus
+import net
+import hearth_common.bus as bus
+import hearth_common
+import hearth_common.secrets
+import roxmltree
+import zbus.blocking
+import zbus
+import zbus.message
+from hearth_common import emit
+from hearth_common import env
+from hearth_common import json
+from hearth_common import Value
+from sync import AtomicBool
+from sync import Ordering
+from net import ToSocketAddrs
+from dbus import serve_at, build, request_name_with_flags, RequestNameFlags, RequestNameReply
+from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+def _ben_getrandom_fill inout buf:Array[u8] -> Result[(), String]
+  fd = libc.open "/dev/urandom" libc.O_RDONLY 0
+  if fd < 0
+    return Err "urandom open failed"
+  got = libc.read_bytes fd buf.length
+  _ = libc.close fd
+  mut i: i64 = 0
+  while i < buf.length and i < got.length
+    buf[i] = got[i]
+    i += 1
+  Ok ()
+const BUS_NAME: String = "io.github.benwbooth.Accounts"
+const PATH: String = "/io/github/benwbooth/Accounts"
+const IFACE: String = "io.github.benwbooth.Accounts1"
+const STORAGE_PORT: u16 = 53682
+const G: String = "https://www.googleapis.com/auth/"
+const MS_MAIL: String = "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"
+const MS_DATA: String = "offline_access openid email https://graph.microsoft.com/User.Read https://graph.microsoft.com/Calendars.ReadWrite https://graph.microsoft.com/Contacts.ReadWrite"
+const MS_FILES: String = "offline_access https://graph.microsoft.com/Files.ReadWrite"
+## A sign-in acct_provider: its pages, what a sign-in asks for, mail servers,
+## and which granted scopes allow each purpose (any one of them will do).
+@derive(Debug, Default)
+struct AcctProvider
+  key: String
+  name: String
+  what: String
+  auth: String
+  token: String
+  userinfo: String
+  scope: String
+  mail: Option[(String, u16, String, u16)]
+  purposes: Option[Array[(String, Array[String])]]
+  ## Microsoft hands out one service's token at a time: the purpose's
+  ## scope goes with every refresh.
+  refresh_scope: Option[Array[(String, String)]]
+  paste: bool
+  basic: bool
+  storage: bool
+  extra: Array[(String, String)]
+  secret: bool
+
+impl AcctProvider
+  pub def default -> AcctProvider
+    AcctProvider
+      key: ""
+      name: ""
+      what: ""
+      auth: ""
+      token: ""
+      userinfo: ""
+      scope: ""
+      mail: None
+      purposes: None
+      refresh_scope: None
+      paste: false
+      basic: false
+      storage: false
+      extra: []
+      secret: false
+  pub def default_val -> AcctProvider = AcctProvider.default
+
+def g s:String -> String
+  "$G$s"
+
+def acct_providers -> Array[AcctProvider]
+  formatted = g "calendar"
+  formatted_2 = g "contacts"
+  formatted_3 = g "drive"
+  formatted_4 = g "drive.file"
+  formatted_5 = g "drive.readonly"
+  mut v = [AcctProvider { key: "google", name: "Google", what: "Gmail, Google Calendar, Contacts and Drive", auth: "https://accounts.google.com/o/oauth2/v2/auth", token: "https://oauth2.googleapis.com/token", userinfo: "https://openidconnect.googleapis.com/v1/userinfo", scope: "openid email https://mail.google.com/ $formatted $formatted_2 $formatted_3 $formatted_4 $formatted_5", mail: Some ("imap.gmail.com", 993, "smtp.gmail.com", 465), purposes: Some [("mail", ["https://mail.google.com/"]), ("calendar", [g "calendar"]), ("contacts", [g "contacts"]), ("drive", [g "drive.file", g "drive"]), ("files", [g "drive.readonly", g "drive"]), ("sync", [g "drive"])], refresh_scope: None, paste: false, basic: false, storage: false, extra: [], secret: true }, AcctProvider { key: "microsoft", name: "Microsoft", what: "Outlook, Hotmail, Microsoft 365 mail, calendars, contacts and OneDrive", auth: "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize", token: "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token", userinfo: "https://graph.microsoft.com/v1.0/me", scope: "$MS_DATA https://graph.microsoft.com/Files.ReadWrite https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send", mail: Some ("outlook.office365.com", 993, "smtp.office365.com", 587), purposes: None, refresh_scope: Some [("mail", MS_MAIL), ("calendar", MS_DATA), ("contacts", MS_DATA), ("drive", MS_FILES), ("files", MS_FILES)], paste: false, basic: false, storage: false, extra: [], secret: false }, AcctProvider { key: "yahoo", name: "Yahoo", what: "Yahoo Mail", auth: "https://api.login.yahoo.com/oauth2/request_auth", token: "https://api.login.yahoo.com/oauth2/get_token", userinfo: "https://api.login.yahoo.com/openid/v1/userinfo", scope: "openid email mail-w", mail: Some ("imap.mail.yahoo.com", 993, "smtp.mail.yahoo.com", 465), purposes: Some [("mail", ["mail-w"])], refresh_scope: None, paste: true, basic: true, storage: false, extra: [], secret: true }, AcctProvider { key: "aol", name: "AOL", what: "AOL Mail", auth: "https://api.login.aol.com/oauth2/request_auth", token: "https://api.login.aol.com/oauth2/get_token", userinfo: "https://api.login.aol.com/openid/v1/userinfo", scope: "openid email mail-w", mail: Some ("imap.aol.com", 993, "smtp.aol.com", 465), purposes: Some [("mail", ["mail-w"])], refresh_scope: None, paste: true, basic: true, storage: false, extra: [], secret: true }, AcctProvider { key: "dropbox", name: "Dropbox", what: "Dropbox (big attachments sent as links)", auth: "https://www.dropbox.com/oauth2/authorize", token: "https://api.dropboxapi.com/oauth2/token", userinfo: "", scope: "files.content.write files.content.read sharing.write sharing.read", mail: None, purposes: Some [("drive", ["files.content.write"]), ("files", ["files.content.read"])], refresh_scope: None, paste: false, basic: false, storage: true, extra: [("token_access_type", "offline")], secret: true }, AcctProvider { key: "box", name: "Box", what: "Box (big attachments sent as links)", auth: "https://account.box.com/api/oauth2/authorize", token: "https://api.box.com/oauth2/token", userinfo: "", scope: "", mail: None, purposes: None, refresh_scope: None, paste: false, basic: false, storage: true, extra: [], secret: true }]
+  if let Some(base) = env "HEARTH_ACCOUNTS_TEST_BASE"
+    v.push (AcctProvider { key: "test", name: "Test", what: "", auth: "$base/auth", token: "$base/token", userinfo: "", scope: "openid email", mail: Some ("127.0.0.1", 993, "127.0.0.1", 465), purposes: None, refresh_scope: None, paste: false, basic: false, storage: false, extra: [], secret: false })
+  v
+
+def acct_provider kind:String -> Option[AcctProvider]
+  acct_providers.find (fn (p:AcctProvider) = p.key == kind)
+
+def env_registration acct_provider:String -> Option[json.Json]
+  up = acct_provider.to_upper
+  cid = (env.var "HEARTH_${up}_CLIENT_ID") ?? ""
+  if cid.is_empty
+    return None
+  Some (Dict { "client_id": cid, "client_secret": (env.var "HEARTH_${up}_CLIENT_SECRET") ?? "" })
+
+## Python truthiness.
+def truthy v:Option[json.Json] -> bool
+  match v
+    None | Some(json.Json.Null) -> false
+    Some(json.Json.Bool(mut b)) -> b
+    Some(json.Json.Number(mut n)) -> n.as_f64 != (Some 0.0)
+    Some(json.Json.String(mut s)) -> not s.is_empty
+    Some(json.Json.Array(mut a)) -> not a.is_empty
+    Some(json.Json.Object(mut o)) -> not o.is_empty
+    _ -> panic "non-exhaustive match"
+
+## Python's str() of a JSON value (as far as these records need it).
+def py_str v:json.Json -> String
+  match v
+    json.Json.String(mut s) -> s
+    json.Json.Null -> "None"
+    json.Json.Bool(mut b) ->
+      if (b) == true then "True" else "False"
+    mut other -> "$other"
+
+## `a.get(k) or ""` as text.
+def s a:json.Json k:String -> String
+  v = a.get_opt k
+  if truthy v
+    py_str v.unwrap
+  else
+    ""
+
+## The first of `keys` that is set (Python's `a.get(x) or a.get(y) or ...`).
+def first a:json.Json keys:Array[String] -> Option[json.Json]
+  ((keys.map (fn (k:String) = a.get_opt k)).find (fn (v:Option[json.Json]) = truthy v)).flatten
+
+def py_int v:json.Json -> Option[i64]
+  if let Some(b) = v.as_bool
+    return Some (if b then 1 else 0)
+  if let Some(f) = v.as_f64
+    if f == f and f < 1.7976931348623157e308 and f > -1.7976931348623157e308
+      return Some (trunc_i64 f)
+    return None
+  if let Some(t) = v.as_str
+    if let Some(n) = (t.trim.replace "_" "").parse[i64]
+      return Some n
+  None
+
+def now -> f64
+  (datetime.now_utc.timestamp_millis as f64) / 1000.0
+
+def capitalize s:String -> String
+  chars = _ben_utf8_chars s
+  if chars.is_empty
+    return ""
+  mut out = chars[0].to_upper
+  mut i: i64 = 1
+  while i < chars.length
+    out += chars[i].to_lower
+    i += 1
+  out
+
+## Python's `urllib.parse.quote_plus` (what `urlencode` uses).
+def quote_plus s:String -> String
+  mut out = ""
+  for b in s.bytes
+    mut matched = false
+    if not matched
+      if ((b >= 65) and (b <= 90))
+        matched = true
+        out += b as String
+    if not matched
+      if ((b >= 97) and (b <= 122))
+        matched = true
+        out += b as String
+    if not matched
+      if ((b >= 48) and (b <= 57))
+        matched = true
+        out += b as String
+    if not matched
+      if (b == 95)
+        matched = true
+        out += b as String
+    if not matched
+      if (b == 46)
+        matched = true
+        out += b as String
+    if not matched
+      if (b == 45)
+        matched = true
+        out += b as String
+    if not matched
+      if (b == 126)
+        matched = true
+        out += b as String
+    if not matched
+      if (b == 32)
+        matched = true
+        out += "+"
+    if not matched
+      matched = true
+      out += "%${_ben_fmt_hex (b as i64) 2 true}"
+  out
+
+def urlencode params:Array[(String, String)] -> String
+  (params.map (fn ((a, b)) = "${quote_plus a}=${quote_plus b}")).join "&"
+
+## Python's `unquote` / `unquote_plus` (bad UTF-8 replaced).
+def unquote s:String plus:bool -> String
+  b = s.bytes
+  mut out: Array[u8] = []
+  mut i = 0
+  while i < b.length
+    match b[i]
+      37 if (i + 2) < b.length ->
+        hex = (Ok b[i + 1:i + 3]).ok.and_then (fn (h) = (_ben_from_str_radix_u8 h (16 as i64)).ok)
+        match hex
+          Some(v) ->
+            out.push v
+            i += 3
+            continue
+          None ->
+            out.push 37
+      43 if plus -> out.push 32
+      mut c -> out.push c
+    i += 1
+  out
+
+## `dict(urllib.parse.parse_qsl(query))`: blank values dropped, the last one wins.
+def parse_qs query:String -> Dict[String, String]
+  mut m: Dict[String, String] = Dict {}
+  for part in query.split "&"
+    split_src = part
+    delim = "="
+    split_idx = str_index_of split_src delim
+    let Some((mut k, mut v)) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None else
+      continue
+    if v.is_empty
+      continue
+    m.insert (unquote k true) (unquote v true)
+  m
+
+def b64url b:Array[u8] -> String
+  encoding.URL_SAFE.encode b
+
+def random_bytes n:i64 -> Array[u8]
+  mut b = [0; n]
+  (_ben_getrandom_fill b).expect "random bytes"
+  b
+
+## Read-modify-write of accounts.json, one at a time.
+static mut STORE_LOCK: Mutex[()] = Mutex.new ()
+static mut SECRETS_LOCK: Mutex[()] = Mutex.new ()
+def test_dir -> Option[Path]
+  (env "HEARTH_ACCOUNTS_DIR").map (fn (_p) = Path _p)
+
+def conf_dir -> Path
+  helper = fn ()
+    base = ((env "XDG_CONFIG_HOME").map (fn (_p) = Path _p)) ?? (hearth_common.home.join ".config")
+    base.join "hearth"
+  block_val = do
+    base = ((env "XDG_CONFIG_HOME").map (fn (_p) = Path _p)) ?? (hearth_common.home.join ".config")
+    base.join "hearth"
+  test_dir ?? block_val
+
+def store_path -> Path
+  conf_dir.join "accounts.json"
+
+def load -> json.Json
+  parsed = (fs.read_text store_path).ok.and_then (fn (t) = (json.try_parse t).ok)
+  mut d: json.Json = match parsed
+    Some(v) -> if v.is_object then v else json.empty_obj (Dict {})
+    None -> json.empty_obj (Dict {})
+  if d.get_opt "version" == None
+    d.set "version" (json.from_i64 1)
+  if d.get_opt "registrations" == None
+    d.set "registrations" (json.empty_obj (Dict {}))
+  if d.get_opt "accounts" == None
+    d.set "accounts" json.empty_arr
+  d
+
+## Python's `json.dump(d, f, indent=2)`: two-space indent, non-ASCII escaped.
+def py_json_pretty v:json.Json -> String
+  ascii_escape ((Ok (json.stringify v)) ?? "")
+
+def ascii_escape s:String -> String
+  mut out = String.with_capacity s.length
+  for c in _ben_utf8_chars s
+    b0 = str_byte_at c 0
+    if b0 < 128
+      out += c
+      continue
+    mut cp: i64 = 0
+    if (b0 & 248) == 240
+      cp = ((b0 & 7) << 18) | (((str_byte_at c 1) & 63) << 12) | (((str_byte_at c 2) & 63) << 6) | (str_byte_at c 3 & 63)
+    elif (b0 & 240) == 224
+      cp = ((b0 & 15) << 12) | (((str_byte_at c 1) & 63) << 6) | (str_byte_at c 2 & 63)
+    elif (b0 & 224) == 192
+      cp = ((b0 & 31) << 6) | (str_byte_at c 1 & 63)
+    else
+      cp = b0
+    if cp <= 65535
+      out += "\\u${_ben_fmt_hex cp 4 false}"
+    else
+      v = cp - 65536
+      out += "\\u${_ben_fmt_hex (55296 + (v >> 10)) 4 false}"
+      out += "\\u${_ben_fmt_hex (56320 + (v & 1023)) 4 false}"
+  out
+
+def save_store d:json.Json -> Result[(), String]
+  dir = conf_dir
+  (fs.mkdir_p dir)?
+  path = store_path
+  tmp = dir.join "accounts.json.tmp"
+  (fs.write_text tmp (py_json_pretty d))?
+  (fs.set_permissions tmp (fs.from_mode 0o600))?
+  fs.rename tmp path
+
+def new_id prefix:String -> String
+  ms = trunc_u64 (trunc_i32 (now * 1000.0))
+  r = random_bytes 2
+  "$prefix${_ben_fmt_hex (ms as i64) 0 false}${_ben_fmt_hex (r[0] as i64) 2 false}${_ben_fmt_hex (r[1] as i64) 2 false}"
+
+def accounts_mut inout d:json.Json -> Array[json.Json]
+  if not d["accounts"].is_array
+    d["accounts"] = json.empty_arr
+  d["accounts"].as_array ?? []
+
+def secrets_file -> Option[Path]
+  test_dir.map (fn (d:Path) = d.join "secrets.json")
+
+def read_secrets f:Path -> Option[Map[String, json.Json]]
+  ((fs.read_text f).ok.and_then (fn (t) = (json.try_parse t).ok)).and_then (fn (v) = v.as_object)
+
+## Runs a command with `input` on stdin; (exit ok, stdout) or None when it
+## couldn't run or took longer than `timeout`.
+def run_input inout cmd:Command input:Option[String] timeout:i64 -> Option[(bool, String)]
+  mut child = (((cmd.stdin (if (input.is_some) == true then 1 else 2)).stdout 1).stderr 2).spawn.ok?
+  if let Some(i_bytes) = input
+    sin_p = child.stdin.take?
+    _sp34_w = fn ()
+      sin_p.write_all i_bytes.bytes
+      ()
+    spawn _sp34_w
+  out_p = child.stdout.take?
+  _sp35_r = fn ()
+    mut s = ""
+    out_p.read_to_string s
+    s
+  reader = spawn _sp35_r
+  deadline = os_monotonic_ms + timeout
+  mut match_result = None
+  while true
+    match child.try_wait
+      Ok(Some(mut st)) ->
+        match_result = Some (st)
+        break
+      Ok(None) if os_monotonic_ms >= deadline ->
+        child.kill
+        child.wait
+        return None
+      Ok(None) -> sync.sleep_ms 10
+      Err(_) -> return None
+      _ -> ()
+  status = match_result.unwrap
+  text = reader.join ?? ""
+  Some (status.success, text)
+
+def secret_get account:String key:String -> Option[String]
+  if let Some(f) = secrets_file
+    call_res = (((read_secrets f)?).get "$account/$key").map fn (v)
+      match v
+        json.Json.String(mut s) -> s
+        mut other -> "$other"
+    return call_res
+  hearth_common.secrets.get [("application", "hearth-accounts"), ("account", account), ("key", key)]
+
+def secret_set account:String key:String value:String label:String -> bool
+  if let Some(f) = secrets_file
+    lock = SECRETS_LOCK
+    mut _g = lock.raw_lock
+    mut lock_held = true
+    defer
+      if lock_held
+        lock.raw_store _g
+        lock.unlock
+    mut d = (read_secrets f) ?? Dict {}
+    d.insert "$account/$key" (json.empty_obj value)
+    return (fs.write_text f ((Ok ((json.empty_obj d).to_json)) ?? "")).is_ok
+  (hearth_common.secrets.set label [("application", "hearth-accounts"), ("account", account), ("key", key)] value).is_ok
+
+def secret_clear account:String key:Option[String] -> ()
+  if let Some(f) = secrets_file
+    lock = SECRETS_LOCK
+    mut _g = lock.raw_lock
+    mut lock_held = true
+    defer
+      if lock_held
+        lock.raw_store _g
+        lock.unlock
+    let Some(mut d) = read_secrets f else
+      return ()
+    prefix = "$account/"
+    d_val: Map[String, json.Json] = d.filter fn (pair)
+      mut k = pair.0
+      not ((k.starts_with prefix) and (key.is_none_or (fn (key:String) = k == "$account/$key")))
+    fs.write_text f ((Ok ((json.empty_obj d_val).to_json)) ?? "")
+    return ()
+  mut attrs = [("application", "hearth-accounts"), ("account", account)]
+  if let Some(k) = key
+    attrs.push ("key", k)
+  hearth_common.secrets.remove attrs
+
+## `(s or "").strip().lower()`
+def low v:Option[json.Json] -> String
+  if truthy v
+    (py_str v.unwrap).trim.to_lower
+  else
+    ""
+
+## Whether two records are the same account (so a save merges).
+def same_account a:json.Json b:json.Json -> bool
+  if (a.get_opt "kind") != (b.get_opt "kind")
+    return false
+  k = ((a.get_opt "kind").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  match k
+    "server" ->
+      mut cond = ((["protocol", "host", "user"].all (fn (f) = (low (a.get_opt f)) == (low (b.get_opt f)))) and ((s a "port") == (s b "port")))
+      if cond
+        arg_val = do
+          mut v: json.Json = a
+          mut f: String = "path"
+          if (truthy (v.get_opt f)) == true then (v.get_opt f).unwrap else ""
+        arg_val_2 = do
+          mut v: json.Json = b
+          mut f: String = "path"
+          if (truthy (v.get_opt f)) == true then (v.get_opt f).unwrap else ""
+        cond = (arg_val == arg_val_2)
+      cond
+    "nextcloud" ->
+      ((low (a.get_opt "server")) == (low (b.get_opt "server"))) and ((low (a.get_opt "user")) == (low (b.get_opt "user")))
+    "dropbox" ->
+      true
+    "box" ->
+      true
+    "mail" ->
+      mut cond_2 = ((low (a.get_opt "email")) == (low (b.get_opt "email")))
+      if cond_2
+        arg_val_3 = do
+          mut v: json.Json = a
+          low (first v ["username", "email"])
+        arg_val_4 = do
+          mut v: json.Json = b
+          low (first v ["username", "email"])
+        cond_2 = (arg_val_3 == arg_val_4)
+      cond_2
+    _ ->
+      (not (low (a.get_opt "email")).is_empty) and ((low (a.get_opt "email")) == (low (b.get_opt "email")))
+
+def grant_purposes kind:String g:json.Json -> Set[String]
+  let Some(mut p) = acct_provider kind else
+    return ["mail"]
+  if let Some(purposes) = p.purposes
+    have: Set[String] = (s g "scope").split_whitespace.map (fn (_x) = "$_x")
+    call_res = purposes.filter fn (pair)
+      mut need = pair.1
+      need.any (fn (n) = have.contains n)
+    return call_res.map (fn (pair) = "${pair.0}")
+  if let Some(rs) = p.refresh_scope
+    return rs.map (fn (pair) = "${pair.0}")
+  if kind == "box"
+    return ["drive", "files"]
+  ["mail"]
+
+## An account as apps see it: no secrets, plus what it can be used for.
+def public a:json.Json -> json.Json
+  mut m = a.as_object ?? Dict {}
+  kind = ((m.get "kind").map py_str) ?? ""
+  mut uses_opt: Option[Array[String]] = None
+  prov_opt = acct_provider kind
+  if prov_opt.is_some
+    p = prov_opt.unwrap
+    mut uses_set: Set[String] = Set {}
+    if m.contains_key "grants"
+      if let Some(ga) = m["grants"].as_array
+        for g in ga
+          uses_set.extend (grant_purposes kind g)
+    uses_opt = Some (uses_set)
+    m["provider_name"] = json.from_str p.name
+  else
+    match kind
+      "mail" ->
+        mut u = ["mail"]
+        if truthy (m.get "caldav_url")
+          u.push "calendar"
+        if truthy (m.get "carddav_url")
+          u.push "contacts"
+        uses_opt = Some u
+      "nextcloud" -> uses_opt = Some ["drive", "files"]
+      "server" -> uses_opt = Some ["files"]
+      _ -> ()
+  if uses_opt.is_some
+    m["uses"] = json.from_array (uses_opt.unwrap.map (fn (x:String) = json.from_str x))
+  if m.contains_key "grants"
+    if let Some(ga) = m["grants"].as_array
+      mut cleaned: Array[json.Json] = []
+      for g in ga
+        if let Some(gm) = g.as_object
+          gm.remove "refresh_token"
+          cleaned.push (json.empty_obj gm)
+        else
+          cleaned.push g
+      m["grants"] = json.from_array cleaned
+  m.remove "password"
+  json.empty_obj m
+
+def label_for a:json.Json -> String
+  kind = ((a.get_opt "kind").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  pname = ((acct_provider kind).map (fn (p:AcctProvider) = p.name)) ?? (capitalize kind)
+  who = ((first a ["email", "name", "host", "server", "id"]).map (fn (v:json.Json) = py_str v)) ?? "None"
+  "$pname account: $who"
+
+## Adds or updates an account; returns its id.
+def do_save rec_in:json.Json -> Result[String, AccountError]
+  rec_opt = rec_in.as_object
+  if rec_opt.is_none
+    return Err (AccountError.failed "The account must be a JSON object.")
+  mut rec = rec_opt.unwrap
+  mut password: Option[json.Json] = rec.remove "password"
+  if password.is_some
+    if password.unwrap.is_null
+      password = None
+  grants_opt: Option[json.Json] = rec.remove "grants"
+  lock = STORE_LOCK
+  mut _g = lock.raw_lock
+  defer
+    lock.raw_store _g
+    lock.unlock
+  mut d = load
+  rec_v = json.empty_obj rec
+  mut accounts: Array[json.Json] = d["accounts"].as_array ?? []
+  rec_id_s = ((rec.get "id").map py_str) ?? ""
+  mut idx: Option[i64] = None
+  if not rec_id_s.is_empty
+    mut ai: i64 = 0
+    while ai < accounts.length
+      if (py_str (accounts[ai].get "id")) == rec_id_s
+        idx = Some ai
+        break
+      ai += 1
+  if idx.is_none
+    mut aj: i64 = 0
+    while aj < accounts.length
+      if same_account accounts[aj] rec_v
+        idx = Some aj
+        break
+      aj += 1
+  mut idx_val: i64 = 0
+  if idx.is_some
+    idx_val = idx.unwrap
+  else
+    new_id_s = if rec_id_s.is_empty then new_id "a" else rec_id_s
+    now_s = trunc_i64 (now * 1000.0)
+    _ = now_s
+    accounts.push (json.empty_obj (Dict { "id": new_id_s, "created": trunc_i32 now }))
+    idx_val = accounts.length - 1
+  cur_opt = accounts[idx_val].as_object
+  if cur_opt.is_none
+    return Err (AccountError.failed "A stored account isn't an object.")
+  mut cur = cur_opt.unwrap
+  mut app_ids: Dict[String, json.Json] = Dict {}
+  if cur.contains_key "app_ids"
+    if let Some(m) = cur["app_ids"].as_object
+      app_ids = m
+  extra_app_ids = rec.remove "app_ids"
+  if extra_app_ids.is_some
+    if let Some(m) = extra_app_ids.unwrap.as_object
+      for k in m.keys
+        app_ids[k] = m[k]
+  rec.remove "id"
+  for k in rec.keys
+    v = rec[k]
+    if k == "mail" and v.is_object
+      mut m: Dict[String, json.Json] = Dict {}
+      if cur.contains_key "mail"
+        if let Some(em) = cur["mail"].as_object
+          m = em
+      for kk in v.keys
+        m[kk] = v.get kk
+      cur["mail"] = json.empty_obj m
+    else
+      cur[k] = v
+  if not app_ids.is_empty
+    cur["app_ids"] = json.empty_obj app_ids
+  mut cur_json = json.empty_obj cur
+  kind = ((cur_json.get "kind").map py_str) ?? ""
+  prov = acct_provider kind
+  mail_opt = prov.and_then (fn (p:AcctProvider) = p.mail)
+  if mail_opt.is_some
+    mailinfo = mail_opt.unwrap
+    ih = mailinfo.0
+    ip = mailinfo.1
+    sh = mailinfo.2
+    sp = mailinfo.3
+    if not cur.contains_key "mail"
+      cur["mail"] = json.empty_obj (Dict { "imap_host": ih, "imap_port": ip, "smtp_host": sh, "smtp_port": sp })
+  cur_json = json.empty_obj cur
+  if not (truthy (cur_json.get "name"))
+    prov_name = (prov.map (fn (p:AcctProvider) = p.name)) ?? "Account"
+    name = first cur_json ["email", "host", "server"] ?? prov_name
+    cur["name"] = name
+    cur_json = json.empty_obj cur
+  id_out = py_str cur_json["id"]
+  if password.is_some
+    pw_s = py_str password.unwrap
+    if pw_s.is_empty
+      secret_clear id_out (Some "password")
+    else
+      secret_set id_out "password" pw_s (label_for cur_json)
+  if grants_opt.is_some and grants_opt.unwrap.is_array
+    grants_arr = grants_opt.unwrap.as_array ?? []
+    label = (label_for cur_json) + " (sign-in)"
+    mut have: Array[json.Json] = []
+    if cur.contains_key "grants"
+      have = cur["grants"].as_array ?? []
+    for gv in grants_arr
+      if gv.as_object.is_none
+        continue
+      mut gmap = gv.as_object.unwrap
+      tok = gmap.remove "refresh_token"
+      gid_s = ((gmap.get "id").map py_str) ?? ""
+      cid_s = ((gmap.get "client_id").map py_str) ?? ""
+      mut same: Option[i64] = None
+      mut hi: i64 = 0
+      while hi < have.length
+        hv = have[hi]
+        h_id = ((hv.get_opt "id").map py_str) ?? ""
+        h_cid = ((hv.get_opt "client_id").map py_str) ?? ""
+        if not gid_s.is_empty and h_cid == cid_s and h_id == gid_s
+          same = Some hi
+          break
+        hi += 1
+      if same.is_none
+        mut hj: i64 = 0
+        while hj < have.length
+          hv = have[hj]
+          h_cid = ((hv.get_opt "client_id").map py_str) ?? ""
+          if h_cid == cid_s
+            same = Some hj
+            break
+          hj += 1
+      mut same_idx: i64 = 0
+      if same.is_some
+        same_idx = same.unwrap
+      else
+        new_gid = if gid_s.is_empty then new_id "g" else gid_s
+        have.insert 0 (json.empty_obj (Dict { "id": new_gid }))
+        same_idx = 0
+      gmap.remove "id"
+      cur_g_opt = have[same_idx].as_object
+      mut x = if cur_g_opt.is_some then cur_g_opt.unwrap else Dict {}
+      for k in gmap.keys
+        x[k] = gmap[k]
+      have[same_idx] = json.empty_obj x
+      if tok.is_some and truthy tok
+        gid2 = py_str x["id"]
+        secret_set id_out "refresh:$gid2" (py_str tok.unwrap) label
+    cur["grants"] = json.from_array have
+    cur["signed_out"] = false
+    cur["error"] = ""
+  accounts[idx_val] = json.empty_obj cur
+  d.set "accounts" (json.from_array accounts)
+  ((save_store d).map_err (fn (e) = AccountError.failed e))?
+  tokens.pop_account id_out
+  Ok id_out
+
+def do_remove aid:String -> Result[(), AccountError]
+  lock = STORE_LOCK
+  mut _g = lock.raw_lock
+  mut lock_held = true
+  defer
+    if lock_held
+      lock.raw_store _g
+      lock.unlock
+  mut d = load
+  (accounts_mut d).retain fn (a)
+    ((a.get "id").and_then (fn (_jv:json.Json) = _jv.as_str)) != (Some aid)
+  ((save_store d).map_err (fn (e) = AccountError.failed e))?
+  secret_clear aid None
+  tokens.pop_account aid
+  Ok ()
+
+def get_account aid:String -> Option[json.Json]
+  d = load
+  accounts = d["accounts"].as_array ?? []
+  call_res = accounts.find fn (a:json.Json)
+    ((a.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some aid)
+  call_res.or_else fn ()
+    accounts.find fn (a:json.Json)
+      ((a.get_opt "app_ids").and_then (fn (_jv:json.Json) = _jv.as_object)).is_some_and fn (m:Map[String, json.Json])
+        m.values.any (fn (v) = v == (Some aid))
+
+def registration acct_provider:String d:json.Json -> Option[json.Json]
+  r = d["registrations"].get_opt acct_provider
+  if r.is_some_and (fn (r:json.Json) = truthy (r.get_opt "client_id"))
+    return r
+  env_registration acct_provider
+
+@derive(Debug)
+struct AccountError
+  kind: String
+  msg: String
+
+impl AccountError
+  def new kind:String msg:String -> AccountError
+    AccountError { kind: kind, msg: msg }
+
+  def failed msg:String -> AccountError
+    AccountError.new "Failed" msg
+
+
+impl Display for AccountError
+  def fmt self inout f:Formatter -> Result
+    f.write_str self.msg
+
+## GET (no body) or POST; (status, body). Only a failure to reach the server
+## is an error.
+def http url:String data:Option[Array[u8]] headers:Array[(String, String)] timeout:u64 -> Result[(u16, String), AccountError]
+  agent: ureq.Agent = ((ureq.Agent.config_builder.http_status_as_error false).timeout_global (Some (timeout * 1000))).build
+  unreachable = fn (e:ureq.Error) = AccountError.failed "Couldn't reach the sign-in service: $e"
+  mut resp = match data
+    Some(body) ->
+      mut req = agent.post url
+      for (mut k, mut v) in headers
+        req = req.r_header k v
+      ((req.send body[:]).map_err unreachable)?
+    None ->
+      mut req = agent.get url
+      for (mut k, mut v) in headers
+        req = req.r_header k v
+      (req.call.map_err unreachable)?
+  status = resp.status.as_u16
+  body = ((resp.body_mut.with_config.limit (64 << 20)).read_to_vec.map_err unreachable)?
+  Ok (status, body)
+
+## What an OAuth token endpoint's answer means: its JSON, or the error.
+def token_answer status:u16 text:String -> Result[json.Json, AccountError]
+  call_res = (json.try_parse text).map_err fn (_)
+    head: String = (_ben_arr_take_str (_ben_utf8_chars text) (200 as i64)).string.join ""
+    AccountError.failed "The sign-in service answered $status: $head"
+  v: json.Json = call_res?
+  if let Some(err) = v.get_opt "error"
+    code = err.as_str ?? "error"
+    desc = s v "error_description"
+    if code == "invalid_grant"
+      return Err (AccountError.new "SignedOut" "Signed out: $desc Sign in again (Settings > Accounts).")
+    hint = match code
+      "invalid_client" -> " (check the app's client ID and secret in Settings > Accounts)"
+      "unauthorized_client" -> " (check the app's client ID and secret in Settings > Accounts)"
+      _ -> ""
+    return Err (AccountError.failed "Sign-in failed: $code $desc$hint".trim)
+  Ok v
+
+def post_form url:String body:Array[(String, String)] basic:Option[(String, String)] -> Result[json.Json, AccountError]
+  mut headers = [("Content-Type", "application/x-www-form-urlencoded"), ("Accept", "application/json")]
+  if let Some((mut u, mut p)) = basic
+    formatted = encoding.STANDARD.encode "$u:$p"
+    headers.push ("Authorization", "Basic $formatted")
+  (status, text) = (http url (Some (urlencode body).into_bytes) headers 60)?
+  token_answer status text
+
+def provider_url u:String tenant:String -> String
+  u.replace "{tenant}" (if (tenant.is_empty) == true then "common" else tenant)
+
+## Access tokens by "account:purpose" -> (token, good until).
+struct TokenCache
+  m: Mutex[Dict[String, (String, f64)]]
+
+impl TokenCache
+  def get self key:String -> Option[(String, f64)]
+    (self.m.with_lock (fn (guard) = guard.get key)).filter (fn (v:(String, f64)) = v.1 > now)
+
+  def put self key:String tok:String secs:i64 -> ()
+    max_val = secs - 120
+    max_val_2 = 60
+    self.m.with_lock (fn (guard) = guard.insert key (tok, now + ((trunc_i64 (if (max_val > max_val_2) == true then max_val else max_val_2)) as f64)))
+
+  def pop_account self aid:String -> ()
+    prefix = "$aid:"
+    self.m.with_lock (fn (guard) = guard.retain (fn (k, _) = not (k.starts_with prefix)))
+
+
+def tokens -> TokenCache
+  T: Option[TokenCache] = None
+  T ?? (TokenCache { m: Mutex.new (Dict {}) })
+
+## One refresh at a time per account (Microsoft hands out a new refresh token
+## with each one: two at once would each spend the same old one).
+static mut REFRESH_LOCKS: Mutex[Dict[String, Mutex[()]]] = Mutex.new (Dict {})
+def refresh_lock aid:String -> Mutex[()]
+  REFRESH_LOCKS.with_lock fn (d:Dict[String, Mutex[()]])
+    if not d.contains_key aid
+      d.insert aid (Mutex.new ())
+    d[aid]
+
+def token_json tok:String expires_in:i64 a:json.Json -> json.Json
+  Dict { "token": tok, "expires_in": expires_in, "email": (a.get_opt "email") ?? "" }
+
+def access_token aid:String purpose:String -> Result[json.Json, AccountError]
+  let Some(a) = get_account aid else
+    return Err (AccountError.failed "No such account.")
+  aid_val = py_str a["id"]
+  kind = ((a.get_opt "kind").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  let Some(p) = acct_provider kind else
+    return Err (AccountError.failed "This account signs in with a password, not a token.")
+  key = "$aid_val:$purpose"
+  helper = fn (a:json.Json)
+    (tokens.get key).map (fn (pair) = token_json pair.0 ((trunc_i32 (pair.1 - now)) as i64) a)
+  arg_val = do
+    mut a: json.Json = a
+    (tokens.get key).map (fn (pair) = token_json pair.0 ((trunc_i32 (pair.1 - now)) as i64) a)
+  if let Some(mut hit) = arg_val
+    return Ok hit
+  grants: Array[json.Json] = ((a.get_opt "grants").and_then (fn (_jv:json.Json) = _jv.as_array)).flatten.filter (fn (g:json.Json) = (grant_purposes kind g).contains purpose)
+  if grants.is_empty
+    who = if (truthy (a.get_opt "email")) == true then (py_str a["email"]) else p.name
+    return Err (AccountError.new "NotAllowed" "$who isn't allowed to be used for $purpose: sign in again (Settings > Accounts) and allow it on ${p.name}'s page.")
+  lock = refresh_lock aid_val
+  lock_2 = lock
+  mut _g = lock_2.raw_lock
+  mut lock_held = true
+  defer
+    if lock_held
+      lock_2.raw_store _g
+      lock_2.unlock
+  arg_val_2 = do
+    mut a: json.Json = a
+    (tokens.get key).map (fn (pair) = token_json pair.0 ((trunc_i32 (pair.1 - now)) as i64) a)
+  if let Some(mut hit) = arg_val_2
+    return Ok hit
+  mut last: Option[AccountError] = None
+  for g in grants
+    gid = py_str ((g.get_opt "id") ?? json.null_val)
+    let Some(mut refresh) = (secret_get aid_val "refresh:$gid").filter (fn (r:String) = not r.is_empty) else
+      last = Some (AccountError.new "SignedOut" "Signed out: the sign-in isn't in the keyring. Sign in again (Settings > Accounts).")
+      continue
+    client_id = ((g.get_opt "client_id").map py_str) ?? ""
+    mut body = [("client_id", client_id), ("grant_type", "refresh_token"), ("refresh_token", refresh)]
+    call_res = p.refresh_scope.and_then fn (r:Array[(String, String)])
+      r.find (fn (pair) = pair.0 == purpose)
+    if let Some(mut rs) = call_res
+      if not rs.1.is_empty
+        body.push ("scope", rs.1)
+    secret = s g "client_secret"
+    mut basic = None
+    if p.basic and (not secret.is_empty)
+      basic = Some (client_id, secret)
+    elif not secret.is_empty
+      body.push ("client_secret", secret)
+    v = match post_form (provider_url p.token (s g "tenant")) body basic
+      Ok(v) -> v
+      Err(e) ->
+        last = Some e
+        continue
+        ()
+    tok = s v "access_token"
+    if tok.is_empty
+      last = Some (AccountError.failed "The sign-in service gave no access token.")
+      continue
+    secs = if (truthy (v.get "expires_in")) == true then (((v.get "expires_in").and_then py_int) ?? 3000) else 3000
+    nr = s v "refresh_token"
+    if (not nr.is_empty) and (nr != refresh)
+      secret_set aid_val "refresh:$gid" nr ((label_for a) + " (sign-in)")
+    tokens.put key tok secs
+    if (truthy (a.get_opt "signed_out")) or (truthy (a.get_opt "error"))
+      mark aid_val [("signed_out", false), ("error", "")]
+    return Ok (token_json tok secs a)
+  if let Some(e) = last
+    if e.kind == "SignedOut"
+      mark aid_val [("signed_out", true), ("error", e.msg)]
+  Err (last ?? (AccountError.failed "Couldn't get a token."))
+
+## Sets an account's state; Changed only when something really changed.
+def mark aid:String kw:Array[(String, json.Json)] -> ()
+  mut changed = do
+    lock = STORE_LOCK
+    mut _g = lock.raw_lock
+    mut lock_held = true
+    defer
+      if lock_held
+        lock.raw_store _g
+        lock.unlock
+    mut d = load
+    mut changed = false
+    for _a in accounts_mut d
+      mut a = _a
+      if (((a.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some aid)) and (kw.any (fn (pair) = (a.get_opt pair.0) != (Some pair.1)))
+        for (mut k, mut v) in kw
+          a[k] = v
+        changed = true
+    if (changed and true)
+      save_store d
+    changed
+  if (changed and true)
+    changed_soon
+
+def who_am_i p:AcctProvider access:String id_token:String -> String
+  if not id_token.is_empty
+    call_res = ((id_token.split ".").nth 1).and_then fn (seg)
+      seg_val = _ben_trim_end_matches seg "="
+      (encoding.URL_SAFE.decode seg_val).ok
+    payload = call_res.and_then (fn (b) = (json.try_parse b).ok)
+    if let Some(v) = payload
+      for k in ["email", "preferred_username", "upn"]
+        if let Some(mut e) = ((v.get k).and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (e:String) = e.contains "@")
+          return e
+  if p.userinfo.is_empty or access.is_empty
+    return ""
+  extracted = http p.userinfo None [("Authorization", "Bearer $access")] 60
+  if extracted.is_err
+    return ""
+  mut text = ((extracted.unwrap)).1
+  let Ok(mut v) = json.try_parse text else
+    return ""
+  for k in ["email", "mail", "userPrincipalName"]
+    if truthy (v.get k)
+      return py_str v[k]
+  ""
+
+## The sign-in that is waiting (only one at a time).
+static mut ROUND: sync.AtomicUsize = sync.AtomicUsize.new 0
+static mut PASTED: Mutex[Option[String]] = Mutex.new None
+def cancel_sign_in -> ()
+  ROUND.fetch_add 1 0
+
+def submit_code code:String -> ()
+  mut c = code.trim
+  split_src = c
+  delim = "code="
+  split_idx = str_index_of split_src delim
+  if let Some(entry) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+    mut rest = entry.1
+    c = (rest.split "&").next ?? ""
+  PASTED.set (Some (unquote c false))
+
+def page ok:bool -> String
+  (h, b) = if (ok) == true then ("Signed in", "You can close this page.") else ("Sign-in did not finish", "Go back to Settings and try again.")
+  "<html><body style='font-family:sans-serif;padding:40px'><h2>$h</h2>$b</body></html>"
+
+def set_kv q:Array[(String, String)] k:String v:String -> ()
+  mut i: i64 = 0
+  while i < q.length
+    if q[i].0 == k
+      q[i] = (k, v)
+      return ()
+    i += 1
+  q.push (k, v)
+
+## The acct_provider's sign-in page address.
+def auth_url p:AcctProvider cid:String tenant:String redirect:String state:String verifier:String -> String
+  mut params: Array[(String, String)] = [("client_id", cid), ("response_type", "code"), ("redirect_uri", redirect), ("state", state), ("code_challenge", b64url (crypto.sha256_bytes verifier.bytes)), ("code_challenge_method", "S256")]
+  if not p.scope.is_empty
+    params.push ("scope", p.scope)
+  if p.key == "google"
+    set_kv params "access_type" "offline"
+    set_kv params "prompt" "select_account consent"
+    set_kv params "include_granted_scopes" "true"
+  elif p.key == "microsoft"
+    set_kv params "prompt" "select_account"
+  for kv in p.extra
+    set_kv params kv.0 kv.1
+  "${provider_url p.auth tenant}?${urlencode params}"
+
+## What came back to the redirect page: the query of the request line's path.
+def request_query line:String -> Dict[String, String]
+  path = if ((line.matches " ").length >= 2) == true then (((line.split " ").nth 1) ?? "") else ""
+  split_src = path
+  delim = "?"
+  split_idx = str_index_of split_src delim
+  query = ((if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).map (fn (pair) = pair.1)) ?? ""
+  query_val = (query.split "#").next ?? ""
+  parse_qs query_val
+
+## Runs a browser sign-in; returns the account id and address.
+def sign_in provider_key:String open_url:fn (String) -> () account_id:String -> Result[json.Json, AccountError]
+  if provider_key == "nextcloud"
+    return Err (AccountError.failed "Nextcloud signs in with its server address: use nextcloud_sign_in.")
+  let Some(p) = acct_provider provider_key else
+    return Err (AccountError.failed "Unknown acct_provider $provider_key.")
+  let Some(reg) = registration provider_key load else
+    return Err (AccountError.failed "Set up ${p.name} sign-in first (Settings > Accounts > ${p.name}).")
+  cid = py_str reg["client_id"]
+  secret = ((reg.get_opt "client_secret").map py_str) ?? ""
+  tenant = ((reg.get_opt "tenant").map py_str) ?? ""
+  bind_port: i64 = if p.storage then (STORAGE_PORT as i64) else 0
+  srv = match TcpListener.bind "127.0.0.1:$bind_port"
+    Ok(s) -> s
+    Err(e) -> return Err (AccountError.failed "Port $STORAGE_PORT is busy ($e): close what's using it and try again.")
+  match srv.set_nonblocking true
+    Err(e) -> return Err (AccountError.failed e)
+    Ok(_) -> ()
+  port = match srv.local_addr
+    Ok(a) -> a.port
+    Err(_) -> 0
+  redirect = do
+    if p.paste
+      "oob"
+    elif p.key == "microsoft"
+      "http://localhost:$port"
+    else
+      "http://127.0.0.1:$port"
+  PASTED.set None
+  my_round = (ROUND.fetch_add 1 0) + 1
+  verifier = b64url (random_bytes 36)
+  state = b64url (random_bytes 12)
+  open_url (auth_url p cid tenant redirect state verifier)
+  deadline = os_monotonic_ms + (300 * 1000)
+  mut match_result = None
+  while true
+    if os_monotonic_ms > deadline
+      return Err (AccountError.failed "Sign-in timed out.")
+    if (ROUND.load 0) != my_round
+      return Err (AccountError.new "Cancelled" "Sign-in stopped.")
+    if let Some(mut c) = PASTED.get.filter (fn (c:String) = not c.is_empty)
+      match_result = Some (c)
+      break
+    acc = srv.accept
+    if acc.is_err
+      sync.sleep_ms 200
+      continue
+    mut conn = acc.unwrap
+    _ = conn.set_nonblocking false
+    _ = conn.set_read_timeout (Some (5 * 1000))
+    _ = conn.set_write_timeout (Some (5 * 1000))
+    mut buf = [0; 8192]
+    let Ok(mut n) = conn.read buf else
+      continue
+    text = libc.bytes_to_string (buf[:n])
+    line = (text.split "\r\n").next ?? ""
+    q = request_query line
+    ok = (q.contains_key "code") and ((q.get "state") == (Some state))
+    mut body = page ok
+    _ = conn.write_all "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+    if let Some(err) = q.get "error"
+      hint = if ((p.key == "google") and (err == "access_denied")) == true then " If Google said “Access blocked”, add your address under Test users (setup step 7), then sign in again." else ""
+      formatted = ((q.get "error_description").map (fn (_x) = _x)) ?? ""
+      return Err (AccountError.failed "Sign-in was not allowed: $err $formatted$hint")
+    if (ok and true)
+      match_result = Some (q["code"])
+      break
+  code = match_result.unwrap
+  mut body = [("client_id", cid), ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirect), ("code_verifier", verifier)]
+  mut basic = None
+  if p.basic and (not secret.is_empty)
+    basic = Some (cid, secret)
+  elif not secret.is_empty
+    body.push ("client_secret", secret)
+  if p.key == "microsoft"
+    body.push ("scope", "$MS_DATA")
+  v = (post_form (provider_url p.token tenant) body basic)?
+  refresh = s v "refresh_token"
+  if refresh.is_empty
+    return Err (AccountError.failed "${p.name} gave no lasting sign-in (refresh token).")
+  email = if (p.storage) == true then "" else (who_am_i p (s v "access_token") (s v "id_token"))
+  mut scope = if (truthy (v.get_opt "scope")) == true then (py_str v["scope"]) else p.scope
+  if p.key == "microsoft"
+    scope = p.scope
+  grant = Dict { "client_id": cid, "client_secret": secret, "tenant": tenant, "scope": scope, "refresh_token": refresh, "signed_in": (trunc_i32 now) as i64 }
+  mut rec = Dict { "kind": p.key, "grants": [grant] }
+  if not email.is_empty
+    rec["email"] = email
+  target = if (account_id.is_empty) == true then None else (get_account account_id)
+  if let Some(mut target) = target.filter (fn (t:json.Json) = email.is_empty or ((s t "email").to_lower == email.to_lower))
+    tid = py_str target["id"]
+    for g in ((target.get_opt "grants").and_then (fn (_jv:json.Json) = _jv.as_array)).flatten
+      formatted_2 = ((g.get_opt "id").map py_str) ?? ""
+      secret_clear tid (Some "refresh:$formatted_2")
+    lock = STORE_LOCK
+    mut _g = lock.raw_lock
+    mut lock_held = true
+    defer
+      if lock_held
+        lock.raw_store _g
+        lock.unlock
+    mut d = load
+    for _a in accounts_mut d
+      mut a = _a
+      if ((a.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some tid)
+        a["grants"] = []
+    save_store d
+    rec["id"] = tid
+  aid = (do_save rec)?
+  Ok (Dict { "id": aid, "email": email, "scope": scope })
+
+## Nextcloud's login flow v2: its page hands over an app password.
+def nextcloud_sign_in server:String open_url:fn (String) -> () -> Result[json.Json, AccountError]
+  mut server = _ben_trim_end_matches server.trim "/"
+  if not (server.starts_with "http")
+    server = "https://$server"
+  (status, text) = (http "$server/index.php/login/v2" (Some []) [("User-Agent", "hearth")] 60)?
+  v: json.Json = ((json.try_parse text).map_err (fn (_) = AccountError.failed "That doesn't look like a Nextcloud server (it answered $status)."))?
+  helper = fn ()
+    do
+      mut k: String = "login"
+      AccountError.failed "Sign-in failed: '$k'"
+  opt_val = (v.get_opt "login").and_then (fn (_jv:json.Json) = _jv.as_str)
+  arg_val = do
+    mut k: String = "login"
+    AccountError.failed "Sign-in failed: '$k'"
+  login = (if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err arg_val)?
+  helper_2 = fn ()
+    do
+      mut k: String = "poll"
+      AccountError.failed "Sign-in failed: '$k'"
+  opt_val_2 = (v.pointer "/poll/endpoint").and_then (fn (_jv:json.Json) = _jv.as_str)
+  arg_val_2 = do
+    mut k: String = "poll"
+    AccountError.failed "Sign-in failed: '$k'"
+  endpoint = (if (opt_val_2.is_some) == true then Ok (opt_val_2.unwrap) else Err arg_val_2)?
+  helper_3 = fn ()
+    do
+      mut k: String = "poll"
+      AccountError.failed "Sign-in failed: '$k'"
+  opt_val_3 = (v.pointer "/poll/token").map py_str
+  arg_val_3 = do
+    mut k: String = "poll"
+    AccountError.failed "Sign-in failed: '$k'"
+  token = (if (opt_val_3.is_some) == true then Ok (opt_val_3.unwrap) else Err arg_val_3)?
+  open_url login
+  my_round = (ROUND.fetch_add 1 0) + 1
+  deadline = os_monotonic_ms + (600 * 1000)
+  while os_monotonic_ms < deadline
+    if (ROUND.load 0) != my_round
+      return Err (AccountError.new "Cancelled" "Sign-in stopped.")
+    sync.sleep_ms (2 * 1000)
+    (st, t) = (http endpoint (Some (urlencode [("token", token)]).into_bytes) [] 60)?
+    if st == 200
+      r: json.Json = ((json.try_parse t).map_err (fn (e) = AccountError.failed "Sign-in failed: $e"))?
+      helper_4 = fn ()
+        do
+          mut k: String = "loginName"
+          AccountError.failed "Sign-in failed: '$k'"
+      opt_val_4 = (r.get_opt "loginName").map py_str
+      arg_val_4 = do
+        mut k: String = "loginName"
+        AccountError.failed "Sign-in failed: '$k'"
+      user = (if (opt_val_4.is_some) == true then Ok (opt_val_4.unwrap) else Err arg_val_4)?
+      aid = (do_save (Dict { "kind": "nextcloud", "server": (r.get_opt "server") ?? json.null_val, "user": user, "name": "Nextcloud ($user)", "password": (r.get_opt "appPassword") ?? json.null_val }))?
+      return Ok (Dict { "id": aid, "email": user })
+  Err (AccountError.failed "Sign-in timed out.")
+
+## Mail services Settings offers: how they sign in and their servers.
+def presets -> json.Json
+  [Dict { "id": "google", "name": "Google", "how": "oauth", "detail": "Gmail, Google Calendar and Contacts" }, Dict { "id": "microsoft", "name": "Microsoft", "how": "oauth", "detail": "Outlook.com, Hotmail, Live, Microsoft 365" }, Dict { "id": "yahoo", "name": "Yahoo", "how": "oauth", "detail": "Yahoo Mail" }, Dict { "id": "aol", "name": "AOL", "how": "oauth", "detail": "AOL Mail" }, Dict { "id": "icloud", "name": "iCloud", "how": "password", "detail": "Mail, calendars and contacts; needs an app-specific password from account.apple.com", "imap": ["imap.mail.me.com", 993], "smtp": ["smtp.mail.me.com", 587], "caldav": "https://caldav.icloud.com", "carddav": "https://contacts.icloud.com", "help": "https://account.apple.com/account/manage", "username": "email" }, Dict { "id": "exchange", "name": "Microsoft Exchange", "how": "password", "detail": "Your organization's Exchange server (EWS)", "incoming": "ews" }, Dict { "id": "proton", "name": "Proton Mail", "how": "password", "detail": "Through Proton Mail Bridge running on this computer", "imap": ["127.0.0.1", 1143], "smtp": ["127.0.0.1", 1025], "help": "https://proton.me/mail/bridge" }, Dict { "id": "fastmail", "name": "Fastmail", "how": "password", "detail": "Needs an app password (Settings > Privacy & Security)", "imap": ["imap.fastmail.com", 993], "smtp": ["smtp.fastmail.com", 465], "caldav": "https://caldav.fastmail.com", "carddav": "https://carddav.fastmail.com", "help": "https://app.fastmail.com/settings/security/apppasswords" }, Dict { "id": "zoho", "name": "Zoho Mail", "how": "password", "detail": "Needs an app password if two-factor sign-in is on", "imap": ["imap.zoho.com", 993], "smtp": ["smtp.zoho.com", 465], "caldav": "https://calendar.zoho.com", "carddav": "https://contacts.zoho.com" }, Dict { "id": "gmx", "name": "GMX", "how": "password", "detail": "Turn on IMAP in GMX's settings first", "imap": ["imap.gmx.com", 993], "smtp": ["mail.gmx.com", 587] }, Dict { "id": "mailcom", "name": "mail.com", "how": "password", "detail": "Turn on IMAP in mail.com's settings first", "imap": ["imap.mail.com", 993], "smtp": ["smtp.mail.com", 587] }, Dict { "id": "yandex", "name": "Yandex Mail", "how": "password", "detail": "Needs an app password", "imap": ["imap.yandex.com", 993], "smtp": ["smtp.yandex.com", 465], "caldav": "https://caldav.yandex.ru", "carddav": "https://carddav.yandex.ru" }, Dict { "id": "mailboxorg", "name": "mailbox.org", "how": "password", "detail": "", "imap": ["imap.mailbox.org", 993], "smtp": ["smtp.mailbox.org", 465], "caldav": "https://dav.mailbox.org", "carddav": "https://dav.mailbox.org" }, Dict { "id": "posteo", "name": "Posteo", "how": "password", "detail": "", "imap": ["posteo.de", 993], "smtp": ["posteo.de", 465], "caldav": "https://posteo.de:8443", "carddav": "https://posteo.de:8843" }, Dict { "id": "other", "name": "Other mail account", "how": "password", "detail": "Any IMAP or POP mail service, CalDAV calendars and CardDAV contacts" }]
+
+## Servers from a Thunderbird autoconfig document, or None.
+def parse_autoconfig text:String -> Option[json.Json]
+  doc = (roxmltree.Document.parse text).ok?
+  helper = fn (n:roxmltree.Node, name:String) -> Option[String]
+    (n.children.find (fn (c) = c.has_tag_name name)).map (fn (c) = c.text ?? "")
+  helper_2 = fn (n:roxmltree.Node, dflt:i64) -> i64
+    arg_val = do
+      mut n: roxmltree.Node = n
+      mut name: String = "port"
+      (n.children.find (fn (c) = c.has_tag_name name)).map (fn (c) = c.text ?? "")
+    call_res = (arg_val.filter (fn (p:String) = not p.is_empty)).and_then fn (p:String)
+      parsed = p.trim.parse[i64]
+      (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+    call_res ?? dflt
+  mut out: Dict[String, String] = Dict {}
+  for s in doc.descendants.filter (fn (n) = n.has_tag_name "incomingServer")
+    t = (s.attribute "type") ?? ""
+    if ((t == "imap") or (t == "pop3")) and (not (out.contains_key "imap"))
+      out.insert "incoming" (if (t == "imap") == true then "" else "pop")
+      arg_val_2 = do
+        mut n: roxmltree.Node = s
+        mut name: String = "hostname"
+        (n.children.find (fn (c) = c.has_tag_name name)).map (fn (c) = c.text ?? "")
+      arg_val_3 = do
+        mut n: roxmltree.Node = s
+        mut dflt: i64 = 993
+        arg_val_4 = do
+          mut n: roxmltree.Node = n
+          mut name: String = "port"
+          (n.children.find (fn (c) = c.has_tag_name name)).map (fn (c) = c.text ?? "")
+        call_res_2 = (arg_val_4.filter (fn (p:String) = not p.is_empty)).and_then fn (p:String)
+          parsed_2 = p.trim.parse[json.Json]
+          (if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error").ok
+        call_res_2 ?? dflt
+      out.insert "imap" [arg_val_2, arg_val_3]
+      arg_val_5 = do
+        mut n: roxmltree.Node = s
+        mut name: String = "username"
+        (n.children.find (fn (c) = c.has_tag_name name)).map (fn (c) = c.text ?? "")
+      user = arg_val_5 ?? ""
+      out.insert "username" (if (user.contains "%EMAILADDRESS%") == true then "email" else "local")
+  for s in doc.descendants.filter (fn (n) = n.has_tag_name "outgoingServer")
+    if not (out.contains_key "smtp")
+      arg_val_6 = do
+        mut n: roxmltree.Node = s
+        mut name: String = "hostname"
+        (n.children.find (fn (c) = c.has_tag_name name)).map (fn (c) = c.text ?? "")
+      arg_val_7 = do
+        mut n: roxmltree.Node = s
+        mut dflt: i64 = 465
+        arg_val_8 = do
+          mut n: roxmltree.Node = n
+          mut name: String = "port"
+          (n.children.find (fn (c) = c.has_tag_name name)).map (fn (c) = c.text ?? "")
+        call_res_3 = (arg_val_8.filter (fn (p:String) = not p.is_empty)).and_then fn (p:String)
+          parsed_3 = p.trim.parse[json.Json]
+          (if (parsed_3.is_some) == true then Ok (parsed_3.unwrap) else Err "parse error").ok
+        call_res_3 ?? dflt
+      out.insert "smtp" [arg_val_6, arg_val_7]
+  if not (out.contains_key "imap")
+    return None
+  out.insert "ok" true
+  Some (json.empty_obj out)
+
+## Servers for an address: Thunderbird's ISPDB, then the domain's own autoconfig.
+def discover email:String -> json.Json
+  domain = ((email.rsplit "@").next ?? "").trim.to_lower
+  if domain.is_empty
+    return Dict { "ok": false, "error": "Type the whole address first." }
+  quoted: String = email.bytes.map fn (b)
+    match b
+      65..=90 | 97..=122 | 48..=57 | 95 | 46 | 45 | 126 | 47 -> b as String
+      _ -> "%${_ben_fmt_hex (b as i64) 2 true}"
+  for url in ["https://autoconfig.thunderbird.net/v1.1/$domain", "https://autoconfig.$domain/mail/config-v1.1.xml?emailaddress=$quoted"]
+    let Ok((mut st, mut text)) = http url None [] 10 else
+      continue
+    if st != 200
+      continue
+    if let Some(out) = parse_autoconfig text
+      return out
+  Dict { "ok": false, "error": "Couldn't find $domain's servers: type them in." }
+
+## An IMAP conversation (TLS on 993, plain otherwise, as imaplib did), natively over libssl.
+def _ssl_sym h:i64 name:String -> i64
+  unsafe
+    ffi.dlsym h name
+
+def _tls_connect fd:i64 host:String -> Result[i64, String]
+  mut ssl: i64 = 0
+  mut ok = false
+  unsafe
+    mut h = ffi.dlopen "libssl.so.3"
+    if h == 0
+      h = ffi.dlopen "libssl.so"
+    if h == 0
+      return Err "libssl unavailable"
+    fn_tls_method = _ssl_sym h "TLS_client_method"
+    fn_ctx_new = _ssl_sym h "SSL_CTX_new"
+    fn_ctx_free = _ssl_sym h "SSL_CTX_free"
+    fn_ctx_verify_paths = _ssl_sym h "SSL_CTX_set_default_verify_paths"
+    fn_ctx_set_verify = _ssl_sym h "SSL_CTX_set_verify"
+    fn_new = _ssl_sym h "SSL_new"
+    fn_set_fd = _ssl_sym h "SSL_set_fd"
+    fn_ctrl = _ssl_sym h "SSL_ctrl"
+    fn_set1_host = _ssl_sym h "SSL_set1_host"
+    fn_connect = _ssl_sym h "SSL_connect"
+    if fn_tls_method == 0 or fn_ctx_new == 0 or fn_new == 0 or fn_connect == 0
+      return Err "libssl symbols unavailable"
+    method = ffi.call0 fn_tls_method
+    ctx = ffi.call1 fn_ctx_new method
+    if ctx == 0
+      return Err "SSL_CTX_new failed"
+    if fn_ctx_verify_paths != 0
+      _ = ffi.call1 fn_ctx_verify_paths ctx
+    if fn_ctx_set_verify != 0
+      _ = ffi.call3 fn_ctx_set_verify ctx 1 0
+    ssl = ffi.call1 fn_new ctx
+    if fn_ctx_free != 0
+      _ = ffi.call1 fn_ctx_free ctx
+    if ssl == 0
+      return Err "SSL_new failed"
+    if fn_set_fd != 0
+      _ = ffi.call2 fn_set_fd ssl (fd as i64)
+    host_c = ffi.cstr host
+    if fn_ctrl != 0
+      _ = ffi.call4 fn_ctrl ssl 55 0 host_c
+    if fn_set1_host != 0
+      _ = ffi.call2 fn_set1_host ssl host_c
+    ffi.free host_c
+    rc = _ssl_call fn_connect ssl
+    if rc == 1
+      ok = true
+  if not ok
+    return Err "TLS handshake failed for $host"
+  Ok ssl
+
+def _ssl_call fn_ptr:i64 ssl:i64 -> i64
+  mut r: i64 = -1
+  unsafe
+    r = ffi.call1 fn_ptr ssl
+  if r < 0
+    return -1
+  r
+
+struct Imap
+  fd: i64
+  ssl: i64
+  n: u32
+
+impl Imap
+  def connect host:String port:u16 -> Result[Imap, String]
+    addr = match net.resolve_host_port host (port as i64)
+      Ok(a) -> a
+      Err(e) -> return Err e
+    tcp = ((TcpStream.connect_timeout addr (15 * 1000)).map_err (fn (e) = e))?
+    (tcp.set_read_timeout (Some (15 * 1000))).ok
+    (tcp.set_write_timeout (Some (15 * 1000))).ok
+    fd = tcp.as_raw_fd
+    mut ssl: i64 = 0
+    if port == 993
+      ssl = (_tls_connect fd host)?
+    mut c = Imap { fd: fd, ssl: ssl, n: 0 }
+    greeting = c.line?
+    if not ((greeting.starts_with "* OK") or (greeting.starts_with "* PREAUTH"))
+      return Err "unexpected greeting $greeting"
+    Ok c
+
+  def line inout self -> Result[String, String]
+    mut l = ""
+    mut got: i64 = 0
+    while true
+      if self.ssl != 0
+        mut b: i64 = -1
+        unsafe
+          mut h = ffi.dlopen "libssl.so.3"
+          if h == 0
+            h = ffi.dlopen "libssl.so"
+          fn_rd = ffi.dlsym h "SSL_read"
+          if fn_rd != 0
+            buf = ffi.alloc 1
+            rc = _proc_ssl_read fn_rd self.ssl buf 1
+            if rc == 1
+              b = ffi.read_u8 buf 0
+            ffi.free buf
+        if b < 0
+          return Err "connection closed"
+        l += str_from_byte b
+        got += 1
+        if b == 10
+          break
+      else
+        chunk = libc.read_bytes self.fd 1
+        if chunk.is_empty
+          if got == 0
+            return Err "connection closed"
+          break
+        b = chunk[0]
+        l += str_from_byte (b as i64)
+        got += 1
+        if b == 10
+          break
+    Ok (l.trim)
+  
+  def send inout self s:String -> Result[(), String]
+    data = (s + "\r\n").bytes
+    if self.ssl != 0
+      mut off: i64 = 0
+      while off < data.length
+        remain = data.length - off
+        chunk = if remain > 16384 then 16384 else remain
+        unsafe
+          mut h = ffi.dlopen "libssl.so.3"
+          if h == 0
+            h = ffi.dlopen "libssl.so"
+          fn_wr = ffi.dlsym h "SSL_write"
+          if fn_wr == 0
+            return Err "SSL_write unavailable"
+          buf = ffi.alloc chunk
+          mut i: i64 = 0
+          while i < chunk
+            ffi.write_u8 buf i (data[off + i] as i64)
+            i += 1
+          rc = _proc_ssl_write fn_wr self.ssl buf chunk
+          ffi.free buf
+          if rc <= 0
+            return Err "SSL_write failed"
+          off += rc
+      Ok ()
+    else
+      mut off: i64 = 0
+      while off < data.length
+        remain = data.length - off
+        chunk = if remain > 16384 then 16384 else remain
+        unsafe
+          buf = ffi.alloc chunk
+          mut i: i64 = 0
+          while i < chunk
+            ffi.write_u8 buf i (data[i + off] as i64)
+            i += 1
+          wrote = libc.write self.fd buf chunk
+          ffi.free buf
+          if wrote <= 0
+            return Err "write failed"
+          off += wrote
+      Ok ()
+
+  ## Runs a command; `cont` answers "+" continuation requests.
+  def command inout self cmd:String cont_in:fn (String) -> String -> Result[(), String]
+    mut cont = cont_in
+    self.n += 1
+    tag = "H${self.n}"
+    (self.send "$tag $cmd")?
+    while true
+      l = self.line?
+      if l.starts_with "+"
+        rest = l[1:]
+        answer = cont rest.trim
+        (self.send answer)?
+      elif l.starts_with "$tag "
+        rest = l[(tag.length + 1):]
+        if rest.starts_with "OK"
+          return Ok ()
+        return Err rest
+    Ok ()
+
+def _proc_ssl_read fn_rd:i64 ssl:i64 buf:i64 len:i64 -> i64
+  unsafe
+    ffi.call3 fn_rd ssl buf len
+
+def _proc_ssl_write fn_wr:i64 ssl:i64 buf:i64 len:i64 -> i64
+  unsafe
+    ffi.call3 fn_wr ssl buf len
+
+## imaplib's `_quote`.
+def imap_quote s:String -> String
+  formatted = (s.replace "\\" "\\\\").replace "\"" "\\\""
+  "\"$formatted\""
+
+def test_account aid:String -> json.Json
+  let Some(mut a) = get_account aid else
+    return Dict { "ok": false, "error": "No such account." }
+  if ((a.get_opt "kind").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some "server")
+    host = s a "host"
+    dflt = match (a.get_opt "protocol").and_then (fn (_jv:json.Json) = _jv.as_str)
+      Some("sftp") -> 22
+      Some("smb") -> 445
+      Some("webdav") -> 443
+      _ -> 0
+    port = if (truthy (a.get_opt "port")) == true then (((a.get_opt "port").and_then py_int) ?? 0) else dflt
+    r: Result[(), String] = match net.resolve_host_port host (port as i64)
+      Err(e) -> Err e
+      Ok(addr) ->
+        match TcpStream.connect_timeout addr (8 * 1000)
+          Ok(_) -> Ok ()
+          Err(e) -> Err e
+    return match r
+      Ok(()) -> Dict { "ok": true, "detail": "$host answers on port $port." }
+      Err(e) ->
+        formatted = ((a.get_opt "host").map py_str) ?? "None"
+        Dict { "ok": false, "error": "Couldn't reach $formatted: $e" }
+      _ -> panic "non-exhaustive match"
+  scrutinee = ((a.get_opt "mail").filter (fn (m:json.Json) = truthy (Some m))) ?? (Dict {})
+  if (not (truthy (scrutinee.get_opt "imap_host"))) or (((scrutinee.get_opt "incoming").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some "ews"))
+    return Dict { "ok": true, "detail": "Nothing to try here." }
+  host = py_str scrutinee["imap_host"]
+  user = ((first a ["username", "email"]).map (fn (v:json.Json) = py_str v)) ?? "None"
+  port = trunc_u16 (if (truthy (scrutinee.get_opt "imap_port")) == true then (((scrutinee.get_opt "imap_port").and_then py_int) ?? 993) else 993)
+  oauth = (acct_provider (((a.get_opt "kind").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "")).is_some
+  match Imap.connect host port
+    Err(e) ->
+      return Dict { "ok": false, "error": "Mail sign-in failed: $e" }
+    Ok(c0) ->
+      mut c = c0
+      mut res: Result[(), String] = Ok ()
+      if oauth and true
+        match access_token (py_str a["id"]) "mail"
+          Err(e) ->
+            return Dict { "ok": false, "error": e.msg }
+          Ok(tok) ->
+            auth = "user=${s a "email"}\x01auth=Bearer ${s tok "token"}\x01\x01"
+            b = encoding.STANDARD.encode auth
+            mut sent = false
+            res = c.command "AUTHENTICATE XOAUTH2" fn (_)
+              prev = sent
+              sent = true
+              if prev then "" else b
+      else
+        pw = (secret_get (py_str a["id"]) "password") ?? ""
+        res = c.command "LOGIN ${imap_quote user} ${imap_quote pw}" (fn (_) = "")
+      if res.is_ok
+        _ = c.command "LOGOUT" (fn (_) = "")
+      match res
+        Ok(_) -> return Dict { "ok": true, "detail": "Signed in to $host." }
+        Err(e) -> return Dict { "ok": false, "error": "Mail sign-in failed: $e" }
+
+
+@derive(Debug)
+enum AccErr
+  ZBus(String)
+  SignedOut(String)
+  NotAllowed(String)
+  Cancelled(String)
+  Failed(String)
+
+impl From[AccountError] for AccErr
+  def r_from e:AccountError -> AccErr
+    match e.kind
+      "SignedOut" ->
+        AccErr.SignedOut e.msg
+      "NotAllowed" ->
+        AccErr.NotAllowed e.msg
+      "Cancelled" ->
+        AccErr.Cancelled e.msg
+      _ ->
+        AccErr.Failed e.msg
+
+## The running service's connection (for Changed from anywhere).
+static mut SERVICE: Option[dbus.ZbusConn] = None
+static mut CHANGED_PENDING: sync.AtomicBool = sync.AtomicBool.new false
+def changed_soon -> ()
+  let Some(conn) = SERVICE else
+    return ()
+  if CHANGED_PENDING.swap true 0
+    return ()
+  bt = conn.bus_type
+  task = fn ()
+    sync.sleep_ms 20
+    CHANGED_PENDING.store false 0
+    dbus.emit_signal_none bt PATH IFACE "Changed"
+    ()
+  spawn task
+
+def signal name:String a:String b:String -> ()
+  if let Some(conn) = SERVICE
+    dbus.emit_signal_two_strings conn.bus_type PATH IFACE name a b
+
+## Blocking work off the bus's thread; its result or error goes back to the caller.
+def in_thread[T] f:fn () -> Result[T, AccountError] -> Result[T, AccErr]
+  r = f ()
+  r.map_err AccErr.r_from
+
+def registrations_json -> json.Json
+  d = load
+  mut out = Dict {}
+  for p in acct_providers
+    r = registration p.key d
+    saved = d["registrations"].get_opt p.key
+    helper = fn (k:String)
+      ((r.and_then (fn (r:json.Json) = r.get_opt k)).map py_str) ?? ""
+    arg_val = do
+      mut k: String = "client_id"
+      ((r.and_then (fn (r:json.Json) = r.get_opt k)).map py_str) ?? ""
+    branch_val = do
+      if saved.is_some_and (fn (s:json.Json) = truthy (s.get_opt "client_id"))
+        "saved"
+      elif r.is_some
+        "built in"
+      else
+        ""
+    out.insert p.key (Dict { "ready": r.is_some, "client_id": arg_val, "has_secret": truthy (r.and_then (fn (r:json.Json) = r.get_opt "client_secret")), "source": branch_val, "project": (saved.and_then (fn (s:json.Json) = s.get_opt "project")) ?? "", "needs_secret": p.secret, "name": p.name, "what": p.what, "paste": p.paste })
+  json.empty_obj out
+
+def save_registration acct_provider:String rec:String -> Result[(), AccountError]
+  mut r: json.Json = if rec.is_empty then json.empty_obj (Dict {}) else (json.try_parse rec).map_err (fn (e) = AccountError.failed e)?
+  lock = STORE_LOCK
+  mut _g = lock.raw_lock
+  defer
+    lock.raw_store _g
+    lock.unlock
+  mut d = load
+  if not d["registrations"].is_object
+    d.set "registrations" (json.empty_obj (Dict {}))
+  mut regs: Dict[String, json.Json] = d["registrations"].as_object ?? Dict {}
+  if not (truthy (r.get_opt "client_id"))
+    regs.remove acct_provider
+  else
+    mut old: Dict[String, json.Json] = Dict {}
+    if regs.contains_key acct_provider
+      if let Some(om) = regs[acct_provider].as_object
+        old = om
+    old_cid = ((old.get "client_id").map py_str) ?? ""
+    new_cid = ((r.get_opt "client_id").map py_str) ?? ""
+    if (not (truthy (r.get_opt "client_secret"))) and (truthy (old.get "client_secret")) and old_cid == new_cid
+      if old.contains_key "client_secret"
+        r.set "client_secret" old["client_secret"]
+    mut merged = old
+    for k in r.keys
+      merged[k] = r[k]
+    regs[acct_provider] = json.empty_obj merged
+  d.set "registrations" (json.empty_obj regs)
+  ((save_store d).map_err (fn (e) = AccountError.failed e))?
+  changed_soon
+  Ok ()
+
+struct Service
+
+impl Service
+  def list self -> Result[String, AccErr]
+    in_thread fn ()
+      d = load
+      list: Array[json.Json] = d["accounts"].as_array.flatten.map public
+      Ok "${json.from_array list}"
+
+  def password self aid:String -> Result[String, AccErr]
+    in_thread fn ()
+      let Some(a) = get_account aid else
+        return Err (AccountError.failed "No such account.")
+      helper = fn ()
+        formatted = ((a.get_opt "name").map py_str) ?? "None"
+        AccountError.failed "$formatted: the password isn't in the keyring. Type it again in Settings > Accounts."
+      opt_val = secret_get (py_str a["id"]) "password"
+      formatted_2 = ((a.get_opt "name").map py_str) ?? "None"
+      if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err (AccountError.failed "$formatted_2: the password isn't in the keyring. Type it again in Settings > Accounts.")
+
+  def access_token self aid:String purpose:String -> Result[String, AccErr]
+    in_thread fn ()
+      (access_token aid purpose).map (fn (v:json.Json) = "$v")
+
+  def save self rec:String -> Result[String, AccErr]
+    in_thread fn ()
+      v: json.Json = ((json.try_parse rec).map_err (fn (e) = AccountError.failed e))?
+      id = (do_save v)?
+      changed_soon
+      Ok id
+
+  def remove self aid:String -> Result[(), AccErr]
+    in_thread fn ()
+      (do_remove aid)?
+      changed_soon
+      Ok ()
+
+  def registrations self -> Result[String, AccErr]
+    in_thread (fn () = Ok "$registrations_json")
+
+  def save_registration self acct_provider:String rec:String -> Result[(), AccErr]
+    in_thread (fn () = save_registration acct_provider rec)
+
+  def sign_in self acct_provider:String aid:String -> String
+    session = new_id "s"
+    sess = session
+    task = fn ()
+      helper = fn (url:String)
+        browser = (env "HEARTH_ACCOUNTS_BROWSER") ?? "xdg-open"
+        mut cmd = process.Command.new browser
+        (((cmd.arg url).stdin 2).stdout 2).stderr 2
+        cmd.pre_exec (fn () = Ok ())
+        _ = cmd.spawn
+        signal "SignInOpened" sess url
+        ()
+      opener = helper
+      si_res = if acct_provider == "nextcloud" then nextcloud_sign_in aid opener else (sign_in acct_provider opener aid)
+      r_val: json.Json = match si_res
+        Ok(v) ->
+          mut vv = v
+          vv["ok"] = true
+          vv
+        Err(e) ->
+          json.empty_obj (Dict { "ok": false, "error": e.msg, "cancelled": e.kind == "Cancelled" })
+      signal "SignInDone" sess "$r_val"
+      changed_soon
+      ()
+    spawn task
+    session
+
+  def submit_code self code:String -> ()
+    submit_code code
+
+  def cancel_sign_in self -> ()
+    cancel_sign_in
+
+  def open_settings self aid:String -> bool
+    call_res = in_thread fn ()
+      pane = if (aid.is_empty) == true then "accounts" else "accounts:$aid"
+      Ok ((run_input ((process.Command.new "hearth-ipc").args ["call", "settings", "openPane", pane]) None (10 * 1000)).is_some_and (fn (pair) = pair.0))
+    call_res ?? false
+
+  def changed e:SignalEmitter -> Result[(), String]
+  def sign_in_done e:SignalEmitter session:String result:String -> Result[(), String]
+  def sign_in_opened e:SignalEmitter session:String url:String -> Result[(), String]
+
+def serve -> Result[i32, String]
+  conn = ((dbus.zbus_session?).method_timeout bus.DEFAULT_TIMEOUT)?
+  _ = (dbus.request_name_with_flags conn BUS_NAME dbus.RequestNameFlags.DoNotQueue)?
+  messages = (zbus.blocking.MessageIterator.r_from conn)?
+  SERVICE = Some conn
+  while true
+    if messages.next.is_none
+      break
+  Ok 0
+
+def out v:json.Json -> ()
+  emit v
+
+def client -> Result[dbus.ZbusConn, String]
+  bus.session_timeout (120 * 1000)
+
+## A service call; on failure prints the error and exits 1.
+def call[B] method:String body:B -> String
+  r = client.and_then fn (c:dbus.ZbusConn)
+    p = (hearth_common.proxy c BUS_NAME PATH IFACE)?
+    p.call method body
+  match r
+    Ok(v) ->
+      v
+    Err(e) ->
+      call_failed e
+
+def call_failed e:String -> ()
+  mut name = "org.freedesktop.DBus.Error.Failed"
+  mut msg = e
+  sep = str_index_of e ": "
+  if sep > 0
+    name = e[:sep]
+    msg = e[(sep + 2):]
+  if (name == "org.freedesktop.DBus.Error.ServiceUnknown") or (name == "org.freedesktop.DBus.Error.NameHasNoOwner")
+    out (Dict { "ok": false, "kind": "NotInstalled", "error": "The accounts service isn't installed yet: it comes with the next system update (rebuild NixOS), then accounts can be added here." })
+  else
+    out (Dict { "ok": false, "error": msg, "kind": (name.rsplit ".").next ?? "" })
+  process.exit 1
+  ()
+
+## A call whose reply is empty.
+def call_unit[B] method:String body:B -> ()
+  r = client.and_then fn (c:dbus.ZbusConn)
+    p = (hearth_common.proxy c BUS_NAME PATH IFACE)?
+    p.call method body
+  if let Err(e) = r
+    call_failed e
+
+def parse text:String -> json.Json
+  (json.try_parse text) ?? json.null_val
+
+def arg args:Array[String] i:i64 -> Result[String, String]
+  match (args.get i).map (fn (_x) = _x)
+    Some(val) -> Ok val
+    None -> Err "missing argument"
+
+## Listens for the service's signals named `members`.
+def signals conn:dbus.ZbusConn members:Array[String] -> Result[Array[MessageIterator], String]
+  mut out: Array[MessageIterator] = []
+  for m in members
+    rule = (((((((((zbus.MatchRule.builder.msg_type zbus.message.Type.Signal).sender BUS_NAME)?).path PATH)?).interface IFACE)?).member m)?).build
+    match zbus.blocking.MessageIterator.for_match_rule rule conn None
+      Ok(it) -> out.push it
+      Err(e) -> return Err e
+  Ok out
+
+def sign_in_cli acct_provider:String aid:String -> Result[i32, String]
+  conn = bus.session?
+  mut its = (signals conn ["SignInDone", "SignInOpened"])?
+  chan = make_chan[(bool, String, String)] 0
+  (tx, rx) = (chan, chan)
+  mut its_arr: Array[MessageIterator] = its
+  for (done_v, it_v) in [true, false].zip its_arr
+    task = fn ()
+      while true
+        match it_v.next
+          None -> break
+          Some(m) ->
+            items = m.body.items
+            if items.length >= 2
+              a_s = items[0].as_str ?? ""
+              b_s = items[1].as_str ?? ""
+              if (tx.send (done_v, a_s, b_s)).is_err
+                break
+      ()
+    spawn task
+  p = (hearth_common.proxy conn BUS_NAME PATH IFACE)?
+  session: String = (p.call "SignIn" (acct_provider, aid))?
+  while true
+    got = rx.recv
+    if got.is_none
+      break
+    tup = got.unwrap
+    done = tup.0
+    sess = tup.1
+    text = tup.2
+    if sess != session
+      continue
+    if not done
+      out (Dict { "ok": true, "opened": text })
+      continue
+    r = parse text
+    out r
+    return Ok (if (truthy (r.get_opt "ok")) == true then 0 else 1)
+  Ok 1
+
+def watch -> Result[i32, String]
+  conn = bus.session?
+  its = (signals conn ["Changed"])?
+  out (Dict { "watching": true })
+  if let Some(it) = its.get 0
+    while true
+      if it.next.is_some
+        out (Dict { "changed": true })
+  Ok 0
+
+def load_registration acct_provider:String file:String -> i32
+  helper = fn () -> Option[json.Json]
+    text = (fs.read_text file).ok?
+    v: json.Json = (json.try_parse text).ok?
+    v_val = (first v ["installed", "web"]) ?? v
+    v_val_2 = v_val.as_object?
+    mut reg = Dict { "client_id": (v_val_2.get "client_id")?, "client_secret": (v_val_2.get "client_secret") ?? "" }
+    if truthy (v_val_2.get "project_id")
+      reg["project"] = v_val_2["project_id"]
+    Some reg
+  reg = helper
+  let Some(mut reg) = reg else
+    out (Dict { "ok": false, "error": "That isn't a client file: download it again with Download JSON." })
+    return 1
+  call_unit "SaveRegistration" (acct_provider, "$reg")
+  out (Dict { "ok": true, "client_id": reg["client_id"] })
+  0
+
+const USAGE: String = "hearth-accounts: your online accounts (Settings > Accounts).\n  serve | list | save JSON|- | remove ID | registration PROVIDER JSON | sign-in PROVIDER [ID]\n  load-registration PROVIDER FILE | watch | code CODE | cancel | token ID PURPOSE | test ID\n  presets | discover EMAIL"
+pub def main args:Array[String] -> Result[i32, String]
+  args_val = args[1:]
+  cmd = (args_val.first.map (fn (_x) = _x)) ?? ""
+  match cmd
+    "serve" ->
+      return serve
+    "list" ->
+      accounts = parse (call "List" ())
+      regs = parse (call "Registrations" ())
+      out (Dict { "ok": true, "accounts": accounts, "registrations": regs })
+    "save" ->
+      rec = if (((arg args_val 1)?) == "-") == true then ((env.var "HEARTH_ACCOUNTS_INPUT") ?? "") else args_val[1]
+      out (Dict { "ok": true, "id": call "Save" rec })
+    "load-registration" ->
+      return Ok (load_registration ((arg args_val 1)?) ((arg args_val 2)?))
+    "watch" ->
+      return watch
+    "remove" ->
+      call_unit "Remove" ((arg args_val 1)?)
+      out (Dict { "ok": true })
+    "registration" ->
+      call_unit "SaveRegistration" ((arg args_val 1)?, ((args_val.get 2).map (fn (_x) = _x)) ?? "")
+      out (Dict { "ok": true })
+    "sign-in" ->
+      return sign_in_cli ((arg args_val 1)?) (((args_val.get 2).map (fn (_x) = _x)) ?? "")
+    "code" ->
+      call_unit "SubmitCode" ((arg args_val 1)?)
+      out (Dict { "ok": true })
+    "cancel" ->
+      call_unit "CancelSignIn" ()
+      out (Dict { "ok": true })
+    "token" ->
+      mut m: Dict[String, bool] = Dict {}
+      m.insert "ok" true
+      if let json.Json.Object(mut t) = parse (call "AccessToken" ((arg args_val 1)?, (arg args_val 2)?))
+        m.extend t
+      out (json.empty_obj m)
+    "password-set" ->
+      mut pw = ""
+      fs.stdin.read_to_string pw
+      rec = Dict { "id": (arg args_val 1)?, "password": pw }
+      out (Dict { "ok": true, "id": call "Save" "$rec" })
+    "test" ->
+      out (test_account ((arg args_val 1)?))
+    "presets" ->
+      out (Dict { "ok": true, "presets": presets })
+    "discover" ->
+      out (discover ((arg args_val 1)?))
+    _ ->
+      print "$USAGE"
+      return Ok 2
+  Ok 0
+

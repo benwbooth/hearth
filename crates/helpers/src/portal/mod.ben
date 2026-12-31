@@ -1,0 +1,1449 @@
+## hearth's desktop portal backend, natively over libdbus + real system data.
+import string
+import json
+import fs
+import env
+import path
+import libc
+import sync
+import process
+import crypto
+import dbus
+import zvariant
+import dconf
+import hearth_common
+import hearth_common.bus as bus
+import hearth_common.passwd as passwd
+import hearth_common.apps as apps
+import hearth_common.py as py
+import portal.gio as gio
+import portal.gvariant as gvariant
+import portal.dbusx as zdbus
+import portal.r_print as r_print
+from portal.gvariant import GV
+from hearth_common import emit
+
+const BUS_NAME: String = "org.freedesktop.impl.portal.desktop.hearth"
+const PATH: String = "/org/freedesktop/portal/desktop"
+const IMPL: String = "org.freedesktop.impl.portal."
+const PROPS: String = "org.freedesktop.DBus.Properties"
+const UI_NAME: String = "io.github.benwbooth.hearth.PortalUI"
+const UI_PATH: String = "/io/github/benwbooth/hearth/PortalUI"
+const UI_IFACE: String = UI_NAME
+const BACKEND_IFACE: String = "io.github.benwbooth.hearth.PortalBackend"
+const APPEARANCE: String = "org.freedesktop.appearance"
+const KDE_NS: String = "org.kde.kdeglobals."
+const OK: u32 = 0
+const CANCELLED: u32 = 1
+const ENDED: u32 = 2
+const USAGE: String = "hearth-portal: hearth's desktop portal backend\n  hearth-portal serve   the backend (D-Bus activated; runs without hearth)\n  hearth-portal ui      hearth's relay for the dialogs\nOptions: --name NAME serves another bus name (tests).\nEnv: HEARTH_PORTAL_STATE overrides the appearance file (tests)."
+
+pub def log msg:String -> ()
+  eprint "hearth-portal: $msg"
+
+## GVariant text ("'Adwaita'", "uint32 24") as a zvariant value (dconf-write).
+pub def gvariant_value text:String -> Option[zvariant.Value]
+  match gvariant.parse text
+    None -> None
+    Some(gv) -> gv.to_dbus()
+
+enum AppVal
+  U(u32)
+  Rgb(Array[f64])
+
+def appval_z v:AppVal -> zvariant.Value
+  match v
+    AppVal.U(n) -> zvariant.Value.U32 n
+    AppVal.Rgb(c) -> zvariant.Value.Structure [zvariant.Value.F64 c[0], zvariant.Value.F64 c[1], zvariant.Value.F64 c[2]]
+
+enum Ev
+  Answer(Option[Dict[String, json.Json]])
+  Closed
+
+@derive(Debug)
+struct NoteBack
+  app_id: String
+  nid: String
+  keys: Dict[String, (String, Option[json.Json])]
+
+struct Core
+  raw: i64
+  dconf: Mutex[Dict[String, Dict[String, GV]]]
+  state: Mutex[Dict[String, json.Json]]
+  kde: Mutex[Dict[String, Dict[String, String]]]
+  lockdown_last: Mutex[Array[(String, bool)]]
+  pending: Mutex[Dict[i64, Channel[Ev]]]
+  handles: Mutex[Dict[String, i64]]
+  ui_ids: Mutex[i64]
+  ui_owner: Mutex[String]
+  notes: Mutex[Dict[String, u64]]
+  notes_back: Mutex[Dict[u64, NoteBack]]
+  print_tokens: Mutex[Dict[u64, r_print.Job]]
+  print_ids: Mutex[u64]
+
+struct User
+  id: String
+  name: String
+  image: String
+
+def json_str v:json.Json -> String
+  v.as_str ?? ""
+
+def json_int v:json.Json -> Option[i64]
+  if let Some(b) = v.as_bool
+    return Some (if b then 1 else 0)
+  if let Some(i) = v.as_i64
+    return Some i
+  if let Some(f) = v.as_f64
+    return Some (trunc_i64 f)
+  if let Some(s) = v.as_str
+    return s.trim.replace "_" "" .parse[i64]
+  None
+
+def json_truth v:json.Json -> bool
+  if v.is_null
+    return false
+  if let Some(b) = v.as_bool
+    return b
+  if let Some(i) = v.as_i64
+    return i != 0
+  if let Some(f) = v.as_f64
+    return f != 0.0
+  if let Some(s) = v.as_str
+    return not s.is_empty
+  if let Some(a) = v.as_array
+    return not a.is_empty
+  if let Some(o) = v.as_object
+    return not o.keys.is_empty
+  true
+
+def get_or o:Dict[String, json.Json] k:String d:json.Json -> json.Json
+  o.get k ?? d
+
+def json_to_zvalue v:json.Json -> zvariant.Value
+  if v.is_null
+    return zvariant.Value.Str ""
+  if let Some(b) = v.as_bool
+    return zvariant.Value.Bool b
+  if let Some(i) = v.as_i64
+    return zvariant.Value.I64 i
+  if let Some(f) = v.as_f64
+    return zvariant.Value.F64 f
+  if let Some(s) = v.as_str
+    return zvariant.Value.Str s
+  if let Some(arr) = v.as_array
+    mut items: Array[zvariant.Value] = []
+    mut sig = "s"
+    for x in arr
+      zv = json_to_zvalue x
+      if items.is_empty
+        sig = zv.signature
+      items.push zv
+    return zvariant.Value.Array (zvariant.Array { sig: sig, items: items })
+  if let Some(o) = v.as_object
+    mut pairs: Array[(zvariant.Value, zvariant.Value)] = []
+    for k in o.keys
+      pairs.push (zvariant.Value.Str k, zvariant.Value.Value (json_to_zvalue o[k]))
+    return zvariant.Value.Dict (zvariant.DictVal { sig: "a{sv}", pairs: pairs })
+  zvariant.Value.Str ""
+
+def z_dict_sv pairs:Array[(String, zvariant.Value)] -> zvariant.Value
+  mut ps: Array[(zvariant.Value, zvariant.Value)] = []
+  for kv in pairs
+    ps.push (zvariant.Value.Str kv.0, zvariant.Value.Value kv.1)
+  zvariant.Value.Dict (zvariant.DictVal { sig: "a{sv}", pairs: ps })
+
+def z_dict_raw_sv pairs:Array[(String, zvariant.Value)] -> zvariant.Value
+  mut ps: Array[(zvariant.Value, zvariant.Value)] = []
+  for kv in pairs
+    ps.push (zvariant.Value.Str kv.0, kv.1)
+  zvariant.Value.Dict (zvariant.DictVal { sig: "a{sv}", pairs: ps })
+
+def z_dict_ss pairs:Array[(String, String)] -> zvariant.Value
+  mut ps: Array[(zvariant.Value, zvariant.Value)] = []
+  for kv in pairs
+    ps.push (zvariant.Value.Str kv.0, zvariant.Value.Str kv.1)
+  zvariant.Value.Dict (zvariant.DictVal { sig: "a{ss}", pairs: ps })
+
+def z_empty_array sig:String -> zvariant.Value
+  zvariant.Value.Array (zvariant.Array { sig: sig, items: [] })
+
+def state_file -> Path
+  match hearth_common.env "HEARTH_PORTAL_STATE"
+    Some(p) -> Path p
+    None -> (hearth_common.state_home.join "hearth").join "appearance.json"
+
+def kdeglobals_file -> Path
+  hearth_common.config_home.join "kdeglobals"
+
+def hex_to_rgb text:String -> Option[Array[f64]]
+  mut t = text.trim
+  if t.starts_with "#"
+    t = t[1:]
+  if t.length == 8
+    t = t[2:]
+  if t.length != 6
+    return None
+  mut out: Array[f64] = []
+  mut i = 0
+  while i < 6
+    hex = t[i:i + 2]
+    mut v: i64 = 0
+    for ch in hex
+      b = str_byte_at ch 0
+      mut d = -1
+      if b >= 48 and b <= 57
+        d = b - 48
+      elif b >= 65 and b <= 70
+        d = b - 55
+      elif b >= 97 and b <= 102
+        d = b - 87
+      if d < 0
+        return None
+      v = (v * 16) + d
+    out.push ((v as f64) / 255.0)
+    i += 2
+  Some out
+
+def read_state -> Dict[String, json.Json]
+  mut d: Dict[String, json.Json] = Dict {}
+  match fs.read_text (state_file.to_string)
+    Ok(t) ->
+      match json.try_parse t
+        Ok(v) ->
+          if let Some(o) = v.as_object
+            d = o
+        Err(_) -> ()
+    Err(_) -> ()
+  d
+
+def read_kdeglobals -> Dict[String, Dict[String, String]]
+  mut groups: Dict[String, Dict[String, String]] = Dict {}
+  text = match fs.read_text (kdeglobals_file.to_string)
+    Ok(t) -> t
+    Err(_) -> ""
+  if text.is_empty
+    return groups
+  mut cur = ""
+  for line0 in text.split "\n"
+    line = line0.trim
+    if line.starts_with "[" and line.ends_with "]" and line.length >= 2
+      g = line[1:(line.length - 1)].replace "][" "\x1d"
+      groups[g] = Dict {}
+      cur = g
+    elif not cur.is_empty and not line.starts_with "#"
+      eq = str_index_of line "="
+      if eq > 0
+        k = line[0:eq].trim
+        v = line[(eq + 1):]
+        groups[cur][k] = v
+  groups
+
+def dconf_dump -> Dict[String, Dict[String, GV]]
+  mut out: Dict[String, Dict[String, GV]] = Dict {}
+  for kv in dconf.dump "/org/gnome/"
+    path = kv.0
+    if not path.starts_with "/org/gnome/"
+      continue
+    rel = path[11:]
+    sp = str_rfind rel "/"
+    mut dir = ""
+    mut key = rel
+    if sp >= 0
+      dir = rel[0:sp]
+      key = rel[(sp + 1):]
+    ns = if dir.is_empty then "org.gnome" else "org.gnome.${dir.replace "/" "."}"
+    if let Some(gv) = GV.from_zvariant kv.1
+      if not out.contains_key ns
+        out[ns] = Dict {}
+      out[ns][key] = gv
+  out
+
+def dconf_bool d:Dict[String, Dict[String, GV]] ns:String key:String def_val:bool -> bool
+  if not d.contains_key ns
+    return def_val
+  if not d[ns].contains_key key
+    return def_val
+  d[ns][key].truthy
+
+def appearance_from state:Dict[String, json.Json] d:Dict[String, Dict[String, GV]] -> Array[(String, AppVal)]
+  mut mode = ""
+  if let Some(mv) = state.get "mode"
+    if let Some(ms) = mv.as_str
+      if ms == "dark" or ms == "light"
+        mode = ms
+  if mode.is_empty and d.contains_key "org.gnome.desktop.interface"
+    if d["org.gnome.desktop.interface"].contains_key "color-scheme"
+      cs = d["org.gnome.desktop.interface"]["color-scheme"].as_str ?? ""
+      if cs == "prefer-dark"
+        mode = "dark"
+      elif cs == "prefer-light"
+        mode = "light"
+  mut code: u32 = 0
+  if mode == "dark"
+    code = 1
+  elif mode == "light"
+    code = 2
+  mut out: Array[(String, AppVal)] = [("color-scheme", AppVal.U code)]
+  if let Some(av) = state.get "accent"
+    if let Some(as_s) = av.as_str
+      match hex_to_rgb as_s
+        Some(rgb) -> out.push ("accent-color", AppVal.Rgb rgb)
+        None -> ()
+  mut contrast: u32 = 0
+  if let Some(cv) = state.get "contrast"
+    if json_truth cv
+      contrast = 1
+  out.push ("contrast", AppVal.U contrast)
+  anim = dconf_bool d "org.gnome.desktop.interface" "enable-animations" true
+  mut reduced = not anim
+  if let Some(rv) = state.get "reducedMotion"
+    if json_truth rv
+      reduced = true
+  out.push ("reduced-motion", AppVal.U (if reduced then 1 else 0))
+  out
+
+def lockdown_from d:Dict[String, Dict[String, GV]] -> Array[(String, bool)]
+  lk = "org.gnome.desktop.lockdown"
+  pv = "org.gnome.desktop.privacy"
+  [("disable-printing", dconf_bool d lk "disable-printing" false), ("disable-save-to-disk", dconf_bool d lk "disable-save-to-disk" false), ("disable-application-handlers", dconf_bool d lk "disable-application-handlers" false), ("disable-location", not (dconf_bool d "org.gnome.system.location" "enabled" true)), ("disable-camera", dconf_bool d pv "disable-camera" false), ("disable-microphone", dconf_bool d pv "disable-microphone" false), ("disable-sound-output", dconf_bool d pv "disable-sound-output" false)]
+
+def core_namespaces core:Core -> Dict[String, Dict[String, zvariant.Value]]
+  mut out: Dict[String, Dict[String, zvariant.Value]] = Dict {}
+  st = core.state.with_lock (fn (x:Dict[String, json.Json]) = x)
+  dc = core.dconf.with_lock (fn (x:Dict[String, Dict[String, GV]]) = x)
+  kd = core.kde.with_lock (fn (x:Dict[String, Dict[String, String]]) = x)
+  mut app: Dict[String, zvariant.Value] = Dict {}
+  for kv in appearance_from st dc
+    app[kv.0] = appval_z kv.1
+  out[APPEARANCE] = app
+  for g in kd.keys
+    mut m: Dict[String, zvariant.Value] = Dict {}
+    for k in kd[g].keys
+      m[k] = zvariant.Value.Str (kd[g][k] ?? "")
+    out["$KDE_NS$g"] = m
+  for ns in dc.keys
+    mut m: Dict[String, zvariant.Value] = Dict {}
+    for k in dc[ns].keys
+      match dc[ns][k].to_dbus_slot()
+        Some(zv) -> m[k] = zv
+        None -> ()
+    out[ns] = m
+  out
+
+def setting_changed core:Core ns:String key:String value:zvariant.Value -> ()
+  _ = zdbus.emit_signal core.raw PATH "$IMPL Settings" "SettingChanged" [zvariant.Value.Str ns, zvariant.Value.Str key, zvariant.Value.Value value]
+
+def wanted ns:String patterns:Array[String] -> bool
+  if patterns.is_empty
+    return true
+  for p in patterns
+    if p.is_empty or p == ns
+      return true
+    if p.ends_with "*" and ns.starts_with (p[0:(p.length - 1)])
+      return true
+  false
+
+def send_reply raw:i64 ptr:i64 vals:Array[zvariant.Value] -> ()
+  _ = zdbus.send_reply_values raw ptr vals
+
+def send_err raw:i64 ptr:i64 name:String msg:String -> ()
+  _ = dbus.raw_send_error raw ptr name msg
+
+def ui_send core:Core method:String vals:Array[zvariant.Value] -> bool
+  owner = core.ui_owner.with_lock (fn (x:String) = x)
+  if owner.is_empty
+    return false
+  mut msg = dbus.new_method_call owner UI_PATH UI_IFACE method
+  if msg.ptr == 0
+    return false
+  mut it = dbus.iter_init_append msg
+  for v in vals
+    _ = zdbus.append_zvariant it v
+  it.free
+  dbus.raw_send_new_msg core.raw msg
+
+def ui_dismiss core:Core rid:i64 -> ()
+  _ = ui_send core "Dismiss" [zvariant.Value.I32 (trunc_i32 rid)]
+
+def ask_ui core:Core handle:String kind:String payload:Dict[String, json.Json] -> Option[(bool, Dict[String, json.Json])]
+  owner = core.ui_owner.with_lock (fn (x:String) = x)
+  if owner.is_empty
+    return None
+  mut rid: i64 = 0
+  mtx = core.ui_ids
+  mut g = mtx.raw_lock
+  g += 1
+  rid = g
+  mtx.raw_store g
+  mtx.unlock
+  ch = make_chan[Ev] 0
+  (tx, rx) = (ch, ch)
+  core.pending.with_lock (fn (m:Dict[i64, Channel[Ev]]) = m.insert rid tx)
+  core.handles.with_lock (fn (m:Dict[String, i64]) = m.insert handle rid)
+  mut msg = payload
+  msg["id"] = json.empty_obj rid
+  msg["type"] = json.empty_obj kind
+  text = py.dumps (json.empty_obj msg)
+  _ = ui_send core "Show" [zvariant.Value.Str text]
+  mut result: Option[(bool, Dict[String, json.Json])] = None
+  rcv = rx.recv
+  core.pending.with_lock (fn (m:Dict[i64, Channel[Ev]]) = m.remove rid)
+  core.handles.with_lock (fn (m:Dict[String, i64]) = m.remove handle)
+  if rcv.is_some
+    match rcv.unwrap
+      Ev.Closed ->
+        ui_dismiss core rid
+        result = None
+      Ev.Answer(ans_opt) ->
+        if ans_opt.is_none
+          result = None
+        else
+          ans = ans_opt.unwrap
+          resp = json_int (get_or ans "response" (json.empty_obj 2)) ?? 2
+          if resp != 0
+            result = Some (false, ans)
+          else
+            result = Some (true, ans)
+  result
+
+def icon_from_serialized v:json.Json cache_dir:Path -> String
+  if let Some(s) = v.as_str
+    return s
+  if let Some(a) = v.as_array
+    if a.length == 2
+      mut kind = ""
+      if let Some(ks) = a[0].as_str
+        kind = ks
+      data = a[1]
+      if kind == "themed"
+        if let Some(s) = data.as_str
+          if not s.is_empty
+            return s
+        if let Some(da) = data.as_array
+          if not da.is_empty
+            return json_str da[0]
+      elif kind == "file"
+        if let Some(uri) = data.as_str
+          if let Some(p) = gio.uri_path uri
+            return p
+      elif kind == "bytes"
+        if let Some(da) = data.as_array
+          mut bytes: Array[u8] = []
+          for x in da
+            if let Some(n) = x.as_i64
+              bytes.push (trunc_u8 n)
+          mut d: String = ""
+          for b in crypto.sha1_bytes bytes
+            d += "${_hex2 (b as i64)}"
+          p = cache_dir.join (d[0:16])
+          _ = fs.mkdir_p cache_dir
+          if not p.exists
+            _ = fs.write_bytes p bytes
+          return p.to_string
+  ""
+
+def _hex2 v:i64 -> String
+  digits = "0123456789abcdef"
+  r0 = str_byte_at digits ((v >> 4) & 15)
+  r1 = str_byte_at digits (v & 15)
+  str_from_byte r0 + str_from_byte r1
+
+def portal_runtime_dir part:String -> Path
+  base = match hearth_common.env "XDG_RUNTIME_DIR"
+    Some(p) -> Path p
+    None -> Path "/tmp"
+  (base.join "hearth-portal").join part
+
+def type_name ctype:String -> String
+  if ctype.is_empty
+    return ""
+  if ctype.starts_with "x-scheme-handler/"
+    return "${ctype[19:]} link"
+  gio.content_type_description ctype
+
+def target_name target:String -> String
+  if target.is_empty
+    return ""
+  (scheme, netloc, path) = gio.urlsplit target
+  if not scheme.is_empty and scheme != "file" and not netloc.is_empty
+    return netloc
+  p = gio.unquote (if scheme == "file" then path else target)
+  mut p2 = p
+  while p2.ends_with "/"
+    p2 = p2[0:(p2.length - 1)]
+  (p2.rsplit "/").next ?? ""
+
+def choice_list choices:Array[String] -> Array[json.Json]
+  mut out: Array[json.Json] = []
+  for c in choices
+    match gio.app_info c
+      None -> ()
+      Some(info) ->
+        d = info.display_name
+        name = if d.is_empty then info.name else d
+        out.push (json.empty_obj (Dict { "id": c, "name": name, "icon": info.icon, "comment": info.description }))
+  mut names: Array[String] = []
+  for a in out
+    names.push (a["name"].as_str ?? "")
+  for a in out
+    mut idx = 0
+    mut count = 0
+    while idx < names.length
+      if names[idx] == (a["name"].as_str ?? "")
+        count += 1
+      idx += 1
+    if count > 1
+      c = a["comment"].as_str ?? ""
+      id = a["id"].as_str ?? ""
+      a["comment"] = json.empty_obj (if c.is_empty then id else "$c · $id")
+  out
+
+def user_info -> User
+  uid = passwd.uid
+  pw_opt = passwd.by_uid uid
+  mut pw_name = ""
+  mut name = ""
+  match pw_opt
+    Some(e) ->
+      pw_name = e.name
+      name = (e.gecos.split ",").next ?? ""
+    None -> ()
+  mut image = ""
+  # AccountsService for the full name / icon, if running.
+  mut apath = ""
+  match dbus.call_method_json 1 "org.freedesktop.Accounts" "/org/freedesktop/Accounts" "org.freedesktop.Accounts" "FindUserByName" [json.empty_obj pw_name] 3000
+    Ok(v) -> apath = json_str v
+    Err(_) -> ()
+  if not apath.is_empty
+    match dbus.call_method_json 1 "org.freedesktop.Accounts" apath PROPS "GetAll" [json.empty_obj "org.freedesktop.Accounts.User"] 3000
+      Ok(all) ->
+        if let Some(o) = all.as_object
+          if let Some(rn) = o.get "RealName"
+            rs = json_str rn
+            if not rs.is_empty
+              name = rs
+          if let Some(ic) = o.get "IconFile"
+            is = json_str ic
+            if not is.is_empty and fs.path_exists is
+              image = is
+      Err(_) -> ()
+  if image.is_empty
+    for f in [".face", ".face.icon"]
+      p = (hearth_common.home.join f).to_string
+      if fs.path_exists p
+        image = p
+        break
+  if name.is_empty
+    name = pw_name
+  User { id: pw_name, name: name, image: image }
+
+def str_list opts:Dict[String, json.Json] k:String -> Array[String]
+  mut out: Array[String] = []
+  if let Some(v) = opts.get k
+    if let Some(a) = v.as_array
+      for x in a
+        out.push (py.str x)
+  out
+
+def mailto_uri o:Dict[String, json.Json] -> String
+  mut to = str_list o "addresses"
+  if let Some(a) = o.get "address"
+    if json_truth a
+      mut tmp: Array[String] = [py.str a]
+      for x in to
+        tmp.push x
+      to = tmp
+  mut params: Array[String] = []
+  for k in ["cc", "bcc"]
+    if o.contains_key k and json_truth o[k]
+      params.push "$k=${gio.quote (str_list o k).join "," ""}"
+  for k in ["subject", "body"]
+    if o.contains_key k and json_truth o[k]
+      params.push "$k=${gio.quote (py.str o[k]) ""}"
+  for a in str_list o "attachments"
+    params.push "attach=${gio.quote a ""}"
+  mut uris: Array[String] = []
+  for a in to
+    uris.push (gio.quote a "@")
+  mut uri = "mailto:${uris.join ","}"
+  if not params.is_empty
+    uri += "?" + (params.join "&")
+  uri
+
+def open_mailto uri:String -> bool
+  (default_app, apps_list) = apps.apps_for "x-scheme-handler/mailto"
+  mut chosen = ""
+  for a in apps_list
+    if a.to_lower.contains "almanac"
+      chosen = a
+      break
+  if chosen.is_empty
+    chosen = default_app ?? ""
+  if chosen.is_empty and not apps_list.is_empty
+    chosen = apps_list[0]
+  if chosen.is_empty
+    log "no mail app for $uri"
+    return false
+  match apps.launch chosen [uri]
+    Ok(_) -> true
+    Err(e) ->
+      log "launch: $e"
+      false
+
+def ev_remove pending:Mutex[Dict[i64, Channel[Ev]]] rid:i64 -> ()
+  pending.with_lock (fn (m:Dict[i64, Channel[Ev]]) = m.remove rid)
+
+def do_notify core:Core app_id:String id:String n:Dict[String, json.Json] -> Result[(), String]
+  mut actions: Array[String] = []
+  mut keys: Dict[String, (String, Option[json.Json])] = Dict {}
+  if let Some(a) = n.get "default-action"
+    keys["default"] = (json_str a, n.get "default-action-target")
+    actions.push "default"
+    actions.push ""
+  if let Some(bv) = n.get "buttons"
+    if let Some(barr) = bv.as_array
+      mut i = 0
+      while i < barr.length
+        b = barr[i]
+        mut action = ""
+        mut label = ""
+        mut target: Option[json.Json] = None
+        if let Some(bo) = b.as_object
+          if let Some(av) = bo.get "action"
+            action = json_str av
+          if let Some(lv) = bo.get "label"
+            label = json_str lv
+          if let Some(tv) = bo.get "target"
+            target = Some tv
+        elif let Some(ba) = b.as_array
+          if ba.length >= 2
+            label = json_str ba[0]
+            action = json_str ba[1]
+            if ba.length >= 3
+              target = Some ba[2]
+        if not action.is_empty
+          k = "button-$i"
+          keys[k] = (action, target)
+          actions.push k
+          actions.push (if label.is_empty then action else label)
+        i += 1
+  mut icon = ""
+  if let Some(iv) = n.get "icon"
+    icon = icon_from_serialized iv (portal_runtime_dir "icons")
+  aid = app_id
+  label = if aid.is_empty then "An app" else gio.app_label aid
+  title = json_str (get_or n "title" (json.empty_obj ""))
+  body_raw = json_str (get_or n "body" (json.empty_obj ""))
+  mut body = ""
+  if let Some(mb) = n.get "markup-body"
+    body = json_str mb
+  else
+    body = gio.markup_escape body_raw
+  prio = json_str (get_or n "priority" (json.empty_obj "normal"))
+  mut urgency: u8 = 1
+  if prio == "low"
+    urgency = 0
+  elif prio == "urgent"
+    urgency = 2
+  mut hint_pairs: Array[(zvariant.Value, zvariant.Value)] = []
+  if not app_id.is_empty
+    hint_pairs.push (zvariant.Value.Str "desktop-entry", zvariant.Value.Value (zvariant.Value.Str app_id))
+  hint_pairs.push (zvariant.Value.Str "urgency", zvariant.Value.Value (zvariant.Value.U8 urgency))
+  if icon.starts_with "/"
+    hint_pairs.push (zvariant.Value.Str "image-path", zvariant.Value.Value (zvariant.Value.Str icon))
+  if let Some(cv) = n.get "category"
+    hint_pairs.push (zvariant.Value.Str "category", zvariant.Value.Value (zvariant.Value.Str (json_str cv)))
+  hints = zvariant.Value.Dict (zvariant.DictVal { sig: "a{sv}", pairs: hint_pairs })
+  app_icon = if not icon.is_empty and not icon.starts_with "/" then icon else gio.app_icon (gio.app_info app_id)
+  mut replaces: u64 = 0
+  key = "$app_id\x1f$id"
+  # build Notify
+  mut msg = dbus.new_method_call "org.freedesktop.Notifications" "/org/freedesktop/Notifications" "org.freedesktop.Notifications" "Notify"
+  if msg.ptr == 0
+    return Err "cannot build Notify"
+  mut it = dbus.iter_init_append msg
+  vals: Array[zvariant.Value] = [zvariant.Value.Str label, zvariant.Value.U32 (trunc_u32 replaces), zvariant.Value.Str app_icon, zvariant.Value.Str title, zvariant.Value.Str body, zvariant.Value.Array (zvariant.Array { sig: "s", items: actions.map (fn (x:String) = zvariant.Value.Str x) }), hints, zvariant.Value.I32 (-1)]
+  for v in vals
+    _ = zdbus.append_zvariant it v
+  it.free
+  rep = dbus.call_constructed_json 0 msg 5000
+  if rep.is_err
+    return Err rep.unwrap_err
+  fid_i = json_int rep.unwrap ?? 0
+  if fid_i <= 0
+    return Err "Notify failed"
+  fid = trunc_u64 fid_i
+  core.notes.with_lock (fn (m:Dict[String, u64]) = m.insert key fid)
+  core.notes_back.with_lock (fn (m:Dict[u64, NoteBack]) = m.insert fid (NoteBack { app_id: app_id, nid: id, keys: keys }))
+  Ok ()
+
+def note_action core:Core fid:u64 key:String -> ()
+  mut back: Option[NoteBack] = core.notes_back.with_lock (fn (m:Dict[u64, NoteBack]) = m.get fid)
+  if back.is_none
+    return ()
+  b = back.unwrap
+  if not b.keys.contains_key key
+    return ()
+  entry = b.keys[key]
+  action = entry.0
+  target = entry.1
+  mut params: Array[zvariant.Value] = []
+  if target.is_some
+    tv = target.unwrap
+    if let Some(ta) = tv.as_array
+      for x in ta
+        params.push (zvariant.Value.Value (json_to_zvalue x))
+    else
+      params.push (zvariant.Value.Value (json_to_zvalue tv))
+  _ = zdbus.emit_signal core.raw PATH "$IMPL Notification" "ActionInvoked" [zvariant.Value.Str b.app_id, zvariant.Value.Str b.nid, zvariant.Value.Str action, zvariant.Value.Array (zvariant.Array { sig: "v", items: params })]
+
+def note_closed core:Core fid:u64 -> ()
+  mut key = ""
+  mut found = false
+  mtx = core.notes_back
+  mut g = mtx.raw_lock
+  if let Some(b) = g.get fid
+    key = "${b.app_id}\x1fb.nid"
+    found = true
+  _ = g.remove fid
+  mtx.raw_store g
+  mtx.unlock
+  if found
+    nm = core.notes
+    mut ng = nm.raw_lock
+    _ = ng.remove key
+    nm.raw_store ng
+    nm.unlock
+
+def watch_fdo core:Core -> ()
+  _ = dbus.add_match 0 "type='signal',sender='org.freedesktop.Notifications',path='/org/freedesktop/Notifications',interface='org.freedesktop.Notifications',member='ActionInvoked'"
+  _ = dbus.add_match 0 "type='signal',sender='org.freedesktop.Notifications',path='/org/freedesktop/Notifications',interface='org.freedesktop.Notifications',member='NotificationClosed'"
+  while true
+    match dbus.poll_signal 0 1000
+      Some(sig) ->
+        if sig.member == "ActionInvoked" and sig.json_args.length >= 2
+          fid = trunc_u64 (json_int sig.json_args[0] ?? 0)
+          key = json_str sig.json_args[1]
+          note_action core fid key
+        elif sig.member == "NotificationClosed" and sig.json_args.length >= 1
+          fid = trunc_u64 (json_int sig.json_args[0] ?? 0)
+          note_closed core fid
+      None -> ()
+
+def reload_dconf core:Core -> ()
+  new_d = dconf_dump()
+  old_d = core.dconf.with_lock (fn (x:Dict[String, Dict[String, GV]]) = x)
+  for ns in new_d.keys
+    for k in new_d[ns].keys
+      mut changed = true
+      if old_d.contains_key ns and old_d[ns].contains_key k
+        if old_d[ns][k] == new_d[ns][k]
+          changed = false
+      if changed
+        if let Some(zv) = new_d[ns][k].to_dbus_slot()
+          setting_changed core ns k zv
+        if ns == "org.gnome.desktop.interface" and (k == "color-scheme" or k == "enable-animations")
+          st = core.state.with_lock (fn (x:Dict[String, json.Json]) = x)
+          for ap in appearance_from st new_d
+            if ap.0 == "color-scheme" or ap.0 == "reduced-motion"
+              _ = zdbus.emit_signal core.raw PATH "$IMPL Settings" "SettingChanged" [zvariant.Value.Str APPEARANCE, zvariant.Value.Str ap.0, zvariant.Value.Value (appval_z ap.1)]
+        old_lock = core.lockdown_last.with_lock (fn (x:Array[(String, bool)]) = x)
+        now_lock = lockdown_from new_d
+        mut changed_pairs: Array[(String, zvariant.Value)] = []
+        for kv in now_lock
+          mut differ = true
+          for oldkv in old_lock
+            if oldkv.0 == kv.0 and oldkv.1 == kv.1
+              differ = false
+          if differ
+            changed_pairs.push (kv.0, zvariant.Value.Bool kv.1)
+        if not changed_pairs.is_empty
+          _ = zdbus.emit_signal core.raw PATH PROPS "PropertiesChanged" [zvariant.Value.Str "$IMPL Lockdown", z_dict_raw_sv (changed_pairs.map (fn (kv:(String, zvariant.Value)) = (kv.0, zvariant.Value.Value kv.1))), z_empty_array "s"]
+        lmx = core.lockdown_last
+        mut lg = lmx.raw_lock
+        lmx.raw_store now_lock
+        lmx.unlock
+  mtx = core.dconf
+  mut g = mtx.raw_lock
+  mtx.raw_store new_d
+  mtx.unlock
+
+def watch_state core:Core -> ()
+  mut prev_text = match fs.read_text (state_file.to_string)
+    Ok(t) -> t
+    Err(_) -> ""
+  mut prev_kde = match fs.read_text (kdeglobals_file.to_string)
+    Ok(t) -> t
+    Err(_) -> ""
+  while true
+    sync.sleep_ms 700
+    cur_text = match fs.read_text (state_file.to_string)
+      Ok(t) -> t
+      Err(_) -> ""
+    if cur_text != prev_text
+      prev_text = cur_text
+      old_st = core.state.with_lock (fn (x:Dict[String, json.Json]) = x)
+      new_st = read_state()
+      dc = core.dconf.with_lock (fn (x:Dict[String, Dict[String, GV]]) = x)
+      old_app = appearance_from old_st dc
+      for kv in appearance_from new_st dc
+        mut old_v: Option[AppVal] = None
+        for okv in old_app
+          if okv.0 == kv.0
+            old_v = Some okv.1
+        mut same = false
+        match old_v
+          Some(ov) ->
+            match ov
+              AppVal.U(a) ->
+                match kv.1
+                  AppVal.U(b) -> same = a == b
+                  _ -> ()
+              AppVal.Rgb(a) ->
+                match kv.1
+                  AppVal.Rgb(b) -> same = a == b
+                  _ -> ()
+          None -> ()
+        if not same
+          _ = zdbus.emit_signal core.raw PATH "$IMPL Settings" "SettingChanged" [zvariant.Value.Str APPEARANCE, zvariant.Value.Str kv.0, zvariant.Value.Value (appval_z kv.1)]
+      mtx = core.state
+      mut g = mtx.raw_lock
+      mtx.raw_store new_st
+      mtx.unlock
+    cur_kde = match fs.read_text (kdeglobals_file.to_string)
+      Ok(t) -> t
+      Err(_) -> ""
+    if cur_kde != prev_kde
+      prev_kde = cur_kde
+      old_kd = core.kde.with_lock (fn (x:Dict[String, Dict[String, String]]) = x)
+      new_kd = read_kdeglobals()
+      for g in new_kd.keys
+        for k in new_kd[g].keys
+          mut same = false
+          if old_kd.contains_key g and old_kd[g].contains_key k
+            if old_kd[g][k] == new_kd[g][k]
+              same = true
+          if not same
+            setting_changed core "$KDE_NS$g" k (zvariant.Value.Str (new_kd[g][k] ?? ""))
+      mtx = core.kde
+      mut g2 = mtx.raw_lock
+      mtx.raw_store new_kd
+      mtx.unlock
+
+def watch_ui core:Core -> ()
+  raw2 = dbus.raw_connect 0
+  if raw2 == 0
+    return ()
+  _ = dbus.raw_add_match raw2 "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='$UI_NAME'"
+  mut owner = ""
+  match dbus.raw_call_json raw2 "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "GetNameOwner" [json.empty_obj UI_NAME] 3000
+    Ok(v) -> owner = json_str v
+    Err(_) -> owner = ""
+  mtx = core.ui_owner
+  mut g = mtx.raw_lock
+  mtx.raw_store owner
+  mtx.unlock
+  while true
+    match dbus.raw_next_message raw2 1000
+      None -> ()
+      Some ptr ->
+        if dbus.raw_msg_type ptr == dbus.MSG_SIGNAL and dbus.raw_msg_member ptr == "NameOwnerChanged"
+          args = dbus.raw_msg_args ptr
+          if args.length >= 3
+            new_owner = json_str args[2]
+            mtx2 = core.ui_owner
+            mut g2 = mtx2.raw_lock
+            mtx2.raw_store new_owner
+            mtx2.unlock
+            if new_owner.is_empty
+              # fail all waiting dialogs
+              pending_map = core.pending.with_lock (fn (m:Dict[i64, Channel[Ev]]) = m)
+              for rid in pending_map.keys
+                ch = pending_map[rid]
+                ch.try_send (Ev.Answer None)
+        dbus.raw_msg_unref ptr
+
+def watch_dconf_loop core:Core -> ()
+  while true
+    sync.sleep_ms 800
+    reload_dconf core
+
+def user_account_dialog core:Core handle:String app_id:String options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
+  user = user_info()
+  label = if app_id.is_empty then "" else gio.app_label app_id
+  icon = gio.app_icon (gio.app_info app_id)
+  payload: Dict[String, json.Json] = Dict { "app": label, "appIcon": icon, "reason": get_or options "reason" (json.empty_obj ""), "user": user.id, "name": user.name, "image": user.image }
+  ans = ask_ui core handle "account" payload
+  if ans.is_none
+    return (ENDED, Dict {})
+  pair = ans.unwrap
+  if not pair.0
+    return (CANCELLED, Dict {})
+  a = pair.1
+  mut share = true
+  if a.contains_key "shareImage"
+    share = json_truth a["shareImage"]
+  image = if share then user.image else ""
+  mut res: Dict[String, zvariant.Value] = Dict {}
+  res["id"] = zvariant.Value.Str user.id
+  res["name"] = zvariant.Value.Str user.name
+  res["image"] = zvariant.Value.Str (if image.is_empty then "" else gio.filename_to_uri image)
+  (OK, res)
+
+def access_dialog core:Core handle:String app_id:String title:String subtitle:String body:String options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
+  mut choices: Array[json.Json] = []
+  if let Some(cs) = options.get "choices"
+    if let Some(carr) = cs.as_array
+      for c in carr
+        if let Some(ca) = c.as_array
+          if ca.length >= 4
+            mut opts_j: Array[json.Json] = []
+            if let Some(oa) = ca[2].as_array
+              for x in oa
+                mut val_j = json.null_val
+                mut lab_j = json.null_val
+                if let Some(xa) = x.as_array
+                  if xa.length >= 2
+                    val_j = xa[0]
+                    lab_j = xa[1]
+                opts_j.push (json.empty_obj (Dict { "value": val_j, "label": lab_j }))
+            choices.push (json.empty_obj (Dict { "id": ca[0], "label": ca[1], "options": opts_j, "initial": ca[3] }))
+  label = if app_id.is_empty then "" else gio.app_label app_id
+  icon = gio.app_icon (gio.app_info app_id)
+  payload: Dict[String, json.Json] = Dict { "app": label, "appIcon": icon, "title": title, "subtitle": subtitle, "body": body, "icon": get_or options "icon" (json.empty_obj ""), "denyLabel": get_or options "deny_label" (json.empty_obj ""), "grantLabel": get_or options "grant_label" (json.empty_obj ""), "choices": json.empty_obj choices }
+  ans = ask_ui core handle "access" payload
+  if ans.is_none
+    return (ENDED, Dict {})
+  pair = ans.unwrap
+  if not pair.0
+    return (CANCELLED, Dict {})
+  a = pair.1
+  mut picked: Dict[String, json.Json] = Dict {}
+  if let Some(pv) = a.get "choices"
+    if json_truth pv
+      if let Some(po) = pv.as_object
+        picked = po
+  mut items: Array[zvariant.Value] = []
+  for c in choices
+    id_s = py.str c["id"]
+    mut val_j = get_or picked id_s c["initial"]
+    v_s = py.str val_j
+    items.push (zvariant.Value.Structure [zvariant.Value.Str id_s, zvariant.Value.Str v_s])
+  mut res: Dict[String, zvariant.Value] = Dict {}
+  if not items.is_empty
+    res["choices"] = zvariant.Value.Array (zvariant.Array { sig: "(ss)", items: items })
+  (OK, res)
+
+def appchooser_dialog core:Core handle:String app_id:String choices:Array[String] options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
+  mut ctype = ""
+  if let Some(cv) = options.get "content_type"
+    ctype = py.str cv
+  mut target = ""
+  if let Some(fv) = options.get "filename"
+    if json_truth fv
+      target = py.str fv
+  if target.is_empty
+    if let Some(uv) = options.get "uri"
+      target = py.str uv
+  label = if app_id.is_empty then "" else gio.app_label app_id
+  payload: Dict[String, json.Json] = Dict { "app": label, "choices": json.empty_obj (choice_list choices), "lastChoice": get_or options "last_choice" (json.empty_obj ""), "contentType": ctype, "typeName": type_name ctype, "target": target_name target }
+  ans = ask_ui core handle "appchooser" payload
+  if ans.is_none
+    return (ENDED, Dict {})
+  pair = ans.unwrap
+  if not pair.0
+    return (CANCELLED, Dict {})
+  a = pair.1
+  choice = py.str (get_or a "choice" (json.empty_obj ""))
+  if choice.is_empty
+    return (CANCELLED, Dict {})
+  mut res: Dict[String, zvariant.Value] = Dict {}
+  res["choice"] = zvariant.Value.Str choice
+  (OK, res)
+
+def update_choices core:Core handle:String choices:Array[String] -> ()
+  rid_opt = core.handles.with_lock (fn (m:Dict[String, i64]) = m.get handle)
+  if rid_opt.is_none
+    return ()
+  rid = rid_opt.unwrap
+  payload: Dict[String, json.Json] = Dict { "id": json.empty_obj rid, "type": json.empty_obj "update", "choices": json.empty_obj (choice_list choices) }
+  _ = ui_send core "Show" [zvariant.Value.Str (py.dumps (json.empty_obj payload))]
+
+def launcher_prepare core:Core handle:String app_id:String name:String icon_v:json.Json options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
+  icon = icon_from_serialized icon_v (portal_runtime_dir "launcher-icons")
+  label = if app_id.is_empty then "" else gio.app_label app_id
+  mut editable = true
+  if options.contains_key "editable_name"
+    editable = json_truth options["editable_name"]
+  mut webapp = false
+  if options.contains_key "launcher_type"
+    if (json_int options["launcher_type"] ?? 1) == 2
+      webapp = true
+  target = json_str (get_or options "target" (json.empty_obj ""))
+  payload: Dict[String, json.Json] = Dict { "app": label, "name": name, "icon": icon, "webapp": webapp, "target": target, "editableName": editable }
+  ans = ask_ui core handle "launcher" payload
+  if ans.is_none
+    return (ENDED, Dict {})
+  pair = ans.unwrap
+  if not pair.0
+    return (CANCELLED, Dict {})
+  a = pair.1
+  mut given = name
+  if let Some(nv) = a.get "name"
+    if json_truth nv
+      given = py.str nv
+  mut new_name = given.trim
+  if new_name.is_empty or not editable
+    new_name = name
+  mut res: Dict[String, zvariant.Value] = Dict {}
+  res["name"] = zvariant.Value.Str new_name
+  res["icon"] = json_to_zvalue icon_v
+  (OK, res)
+
+def compose_email options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
+  uri = mailto_uri options
+  if open_mailto uri
+    return (OK, Dict {})
+  (ENDED, Dict {})
+
+def print_dialog core:Core handle:String title:String settings:Dict[String, json.Json] options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
+  printers = r_print.list_printers
+  mut list: Array[json.Json] = []
+  if let Some(a) = printers["printers"].as_array
+    list = a
+  mut media: Dict[String, String] = Dict {}
+  for p in list
+    media[py.str p["value"]] = py.str p["media"]
+  mut printer = printers["default"]
+  if settings.contains_key "printer" and json_truth settings["printer"]
+    printer = settings["printer"]
+  mut ncopies = json.empty_obj "1"
+  if settings.contains_key "n-copies" and json_truth settings["n-copies"]
+    ncopies = settings["n-copies"]
+  copies = json_int ncopies ?? 1
+  payload: Dict[String, json.Json] = Dict { "app": "", "title": title, "printers": json.empty_obj list, "printer": printer, "copies": copies, "acceptLabel": get_or options "accept_label" (json.empty_obj ""), "preparing": true }
+  ans = ask_ui core handle "print" payload
+  if ans.is_none
+    return (ENDED, Dict {})
+  pair = ans.unwrap
+  if not pair.0
+    return (CANCELLED, Dict {})
+  a = pair.1
+  mut copies_i = json_int (get_or a "copies" (json.empty_obj 1)) ?? 1
+  if copies_i < 1
+    copies_i = 1
+  printer_s = py.str (get_or a "printer" (json.empty_obj ""))
+  if printer_s.is_empty
+    return (ENDED, Dict {})
+  pages = (py.str (get_or a "pages" (json.empty_obj ""))).replace " " ""
+  duplex = py.str (get_or a "duplex" (json.empty_obj ""))
+  orient = py.str (get_or a "orientation" (json.empty_obj "portrait"))
+  color = get_or a "color" json.null_val
+  job = r_print.Job { media: media[printer_s] ?? "", printer: printer_s, copies: copies_i, pages: pages, duplex: duplex, orientation: orient, color: color }
+  ids = core.print_ids.with_lock (fn (x:u64) = x)
+  token = ids + 1
+  mtx = core.print_ids
+  mut g = mtx.raw_lock
+  mtx.raw_store token
+  mtx.unlock
+  core.print_tokens.with_lock (fn (m:Dict[u64, r_print.Job]) = m.insert token job)
+  settings_arr = r_print.gtk_print_settings job
+  mut settings_pairs: Array[(zvariant.Value, zvariant.Value)] = []
+  for kv in settings_arr
+    settings_pairs.push (zvariant.Value.Str kv.0, zvariant.Value.Value (zvariant.Value.Str kv.1))
+  settings_dict = zvariant.Value.Dict (zvariant.DictVal { sig: "a{sv}", pairs: settings_pairs })
+  page_arr = r_print.gtk_page_setup job
+  mut page_pairs: Array[(zvariant.Value, zvariant.Value)] = []
+  for kv in page_arr
+    mut pv = zvariant.Value.Str ""
+    match kv.1
+      r_print.Setup.S(t) -> pv = zvariant.Value.Str t
+      r_print.Setup.D(d) -> pv = zvariant.Value.F64 d
+    page_pairs.push (zvariant.Value.Str kv.0, zvariant.Value.Value pv)
+  page_dict = zvariant.Value.Dict (zvariant.DictVal { sig: "a{sv}", pairs: page_pairs })
+  mut res: Dict[String, zvariant.Value] = Dict {}
+  res["settings"] = settings_dict
+  res["page-setup"] = page_dict
+  res["token"] = zvariant.Value.U32 (trunc_u32 token)
+  (OK, res)
+
+def finish_answer raw:i64 ptr:i64 resp:u32 results:Dict[String, zvariant.Value] -> ()
+  vals: Array[zvariant.Value] = [zvariant.Value.U32 resp, z_dict_raw_sv (results.keys.map (fn (k:String) = (k, results[k])))]
+  send_reply raw ptr vals
+
+def handle_call core:Core raw:i64 ptr:i64 -> ()
+  path = dbus.raw_msg_path ptr
+  iface = dbus.raw_msg_interface ptr
+  member = dbus.raw_msg_member ptr
+  args = dbus.raw_msg_args ptr
+  # Request.Close on a dialog's request object
+  if iface == "$IMPL Request" and member == "Close"
+    rid_opt = core.handles.with_lock (fn (m:Dict[String, i64]) = m.get path)
+    if rid_opt.is_some
+      rid = rid_opt.unwrap
+      pending = core.pending.with_lock (fn (m:Dict[i64, Channel[Ev]]) = m)
+      if pending.contains_key rid
+        ch = pending[rid]
+        _ = ch.try_send Ev.Closed
+    send_reply raw ptr []
+    return ()
+  if member == "Introspect"
+    xml = "<node><interface name=\"$IMPL Settings\"><method name=\"ReadAll\"/><method name=\"Read\"/></interface><interface name=\"$IMPL Lockdown\"/><interface name=\"$IMPL Notification\"/><interface name=\"$IMPL Account\"/><interface name=\"$IMPL Access\"/><interface name=\"$IMPL AppChooser\"/><interface name=\"$IMPL DynamicLauncher\"/><interface name=\"$IMPL Email\"/><interface name=\"$IMPL Print\"/><interface name=\"$BACKEND_IFACE\"><method name=\"Answer\"/></interface></node>"
+    send_reply raw ptr [zvariant.Value.Str xml]
+    return ()
+  if member == "Ping"
+    send_reply raw ptr []
+    return ()
+  if member == "Answer" and iface == BACKEND_IFACE
+    if args.length >= 2
+      rid_i = json_int args[0] ?? -1
+      text = json_str args[1]
+      mut ans_obj: Option[Dict[String, json.Json]] = None
+      match json.try_parse text
+        Ok(v) ->
+          if let Some(o) = v.as_object
+            ans_obj = Some o
+        Err(_) -> ()
+      if rid_i >= 0
+        pending = core.pending.with_lock (fn (m:Dict[i64, Channel[Ev]]) = m)
+        if pending.contains_key rid_i
+          ch = pending[rid_i]
+          _ = ch.try_send (Ev.Answer ans_obj)
+    send_reply raw ptr []
+    return ()
+  # Properties get/getall
+  if iface == PROPS or member == "Get" or member == "GetAll"
+    if member == "Get" and args.length >= 2
+      want_iface = json_str args[0]
+      prop = json_str args[1]
+      mut fv: Option[zvariant.Value] = None
+      if want_iface == "$IMPL Settings"
+        if prop == "version"
+          fv = Some (zvariant.Value.U32 1)
+        elif prop == "ReadAll" or prop == "Read"
+          fv = None
+      elif want_iface == "$IMPL Lockdown"
+        if prop == "version"
+          fv = Some (zvariant.Value.U32 1)
+        else
+          dc = core.dconf.with_lock (fn (x:Dict[String, Dict[String, GV]]) = x)
+          for kv in lockdown_from dc
+            if kv.0 == prop
+              fv = Some (zvariant.Value.Bool kv.1)
+      elif want_iface == "$IMPL Notification" and prop == "version"
+        fv = Some (zvariant.Value.U32 1)
+      elif want_iface == "$IMPL Account" and prop == "version"
+        fv = Some (zvariant.Value.U32 1)
+      elif want_iface == "$IMPL Access" and prop == "version"
+        fv = Some (zvariant.Value.U32 1)
+      elif want_iface == "$IMPL AppChooser" and prop == "version"
+        fv = Some (zvariant.Value.U32 2)
+      elif want_iface == "$IMPL DynamicLauncher"
+        if prop == "version"
+          fv = Some (zvariant.Value.U32 1)
+        elif prop == "SupportedLauncherTypes"
+          fv = Some (zvariant.Value.U32 3)
+      elif want_iface == "$IMPL Email" and prop == "version"
+        fv = Some (zvariant.Value.U32 3)
+      elif want_iface == "$IMPL Print" and prop == "version"
+        fv = Some (zvariant.Value.U32 1)
+      if fv.is_none
+        send_err raw ptr "org.freedesktop.DBus.Error.UnknownProperty" "No such property $prop"
+        return ()
+      send_reply raw ptr [zvariant.Value.Value fv.unwrap]
+      return ()
+    if member == "GetAll" and args.length >= 1
+      want_iface = json_str args[0]
+      mut props: Array[(String, zvariant.Value)] = []
+      if want_iface == "$IMPL Settings"
+        props.push ("version", zvariant.Value.U32 1)
+      elif want_iface == "$IMPL Lockdown"
+        props.push ("version", zvariant.Value.U32 1)
+        dc = core.dconf.with_lock (fn (x:Dict[String, Dict[String, GV]]) = x)
+        for kv in lockdown_from dc
+          props.push (kv.0, zvariant.Value.Bool kv.1)
+      elif want_iface == "$IMPL Notification"
+        props.push ("version", zvariant.Value.U32 1)
+      elif want_iface == "$IMPL Account"
+        props.push ("version", zvariant.Value.U32 1)
+      elif want_iface == "$IMPL Access"
+        props.push ("version", zvariant.Value.U32 1)
+      elif want_iface == "$IMPL AppChooser"
+        props.push ("version", zvariant.Value.U32 2)
+      elif want_iface == "$IMPL DynamicLauncher"
+        props.push ("version", zvariant.Value.U32 1)
+        props.push ("SupportedLauncherTypes", zvariant.Value.U32 3)
+      elif want_iface == "$IMPL Email"
+        props.push ("version", zvariant.Value.U32 3)
+      elif want_iface == "$IMPL Print"
+        props.push ("version", zvariant.Value.U32 1)
+      send_reply raw ptr [z_dict_sv props]
+      return ()
+  # Settings
+  if member == "ReadAll"
+    mut patterns: Array[String] = []
+    if args.length >= 1
+      if let Some(pa) = args[0].as_array
+        for x in pa
+          patterns.push (json_str x)
+    ns_map = core_namespaces core
+    mut outer_pairs: Array[(zvariant.Value, zvariant.Value)] = []
+    for ns in ns_map.keys
+      if not wanted ns patterns
+        continue
+      mut inner_pairs: Array[(zvariant.Value, zvariant.Value)] = []
+      for k in ns_map[ns].keys
+        inner_pairs.push (zvariant.Value.Str k, zvariant.Value.Value ns_map[ns][k])
+      outer_pairs.push (zvariant.Value.Str ns, zvariant.Value.Dict (zvariant.DictVal { sig: "a{sv}", pairs: inner_pairs }))
+    send_reply raw ptr [zvariant.Value.Dict (zvariant.DictVal { sig: "a{sa{sv}}", pairs: outer_pairs })]
+    return ()
+  if member == "Read"
+    ns = if args.length >= 1 then json_str args[0] else ""
+    key = if args.length >= 2 then json_str args[1] else ""
+    ns_map = core_namespaces core
+    mut found: Option[zvariant.Value] = None
+    if ns_map.contains_key ns and ns_map[ns].contains_key key
+      found = Some ns_map[ns][key]
+    if found.is_none
+      send_err raw ptr "org.freedesktop.portal.Error.NotFound" "Requested setting not found"
+    else
+      send_reply raw ptr [zvariant.Value.Value found.unwrap]
+    return ()
+  # Notification
+  if member == "AddNotification" and args.length >= 3
+    app_id = json_str args[0]
+    nid = json_str args[1]
+    mut opts: Dict[String, json.Json] = Dict {}
+    if let Some(o) = args[2].as_object
+      opts = o
+    match do_notify core app_id nid opts
+      Ok(_) -> send_reply raw ptr []
+      Err(e) -> send_err raw ptr "org.freedesktop.portal.Error.Failed" e
+    return ()
+  if member == "RemoveNotification" and args.length >= 2
+    app_id = json_str args[0]
+    nid = json_str args[1]
+    key = "$app_id\x1f$nid"
+    fid_opt = core.notes.with_lock (fn (m:Dict[String, u64]) = m.get key)
+    if fid_opt.is_some
+      fid = fid_opt.unwrap
+      core.notes.with_lock (fn (m:Dict[String, u64]) = m.remove key)
+      note_closed core fid
+      _ = dbus.call_method_json 0 "org.freedesktop.Notifications" "/org/freedesktop/Notifications" "org.freedesktop.Notifications" "CloseNotification" [json.empty_obj fid] 3000
+    send_reply raw ptr []
+    return ()
+  # Account
+  if member == "GetUserInformation" and args.length >= 4
+    handle_s = if args.length >= 1 then json_str args[0] else ""
+    app_id = if args.length >= 2 then json_str args[1] else ""
+    mut opts: Dict[String, json.Json] = Dict {}
+    if let Some(o) = args[args.length - 1].as_object
+      opts = o
+    (resp, results) = user_account_dialog core handle_s app_id opts
+    finish_answer raw ptr resp results
+    return ()
+  # Access
+  if member == "AccessDialog" and args.length >= 7
+    handle_s = json_str args[0]
+    app_id = json_str args[1]
+    title = json_str args[3]
+    subtitle = json_str args[4]
+    body = json_str args[5]
+    mut opts: Dict[String, json.Json] = Dict {}
+    if let Some(o) = args[6].as_object
+      opts = o
+    (resp, results) = access_dialog core handle_s app_id title subtitle body opts
+    finish_answer raw ptr resp results
+    return ()
+  # AppChooser
+  if member == "ChooseApplication" and args.length >= 5
+    handle_s = json_str args[0]
+    app_id = json_str args[1]
+    mut choices: Array[String] = []
+    if let Some(ca) = args[3].as_array
+      for x in ca
+        choices.push (json_str x)
+    mut opts: Dict[String, json.Json] = Dict {}
+    if let Some(o) = args[4].as_object
+      opts = o
+    (resp, results) = appchooser_dialog core handle_s app_id choices opts
+    finish_answer raw ptr resp results
+    return ()
+  if member == "UpdateChoices" and args.length >= 2
+    handle_s = json_str args[0]
+    mut choices: Array[String] = []
+    if let Some(ca) = args[1].as_array
+      for x in ca
+        choices.push (json_str x)
+    update_choices core handle_s choices
+    send_reply raw ptr []
+    return ()
+  # DynamicLauncher
+  if member == "PrepareInstall" and args.length >= 6
+    handle_s = json_str args[0]
+    app_id = json_str args[1]
+    name = json_str args[3]
+    icon_v = args[4]
+    mut opts: Dict[String, json.Json] = Dict {}
+    if let Some(o) = args[5].as_object
+      opts = o
+    (resp, results) = launcher_prepare core handle_s app_id name icon_v opts
+    finish_answer raw ptr resp results
+    return ()
+  if member == "RequestInstallToken"
+    send_reply raw ptr [zvariant.Value.U32 ENDED]
+    return ()
+  # Email
+  if member == "ComposeEmail" and args.length >= 4
+    mut opts: Dict[String, json.Json] = Dict {}
+    if let Some(o) = args[args.length - 1].as_object
+      opts = o
+    (resp, results) = compose_email opts
+    finish_answer raw ptr resp results
+    return ()
+  # Print
+  if member == "PreparePrint" and args.length >= 7
+    handle_s = json_str args[0]
+    title = json_str args[3]
+    mut settings: Dict[String, json.Json] = Dict {}
+    if let Some(o) = args[4].as_object
+      settings = o
+    mut opts: Dict[String, json.Json] = Dict {}
+    if let Some(o) = args[6].as_object
+      opts = o
+    (resp, results) = print_dialog core handle_s title settings opts
+    finish_answer raw ptr resp results
+    return ()
+  if member == "Print" and args.length >= 6
+    mut opts: Dict[String, json.Json] = Dict {}
+    if let Some(o) = args[5].as_object
+      opts = o
+    token = json_int (get_or opts "token" (json.empty_obj 0)) ?? 0
+    if token > 0
+      core.print_tokens.with_lock (fn (m:Dict[u64, r_print.Job]) = m.remove (trunc_u64 token))
+    log "print: document file descriptor transfer is not supported"
+    finish_answer raw ptr ENDED (Dict {})
+    return ()
+  send_err raw ptr "org.freedesktop.DBus.Error.UnknownMethod" "Unknown method $member on $iface at $path"
+
+def serve name:String -> Result[i32, String]
+  raw = dbus.raw_connect 0
+  if raw == 0
+    return Err "session D-Bus unavailable"
+  _ = dbus.raw_add_match raw "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged'"
+  rc = dbus.raw_request_name raw name 4
+  if rc != 1 and rc != 4
+    return Err "name $name is taken"
+  init_dconf = dconf_dump()
+  core = Core { raw: raw, dconf: Mutex.new init_dconf, state: Mutex.new read_state(), kde: Mutex.new read_kdeglobals(), lockdown_last: Mutex.new (lockdown_from init_dconf), pending: Mutex.new (Dict {}), handles: Mutex.new (Dict {}), ui_ids: Mutex.new 0, ui_owner: Mutex.new "", notes: Mutex.new (Dict {}), notes_back: Mutex.new (Dict {}), print_tokens: Mutex.new (Dict {}), print_ids: Mutex.new 0 }
+  sp1 = fn ()
+    watch_ui core
+    ()
+  spawn sp1
+  sp2 = fn ()
+    watch_fdo core
+    ()
+  spawn sp2
+  sp3 = fn ()
+    watch_dconf_loop core
+    ()
+  spawn sp3
+  sp4 = fn ()
+    watch_state core
+    ()
+  spawn sp4
+  log "serving $name"
+  while true
+    match dbus.raw_next_message raw 1000
+      None -> ()
+      Some ptr ->
+        wcore = core
+        wraw = raw
+        wptr = ptr
+        spw = fn ()
+          handle_call wcore wraw wptr
+          dbus.raw_msg_unref wptr
+          ()
+        spawn spw
+
+def emit_line text:String -> ()
+  mut out = fs.stdout
+  if ((out.write_str text).and_then (fn (_) = out.write_str "\n")).and_then (fn (_) = out.flush) .is_err
+    process.exit 0
+
+def run_relay backend:String -> Result[i32, String]
+  raw = dbus.raw_connect 0
+  if raw == 0
+    return Err "session D-Bus unavailable"
+  rc = dbus.raw_request_name raw UI_NAME 4
+  if rc != 1 and rc != 4
+    return Err "relay name is taken"
+  # Serve Show/Dismiss on a thread.
+  sraw = raw
+  srv = fn ()
+    while true
+      match dbus.raw_next_message sraw 1000
+        None -> ()
+        Some ptr ->
+          if dbus.raw_msg_type ptr == dbus.MSG_METHOD_CALL
+            member = dbus.raw_msg_member ptr
+            args = dbus.raw_msg_args ptr
+            if member == "Show" and args.length >= 1
+              emit_line (json_str args[0])
+              send_reply sraw ptr []
+            elif member == "Dismiss" and args.length >= 1
+              rid = json_int args[0] ?? 0
+              emit_line (py.dumps (json.empty_obj (Dict { "id": rid, "type": "close" })))
+              send_reply sraw ptr []
+            elif member == "Introspect"
+              send_reply sraw ptr [zvariant.Value.Str "<node><interface name=\"$UI_IFACE\"><method name=\"Show\"><arg type=\"s\"/></method><method name=\"Dismiss\"><arg type=\"i\"/></method></interface></node>"]
+            elif member == "Ping"
+              send_reply sraw ptr []
+            else
+              send_err sraw ptr "org.freedesktop.DBus.Error.UnknownMethod" "unknown method"
+          dbus.raw_msg_unref ptr
+    ()
+  spawn srv
+  log "dialog relay up"
+  while true
+    mut line = ""
+    n = match fs.stdin.read_line line
+      Ok(n) -> n
+      Err(_) -> break
+    if n <= 0
+      break
+    if line.trim.is_empty
+      continue
+    mut rid: i64 = -1
+    mut msg: Dict[String, json.Json] = Dict {}
+    match json.try_parse line
+      Ok(v) ->
+        if let Some(o) = v.as_object
+          if let Some(idj) = o.get "id"
+            rid = json_int idj ?? -1
+            for k in o.keys
+              if k != "id"
+                msg[k] = o[k]
+      Err(_) -> ()
+    if rid < 0
+      log "bad answer line"
+      continue
+    text = py.dumps (json.empty_obj msg)
+    _ = dbus.call_method_json 0 backend PATH BACKEND_IFACE "Answer" [json.empty_obj (trunc_i32 rid), json.empty_obj text] 5000
+  Ok 0
+
+pub def main args:Array[String] -> Result[i32, String]
+  mode = if args.length >= 2 then args[1] else "serve"
+  mut name = BUS_NAME
+  mut i = 0
+  while i < args.length
+    if args[i] == "--name" and i + 1 < args.length
+      name = args[i + 1]
+    i += 1
+  if mode == "ui"
+    return run_relay name
+  if mode == "serve"
+    return serve name
+  eprint USAGE
+  Ok 1

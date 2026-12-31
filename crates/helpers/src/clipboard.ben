@@ -1,0 +1,522 @@
+## Auto-ported from clipboard.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import path
+import libc
+import process
+import sync
+import crypto
+import vips
+import hearth_common.arbor
+import hearth_common
+import clipboard.bolt as bolt
+from hearth_common import env
+
+def _ben_fmt_float val:f64 prec:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0.0
+    neg = true
+    v = -v
+  mut scale: f64 = 1.0
+  mut p: i64 = 0
+  while p < prec
+    scale = scale * 10.0
+    p += 1
+  whole = trunc_i64 (math_floor v)
+  iscale = trunc_i64 scale
+  mut frac = trunc_i64 ((v - (whole as f64)) * scale + 0.5)
+  mut w_out = whole
+  if iscale > 0 and frac >= iscale
+    w_out += 1
+    frac -= iscale
+  sgn = if neg == true then "-" else ""
+  if prec <= 0
+    return "$sgn$w_out"
+  mut fs = "$frac"
+  while fs.length < prec
+    fs = "0$fs"
+  "$sgn$w_out.$fs"
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+const USAGE: String = "usage: hearth-clipboard watch [--primary] [--text-only] | list | copy h|p ID |\n  copy-text TEXT | copy-uri PATH... | paste [--primary] | decode h|p ID | delete h|p ID |\n  pin ID | unpin ID | wipe   (see helpers/src/clipboard.rs)\n"
+const TEXT_TYPES: Array[String] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"]
+const SECRET_HINT: String = "x-kde-passwordManagerHint"
+## One store: <db>.d/ with an item per id (newest = highest): <id>.data and
+## <id>.json ({mime, preview, sha}).
+struct Store
+  dir: Path
+
+@derive(Json, FromJson)
+struct Meta
+  mime: String
+  preview: String
+  sha: String
+
+impl Store
+  def new db:Path -> Store
+    dir = Path "${db.display}.d"
+    fresh = not dir.exists
+    fs.mkdir_p dir
+    s = Store { dir: dir }
+    if fresh and db.is_file
+      if let Some(items) = bolt.read_bucket db [98]
+        for entry in items
+          mut data = entry.1
+          s.add_item data (sniff_mime data) 9223372036854775807 false
+    s
+
+  def ids self -> Array[u64]
+    mut v: Array[u64] = (fs.read_dir self.dir).flatten.flatten.filter_map fn (e)
+      lhs_val = e.file_name.to_str?
+      suffix_str = ".json"
+      parsed = ((if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None)?).parse[i64]
+      (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+    v.sort_unstable
+    v
+
+  def data_path self id:u64 -> Path
+    self.dir.join "$id.data"
+
+  def meta self id:u64 -> Option[Meta]
+    (json.try_parse ((fs.read_bytes (self.dir.join "$id.json")).ok?)).ok
+
+  def data self id:u64 -> Option[Array[u8]]
+    (fs.read_bytes (self.data_path id)).ok
+
+  def remove self id:u64 -> ()
+    fs.remove_file (self.dir.join "$id.json")
+    fs.remove_file (self.data_path id)
+
+  ## Adds an item as the newest (an identical older one goes, as with
+  ## cliphist) and keeps at most `max`. Returns its id.
+  def add self data:Array[u8] mime:String max:i64 -> Result[u64, String]
+    self.add_item data mime max true
+
+  def add_item self data:Array[u8] mime:String max:i64 dedup:bool -> Result[u64, String]
+    sha = sha1_hex data
+    ids = self.ids
+    if (dedup and true)
+      for id in ids
+        if (self.meta id).is_some_and (fn (m) = m.sha == sha)
+          self.remove id
+    id = ids.last.map_or 1 (fn (l) = l + 1)
+    tmp = self.dir.join ".$id.tmp"
+    (fs.write_bytes tmp data)?
+    (fs.rename tmp (self.data_path id))?
+    preview = preview data mime (self.data_path id)
+    meta = (Ok ((Meta { mime: mime, preview: preview, sha: sha }).to_json)) ?? ""
+    (fs.write_text (self.dir.join "$id.json") meta)?
+    ids_val = self.ids
+    if ids_val.length > max
+      for old in ids_val[:ids_val.length - max]
+        self.remove old
+    Ok id
+
+  def wipe self -> ()
+    for id in self.ids
+      self.remove id
+
+
+def sha1_hex data:Array[u8] -> String
+  (crypto.sha1_bytes data).map (fn (b) = "${_ben_fmt_hex (b as i64) 2 false}")
+
+## An image's type from its first bytes, else text.
+def sniff_mime d:Array[u8] -> String
+  m = do
+    if d.starts_with [137, 80, 78, 71, 13, 10, 26, 10]
+      "image/png"
+    elif d.starts_with [0xff, 0xd8, 0xff]
+      "image/jpeg"
+    elif d.starts_with [71, 73, 70, 56]
+      "image/gif"
+    elif ((d.length > 12) and (d[:4] == [82, 73, 70, 70])) and (d[8:12] == [87, 69, 66, 80])
+      "image/webp"
+    elif d.starts_with [66, 77]
+      "image/bmp"
+    else
+      "text/plain;charset=utf-8"
+  m
+
+## Sizes as cliphist showed them: "12 KiB", "4 MiB".
+def ibytes n:i64 -> String
+  if n < 1024
+    return "$n B"
+  units = ["KiB", "MiB", "GiB", "TiB"]
+  mut v = ((trunc_i64 n) as f64) / 1024.0
+  mut i = 0
+  while (v >= 1024.0) and (i < (units.length - 1))
+    v /= 1024.0
+    i += 1
+  "${_ben_fmt_float v 0} ${units[i]}"
+
+## The list line's preview, as cliphist made it: whitespace runs as one
+## space, at most 400 characters ("…" when cut); pictures as
+## "[[ binary data 12 KiB png 640x480 ]]".
+def preview data:Array[u8] mime:String file:Path -> String
+  text_2 = mime
+  prefix_str = "image/"
+  if let Some(mut fmt) = if (text_2.starts_with prefix_str) == true then Some text_2[prefix_str.length:] else None
+    (w, h) = (vips.size file) ?? (0, 0)
+    return "[[ binary data ${ibytes data.length} $fmt ${w}x$h ]]"
+  text = libc.bytes_to_string data
+  one: String = text.split_whitespace.join " "
+  if (_ben_utf8_chars one).length > 400
+    ((_ben_arr_take_str (_ben_utf8_chars one) (399 as i64)).string.join "") + "…"
+  else
+    one
+
+## Runs a native tool and captures stdout bytes; optional stdin bytes.
+def _run_tool prog:String args:Array[String] input:Option[Array[u8]] -> Option[(bool, Array[u8])]
+  mut cmd = process.Command.new prog
+  cmd.args args
+  if input.is_some
+    cmd.stdin 1
+  else
+    cmd.stdin 2
+  cmd.stdout 1
+  cmd.stderr 2
+  mut child = match cmd.spawn
+    Ok(c) -> c
+    Err(_) -> return None
+  if let Some(data) = input
+    if let Some(p) = child.stdin.take
+      mut pipe = p
+      _ = pipe.write_all (libc.bytes_to_string data)
+      pipe.close
+  mut out: Array[u8] = []
+  if let Some(p) = child.stdout.take
+    mut pipe = p
+    _ = pipe.read_to_end out
+  mut success = false
+  match child.wait
+    Ok(st) -> success = st.success
+    Err(_) -> ()
+  Some (success, out)
+
+## The type to keep: text first, then a picture.
+def pick types:Array[String] text_only:bool -> Option[String]
+  for t in TEXT_TYPES
+    if types.contains t
+      return Some t
+  if text_only
+    for t in types
+      if t.starts_with "text/plain"
+        return Some t
+    return None
+  for want in ["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"]
+    if types.contains want
+      return Some want
+  for t in types
+    if t.starts_with "text/plain"
+      return Some t
+  None
+
+## Watches the clipboard (or primary selection) via wl-paste and stores copies.
+def watch hist:Store primary:bool text_only:bool -> Result[i32, String]
+  mut max: i64 = 100
+  if let Some(m) = env "HEARTH_CLIP_MAX"
+    if let Some(v) = m.parse[i64]
+      max = v
+  mut secrets = true
+  if let Some(v) = env "HEARTH_CLIP_SECRETS"
+    secrets = v.is_empty or v == "1"
+  mut last_sig = ""
+  while true
+    mut list_args: Array[String] = ["--list-types"]
+    if primary
+      list_args.push "--primary"
+    types: Array[String] = []
+    match _run_tool "wl-paste" list_args None
+      Some(res) ->
+        if res.0
+          for line in (libc.bytes_to_string res.1).split "\n"
+            t = line.trim
+            if not t.is_empty
+              types.push t
+      None -> ()
+    if not types.is_empty
+      mime_opt = pick types text_only
+      if let Some(mime) = mime_opt
+        mut get_args: Array[String] = ["--no-newline", "--type", mime]
+        if primary
+          get_args.push "--primary"
+        match _run_tool "wl-paste" get_args None
+          Some(res2) ->
+            if res2.0
+              data = res2.1
+              sig = sha1_hex data
+              if sig != last_sig
+                last_sig = sig
+                mut skip = false
+                if secrets and types.contains SECRET_HINT
+                  skip = true
+                if not skip
+                  if let Some(list) = env "HEARTH_CLIP_IGNORE"
+                    app = focused_app
+                    if not app.is_empty
+                      for line in list.split "\n"
+                        if line.trim.to_lower == app.to_lower
+                          skip = true
+                          break
+                mut all_ws = true
+                if not (mime.starts_with "text")
+                  all_ws = false
+                else
+                  for b in data
+                    bi = b as i64
+                    if not (bi == 32 or bi == 9 or bi == 10 or bi == 13 or bi == 12)
+                      all_ws = false
+                      break
+                if not skip and not data.is_empty and not all_ws
+                  if (hist.add data mime max).is_ok
+                    print "stored"
+                    fs.stdout.flush
+          None -> ()
+    sync.sleep_ms 300
+  Ok 0
+
+## The app with the keyboard focus (arbor's id), or "".
+def focused_app -> String
+  if (env "ARBOR_SOCKET").is_some or (env "NIRI_SOCKET").is_some
+    match hearth_common.arbor.request (json.empty_obj "FocusedWindow") (2 * 1000)
+      Ok(w) -> return w["app_id"].as_str ?? ""
+      Err(_) -> ()
+  ""
+
+## Puts `data` on the clipboard as `mime`, `sensitive` adding KDE's password hint.
+def copy_bytes data:Array[u8] mime:String sensitive:bool -> Result[(), String]
+  mut args: Array[String] = []
+  if not mime.starts_with "text/plain"
+    args.push "--type"
+    args.push mime
+  if sensitive
+    args.push "--sensitive"
+  match _run_tool "wl-copy" args (Some data)
+    Some(res) ->
+      if res.0
+        return Ok ()
+      return Err "clipboard copy failed"
+    None -> Err "wl-copy unavailable"
+
+## Text on the clipboard.
+pub def copy_text text:String sensitive:bool -> Result[(), String]
+  copy_bytes text.bytes "text/plain;charset=utf-8" sensitive
+
+## The clipboard's (or selection's) text, if it has any.
+pub def paste_text primary:bool -> Option[String]
+  mut args: Array[String] = ["--no-newline"]
+  if primary
+    args.push "--primary"
+  match _run_tool "wl-paste" args None
+    Some(res) ->
+      if res.0
+        return Some (libc.bytes_to_string res.1)
+      None
+    None -> None
+
+def arg args:Array[String] i:i64 -> Result[String, String]
+  match (args.get i).map (fn (_x) = _x)
+    Some(val) -> Ok val
+    None -> Err "missing argument $i\n$USAGE"
+
+def required name:String -> Result[Path, String]
+  match (env name).map (fn (_p) = Path _p)
+    Some(val) -> Ok val
+    None -> Err "$name isn't set"
+
+## A thumbnail of at most 480x480 (a 5120x2160 screenshot decoded for
+## every row stalled scrolling for seconds).
+def thumb store:Store id:u64 dest:Path -> ()
+  part = dest.with_extension "part.png"
+  if (vips.thumbnail (store.data_path id) part 480 (Some 480) false).is_ok
+    fs.rename part dest
+  else
+    fs.remove_file part
+    fs.copy (store.data_path id) dest
+
+def rm_prefix dir:Path prefix:String -> ()
+  for e in (fs.read_dir dir).flatten.flatten
+    n = e.file_name
+    if (n.starts_with prefix) and (not (n.starts_with "."))
+      fs.remove_file e.path
+
+pub def main args:Array[String] -> Result[i32, String]
+  sub = ((args.get 1).map (fn (_x) = _x)) ?? ""
+  match sub
+    "copy-text" ->
+      sensitive = args.any (fn (a:String) = a == "--sensitive")
+      text = (args[2:].find (fn (a) = a != "--sensitive")) ?? ""
+      data = do
+        if text == "-"
+          mut b: Array[u8] = []
+          while true
+            chunk = libc.read_bytes 0 4096
+            if chunk.is_empty
+              break
+            for x in chunk
+              b.push x
+          b
+        else
+          text.into_bytes
+      (copy_bytes data "text/plain;charset=utf-8" sensitive)?
+      return Ok 0
+    "copy-file" ->
+      data = (fs.read_bytes ((arg args 2)?))?
+      (copy_bytes data (((args.get 3).map (fn (_x) = _x)) ?? "image/png") false)?
+      return Ok 0
+    "copy-uri" ->
+      uris: Array[String] = args[2:].map (fn (p) = if (p.contains "://") == true then p else "file://$p")
+      (copy_bytes ((uris.join "\r\n") + "\r\n").into_bytes "text/uri-list" false)?
+      return Ok 0
+    "paste" ->
+      mut t = (paste_text (args.any (fn (a:String) = a == "--primary"))) ?? ""
+      print "$t"
+      return Ok (if (t.is_empty) == true then 1 else 0)
+    "" ->
+      eprint "$USAGE"
+      return Ok 2
+    "-h" ->
+      eprint "$USAGE"
+      return Ok 2
+    "--help" ->
+      eprint "$USAGE"
+      return Ok 2
+    _ ->
+      ()
+  (hist_db, pins_db) = ((required "HEARTH_CLIP_DB")?, (required "HEARTH_CLIP_PINS")?)
+  thumbs = ((env "HEARTH_CLIP_THUMBS").map (fn (_p) = Path _p)) ?? (hearth_common.cache_home.join "hearth/clipboard-thumbs")
+  for d in [Some (hist_db.parent), Some (pins_db.parent), Some thumbs.as_path].flatten
+    if not d.as_os_str.is_empty
+      fs.mkdir_p d
+  (hist, pins) = (Store.new hist_db, Store.new pins_db)
+  helper = fn (i:i64) -> Result[u64, String]
+    parsed = ((arg args i)?).parse[i64]
+    (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").map_err (fn (_) = "not an id")
+  id_arg = helper
+  match sub
+    "watch" ->
+      watch hist (args.any (fn (a:String) = a == "--primary")) (args.any (fn (a:String) = a == "--text-only"))
+    "list" ->
+      mut keep: Set[String] = Set {}
+      mut out = fs.stdout
+      for (mut kind, mut store) in [("p", pins), ("h", hist)]
+        for id in store.ids.rev
+          let Some(mut meta) = store.meta id else
+            continue
+          mut t = ""
+          if meta.mime.starts_with "image/"
+            name = "$kind-$id.t.png"
+            path = thumbs.join name
+            if ((fs.metadata path).map (fn (m) = m.length == 0)) ?? true
+              thumb store id path
+            t = path
+            keep.insert name
+          formatted = meta.preview.replace ["\t", "\n"] " "
+          out.write_str ("$kind\t$id\t$formatted\t$t" + "\n")
+      out.flush
+      for e in (fs.read_dir thumbs).flatten.flatten
+        n = e.file_name
+        if (not (n.starts_with ".")) and (not (keep.contains n))
+          fs.remove_file e.path
+      Ok 0
+    "copy" ->
+      arg_val = do
+        mut kind: String = (arg args 2)?
+        if (kind == "p") == true then pins else hist
+      (store, id) = (arg_val, (id_arg 3)?)
+      let (Some(mut data), Some(mut meta)) = (store.data id, store.meta id) else
+        return Ok 1
+      (copy_bytes data meta.mime false)?
+      Ok 0
+    "decode" ->
+      arg_val_2 = do
+        mut kind: String = (arg args 2)?
+        if (kind == "p") == true then pins else hist
+      let Some(mut data) = arg_val_2.data ((id_arg 3)?) else
+        return Ok 1
+      (fs.stdout.write_all data)?
+      Ok 0
+    "delete" ->
+      kind = (arg args 2)?
+      id = (id_arg 3)?
+      arg_val_3 = do
+        mut kind: String = kind
+        if (kind == "p") == true then pins else hist
+      arg_val_3.remove id
+      rm_prefix thumbs "$kind-$id."
+      Ok 0
+    mut s if (s == "pin") or (s == "unpin") ->
+      id = (id_arg 2)?
+      branch_val = do
+        if s == "pin"
+          (hist, pins, "h", 9223372036854775807)
+        else
+          call_res = (env "HEARTH_CLIP_MAX").and_then fn (m)
+            parsed_2 = m.parse[i64]
+            (if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error").ok
+          (pins, hist, "p", call_res ?? 100)
+      mut (r_from, to, kind, max) = branch_val
+      if let (Some(mut data), Some(mut meta)) = (r_from.data id, r_from.meta id)
+        if (to.add data meta.mime max).is_ok
+          r_from.remove id
+      rm_prefix thumbs "$kind-$id."
+      Ok 0
+    "wipe" ->
+      hist.wipe
+      rm_prefix thumbs "h-"
+      Ok 0
+    _ ->
+      eprint "$USAGE"
+      Ok 2
+
+## Clears the clipboard if it still holds `sha256` (hex) of what we copied.
+pub def clear_if sha256:String -> ()
+  now = (paste_text false) ?? ""
+  digest: String = (crypto.sha256_bytes now.bytes).map (fn (b) = "${_ben_fmt_hex (b as i64) 2 false}")
+  if digest == sha256
+    _ = _run_tool "wl-copy" ["--clear"] None

@@ -1,0 +1,38 @@
+## SquashFS reader backed by BenLang archive's native SquashFS 4.0 parser.
+import fs
+import archive
+from path import Path
+
+pub struct FileEntry
+  fullpath: Path
+
+pub struct FilesystemReader
+  files: Array[FileEntry]
+
+def _walk path:String offset:i64 dir:String depth:i64 inout out:Array[FileEntry] -> ()
+  if depth > 32
+    return ()
+  ents = archive.squashfs_list_dir path offset dir
+  if ents.is_err
+    return ()
+  for e in ents.unwrap
+    mut child = if dir.is_empty then "/${e.name}" else "$dir/${e.name}"
+    out.push (FileEntry { fullpath: Path child })
+    if e.is_dir
+      _walk path offset child (depth + 1) out
+
+def _fd_path fd:i64 -> String
+  if let Ok(p) = fs.read_link "/proc/self/fd/$fd"
+    return p
+  ""
+
+impl FilesystemReader
+  pub def from_reader_with_offset reader:fs.File offset:i64 -> Result[FilesystemReader, String]
+    path = _fd_path (reader.as_raw_fd)
+    if path.is_empty
+      return Err "cannot resolve reader path"
+    if not fs.path_exists path
+      return Err "squashfs image not found"
+    mut files: Array[FileEntry] = []
+    _walk path offset "" 0 files
+    Ok (FilesystemReader { files: files })

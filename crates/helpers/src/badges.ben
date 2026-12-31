@@ -1,0 +1,95 @@
+## Auto-ported from badges.rs via ben-port v3, rewritten natively over libdbus + JSON.
+import json
+import dbus
+import hearth_common.bus as bus
+from hearth_common import emit
+
+pub def main _args:Array[String] -> Result[i32, String]
+  conn = (bus.session_timeout (25 * 1000))?
+  rule = "type='signal',interface='com.canonical.Unity.LauncherEntry',member='Update'"
+  _ = dbus.add_match conn.bus_type rule
+  mut state: Dict[String, json.Json] = Dict {}
+  while true
+    if let Some(sig) = dbus.poll_signal conn.bus_type 1000
+      if sig.member == "Update" and sig.json_args.length >= 2
+        if let Some(uri) = sig.json_args[0].as_str
+          mut props: Array[(String, json.Json)] = []
+          if let Some(d) = sig.json_args[1].as_object
+            for k in d.keys
+              props.push (k, d[k])
+          if let Some(cur) = update state uri props
+            emit cur
+  Ok 0
+
+## "application://firefox.desktop" -> "firefox".
+pub def desktop_id uri:String -> String
+  s = if uri.starts_with "application://" then uri[14:] else uri
+  if s.ends_with ".desktop" then s[0:(s.length - 8)] else s
+
+## Apply one Update to the app's state; the new state, or None when a value
+## doesn't convert.
+def update state:Dict[String, json.Json] uri:String props:Array[(String, json.Json)] -> Option[json.Json]
+  app = desktop_id uri
+  mut cur: json.Json = json.empty_obj (Dict { "app": app, "count": 0, "countVisible": false, "progress": 0.0, "progressVisible": false, "urgent": false })
+  if let Some(existing) = state.get app
+    cur = existing
+  mut next = cur
+  for kv in props
+    k = kv.0
+    v = kv.1
+    if k == "count"
+      if let Some(n) = as_int v
+        next["count"] = n
+      else
+        return None
+    elif k == "count-visible"
+      next["countVisible"] = as_bool v
+    elif k == "progress"
+      if let Some(f) = as_float v
+        next["progress"] = f
+      else
+        return None
+    elif k == "progress-visible"
+      next["progressVisible"] = as_bool v
+    elif k == "urgent"
+      next["urgent"] = as_bool v
+  state[app] = next
+  Some next
+
+def as_num v:json.Json -> Option[f64]
+  if let Some(n) = v.as_f64
+    return Some n
+  if let Some(n) = v.as_i64
+    return Some (n as f64)
+  if let Some(b) = v.as_bool
+    return Some (if b then 1.0 else 0.0)
+  if let Some(s) = v.as_str
+    if let Some(f) = s.trim.parse[f64]
+      return Some f
+  None
+
+def as_int v:json.Json -> Option[i64]
+  if let Some(n) = v.as_i64
+    return Some n
+  if let Some(s) = v.as_str
+    if let Some(n) = s.trim.parse[i64]
+      return Some n
+    return None
+  if let Some(f) = as_num v
+    return Some (trunc_i64 f)
+  None
+
+def as_float v:json.Json -> Option[f64] = as_num v
+
+def as_bool v:json.Json -> bool
+  if let Some(b) = v.as_bool
+    return b
+  if let Some(s) = v.as_str
+    return not s.is_empty
+  if let Some(a) = v.as_array
+    return not a.is_empty
+  if let Some(d) = v.as_object
+    return not d.keys.is_empty
+  if let Some(f) = as_num v
+    return f != 0.0
+  true

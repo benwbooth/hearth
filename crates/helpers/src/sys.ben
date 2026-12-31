@@ -1,0 +1,1403 @@
+## Auto-ported from sys.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import path
+import libc
+import ffi
+import sync
+import datetime
+import process
+import regex
+import dbus
+import net
+import hearth_common.bus as bus
+import hearth_common.desktop
+import ddc
+import hearth_common.procs
+import hearth_common
+import portal
+import dconf
+import zvariant
+import hearth_common.passwd
+import pw_audio
+import hearth_common.hwids
+import vips
+import hearth_common.systemd
+import hearth_common.systemd.login as login
+import hearth_common.systemd.notify as notify
+import hearth_common.systemd.timedate as timedate
+from hearth_common.systemd import Systemd
+from hearth_common import emit
+from hearth_common import json
+from pw_audio import Playback
+from regex import Regex
+from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
+
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+type V = zvariant.Value
+
+def walk v:json.Json browser:String icon:String inout out:Array[json.Json] -> ()
+  mut matched = false
+  if not matched
+    if (v.as_object.is_some)
+      mut m = (v.as_object.unwrap)
+      matched = true
+      if ((m.get "type").and_then (fn (t) = t)) == (Some "url")
+        out.push (Dict { "name": (m.get "name") ?? json.null_val, "url": (m.get "url") ?? json.null_val, "browser": browser, "icon": icon })
+      for x in m.values
+        walk x browser icon out
+  if not matched
+    if (v.as_array.is_some)
+      mut xs = (v.as_array.unwrap)
+      matched = true
+      for x in xs
+        walk x browser icon out
+  if not matched
+    matched = true
+    ()
+
+
+pub def main args:Array[String] -> Result[i32, String]
+  mut a: Array[String] = args.skip 1
+  if a.is_empty
+    return (Err "usage: hearth-sys VERB ARGS... (see helpers/src/sys.rs)")
+  verb = a.remove 0
+  system = take_flag a "--system"
+  r: Result[(), String] = match verb
+    "unit" -> unit system a
+    "unit-show" ->
+      let Some(mut u) = a.first else
+        return usage
+      props: Array[String] = a[1:].map (fn (_x) = _x)
+      (Systemd.new (not system)).map (fn (s) = emit (json.from_map (s.props_text u props)))
+    "unit-status" ->
+      let Some(mut u) = a.first else
+        return usage
+      props: Array[String] = a[1:].map (fn (_x) = _x)
+      (Systemd.new (not system)).map fn (s)
+        mut m = s.props_text u props
+        call_res = ((s.props_text u ["MainPID"]).get "MainPID").and_then fn (v)
+          parsed = (v?).parse[u32]
+          (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+        pid: u32 = call_res ?? 0
+        m.insert "sockets" (json.from_array (if (pid > 0) == true then (tcp_sockets pid) else []))
+        emit (json.from_map m)
+        ()
+    "power" -> login.power ((a.first.map (fn (_x) = _x)) ?? "")
+    "can" ->
+      formatted = login.can ((a.first.map (fn (_x) = _x)) ?? "CanPowerOff")
+      print "$formatted"
+      Ok ()
+    "timezone" ->
+      print "${timedate.zone}"
+      Ok ()
+    "timezones" ->
+      for z in timedate.zones
+        print "$z"
+      Ok ()
+    "set-timezone" -> timedate.set_zone ((a.first.map (fn (_x) = _x)) ?? "")
+    "notify" -> notify_send a
+    "call" -> call system a
+    "get-property" -> get_property system a
+    "ps" ->
+      emit (json.from_array ps)
+      Ok ()
+    "kill" -> kill a
+    "trash" ->
+      for p in a
+        (hearth_common.desktop.trash p)?
+      Ok ()
+    "play" -> play a
+    "touch" ->
+      private = take_flag a "--private"
+      files verb a private
+    "rm" ->
+      private = take_flag a "--private"
+      files verb a private
+    "mkdir" ->
+      private = take_flag a "--private"
+      files verb a private
+    "write" ->
+      private = take_flag a "--private"
+      scrutinee = a.as_slice
+      mut matched = false
+      mut match_result: Option[Result[(), String]] = None
+      if not matched
+        if ((scrutinee.length >= 2))
+          mut path = scrutinee[0]
+          mut text = scrutinee[1]
+          matched = true
+          match_result = Some (write_file path text private)
+      if not matched
+        matched = true
+        match_result = Some (Err "write PATH TEXT")
+      match_result.unwrap
+    "copy" ->
+      scrutinee_2 = a.as_slice
+      mut matched_2 = false
+      mut match_result_2: Option[Result[(), String]] = None
+      if not matched_2
+        if ((scrutinee_2.length >= 2))
+          mut src = scrutinee_2[0]
+          mut dest = scrutinee_2[1]
+          matched_2 = true
+          call_res_2 = (parent dest).and_then fn (_)
+            ((fs.copy src dest).map (fn (_) = ())).map_err (fn (e) = "$dest: $e")
+          match_result_2 = Some (call_res_2)
+      if not matched_2
+        matched_2 = true
+        match_result_2 = Some (Err "copy SRC DEST")
+      match_result_2.unwrap
+    "read-glob" ->
+      mut m = Dict {}
+      for p in (glob.glob ((a.first.map (fn (_x) = _x)) ?? "")).flatten.flatten
+        if let Ok(t) = fs.read_text p
+          m.insert p (json.from_str t)
+      emit (json.from_map m)
+      Ok ()
+    "ls" ->
+      suffix = ((a.get 1).map (fn (_x) = _x)) ?? ""
+      call_res_3 = (fs.read_dir ((a.first.map (fn (_x) = _x)) ?? ".")).flatten.flatten.filter_map fn (e)
+        call_res_4 = e.file_name.to_str.and_then fn (n:String)
+          lhs_val = n
+          suffix_str = suffix
+          if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None
+        call_res_4.map (fn (_s) = "$_s")
+      mut names: Array[String] = call_res_3.filter (fn (n) = not (n.starts_with "."))
+      names.sort
+      for n in names
+        print "$n"
+      Ok ()
+    "kill-procs" ->
+      scrutinee_3 = a.as_slice
+      mut matched_3 = false
+      mut match_result_3: Option[Result[(), String]] = None
+      if not matched_3
+        if ((scrutinee_3.length >= 2))
+          mut re = scrutinee_3[0]
+          mut var = scrutinee_3[1]
+          matched_3 = true
+          match_result_3 = Some (kill_procs re var)
+      if not matched_3
+        matched_3 = true
+        match_result_3 = Some (Err "kill-procs REGEX VAR")
+      match_result_3.unwrap
+    "desktop-file" ->
+      match desktop_file ((a.first.map (fn (_x) = _x)) ?? "")
+        Some(p) ->
+          real = (fs.canonicalize p) ?? p
+          modified = do
+            if real.starts_with "/nix/store"
+              ""
+            else
+              call_res_5 = ((fs.metadata real).and_then (fn (m) = m.modified)).ok.map fn (t)
+                ts_val = (datetime.DateTime.r_from t).format "%Y-%m-%d %H:%M"
+                "$ts_val"
+              call_res_5 ?? ""
+          emit (Dict { "path": p, "real": real, "modified": modified })
+          Ok ()
+        None -> Err "no desktop file"
+    "desktop-file-local" ->
+      (desktop_file_local ((a.first.map (fn (_x) = _x)) ?? "")).map fn (p:String)
+        print "$p"
+    "autostart" ->
+      scrutinee_4 = a.as_slice
+      mut matched_4 = false
+      mut match_result_4: Option[Result[(), String]] = None
+      if not matched_4
+        if ((scrutinee_4.length >= 2))
+          mut on = scrutinee_4[0]
+          mut id = scrutinee_4[1]
+          matched_4 = true
+          match_result_4 = Some (autostart (on == "on") id)
+      if not matched_4
+        matched_4 = true
+        match_result_4 = Some (Err "autostart on|off ID")
+      match_result_4.unwrap
+    "arbor-config-write" ->
+      scrutinee_5 = a.as_slice
+      mut matched_5 = false
+      mut match_result_5: Option[Result[(), String]] = None
+      if not matched_5
+        if ((scrutinee_5.length >= 2))
+          mut path = scrutinee_5[0]
+          mut text = scrutinee_5[1]
+          matched_5 = true
+          match_result_5 = Some (arbor_config_write path text)
+      if not matched_5
+        matched_5 = true
+        match_result_5 = Some (Err "arbor-config-write PATH TEXT")
+      match_result_5.unwrap
+    "greeter-mirror" ->
+      scrutinee_6 = a.as_slice
+      mut matched_6 = false
+      mut match_result_6: Option[Result[(), String]] = None
+      if not matched_6
+        if ((scrutinee_6.length >= 2))
+          mut dir = scrutinee_6[0]
+          mut src = scrutinee_6[1]
+          mut rest = scrutinee_6[2:]
+          matched_6 = true
+          match_result_6 = Some (greeter_mirror dir src ((rest.length > 0) and (rest[0] == "removed")))
+      if not matched_6
+        matched_6 = true
+        match_result_6 = Some (Err "greeter-mirror DIR SRC [removed]")
+      match_result_6.unwrap
+    "lock-probe" ->
+      lock_probe ((a.first.map (fn (_x) = _x)) ?? "/etc/pam.d")
+      Ok ()
+    "hw" ->
+      emit hw
+      Ok ()
+    "df" ->
+      emit (json.from_array df)
+      Ok ()
+    "bookmarks" ->
+      emit (json.from_array (bookmarks a))
+      Ok ()
+    "scripts" ->
+      emit (json.from_array (scripts ((a.first.map (fn (_x) = _x)) ?? "")))
+      Ok ()
+    "hid-watch" -> hid_watch
+    "wait-file" ->
+      path = a.first ?? ""
+      call_res_6 = (a.get 1).and_then fn (m:String)
+        parsed_2 = m.parse[u64]
+        (if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error").ok
+      ms: u64 = call_res_6 ?? 5000
+      r_end = os_monotonic_ms + ms
+      while true
+        if (fs.metadata path).is_ok_and (fn (m) = m.length > 0)
+          break
+        if os_monotonic_ms >= r_end
+          break
+        sync.sleep_ms 50
+      ()
+    "save-image" ->
+      scrutinee_7 = a.as_slice
+      mut matched_7 = false
+      mut match_result_7: Option[Result[(), String]] = None
+      if not matched_7
+        if ((scrutinee_7.length >= 5))
+          mut src = scrutinee_7[0]
+          mut out = scrutinee_7[1]
+          mut fmt = scrutinee_7[2]
+          mut q = scrutinee_7[3]
+          mut auto = scrutinee_7[4]
+          matched_7 = true
+          parsed_3 = q.parse[i64]
+          call_res_7 = (save_image src out fmt ((if (parsed_3.is_some) == true then Ok (parsed_3.unwrap) else Err "parse error") ?? 92) (auto == "1")).map fn (p:String)
+            print "$p"
+          match_result_7 = Some (call_res_7)
+      if not matched_7
+        matched_7 = true
+        match_result_7 = Some (Err "save-image SRC OUT FMT QUALITY AUTO")
+      match_result_7.unwrap
+    "ddc-detect" ->
+      emit (json.from_array ddc.detect)
+      Ok ()
+    "ddc-get" ->
+      call_res_8 = a.first.and_then fn (b:String)
+        parsed_4 = b.parse[i64]
+        (if (parsed_4.is_some) == true then Ok (parsed_4.unwrap) else Err "parse error").ok
+      ((if (call_res_8.is_some) == true then Ok (call_res_8.unwrap) else Err "ddc-get BUS").and_then ddc.brightness_line).map fn (l)
+        print "$l"
+    "ddc-set" ->
+      call_res_9 = a.first.and_then fn (b:String)
+        parsed_5 = b.parse[i64]
+        (if (parsed_5.is_some) == true then Ok (parsed_5.unwrap) else Err "parse error").ok
+      call_res_10 = (a.get 1).and_then fn (v:String)
+        parsed_6 = v.parse[i64]
+        (if (parsed_6.is_some) == true then Ok (parsed_6.unwrap) else Err "parse error").ok
+      match (call_res_9, call_res_10)
+        (Some(mut bus), Some(mut v)) -> ddc.set_brightness bus v
+        _ -> Err "ddc-set BUS VALUE"
+    "icon-index" ->
+      icon_index
+      Ok ()
+    "hyprlock" ->
+      if (hearth_common.procs.by_name "hyprlock").is_empty
+        if let Some(h) = hearth_common.which "hyprlock"
+          mut c = process.Command.new h
+          ((c.stdin 2).stdout 2).stderr 2
+          c.pre_exec (fn () = Ok ())
+          c.spawn
+      Ok ()
+    "capslock" ->
+      on = (glob.glob "/sys/class/leds/*::capslock/brightness").flatten.flatten.any fn (p)
+        (fs.read_text p).is_ok_and (fn (t) = t.trim != "0")
+      print "${if (on) == true then 1 else 0}"
+      Ok ()
+    "ln" ->
+      scrutinee_8 = a.as_slice
+      mut matched_8 = false
+      mut match_result_8: Option[Result[(), String]] = None
+      if not matched_8
+        if ((scrutinee_8.length >= 2))
+          mut target = scrutinee_8[0]
+          mut link = scrutinee_8[1]
+          matched_8 = true
+          match_result_8 = Some (symlink target link)
+      if not matched_8
+        matched_8 = true
+        match_result_8 = Some (Err "ln TARGET LINK")
+      match_result_8.unwrap
+    "check" ->
+      emit (check a)
+      Ok ()
+    "cursor" ->
+      scrutinee_9 = a.as_slice
+      mut matched_9 = false
+      mut match_result_9: Option[Result[(), String]] = None
+      if not matched_9
+        if ((scrutinee_9.length >= 2))
+          mut theme = scrutinee_9[0]
+          mut size = scrutinee_9[1]
+          matched_9 = true
+          match_result_9 = Some (cursor theme size)
+      if not matched_9
+        matched_9 = true
+        match_result_9 = Some (Err "cursor THEME SIZE")
+      match_result_9.unwrap
+    "dconf-write" ->
+      scrutinee_10 = a.as_slice
+      mut matched_10 = false
+      mut match_result_10: Option[Result[(), String]] = None
+      if not matched_10
+        if ((scrutinee_10.length >= 2))
+          mut key = scrutinee_10[0]
+          mut text = scrutinee_10[1]
+          matched_10 = true
+          opt_val = portal.gvariant_value text
+          match_result_10 = Some ((if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err "$text isn't a GVariant value").and_then (fn (v) = dconf.write key (Some v)))
+      if not matched_10
+        matched_10 = true
+        match_result_10 = Some (Err "dconf-write KEY VALUE")
+      match_result_10.unwrap
+    "dconf-reset" -> dconf.write ((a.first.map (fn (_x) = _x)) ?? "") None
+    "dconf-dump" ->
+      for (mut k, mut v) in dconf.dump ((a.first.map (fn (_x) = _x)) ?? "/")
+        print "$k=$v"
+      Ok ()
+    _ -> return usage
+  match r
+    Ok(()) -> Ok 0
+    Err(e) ->
+      if not e.is_empty
+        eprint "$e"
+      Ok 1
+    _ -> panic "non-exhaustive match"
+
+def usage -> Result[i32, String]
+  eprint "hearth-sys: unknown verb or missing argument (see helpers/src/sys.rs)"
+  Ok 2
+
+def take_flag inout a:Array[String] flag:String -> bool
+  n = a.length
+  a.retain (fn (x) = x != flag)
+  a.length != n
+
+def unit system:bool a:Array[String] -> Result[(), String]
+  extracted = a
+  if not (((extracted.length >= 2)))
+    return Err "unit VERB UNIT"
+  mut verb = extracted[0]
+  mut unit = extracted[1]
+  s = (Systemd.new (not system))?
+  match verb
+    "enable" ->
+      s.enable unit (verb == "enable")
+    "disable" ->
+      s.enable unit (verb == "enable")
+    "freeze" ->
+      s.freeze unit (verb == "freeze")
+    "thaw" ->
+      s.freeze unit (verb == "freeze")
+    "is-active" ->
+      st = s.active_state unit
+      print "$st"
+      if st == "active"
+        Ok ()
+      else
+        Err ""
+    _ ->
+      v = verb
+      s.job v unit (300 * 1000)
+
+def notify_send a:Array[String] -> Result[(), String]
+  mut app = "hearth"
+  mut icon = ""
+  mut expire: i64 = -1
+  mut urgency: Option[i64] = None
+  mut transient = false
+  mut print_id = false
+  mut wait = false
+  mut actions: Array[(String, String)] = []
+  mut rest: Array[String] = []
+  mut it = a
+  while let Some(x) = it.next
+    match x
+      "-a" -> app = it.next ?? ""
+      "--app-name" -> app = it.next ?? ""
+      "-i" -> icon = it.next ?? ""
+      "--icon" -> icon = it.next ?? ""
+      "-t" ->
+        expire = (it.next.and_then (fn (sv:String) = sv.parse[i64])) ?? -1
+      "--expire-time" ->
+        expire = (it.next.and_then (fn (sv:String) = sv.parse[i64])) ?? -1
+      "-u" ->
+        u = it.next ?? "normal"
+        urgency = if u == "low" then Some 0 else (if u == "critical" then Some 2 else Some 1)
+      "--urgency" ->
+        u = it.next ?? "normal"
+        urgency = if u == "low" then Some 0 else (if u == "critical" then Some 2 else Some 1)
+      "-e" -> transient = true
+      "--transient" -> transient = true
+      "-p" -> print_id = true
+      "--print-id" -> print_id = true
+      "-w" -> wait = true
+      "--wait" -> wait = true
+      "-A" ->
+        if let Some(sv) = it.next
+          sep = str_index_of sv "="
+          if sep >= 0
+            actions.push (sv[:sep], sv[(sep + 1):])
+          else
+            actions.push (sv, sv)
+      "--action" ->
+        if let Some(sv) = it.next
+          sep = str_index_of sv "="
+          if sep >= 0
+            actions.push (sv[:sep], sv[(sep + 1):])
+          else
+            actions.push (sv, sv)
+      "--" -> while let Some(y) = it.next
+        rest.push y
+      _ -> rest.push x
+  summary = rest.first ?? ""
+  body = if rest.length > 1 then rest[1] else ""
+  n = notify.Note { app: app, icon: icon, summary: summary, body: body, actions: actions, expire_ms: trunc_i32 expire, urgency: urgency, transient: transient, replaces: 0 }
+  if wait or (not n.actions.is_empty)
+    callback = fn (id:u32)
+      if print_id
+        print "$id"
+        flush
+    callback_2 = fn (key:String)
+      print "$key"
+      flush
+    return notify.send_and_wait n callback callback_2
+  conn = (bus.session.map_err (fn (e) = e))?
+  id = (notify.send conn n)?
+  if print_id
+    print "$id"
+  Ok ()
+
+def flush -> ()
+  fs.stdout.flush
+
+def conn system:bool -> Result[dbus.ZbusConn, String]
+  (if (system) == true then bus.system else bus.session).map_err (fn (e) = e)
+
+## busctl-style arguments: a signature, then one word per value (an array
+## is a count, then its items). Basic types and arrays of them only.
+
+def call system:bool a:Array[String] -> Result[(), String]
+  if a.length < 4
+    return Err "call DEST PATH IFACE METHOD [SIG ARG...]"
+  dest = a[0]
+  path = a[1]
+  iface = a[2]
+  method = a[3]
+  mut sig = ""
+  mut words: Array[String] = []
+  if a.length >= 5
+    sig = a[4]
+    words = a[5:]
+  bt = if system then 1 else 0
+  reply = (dbus.call_sig_json bt dest path iface method sig words 3000)?
+  mut data: Array[json.Json] = []
+  match reply.as_array
+    Some(items) -> data = items
+    None ->
+      if not reply.is_null
+        data = [reply]
+  emit (Dict { "data": data })
+  Ok ()
+
+def get_property system:bool a:Array[String] -> Result[(), String]
+  if a.length < 4
+    return Err "get-property DEST PATH IFACE PROP"
+  dest = a[0]
+  path = a[1]
+  iface = a[2]
+  prop = a[3]
+  bt = if system then 1 else 0
+  v = (dbus.get_property_json bt dest path iface prop 3000)?
+  emit (Dict { "data": v })
+  Ok ()
+
+## This user's processes from /proc: pid, lifetime CPU % (what `ps -o pcpu`
+## shows), resident KiB, command name. Busiest first.
+def ps -> Array[json.Json]
+  uid = hearth_common.passwd.uid
+  max_val = libc.sysconf libc._SC_CLK_TCK
+  max_val_2 = 1
+  hz = (trunc_i64 (if (max_val > max_val_2) == true then max_val else max_val_2)) as f64
+  max_val_3 = libc.sysconf libc._SC_PAGESIZE
+  max_val_4 = 4096
+  page_kb = trunc_u64 ((if (max_val_3 > max_val_4) == true then max_val_3 else max_val_4) / 1024)
+  call_res = (fs.read_text "/proc/uptime").ok.and_then fn (s)
+    parsed = (s.split_whitespace.next?).parse[f64]
+    (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+  uptime: f64 = call_res ?? 0.0
+  me = process.id
+  mut rows: Array[(f64, json.Json)] = []
+  let Ok(mut dir) = fs.read_dir "/proc" else
+    return []
+  for ent in dir.flatten
+    call_res_2 = ent.file_name.to_str.and_then fn (s:String)
+      parsed_2 = s.parse[u32]
+      (if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error").ok
+    let Some(mut pid) = call_res_2 else
+      continue
+    if pid == me
+      continue
+    if (ent.metadata.map (fn (m) = m.uid)).ok != (Some uid)
+      continue
+    let Ok(mut stat) = fs.read_text "/proc/$pid/stat" else
+      continue
+    found_idx = str_rfind stat ")"
+    let (Some(mut open), Some(mut close)) = (stat.find "(", if found_idx >= 0 then Some found_idx else None) else
+      continue
+    name = "${stat[open + 1:close]}"
+    f: Array[String] = stat[close + 2:].split " "
+    helper = fn (i:i64)
+      call_res_3 = (f.get i).and_then fn (s:String)
+        parsed_3 = s.parse[u64]
+        (if (parsed_3.is_some) == true then Ok (parsed_3.unwrap) else Err "parse error").ok
+      call_res_3 ?? 0
+    if f.first == (Some "Z")
+      continue
+    arg_val = do
+      mut i: i64 = 11
+      call_res_4 = (f.get i).and_then fn (s:String)
+        parsed_4 = s.parse[u64]
+        (if (parsed_4.is_some) == true then Ok (parsed_4.unwrap) else Err "parse error").ok
+      call_res_4 ?? 0
+    arg_val_2 = do
+      mut i: i64 = 12
+      call_res_5 = (f.get i).and_then fn (s:String)
+        parsed_5 = s.parse[u64]
+        (if (parsed_5.is_some) == true then Ok (parsed_5.unwrap) else Err "parse error").ok
+      call_res_5 ?? 0
+    secs = ((trunc_i64 (arg_val + arg_val_2)) as f64) / hz
+    arg_val_3 = do
+      mut i: i64 = 19
+      call_res_6 = (f.get i).and_then fn (s:String)
+        parsed_6 = s.parse[u64]
+        (if (parsed_6.is_some) == true then Ok (parsed_6.unwrap) else Err "parse error").ok
+      call_res_6 ?? 0
+    age = uptime - (((trunc_i64 arg_val_3) as f64) / hz)
+    cpu = if (age > 0.0) == true then ((math_round ((secs / age) * 1000.0)) / 10.0) else 0.0
+    arg_val_4 = do
+      mut i: i64 = 21
+      call_res_7 = (f.get i).and_then fn (s:String)
+        parsed_7 = s.parse[u64]
+        (if (parsed_7.is_some) == true then Ok (parsed_7.unwrap) else Err "parse error").ok
+      call_res_7 ?? 0
+    rows.push (cpu, Dict { "pid": pid, "cpu": cpu, "rss": arg_val_4 * page_kb, "name": name })
+  rows.sort_by (fn (a, b) = (Some (if (b.0 < a.0) == true then -1 else (if (b.0 > a.0) == true then 1 else 0))) ?? 0)
+  rows.map (fn (r:(f64, json.Json)) = r.1)
+
+def kill a:Array[String] -> Result[(), String]
+  mut sig = libc.SIGTERM
+  mut failed: Array[String] = []
+  for x in a
+    text = x
+    prefix_str = "-"
+    if let Some(mut s) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+      let Some(sig) = signal_number s else
+        return Err "unknown signal $s"
+      continue
+    parsed = x.parse[i64]
+    pid: i32 = trunc_i32 (((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").map_err (fn (_) = "$x isn't a process id"))?)
+    if pid <= 0
+      return Err "refusing to signal a process group"
+    if (libc.kill pid sig) != 0
+      failed.push "$pid: ${libc.strerror libc.errno}"
+  if failed.is_empty
+    Ok ()
+  else
+    Err (failed.join "\n")
+
+def signal_number s:String -> Option[i32]
+  parsed = s.parse[i64]
+  if let Ok(mut n) = if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error"
+    return Some n
+  match_val = match _ben_trim_start_matches s "SIG"
+    "TERM" -> libc.SIGTERM
+    "KILL" -> libc.SIGKILL
+    "INT" -> libc.SIGINT
+    "HUP" -> libc.SIGHUP
+    "STOP" -> libc.SIGSTOP
+    "CONT" -> libc.SIGCONT
+    "QUIT" -> libc.SIGQUIT
+    "USR1" -> libc.SIGUSR1
+    "USR2" -> libc.SIGUSR2
+    _ -> return None
+  Some match_val
+
+def parent path:String -> Result[(), String]
+  match Some ((Path path).parent)
+    Some(mut d) if not d.as_os_str.is_empty -> (fs.mkdir_p d).map_err (fn (e) = "${d.display}: $e")
+    _ -> Ok ()
+
+def files verb:String paths:Array[String] private:bool -> Result[(), String]
+  for p in paths
+    if verb == "mkdir"
+      (parent p)?
+      if private
+        (fs.mkdir_p p)?
+      else
+        (fs.mkdir_p p)?
+      continue
+    if verb == "rm"
+      r = fs.remove_file p
+      if r.is_err
+        if (fs.path_exists p)
+          return Err "$p: ${r.unwrap_err}"
+      continue
+    (parent p)?
+    mut mode: i64 = 0o666
+    if private
+      mode = 0o600
+    r = ((((fs.OpenOptions.new.create true).append true).write true).mode mode).open p
+    if r.is_err
+      return Err "$p: ${r.unwrap_err}"
+  Ok ()
+
+def write_atomic path:String text:String -> Result[(), String]
+  write_file path text false
+
+## Writes `text` to `path` through a temp file + rename; `private` = 0600.
+def write_file path:String text:String private:bool -> Result[(), String]
+  (parent path)?
+  tmp = "$path.tmp${process.id}"
+  call_res = (((((fs.OpenOptions.new.create true).write true).truncate true).mode (if (private) == true then 0o600 else 0o666)).open tmp).and_then fn (f_in)
+    mut f = f_in
+    f.write_all text.bytes
+  r = call_res.and_then (fn (_) = fs.rename tmp path)
+  r.map_err fn (e)
+    fs.remove_file tmp
+    "$path: $e"
+
+def symlink target:String link:String -> Result[(), String]
+  (parent link)?
+  tmp = "$link.tmp${process.id}"
+  fs.remove_file tmp
+  ((fs.symlink target tmp).and_then (fn (_) = fs.rename tmp link)).map_err (fn (e) = "$link: $e")
+
+def check items:Array[String] -> json.Json
+  mut out = Dict {}
+  user = None
+  for it in items
+    split_src = it
+    delim = ":"
+    split_idx = str_index_of split_src delim
+    (kind, arg) = (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None) ?? (it, "")
+    v = match kind
+      "which" -> (hearth_common.which arg).is_some
+      "exists" -> (Path arg).exists
+      "nonempty" -> (fs.metadata arg).is_ok_and (fn (m) = m.length > 0)
+      "running" -> not (hearth_common.procs.by_name arg).is_empty
+      "icons" -> (([hearth_common.home.join ".icons"].chain (data_dirs.map (fn (d:Path) = d.join "icons"))).chain [Path "/run/current-system/sw/share/icons"]).any (fn (b) = (b.join arg).is_dir)
+      "unit-file" -> (user ?? Systemd.user.ok).is_some_and (fn (s) = s.has_unit_file arg)
+      _ -> false
+    out.insert it (json.from_bool v)
+  json.from_map out
+
+## TCP sockets process `pid` holds (what `ss -tanp` shows for it): state
+## ("LISTEN", "ESTAB", ...), local and peer "addr:port" (IPv6 bracketed,
+## IPv4-mapped IPv6 shown as plain IPv4).
+def tcp_sockets pid:u32 -> Array[json.Json]
+  mut inodes = Set {}
+  if let Ok(fds) = fs.read_dir "/proc/$pid/fd"
+    for fd in fds.flatten
+      if let Ok(t) = fs.read_link fd.path
+        text_2 = t
+        prefix_str = "socket:["
+        target = (if (text_2.starts_with prefix_str) == true then Some text_2[prefix_str.length:] else None).and_then fn (r)
+          lhs_val = r
+          suffix_str = "]"
+          if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None
+        if (target.is_some)
+          mut n = (target.unwrap)
+          inodes.insert "$n"
+  mut out = []
+  for (mut file, mut v6) in [("/proc/net/tcp", false), ("/proc/net/tcp6", true)]
+    let Ok(mut text) = fs.read_text file else
+      continue
+    for line in (str_lines text).skip 1
+      f: Array[String] = line.split_whitespace
+      if (f.length < 10) or (not (inodes.contains f[9]))
+        continue
+      state = match f[3]
+        "01" -> "ESTAB"
+        "02" -> "SYN-SENT"
+        "03" -> "SYN-RECV"
+        "04" -> "FIN-WAIT-1"
+        "05" -> "FIN-WAIT-2"
+        "06" -> "TIME-WAIT"
+        "07" -> "UNCONN"
+        "08" -> "CLOSE-WAIT"
+        "09" -> "LAST-ACK"
+        "0A" -> "LISTEN"
+        "0B" -> "CLOSING"
+        _ -> "UNKNOWN"
+      let (Some(mut l), Some(mut r)) = (hex_addr f[1] v6, hex_addr f[2] v6) else
+        continue
+      out.push (Dict { "state": state, "local": l, "peer": r })
+  out
+
+def hex_addr s:String v6:bool -> Option[String]
+  sep = str_index_of s ":"
+  if sep < 0
+    return None
+  a = s[:sep]
+  p = s[(sep + 1):]
+  port = match _ben_from_str_radix_i64 p 16
+    Ok(v) -> v
+    Err(_) -> return None
+  nwords = a.length / 8
+  mut bytes: Array[u8] = []
+  mut i: i64 = 0
+  while i < nwords
+    w_s = a[i * 8:(i * 8) + 8]
+    w = match _ben_from_str_radix_i64 w_s 16
+      Ok(v) -> v
+      Err(_) -> return None
+    bytes.push (trunc_u8 (w & 255))
+    bytes.push (trunc_u8 ((w >> 8) & 255))
+    bytes.push (trunc_u8 ((w >> 16) & 255))
+    bytes.push (trunc_u8 ((w >> 24) & 255))
+    i += 1
+  if not v6
+    if bytes.length < 4
+      return None
+    ip = Ipv4Addr.new (bytes[0] as i64) (bytes[1] as i64) (bytes[2] as i64) (bytes[3] as i64)
+    return Some "$ip:$port"
+  if bytes.length < 16
+    return None
+  ip6 = Ipv6Addr.from_octets bytes
+  extra = Ipv6Addr.from_octets bytes
+  return Some "[$extra]:$port"
+
+## Plays an Ogg Vorbis file (the freedesktop sound theme's .oga) to the
+## default output, mixed down to mono, waiting until it has played.
+def play a:Array[String] -> Result[(), String]
+  mut volume: f32 = 1.0
+  mut file = None
+  mut it = a
+  while let Some(x) = it.next
+    if x == "--volume"
+      call_res = it.next.and_then fn (v:String)
+        parsed = v.parse[f32]
+        (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+      volume = call_res ?? 1.0
+    else
+      file = Some x
+  file = (if (file.is_some) == true then Ok (file.unwrap) else Err "play FILE")?
+  mut vf: i64 = 0
+  mut rate: i64 = 44100
+  mut channels: i64 = 1
+  unsafe
+    mut h = ffi.dlopen "libvorbisfile.so.3"
+    if h == 0
+      h = ffi.dlopen "libvorbisfile.so"
+    if h == 0
+      return Err "$file: libvorbisfile unavailable"
+    fn_open = ffi.dlsym h "ov_fopen"
+    fn_info = ffi.dlsym h "ov_info"
+    if fn_open == 0 or fn_info == 0
+      return Err "$file: libvorbisfile symbols unavailable"
+    vf = ffi.alloc 4096
+    if vf == 0
+      return Err "$file: out of memory"
+    ffi.memset vf 0 4096
+    cpath = ffi.cstr file
+    rc = libc.c_i32 (ffi.call2 fn_open cpath vf)
+    ffi.free cpath
+    if rc != 0
+      ffi.free vf
+      return Err "$file: not an Ogg Vorbis file"
+    info = ffi.call2 fn_info vf (-1)
+    if info != 0
+      ch = ffi.read_i32 info 4
+      rt = ffi.read_i64 info 8
+      if ch > 0
+        channels = ch as i64
+      if rt > 0
+        rate = rt
+  if channels < 1
+    channels = 1
+  mut out = ((Playback.open (trunc_u32 rate) "Notification").map_err (fn (e) = e))?
+  unsafe
+    mut h = ffi.dlopen "libvorbisfile.so.3"
+    if h == 0
+      h = ffi.dlopen "libvorbisfile.so"
+    fn_read = ffi.dlsym h "ov_read"
+    fn_clear = ffi.dlsym h "ov_clear"
+    if fn_read == 0
+      if fn_clear != 0
+        _ = ffi.call1 fn_clear vf
+      ffi.free vf
+      return Err "$file: ov_read unavailable"
+    buf = ffi.alloc 8192
+    bs_box = ffi.alloc 8
+    while buf != 0 and bs_box != 0
+      ffi.write_i64 bs_box 0 0
+      n = libc.c_i32 (ffi.call7 fn_read vf buf 8192 0 2 1 bs_box)
+      if n <= 0
+        break
+      mut pcm: Array[i16] = []
+      frames = n / (2 * channels)
+      mut fi = 0
+      while fi < frames
+        mut acc = 0.0
+        mut ci = 0
+        while ci < channels
+          lo = ffi.read_u8 buf (fi * channels * 2 + ci * 2)
+          hi = ffi.read_u8 buf (fi * channels * 2 + ci * 2 + 1)
+          mut u = (hi << 8) | lo
+          if u >= 32768
+            u -= 65536
+          acc += u as f64
+          ci += 1
+        mut mono = (acc / (channels as f64)) * (volume as f64)
+        if mono > 32767.0
+          mono = 32767.0
+        if mono < -32768.0
+          mono = -32768.0
+        pcm.push (trunc_i16 mono)
+        fi += 1
+      out.write pcm
+    if buf != 0
+      ffi.free buf
+    if bs_box != 0
+      ffi.free bs_box
+    if fn_clear != 0
+      _ = ffi.call1 fn_clear vf
+    ffi.free vf
+  out.finish (fn () = false)
+  Ok ()
+
+def cursor theme:String size:String -> Result[(), String]
+  parsed = size.parse[i64]
+  size_n: i32 = trunc_i32 (((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").map_err (fn (_) = "$size isn't a size"))?)
+  mut errs: Array[String] = []
+  if let Err(e) = dconf.write "/org/gnome/desktop/interface/cursor-theme" (Some (zvariant.Value.Str theme))
+    errs.push e
+  if let Err(mut e) = dconf.write "/org/gnome/desktop/interface/cursor-size" (Some (zvariant.Value.I32 size_n))
+    errs.push e
+  for v in ["gtk-3.0", "gtk-4.0"]
+    f = (hearth_common.config_home.join v).join "settings.ini"
+    let Ok(mut text) = fs.read_text f else
+      continue
+    call_res = (str_lines text).map fn (l:String)
+      if l.starts_with "gtk-cursor-theme-name="
+        "gtk-cursor-theme-name=$theme\n"
+      elif l.starts_with "gtk-cursor-theme-size="
+        "gtk-cursor-theme-size=$size\n"
+      else
+        "$l\n"
+    new: String = call_res.string.join ""
+    if new != text
+      if let Err(mut e) = write_atomic f new
+        errs.push e
+  idx = hearth_common.home.join ".icons/default/index.theme"
+  if let Err(mut e) = write_atomic idx "[Icon Theme]\nInherits=$theme\n"
+    errs.push e
+  if (hearth_common.env "DISPLAY").is_some
+    if let Err(mut e) = xrdb_merge [("Xcursor.theme", theme), ("Xcursor.size", size)]
+      errs.push "X resources: $e"
+  if errs.is_empty
+    Ok ()
+  else
+    Err (errs.join "\n")
+
+## `xrdb -merge` for a few resources through the native xrdb tool.
+def xrdb_merge set:Array[(String, String)] -> Result[(), String]
+  mut query = process.Command.new "xrdb"
+  query.arg "-query"
+  query.env "LC_ALL" "C"
+  query.stdin 2
+  query.stdout 1
+  query.stderr 2
+  mut old = ""
+  match query.spawn
+    Ok(c0) ->
+      mut c = c0
+      if let Some(p) = c.stdout.take
+        mut pipe = p
+        _ = pipe.read_to_string old
+      _ = c.wait
+    Err(_) -> old = ""
+  mut lines: Array[String] = []
+  for l in old.split "\n"
+    if l.trim.is_empty
+      continue
+    colon = str_index_of l ":"
+    k = if colon >= 0 then l[0:colon].trim else l.trim
+    mut keep = true
+    for kv in set
+      if kv.0 == k
+        keep = false
+        break
+    if keep
+      lines.push l
+  for kv in set
+    lines.push "${kv.0}:\t${kv.1}"
+  text = (lines.join "\n") + "\n"
+  mut merge = process.Command.new "xrdb"
+  merge.arg "-merge"
+  merge.env "LC_ALL" "C"
+  merge.stdin 1
+  merge.stdout 2
+  merge.stderr 2
+  mut child = (merge.spawn.map_err (fn (e) = e))?
+  if let Some(p) = child.stdin.take
+    mut pipe = p
+    pipe.write_all text
+    pipe.close
+  match child.wait
+    Ok(st) ->
+      if st.success
+        return Ok ()
+      return Err "xrdb -merge failed"
+    Err(e) -> return Err e
+
+## SIGTERM this user's processes whose command line (args joined by
+## spaces) matches `re` and whose environment has our value of `var`
+## (another session's or test rig's copy is left alone).
+def kill_procs re:String var:String -> Result[(), String]
+  re_val = ((regex.Regex.new re).map_err (fn (e) = e))?
+  formatted = (env.var var) ?? ""
+  want = "$var=$formatted"
+  uid = hearth_common.passwd.uid
+  me = process.id
+  for ent in (fs.read_dir "/proc").flatten.flatten
+    call_res = ent.file_name.to_str.and_then fn (s:String)
+      parsed = s.parse[u32]
+      (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+    let Some(mut pid) = call_res else
+      continue
+    if pid == me
+      continue
+    if (ent.metadata.map (fn (m) = m.uid)).ok != (Some uid)
+      continue
+    let Ok(cmd) = fs.read_bytes "/proc/$pid/cmdline" else
+      continue
+    cmd_val: String = (((libc.bytes_to_string cmd).split "\x00").filter (fn (s:String) = not s.is_empty)).join " "
+    if not (re_val.is_match cmd_val)
+      continue
+    let Ok(env) = fs.read_bytes "/proc/$pid/environ" else
+      continue
+    if ((libc.bytes_to_string env).split "\x00").any (fn (e:String) = e == want)
+      libc.kill (trunc_i32 pid) libc.SIGTERM
+  Ok ()
+
+def data_dirs -> Array[Path]
+  mut _dirs_l251 = [hearth_common.data_home]
+  sys = (hearth_common.env "XDG_DATA_DIRS") ?? "/run/current-system/sw/share"
+  _dirs_l251.extend (((sys.split ":").filter (fn (s) = not s.is_empty)).map (fn (_p) = Path _p))
+  _dirs_l251
+
+## An app's .desktop file by id ("org.kde.dolphin"; "a-b" also as "a/b.desktop").
+def desktop_file id:String -> Option[Path]
+  if id.is_empty or (id.contains "..")
+    return None
+  for d in data_dirs
+    apps = d.join "applications"
+    formatted = id.replace "-" "/"
+    for f in [apps.join "$id.desktop", apps.join "$formatted.desktop"]
+      if f.is_file
+        return Some f
+  None
+
+def autostart on:bool id:String -> Result[(), String]
+  dir = hearth_common.config_home.join "autostart"
+  dest = dir.join "$id.desktop"
+  if not on
+    return match fs.remove_file dest
+      Err(e) if e.kind != "NotFound" -> Err "$e"
+      _ -> Ok ()
+  let Some(src) = desktop_file id else
+    return Err "no desktop file for $id"
+  ((fs.mkdir_p dir).map_err (fn (e) = e))?
+  text = ((fs.read_bytes src).map_err (fn (e) = e))?
+  ((fs.write_bytes dest text).and_then (fn (_) = fs.set_permissions dest (fs.from_mode 0o644))).map_err (fn (e) = e)
+
+## Writes an arbor config piece when it changed, only if `arbor validate`
+## (arbor's own check; skipped where arbor isn't installed) accepts it.
+## Exit 1 + arbor's message when it doesn't, 3 when it can't be written.
+def arbor_config_write path:String text:String -> Result[(), String]
+  formatted = _ben_trim_end_matches text "\n"
+  text_val = "$formatted\n"
+  if (fs.read_text path).is_ok_and (fn (cur) = (_ben_trim_end_matches cur "\n") == (_ben_trim_end_matches text_val "\n"))
+    return Ok ()
+  (parent path)?
+  tmp = "$path.${process.id}.kdl"
+  ((fs.write_text tmp text_val).map_err (fn (e) = "$path: $e"))?
+  if let Some(arbor) = hearth_common.which "arbor"
+    out = (((process.Command.new arbor).args ["validate", "-c", tmp]).stdin 2).output
+    mut matched = false
+    if not matched
+      if (out.is_ok)
+        mut o = (out.unwrap)
+        if (o.status.success)
+          matched = true
+          ()
+    if not matched
+      if (out.is_ok)
+        mut o = (out.unwrap)
+        matched = true
+        fs.remove_file tmp
+        return Err "${o.stderr}${o.stdout}".trim
+    if not matched
+      match out
+        Err(e) ->
+          matched = true
+          fs.remove_file tmp
+          return Err e
+        _ -> ()
+  (fs.rename tmp path).map_err fn (e)
+    fs.remove_file tmp
+    "$path: $e"
+
+## Copies an arbor config piece into the greeter's folder (colour profiles
+## in a home folder left out: the greeter user can't read them), or removes
+## it there. Nothing when that folder is missing or not writable.
+def greeter_mirror dir:String src:String removed:bool -> Result[(), String]
+  d = Path dir
+  if (not d.is_dir) or (not (hearth_common.access d libc.W_OK))
+    return Ok ()
+  let Some(name) = (Path src).file_name else
+    return Err "no file name"
+  match fs.read_text src
+    Ok(mut t) ->
+      kept_val: String = (((str_lines t).filter (fn (l:String) = not (l.contains "color-profile \"/home/"))).map (fn (l:String) = "$l\n")).string.join ""
+      tmp = d.join ".$name.tmp"
+      (((fs.write_text tmp kept_val).and_then (fn (_) = fs.set_permissions tmp (fs.from_mode 0o664))).and_then (fn (_) = fs.rename tmp (d.join name))).map_err (fn (e) = e)
+    Err(_) if removed ->
+      match fs.remove_file (d.join name)
+        Err(e) if e.kind != "NotFound" -> Err "$e"
+        _ -> Ok ()
+    Err(_) -> Ok ()
+
+def lock_probe pam:String -> ()
+  d = Path pam
+  pw = (["hearth-lock", "kde", "login"].find (fn (s) = (d.join s).exists)) ?? ""
+  fp_ok = (hearth_common.which "fprintd-list").is_some or (hearth_common.env "HEARTH_LOCK_PAM_DIR").is_some
+  fp = do
+    if (fp_ok and true)
+      (["hearth-lock-fingerprint", "kde-fingerprint"].find (fn (s) = (d.join s).exists)) ?? ""
+    else
+      ""
+  me = hearth_common.passwd.by_uid hearth_common.passwd.uid
+  name = (me.map (fn (e) = (e.gecos.split ",").next ?? "")) ?? []
+  user = ((me.map (fn (e) = e.name)).or_else (fn () = hearth_common.env "USER")) ?? ""
+  icons = ((hearth_common.env "HEARTH_USER_MOCK_DIR").map (fn (m) = "$m/icons")) ?? "/var/lib/AccountsService/icons"
+  home = hearth_common.home
+  call_res = [(Path icons).join user, home.join ".face", home.join ".face.icon"].find fn (f)
+    ((fs.metadata f).is_ok_and (fn (m) = m.length > 0)) and (hearth_common.access f libc.R_OK)
+  av = (call_res.map (fn (f) = f)) ?? ""
+  print "$pw\n$fp\n$name\n$av"
+
+def desktop_file_local id:String -> Result[String, String]
+  dir = hearth_common.data_home.join "applications"
+  dest = dir.join "$id.desktop"
+  if not dest.is_file
+    let Some(src) = desktop_file id else
+      return Err "no desktop file for $id"
+    ((fs.mkdir_p dir).map_err (fn (e) = e))?
+    ((fs.copy src dest).map_err (fn (e) = e))?
+    mode = (((fs.metadata dest).map (fn (m) = m.permissions.mode)) ?? 0o644) | 0o200
+    ((fs.set_permissions dest (fs.from_mode mode)).map_err (fn (e) = e))?
+  Ok dest
+
+def read_trim p:Path -> String
+  ((fs.read_text p).map (fn (s) = s.trim)) ?? ""
+
+## GPUs (amdgpu's gpu_busy_percent: the ones treetop shows), the CPU's
+## temperature sensor, the physical network interfaces.
+def hw -> json.Json
+  mut gpus = []
+  for c in (glob.glob "/sys/class/drm/card[0-9]*").flatten.flatten
+    name = c.file_name ?? ""
+    if name.contains "-"
+      continue
+    let Ok(mut d) = fs.canonicalize (c.join "device") else
+      continue
+    if not (d.join "gpu_busy_percent").exists
+      continue
+    hwmon = (glob.glob "${d.display}/hwmon/hwmon*").flatten.flatten.next
+    mut temp = ""
+    if let Some(h) = hwmon
+      for l in (glob.glob "${h.display}/temp*_label").flatten.flatten
+        if (read_trim l) == "edge"
+          temp = l.replace "_label" "_input"
+      if temp.is_empty
+        temp = h.join "temp1_input"
+    display = (glob.glob "${c.display}-*/status").flatten.flatten.any (fn (s) = (read_trim s) == "connected")
+    parsed = (read_trim (d.join "mem_info_vram_total")).parse[u64]
+    vram: u64 = (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error") ?? 0
+    (dev, sub) = hearth_common.hwids.pci_names (read_trim (d.join "vendor")) (read_trim (d.join "device")) (read_trim (d.join "subsystem_vendor")) (read_trim (d.join "subsystem_device"))
+    label = if (sub.is_empty) == true then dev else "$dev ($sub)"
+    parsed_2 = (_ben_trim_start_matches name "card").parse[u32]
+    gpus.push (Dict { "card": (if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error") ?? 0, "dev": d, "temp": temp, "display": display, "vramTotal": vram, "name": label })
+  cpu = (((glob.glob "/sys/class/hwmon/hwmon*").flatten.flatten.find (fn (h) = ["k10temp", "coretemp", "zenpower", "cpu_thermal"].contains (read_trim (h.join "name")))).map (fn (h) = h.join "temp1_input")) ?? ""
+  call_res = (fs.read_dir "/sys/class/net").flatten.flatten.filter fn (n)
+    not ((fs.canonicalize n.path).is_ok_and (fn (p) = p.contains "/virtual/"))
+  mut _net_l282: Array[String] = call_res.map (fn (n) = n.file_name)
+  _net_l282.sort
+  Dict { "gpus": gpus, "cpuTemp": cpu, "net": _net_l282 }
+
+## What `df -B1 --output=source,used,size,target -x tmpfs ...` listed.
+def df -> Array[json.Json]
+  (hearth_common.mounts ["tmpfs", "devtmpfs", "overlay", "squashfs", "efivarfs", "ramfs", "autofs", "fuse.portal"]).map (fn (m) = Dict { "source": m.source, "used": m.used, "size": m.size, "target": m.target })
+
+def bookmarks a:Array[String] -> Array[json.Json]
+  mut out = []
+  for t in a.chunks 3
+    let [mut browser, mut file, mut icon] = t else
+      continue
+    let Ok(mut text) = fs.read_text file else
+      continue
+    let Ok(mut v) = json.try_parse text else
+      continue
+    walk v browser icon out
+  out
+
+def scripts dir:String -> Array[json.Json]
+  re = (Regex.new r"(@raycast\.title|title:)[ \t]*(.*)").unwrap
+  call_res = ((fs.read_dir dir).flatten.flatten.map (fn (e) = e.path)).filter fn (p)
+    not (p.file_name.is_some_and (fn (n) = n.starts_with "."))
+  mut files: Array[Path] = call_res.filter fn (p)
+    (fs.metadata p).is_ok_and (fn (m) = m.is_file and ((m.permissions.mode & 0o111) != 0))
+  files.sort
+  files.map fn (p:Path)
+    call_res_2 = (fs.read_bytes p).map fn (b:Array[u8])
+      min_val = b.length
+      min_val_2 = 64 * 1024
+      b[:if (min_val < min_val_2) == true then min_val else min_val_2]
+    text = call_res_2 ?? ""
+    call_res_3 = (str_lines text).find_map fn (l:String)
+      (re.captures l).map (fn (c) = c[2].trim)
+    title = call_res_3 ?? ""
+    Dict { "path": p, "title": title }
+
+## The kernel's uevents (what `udevadm monitor --kernel` shows) for the hid
+## subsystem, read from a NETLINK_KOBJECT_UEVENT socket.
+def hid_watch -> Result[(), String]
+  fd = libc.socket 16 (libc.SOCK_DGRAM | 524288) 15
+  if fd < 0
+    return Err "${libc.strerror libc.errno}"
+  unsafe
+    h = ffi.dlopen ""
+    fn_bind = ffi.dlsym h "bind"
+    fn_recv = ffi.dlsym h "recv"
+    fn_close = ffi.dlsym h "close"
+    if fn_bind == 0 or fn_recv == 0
+      return Err "libc bind/recv unavailable"
+    sa = ffi.alloc 16
+    if sa == 0
+      return Err "out of memory"
+    ffi.memset sa 0 16
+    ffi.write_u8 sa 0 16
+    ffi.write_u8 sa 1 0
+    ffi.write_u8 sa 4 0
+    ffi.write_u8 sa 5 0
+    ffi.write_u8 sa 6 0
+    ffi.write_u8 sa 7 0
+    ffi.write_u8 sa 8 1
+    ffi.write_u8 sa 9 0
+    ffi.write_u8 sa 10 0
+    ffi.write_u8 sa 11 0
+    rc = libc.c_i32 (ffi.call3 fn_bind fd sa 12)
+    ffi.free sa
+    if rc != 0
+      return Err "${libc.strerror libc.errno}"
+    mut present: Array[String] = []
+    match fs.read_dir "/sys/bus/hid/devices"
+      Ok(entries) ->
+        for er in entries
+          if let Ok(e) = er
+            present.push e.file_name
+      Err(_) -> ()
+    present.sort
+    emit (json.empty_obj (Dict { "present": present }))
+    buf = ffi.alloc 16384
+    if buf == 0
+      return Err "out of memory"
+    while true
+      n = libc.c_i32 (ffi.call4 fn_recv fd buf 16384 0)
+      if n < 0
+        err_txt = libc.strerror libc.errno
+        if err_txt.contains "Interrupted"
+          continue
+        return Err err_txt
+      if n == 0
+        continue
+      raw = libc.ptr_to_bytes buf n
+      text = libc.bytes_to_string raw
+      mut subsystem = ""
+      mut action = ""
+      mut devpath = ""
+      for field in text.split "\x00"
+        if field.starts_with "SUBSYSTEM="
+          subsystem = field[10:]
+        elif field.starts_with "ACTION="
+          action = field[7:]
+        elif field.starts_with "DEVPATH="
+          devpath = field[8:]
+      if subsystem != "hid"
+        continue
+      if action != "add" and action != "remove"
+        continue
+      name = (devpath.rsplit "/").next ?? ""
+      emit (json.empty_obj (Dict { "action": name }))
+  ()
+
+def save_image src:String out:String fmt:String q:u32 auto:bool -> Result[String, String]
+  (parent out)?
+  mut out = out
+  if auto and (Path out).exists
+    split_src = out
+    delim = "."
+    split_idx = str_rfind split_src delim
+    (base, ext) = ((if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).map (fn ((a, b)) = ("${a}", "${b}"))) ?? (out, "")
+    mut i = 1
+    while (Path "${base}_$i.$ext").exists
+      i += 1
+    out = "${base}_$i.$ext"
+  q_val = if (q < 1) == true then 1 else (if (q > 100) == true then 100 else q)
+  match_val = match fmt
+    "png" -> ((fs.copy src out).map (fn (_) = ())).map_err (fn (e) = e)
+    "jpg" -> vips.convert src "$out[Q=$q_val,strip]"
+    "webp" -> vips.convert src "$out[Q=$q_val]"
+    _ ->
+      other = fmt
+      Err "unknown format $other"
+  match_val?
+  Ok out
+
+## The first data dir with Breeze and Breeze Dark: for each icon name its
+## first category and which of the 16/22/24/32 px sizes each theme has
+## (what IconIndex.qml's find + awk produced).
+def icon_index -> ()
+  _dirs_l325 = (env.var "XDG_DATA_DIRS") ?? "/run/current-system/sw/share"
+  for d in (_dirs_l325.split ":").filter (fn (d) = not d.is_empty)
+    base = (Path d).join "icons"
+    if (not (base.join "breeze-dark/actions").is_dir) or (not (base.join "breeze/actions").is_dir)
+      continue
+    print "BASE\t$d/icons/breeze-dark/\t$d/icons/breeze/"
+    mut idx: Dict[String, (String, u32, u32)] = Dict {}
+    for (mut t, mut dark) in [("breeze-dark", true), ("breeze", false)]
+      theme = base.join t
+      mut cats = (fs.read_dir theme).flatten.flatten.map (fn (e) = e.path)
+      cats.sort
+      for cat in cats
+        let Some(mut cname) = cat.file_name.map (fn (n) = n) else
+          continue
+        if cname.contains "@"
+          continue
+        for (mut size, mut bit) in [("16", 1), ("22", 2), ("24", 4), ("32", 8)]
+          mut files = (fs.read_dir (cat.join size)).flatten.flatten
+          files.sort_by_key (fn (e) = e.file_name)
+          for f in files
+            n = f.file_name
+            lhs_val = n
+            suffix_str = ".svg"
+            let Some(mut name) = if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None else
+              continue
+            mut e = (idx.entry "$name").or_insert_with (fn () = (cname, 0, 0))
+            if e.0 != cname
+              continue
+            if (dark and true)
+              e.1 = (e.1 | bit)
+            else
+              e.2 = (e.2 | bit)
+    entries = idx
+    for key in entries.keys
+      mut n = key
+      mut c = entries[key].0
+      mut dm = entries[key].1
+      mut lm = entries[key].2
+      print "$n\t$c\t$dm\t$lm"
+    return ()
+

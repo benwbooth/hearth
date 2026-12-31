@@ -1,0 +1,160 @@
+## Native glob matching (`glob` crate API) over BenLang fs.
+import fs
+import path
+from path import Path
+
+pub struct MatchOptions
+  case_sensitive: bool = true
+  require_literal_separator: bool = false
+  require_literal_leading_dot: bool = false
+
+pub struct Pattern
+  raw: String = ""
+
+impl Pattern
+  pub def escape s:String -> String
+    mut out = ""
+    mut i: i64 = 0
+    while i < s.length
+      c = s[i:i + 1]
+      if c == "*" or c == "?" or c == "[" or c == "]" or c == "\\"
+        out += "\\"
+      out += c
+      i += 1
+    out
+
+  pub def new p:String -> Pattern
+    Pattern { raw: p }
+
+  pub def matches self s:String -> bool
+    _wc self.raw 0 s 0
+
+  pub def as_str self -> String = self.raw
+
+def _wc pat:String pi_in:i64 s:String si_in:i64 -> bool
+  mut pi = pi_in
+  mut si = si_in
+  plen = pat.length
+  slen = s.length
+  while pi < plen
+    pc = str_byte_at pat pi
+    if pc == 42
+      while pi < plen and (str_byte_at pat pi) == 42
+        pi += 1
+      if pi == plen
+        return true
+      mut k = si
+      while k <= slen
+        if _wc pat pi s k
+          return true
+        k += 1
+      return false
+    if si >= slen
+      return false
+    sc = str_byte_at s si
+    if pc == 63
+      pi += 1
+      si += 1
+    elif pc == 91
+      mut j = pi + 1
+      mut inv = false
+      if j < plen and ((str_byte_at pat j) == 33 or (str_byte_at pat j) == 94)
+        inv = true
+        j += 1
+      mut hit = false
+      while j < plen and (str_byte_at pat j) != 93
+        c0 = str_byte_at pat j
+        if (j + 2) < plen and (str_byte_at pat (j + 1)) == 45 and (str_byte_at pat (j + 2)) != 93
+          c1 = str_byte_at pat (j + 2)
+          if sc >= c0 and sc <= c1
+            hit = true
+          j += 3
+        else
+          if sc == c0
+            hit = true
+          j += 1
+      if j >= plen
+        if pc != sc
+          return false
+        pi += 1
+        si += 1
+      else
+        if inv
+          hit = not hit
+        if not hit
+          return false
+        pi = j + 1
+        si += 1
+    else
+      if pc != sc
+        return false
+      pi += 1
+      si += 1
+  si == slen
+
+def _join dir:String name:String -> String
+  if dir == ""
+    return name
+  if dir == "/"
+    return "/$name"
+  if dir.ends_with "/"
+    return "$dir$name"
+  "$dir/$name"
+
+def _walk_glob dir:String segs:Array[String] idx:i64 opts:MatchOptions inout out:Array[Path] -> ()
+  if idx >= segs.length
+    if fs.path_exists dir
+      out.push (Path dir)
+    return
+  seg = segs[idx]
+  if seg == "**"
+    _walk_glob dir segs (idx + 1) opts out
+    for nm in (fs.list_dir dir)
+      if opts.require_literal_leading_dot and nm.starts_with "."
+        continue
+      cand = _join dir nm
+      if fs.path_exists cand
+        mut isdir = false
+        match fs.metadata cand
+          Ok(m) -> isdir = m.is_dir
+          Err(_) -> isdir = false
+        if isdir
+          _walk_glob cand segs idx opts out
+    return
+  mut has_wild = false
+  for i in 0..seg.length
+    b = str_byte_at seg i
+    if b == 42 or b == 63 or b == 91
+      has_wild = true
+      break
+  if not has_wild
+    cand = _join dir seg
+    if fs.path_exists cand
+      _walk_glob cand segs (idx + 1) opts out
+    return
+  if not (fs.path_exists dir)
+    return
+  for nm in (fs.list_dir dir)
+    if opts.require_literal_leading_dot and nm.starts_with "." and (not (seg.starts_with "."))
+      continue
+    pat = if opts.case_sensitive then seg else seg.to_lower
+    cand_nm = if opts.case_sensitive then nm else nm.to_lower
+    if _wc pat 0 cand_nm 0
+      cand = _join dir nm
+      _walk_glob cand segs (idx + 1) opts out
+
+pub def glob_with pat:String opts:MatchOptions -> Result[Array[Array[Path]], String]
+  mut segs: Array[String] = []
+  for s in (pat.split "/")
+    if not s.is_empty
+      segs.push s
+  mut start = "."
+  if pat.starts_with "/"
+    start = "/"
+  mut found: Array[Path] = []
+  _walk_glob start segs 0 opts found
+  found.sort_by (fn (a:Path, b:Path) = if (a.as_str < b.as_str) == true then -1 else (if (a.as_str > b.as_str) == true then 1 else 0))
+  Ok [found]
+
+pub def glob pat:String -> Result[Array[Array[Path]], String]
+  glob_with pat (MatchOptions {})

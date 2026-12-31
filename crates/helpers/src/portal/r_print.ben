@@ -1,0 +1,193 @@
+## Auto-ported from print.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import libc
+import printers
+import ipp
+from hearth_common import Value
+from hearth_common import json
+from portal import log
+from ipp import Request
+
+## One print job as the sheet chose it.
+@derive(Debug, Eq)
+pub struct Job
+  printer: String
+  copies: i64
+  pages: String
+  duplex: String
+  orientation: String
+  ## the answer's "color" as it came (only `false` matters)
+  color: json.Json
+  media: String
+
+## {"default": name, "printers": [{"value", "label", "state", "media"}]}
+## (hearth-printers' list, in process).
+pub def list_printers -> json.Json
+  data = printers.list_json
+  helper = fn (p:json.Json, k:String)
+    ((p.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  mut printers = []
+  for p in ((data.get "printers").and_then (fn (_jv:json.Json) = _jv.as_array)) ?? []
+    name = do
+      mut p: json.Json = p
+      mut k: String = "name"
+      ((p.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    info = do
+      mut p: json.Json = p
+      mut k: String = "info"
+      ((p.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    arg_val = do
+      mut p: json.Json = p
+      mut k: String = "state"
+      ((p.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    printers.push (Dict { "value": name, "label": if (info.is_empty) == true then name else info, "state": arg_val, "media": printer_media name })
+  if printers.is_empty
+    log "printers: no list"
+  mut default = do
+    mut p: json.Json = data
+    mut k: String = "default"
+    ((p.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  if default.is_empty
+    default = (printers.first.and_then (fn (p) = p["value"].as_str)) ?? ""
+  Dict { "default": default, "printers": printers }
+
+## The printer's default paper (media-default, IPP).
+def printer_media name:String -> String
+  (((printers.attrs name).rev.find (fn (pair) = pair.0 == "media-default")).map (fn (pair) = pair.1)) ?? ""
+
+## PWG self-describing name -> (GTK/PPD name, label, width mm, height mm)
+const PAPER: Array[(String, (String, String, f64, f64))] = [("na_letter_8.5x11in", ("Letter", "US Letter", 215.9, 279.4)), ("na_legal_8.5x14in", ("Legal", "US Legal", 215.9, 355.6)), ("iso_a4_210x297mm", ("A4", "A4", 210.0, 297.0)), ("iso_a5_148x210mm", ("A5", "A5", 148.0, 210.0)), ("iso_a3_297x420mm", ("A3", "A3", 297.0, 420.0))]
+pub def paper_for media:String -> (String, String, f64, f64)
+  if let Some(entry) = PAPER.find (fn (pair) = pair.0 == media)
+    mut p = entry.1
+    arg_val = do
+      mut p: (String, String, f64, f64) = p
+      (p.0, p.1, p.2, p.3)
+    return arg_val
+  size = if (media.is_empty) == true then "" else ((media.rsplit "_").next ?? "")
+  for (mut unit, mut mm) in [("in", 25.4), ("mm", 1.0)]
+    lhs_val = size
+    suffix_str = unit
+    if let Some(mut dims) = if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None
+      parts: Array[Option[f64]] = (dims.split "x").map py_float
+      if let [Some(mut w), Some(mut h)] = parts[:]
+        return (media, media, w * mm, h * mm)
+  do
+    mut p: (String, String, f64, f64) = PAPER[0].1
+    (p.0, p.1, p.2, p.3)
+
+## Python's float() of a string.
+def py_float s:String -> Option[f64]
+  t = s.trim.replace "_" ""
+  if t.is_empty
+    return None
+  parsed = t.parse[f64]
+  (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+
+## Python's int() of a string: whitespace, a sign, underscores between digits.
+pub def py_int_str s:String -> Option[i64]
+  t = s.trim
+  if ((t.starts_with "_") or (t.ends_with "_")) or (t.contains "__")
+    return None
+  parsed = (t.replace "_" "").parse[i64]
+  (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+
+## "1-3,5" (pages as people count them) -> ["0-2", "4"].
+pub def gtk_ranges pages:String -> Array[String]
+  mut out: Array[String] = []
+  for part in pages.split ","
+    match_val = do
+      split_src = part
+      delim = "-"
+      split_idx = str_index_of split_src delim
+      match if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+        Some((mut a, mut b)) -> (a, b, true)
+        None -> (part, "", false)
+        _ -> panic "non-exhaustive match"
+    (a, b, dash) = match_val
+    let Some(mut lo) = py_int_str a else
+      continue
+    hi = do
+      if dash and (not b.is_empty)
+        match py_int_str b
+          Some(h) ->
+            h
+          None ->
+            continue
+      else
+        lo
+    out.push (if (hi != lo) == true then "${lo - 1}-${hi - 1}" else "${lo - 1}")
+  out
+
+## GTK's print settings for the job (all strings).
+pub def gtk_print_settings job:Job -> Array[(String, String)]
+  mut s = [("printer", job.printer), ("n-copies", "${job.copies}"), ("orientation", job.orientation), ("output-file-format", "pdf")]
+  if not job.pages.is_empty
+    s.push ("print-pages", "ranges")
+    s.push ("page-ranges", (gtk_ranges job.pages).join ",")
+  else
+    s.push ("print-pages", "all")
+  if not job.duplex.is_empty
+    match_val = match job.duplex
+      "long" -> "vertical"
+      "short" -> "horizontal"
+      _ -> "simplex"
+    s.push ("duplex", match_val)
+  s
+
+pub enum Setup
+  S(String)
+  D(f64)
+
+pub def gtk_page_setup job:Job -> Array[(String, Setup)]
+  (name, label, w, h) = paper_for job.media
+  m = 6.35
+  [("PPDName", Setup.S name), ("Name", Setup.S name), ("DisplayName", Setup.S label), ("Width", Setup.D w), ("Height", Setup.D h), ("MarginTop", Setup.D m), ("MarginBottom", Setup.D m), ("MarginLeft", Setup.D m), ("MarginRight", Setup.D m), ("Orientation", Setup.S job.orientation)]
+
+pub def lp_argv title:String job:Job -> Array[String]
+  mut argv: Array[String] = ["lp", "-d", job.printer, "-n", "${job.copies}", "-t", if (title.is_empty) == true then "Document" else title]
+  if (job.duplex == "long") or (job.duplex == "short")
+    argv.extend ["-o", "sides=two-sided-${job.duplex}-edge"]
+  elif job.duplex == "none"
+    argv.extend ["-o", "sides=one-sided"]
+  if job.color == (json.from_bool false)
+    argv.extend ["-o", "print-color-mode=monochrome"]
+  argv
+
+## Send the app's document (already laid out by it, only the chosen pages)
+## to CUPS: Print-Job over IPP, the options lp would have sent.
+pub def run_print fd:OwnedFd title:String job:Job -> bool
+  raw_fd = fd.as_raw_fd
+  _ = libc.lseek raw_fd 0 libc.SEEK_SET
+  mut doc: Array[u8] = []
+  while true
+    chunk = libc.read_bytes raw_fd 65536
+    if chunk.is_empty
+      break
+    for b in chunk
+      doc.push b
+  mut r = Request.new 0x0002
+  ((r.add ipp.URI "printer-uri" (ipp.printer_uri job.printer)).user.add ipp.NAME "job-name" (if (title.is_empty) == true then "Document" else title)).add ipp.MIME "document-format" "application/octet-stream"
+  clamped_in = job.copies
+  r.job_group.int ipp.INTEGER "copies" (trunc_i32 (if (clamped_in < 1) == true then 1 else (if (clamped_in > 999) == true then 999 else clamped_in)))
+  argv = lp_argv title job
+  for w in (argv.windows 2).filter (fn (w) = w[0] == "-o")
+    split_src = w[1]
+    delim = "="
+    split_idx = str_index_of split_src delim
+    if let Some((mut k, mut v)) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+      r.add ipp.KEYWORD k v
+  match ipp.cups_doc "/printers/${job.printer}" r doc (60 * 1000)
+    Ok(mut resp) if resp.ok ->
+      id = (resp.jobs.next.map (fn (g) = ipp.text g "job-id")) ?? ""
+      formatted = argv.join " "
+      log "print: $formatted -> request id is ${job.printer}-$id"
+      true
+    Ok(mut resp) ->
+      log "print: ${resp.message}"
+      false
+    Err(e) ->
+      log "print: $e"
+      false
+

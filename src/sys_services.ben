@@ -14,6 +14,7 @@ import net
 import process
 import string
 import sync
+import ui
 import ui_core
 import ui_js
 import wayland
@@ -1664,91 +1665,42 @@ def _wl_bind_global fd:i64 g:WlGlobal new_id:i64 want_ver:i64 -> bool
   body.push new_id
   _wl_send_words fd (_wl_msg 2 0 body)
 
-## ── 11. WlSessionLock (`ext_session_lock_manager_v1`) ───────────────────────
+## ── 11. WlSessionLock (`ext_session_lock_manager_v1` via main Wayland conn) ─
 
-struct LockEvent
-  obj: i64
-  secure: bool
-  ended: bool
-
-static mut G_LOCK_EV_CH: Option[Channel[LockEvent]] = None
-static mut G_LOCK_STOP: Dict[i64, AtomicI64] = Dict.new
-
-def _session_lock_worker obj:i64 stop_atom:AtomicI64 ev_ch:Channel[LockEvent] -> ()
-  sock = _wl_socket_path
-  if sock.is_empty
-    ev_ch.send (LockEvent { obj, secure: false, ended: true })
-    return ()
-  fd = net.unix_connect sock 1000
-  if fd < 0
-    ev_ch.send (LockEvent { obj, secure: false, ended: true })
-    return ()
-  globals = _wl_discover_globals fd
-  mut mgr: Option[WlGlobal] = None
-  for g in globals
-    if g.iface == "ext_session_lock_manager_v1"
-      mgr = Some g
-      break
-  if mgr.is_none
-    net.net_close fd
-    ev_ch.send (LockEvent { obj, secure: false, ended: true })
-    return ()
-  ## Bind ext_session_lock_manager_v1 as id 4, then call lock(op 1, new_id=5)
-  _ = _wl_bind_global fd mgr.unwrap 4 1
-  _ = _wl_send_words fd (_wl_msg 4 1 [5])
-  ## Read events until stopped or `finished` (op 1 on id 5)
-  unsafe
-    h = ffi.dlopen ""
-    fn_rd = ffi.dlsym h "read"
-    buf = ffi.alloc 4096
-    if fn_rd != 0 and buf != 0
-      while stop_atom.load == 0
-        n = ffi.call3 fn_rd fd buf 4096
-        if n <= 0
-          break
-        mut off: i64 = 0
-        while off + 8 <= n
-          oid = _wl_read_u32_buf buf off
-          hdr = _wl_read_u32_buf buf (off + 4)
-          sz = (hdr >> 16) & 65535
-          op = hdr & 65535
-          if sz < 8 or off + sz > n
-            break
-          if oid == 5 and op == 0
-            ev_ch.send (LockEvent { obj, secure: true, ended: false })
-          elif oid == 5 and op == 1
-            ev_ch.send (LockEvent { obj, secure: false, ended: true })
-            stop_atom.store 1
-            break
-          off += sz
-    if buf != 0
-      ffi.free buf
-  ## Send ext_session_lock_v1.unlock_and_destroy (opcode 1) cleanly on unlock
-  _ = _wl_send_words fd (_wl_msg 5 1 [])
-  net.net_close fd
+static mut G_LOCK_OBJS: Dict[i64, bool] = Dict.new
 
 pub def session_lock_set obj:i64 locked:bool headless:bool -> ()
   if obj < 0 or not (ui_core.alive obj)
     return ()
-  ## Show/hide child WlSessionLockSurface items
+  ## Show/hide child WlSessionLockSurface items (WlSessionLock is a QtObject so check data + children_of)
+  mut seen_ch: Array[i64] = []
   for ch in ui_core.children_of obj
+    seen_ch.push ch
+  for ch in ui_core.OBJS[obj].data
+    if not (seen_ch.contains ch)
+      seen_ch.push ch
+  for ch in seen_ch
     if ui_core.alive ch and (ui_core.inherits ch "WlSessionLockSurface")
       ui_core.set_value ch "visible" (B locked)
-      if locked
+      if locked and headless
         ui_core.set_value ch "z" (N 400.0)
   if locked
     if headless
       ui_core.set_value obj "secure" (B true)
       return ()
-    if G_LOCK_EV_CH.is_none
-      G_LOCK_EV_CH = Some (make_chan[LockEvent] 32)
-    stop_a = atomic_new 0
-    G_LOCK_STOP[obj] = stop_a
-    ech = G_LOCK_EV_CH.unwrap
-    _ = spawn (fn () -> () = _session_lock_worker obj stop_a ech)
+    G_LOCK_OBJS[obj] = true
+    ok = ui.session_lock_acquire
+    if not ok
+      G_LOCK_OBJS.delete obj
+      ui_core.set_value obj "secure" (B false)
+      ui_core.set_value obj "locked" (B false)
+      return ()
+    if ui.session_lock_is_locked
+      ui_core.set_value obj "secure" (B true)
   else
-    if G_LOCK_STOP.contains obj
-      G_LOCK_STOP[obj].store 1
+    G_LOCK_OBJS.delete obj
+    if not headless
+      ui.session_lock_unlock
     ui_core.set_value obj "secure" (B false)
 
 ## ── 12. IdleMonitor (`ext_idle_notifier_v1`) ────────────────────────────────
@@ -2634,6 +2586,210 @@ pub def refresh_once_async -> ()
   ch = G_SNAP_CH.unwrap
   _ = spawn (fn () -> () = _refresh_once_worker ch)
 
+## ═══════════════════════════════════════════════════════════════════════════
+## 10. Real `QsMenuOpener` (`com.canonical.dbusmenu` async client)
+## ═══════════════════════════════════════════════════════════════════════════
+
+pub struct DbusMenuItem
+  bus_name: String
+  menu_path: String
+  item_id: i64
+  text: String
+  is_separator: bool
+  enabled: bool
+  visible: bool
+  icon: String
+  button_type: i64
+  check_state: i64
+  has_children: bool
+
+struct MenuFetchEv
+  obj: i64
+  seq: i64
+  items: Array[DbusMenuItem]
+
+static mut G_MENU_EV_CH: Option[Channel[MenuFetchEv]] = None
+static mut G_MENU_SEQ: Dict[i64, i64] = Dict.new
+static mut G_MENU_GEN: i64 = 1
+
+def _ensure_menu_ch -> Channel[MenuFetchEv]
+  if G_MENU_EV_CH.is_none
+    G_MENU_EV_CH = Some (make_chan[MenuFetchEv] 64)
+  G_MENU_EV_CH.unwrap
+
+def _dbusmenu_call_about_to_show dest:String mpath:String parent_id:i64 -> ()
+  conn = dbus.connect dbus.BUS_SESSION
+  if conn == 0
+    return ()
+  mut msg = dbus.new_method_call dest mpath "com.canonical.dbusmenu" "AboutToShow"
+  if msg.ptr == 0
+    return ()
+  mut it = dbus.iter_init_append msg
+  _ = it.append_i32 parent_id
+  it.free
+  res = dbus.send_and_block conn msg 1500
+  dbus.msg_unref msg
+  if let Ok(r) = res
+    mut rep = r
+    dbus.msg_unref rep
+
+def _dbusmenu_call_get_layout dest:String mpath:String parent_id:i64 -> Option[json.Json]
+  conn = dbus.connect dbus.BUS_SESSION
+  if conn == 0
+    return None
+  mut msg = dbus.new_method_call dest mpath "com.canonical.dbusmenu" "GetLayout"
+  if msg.ptr == 0
+    return None
+  mut it = dbus.iter_init_append msg
+  _ = it.append_i32 parent_id
+  _ = it.append_i32 2
+  _ = it.append_string_array []
+  it.free
+  res = dbus.send_and_block conn msg 2000
+  dbus.msg_unref msg
+  match res
+    Err _ -> None
+    Ok r ->
+      mut rep = r
+      args_j = dbus._extract_args_json rep
+      dbus.msg_unref rep
+      if args_j.length >= 2
+        return Some args_j[1]
+      if args_j.length == 1
+        return Some args_j[0]
+      None
+
+def _dbusmenu_call_event dest:String mpath:String item_id:i64 ev_id:String -> ()
+  conn = dbus.connect dbus.BUS_SESSION
+  if conn == 0
+    return ()
+  mut msg = dbus.new_method_call dest mpath "com.canonical.dbusmenu" "Event"
+  if msg.ptr == 0
+    return ()
+  mut it = dbus.iter_init_append msg
+  _ = it.append_i32 item_id
+  _ = it.append_string ev_id
+  _ = it.append_variant_string ""
+  _ = it.append_u32 0
+  it.free
+  res = dbus.send_and_block conn msg 1500
+  dbus.msg_unref msg
+  if let Ok(r) = res
+    mut rep = r
+    dbus.msg_unref rep
+
+def _dbusmenu_parse_item dest:String mpath:String node:json.Json -> Option[DbusMenuItem]
+  mut cur = node
+  ## Unwrap single-element variant wrapper if present
+  if let Some(arr0) = cur.as_array
+    if arr0.length == 1 and arr0[0].as_array.is_some
+      cur = arr0[0]
+  let Some(arr) = cur.as_array else
+    return None
+  if arr.length < 2
+    return None
+  iid = _j_i64 arr[0] 0
+  mut props: Dict[String, json.Json] = Dict.new
+  if let Some(pm) = arr[1].as_object
+    props = pm
+  vis = _m_bool props "visible" true
+  if not vis
+    return None
+  label = _m_str props "label" ""
+  ty = _m_str props "type" ""
+  is_sep = ty == "separator"
+  en = _m_bool props "enabled" true
+  icon = _m_str props "icon-name" ""
+  tt = _m_str props "toggle-type" ""
+  mut btype: i64 = 0
+  if tt == "checkmark"
+    btype = 1
+  elif tt == "radio"
+    btype = 2
+  ts = _m_i64 props "toggle-state" 0
+  ## Qt.Unchecked=0, Qt.PartiallyChecked=1, Qt.Checked=2
+  mut cstate: i64 = 0
+  if ts == 1
+    cstate = 2
+  elif ts == 2
+    cstate = 1
+  mut has_ch = (_m_str props "children-display" "") == "submenu"
+  if not has_ch and arr.length >= 3
+    if let Some(kids) = arr[2].as_array
+      if kids.length > 0
+        has_ch = true
+  Some (DbusMenuItem {
+    bus_name: dest,
+    menu_path: mpath,
+    item_id: iid,
+    text: label,
+    is_separator: is_sep,
+    enabled: en,
+    visible: vis,
+    icon,
+    button_type: btype,
+    check_state: cstate,
+    has_children: has_ch
+  })
+
+def _dbusmenu_worker obj:i64 seq:i64 dest:String mpath:String parent_id:i64 ev_ch:Channel[MenuFetchEv] -> ()
+  _dbusmenu_call_about_to_show dest mpath parent_id
+  mut out: Array[DbusMenuItem] = []
+  if let Some(layout) = _dbusmenu_call_get_layout dest mpath parent_id
+    if let Some(top_arr) = layout.as_array
+      if top_arr.length >= 3
+        if let Some(kids) = top_arr[2].as_array
+          for k in kids
+            if let Some(mi) = _dbusmenu_parse_item dest mpath k
+              out.push mi
+  ev_ch.send (MenuFetchEv { obj, seq, items: out })
+  ui.ui_wake_ui
+
+pub def dbusmenu_open obj:i64 bus_name:String menu_path:String parent_id:i64 headless:bool -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  G_MENU_GEN += 1
+  seq = G_MENU_GEN
+  G_MENU_SEQ[obj] = seq
+  if headless or bus_name.is_empty or menu_path.is_empty
+    ui_core.set_value obj "children" (ui_js.obj_of ["values"] [(ui_js.arr [])])
+    return ()
+  ev_ch = _ensure_menu_ch
+  _ = spawn (fn () -> () = _dbusmenu_worker obj seq bus_name menu_path parent_id ev_ch)
+
+pub def dbusmenu_trigger bus_name:String menu_path:String item_id:i64 -> ()
+  if bus_name.is_empty or menu_path.is_empty
+    return ()
+  _ = spawn (fn () -> () = _dbusmenu_call_event bus_name menu_path item_id "clicked")
+
+def _make_qs_menu_entry mi:DbusMenuItem -> ui_js.Val
+  bn = mi.bus_name
+  mp = mi.menu_path
+  iid = mi.item_id
+  trig = ui_js.fun "triggered" (fn (_c:ui_js.Call) -> ui_js.Val
+    dbusmenu_trigger bn mp iid
+    U
+  )
+  ui_js.obj_of [
+    "text", "isSeparator", "enabled", "visible", "icon",
+    "buttonType", "checkState", "hasChildren", "triggered",
+    "busName", "menuPath", "parentId"
+  ] [
+    (S mi.text), (B mi.is_separator), (B mi.enabled), (B mi.visible), (S mi.icon),
+    (N (mi.button_type as f64)), (N (mi.check_state as f64)), (B mi.has_children), trig,
+    (S mi.bus_name), (S mi.menu_path), (N (mi.item_id as f64))
+  ]
+
+def _deliver_menu_ev me:MenuFetchEv -> ()
+  if me.obj < 0 or not (ui_core.alive me.obj)
+    return ()
+  if G_MENU_SEQ.contains me.obj and G_MENU_SEQ[me.obj] != me.seq
+    return ()
+  mut vals: Array[ui_js.Val] = []
+  for mi in me.items
+    vals.push (_make_qs_menu_entry mi)
+  ui_core.set_value me.obj "children" (ui_js.obj_of ["values"] [(ui_js.arr vals)])
+
 pub def pump -> bool
   mut changed = false
   if let Some(ch) = G_SNAP_CH
@@ -2657,16 +2813,22 @@ pub def pump -> bool
           _deliver_polkit_ev pe
           changed = true
         None -> break
-  if let Some(ch) = G_LOCK_EV_CH
-    while true
-      match ch.try_recv
-        Some le ->
-          if le.obj >= 0 and (ui_core.alive le.obj)
-            ui_core.set_value le.obj "secure" (B le.secure)
-            if le.ended
-              ui_core.set_value le.obj "locked" (B false)
-          changed = true
-        None -> break
+  if G_LOCK_OBJS.length > 0
+    lk_keys = G_LOCK_OBJS.keys
+    is_fin = ui.session_lock_is_finished
+    is_lk = ui.session_lock_is_locked
+    for lobj in lk_keys
+      if lobj < 0 or not (ui_core.alive lobj) or not (ui_core.peek_bool lobj "locked")
+        G_LOCK_OBJS.delete lobj
+        continue
+      if is_fin
+        G_LOCK_OBJS.delete lobj
+        ui_core.set_value lobj "secure" (B false)
+        ui_core.set_value lobj "locked" (B false)
+        changed = true
+      elif (ui_core.peek_bool lobj "secure") != is_lk
+        ui_core.set_value lobj "secure" (B is_lk)
+        changed = true
   if let Some(ch) = G_IDLE_EV_CH
     while true
       match ch.try_recv
@@ -2681,6 +2843,13 @@ pub def pump -> bool
         Some se ->
           if se.obj >= 0 and (ui_core.alive se.obj)
             ui_core.set_value se.obj "hasContent" (B se.has_content)
+          changed = true
+        None -> break
+  if let Some(ch) = G_MENU_EV_CH
+    while true
+      match ch.try_recv
+        Some me ->
+          _deliver_menu_ev me
           changed = true
         None -> break
   changed

@@ -1,0 +1,144 @@
+## Native XML DOM compatibility layer (`roxmltree` API) over stdlib `xml`.
+import xml
+
+pub struct ParsingOptions
+  allow_dtd: bool = false
+
+impl ParsingOptions
+  pub def default -> ParsingOptions
+    ParsingOptions { allow_dtd: false }
+
+pub struct TagName
+  name: String
+
+impl TagName
+  def as_str self -> String = self.name
+  def to_string self -> String = self.name
+
+pub struct Document
+  inner: xml.XmlDocument
+
+pub struct Node
+  doc: xml.XmlDocument
+  id: i64
+
+def _all_node_ids doc:xml.XmlDocument -> Array[i64]
+  mut ids: Array[i64] = []
+  mut i: i64 = 0
+  while i < doc.nodes.length
+    ids.push i
+    i += 1
+  ids
+
+def _text_of doc:xml.XmlDocument id:i64 -> String
+  if id < 0 or id >= doc.nodes.length
+    return ""
+  nd = doc.nodes[id]
+  if nd.kind == 2 or nd.kind == 3
+    return nd.text_val
+  mut out = ""
+  for cid in nd.child_ids
+    out += _text_of doc cid
+  out
+
+impl Node
+  pub def is_element self -> bool
+    if self.id < 0 or self.id >= self.doc.nodes.length
+      return false
+    self.doc.nodes[self.id].kind == 1
+
+  pub def is_text self -> bool
+    if self.id < 0 or self.id >= self.doc.nodes.length
+      return false
+    k = self.doc.nodes[self.id].kind
+    k == 2 or k == 3
+
+  pub def is_comment self -> bool
+    if self.id < 0 or self.id >= self.doc.nodes.length
+      return false
+    self.doc.nodes[self.id].kind == 4
+
+  pub def has_tag_name self name:String -> bool
+    if not self.is_element
+      return false
+    nd = self.doc.nodes[self.id]
+    nd.raw_name == name or nd.local_name == name
+
+  pub def tag_name self -> TagName
+    if self.id < 0 or self.id >= self.doc.nodes.length
+      return TagName { name: "" }
+    nd = self.doc.nodes[self.id]
+    nm = if nd.local_name.is_empty then nd.raw_name else nd.local_name
+    TagName { name: nm }
+
+  pub def attribute self name:String -> Option[String]
+    if self.id < 0 or self.id >= self.doc.nodes.length
+      return None
+    nd = self.doc.nodes[self.id]
+    for a in nd.attrs
+      if a.raw_name == name or (a.prefix.is_empty and a.local_name == name)
+        return Some a.value
+    None
+
+  pub def text self -> Option[String]
+    if self.id < 0 or self.id >= self.doc.nodes.length
+      return None
+    nd = self.doc.nodes[self.id]
+    if nd.kind == 2 or nd.kind == 3
+      return Some nd.text_val
+    if nd.kind == 1
+      return Some (_text_of self.doc self.id)
+    None
+
+  pub def children self -> Array[Node]
+    mut out: Array[Node] = []
+    if self.id < 0 or self.id >= self.doc.nodes.length
+      return out
+    for cid in self.doc.nodes[self.id].child_ids
+      out.push (Node { doc: self.doc, id: cid })
+    out
+
+  pub def descendants self -> Array[Node]
+    mut out: Array[Node] = []
+    if self.id < 0 or self.id >= self.doc.nodes.length
+      return out
+    out.push self
+    for cid in self.doc.nodes[self.id].child_ids
+      mut child = Node { doc: self.doc, id: cid }
+      for d in child.descendants
+        out.push d
+    out
+
+  pub def parent self -> Option[Node]
+    if self.id < 0 or self.id >= self.doc.nodes.length
+      return None
+    nd = self.doc.nodes[self.id]
+    if nd.parent_id < 0 or nd.parent_id >= self.doc.nodes.length
+      return None
+    Some (Node { doc: self.doc, id: nd.parent_id })
+
+impl Document
+  pub def parse text:String -> Result[Document, String]
+    match xml.parse text
+      Ok(d) -> Ok (Document { inner: d })
+      Err(e) -> Err e
+
+  pub def parse_with_options text:String opts:ParsingOptions -> Result[Document, String]
+    _ = opts
+    Document.parse text
+
+  pub def root_element self -> Node
+    Document._root self
+
+  def _root self -> Node
+    if self.inner.root_element_id < 0 or self.inner.root_element_id >= self.inner.nodes.length
+      if self.inner.nodes.length > 0
+        return Node { doc: self.inner, id: 0 }
+      return Node { doc: self.inner, id: -1 }
+    Node { doc: self.inner, id: self.inner.root_element_id }
+
+  pub def descendants self -> Array[Node]
+    mut out: Array[Node] = []
+    for id in (_all_node_ids self.inner)
+      out.push (Node { doc: self.inner, id: id })
+    out

@@ -1,0 +1,72 @@
+## HTML entity decoder (`html_escape::decode_html_entities`) in pure BenLang.
+import string
+
+def _cp_to_str cp:i64 -> String
+  if cp <= 0
+    return ""
+  if cp < 128
+    return str_from_byte cp
+  if cp < 2048
+    return str_from_byte (192 | (cp >> 6)) + str_from_byte (128 | (cp & 63))
+  if cp < 65536
+    return str_from_byte (224 | (cp >> 12)) + str_from_byte (128 | ((cp >> 6) & 63)) + str_from_byte (128 | (cp & 63))
+  str_from_byte (240 | (cp >> 18)) + str_from_byte (128 | ((cp >> 12) & 63)) + str_from_byte (128 | ((cp >> 6) & 63)) + str_from_byte (128 | (cp & 63))
+
+def _named name:String -> String
+  match name
+    "amp" -> "&"
+    "lt" -> "<"
+    "gt" -> ">"
+    "quot" -> """
+    "apos" -> "'"
+    "nbsp" -> " "
+    "mdash" -> "—"
+    "ndash" -> "–"
+    "hellip" -> "…"
+    "lsquo" -> "‘"
+    "rsquo" -> "’"
+    "ldquo" -> "“"
+    "rdquo" -> "”"
+    "copy" -> "©"
+    "reg" -> "®"
+    "trade" -> "™"
+    _ -> ""
+
+pub def decode_html_entities s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    c = s[i:i + 1]
+    if c == "&"
+      semi = str_index_of s[(i + 1):] ";"
+      if semi >= 0 and semi <= 12
+        ent = s[(i + 1):(i + 1 + semi)]
+        mut repl = ""
+        if ent.starts_with "#"
+          rest = ent[1:]
+          mut ok = false
+          mut cp: i64 = 0
+          if rest.starts_with "x" or rest.starts_with "X"
+            h = rest[1:]
+            if not h.is_empty
+              p = h.parse[i64]
+              if p.is_some
+                cp = p.unwrap
+                ok = true
+          elif not rest.is_empty
+            p = rest.parse[i64]
+            if p.is_some
+              cp = p.unwrap
+              ok = true
+          if ok and cp > 0 and cp <= 1114111
+            repl = _cp_to_str cp
+        else
+          repl = _named ent
+        if not repl.is_empty
+          out += repl
+          i = i + 1 + semi + 1
+          continue
+    out += c
+    i += 1
+  out

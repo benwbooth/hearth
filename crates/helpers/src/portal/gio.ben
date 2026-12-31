@@ -1,0 +1,572 @@
+## Auto-ported from gio.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import fs
+import env
+import path
+import shlex
+import hearth_common
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def walk dir:Path prefix:String id:String -> Option[Path]
+  for e in ((fs.read_dir dir).ok?).flatten
+    rel = "$prefix${e.file_name}"
+    p = e.path
+    if p.is_dir
+      if id.starts_with "$rel-"
+        if let Some(f) = walk p "$rel-" id
+          return Some f
+    elif rel == id
+      return Some p
+  None
+
+
+## g_get_language_names(): the LC_MESSAGES locale and its variants, most
+## wanted first, always ending in "C".
+pub def language_names -> Array[String]
+  call_res = ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"].find_map fn (v)
+    (env.var v).ok.filter (fn (s:String) = not s.is_empty)
+  value = call_res ?? "C"
+  mut out: Array[String] = []
+  for lang in (value.split ":").filter (fn (s) = not s.is_empty)
+    for v in locale_variants lang
+      if not (out.contains v)
+        out.push v
+  if not (out.any (fn (s:String) = s == "C"))
+    out.push "C"
+  out
+
+## g_get_locale_variants: lang_TERRITORY.CODESET@MODIFIER and every part
+## left out, in GLib's order.
+def locale_variants locale:String -> Array[String]
+  match_val = do
+    split_src = locale
+    delim = "@"
+    split_idx = str_index_of split_src delim
+    match if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+      Some((mut a, mut b)) -> (a, Some b)
+      None -> (locale, None)
+      _ -> panic "non-exhaustive match"
+  (rest, modifier) = match_val
+  match_val_2 = do
+    split_src_2 = rest
+    delim_2 = "."
+    split_idx_2 = str_index_of split_src_2 delim_2
+    match if split_idx_2 >= 0 then Some (split_src_2[0:split_idx_2], split_src_2[(split_idx_2 + delim_2.length):]) else None
+      Some((mut a, mut b)) -> (a, Some b)
+      None -> (rest, None)
+      _ -> panic "non-exhaustive match"
+  mut (rest, codeset) = match_val_2
+  match_val_3 = do
+    split_src_3 = rest
+    delim_3 = "_"
+    split_idx_3 = str_index_of split_src_3 delim_3
+    match if split_idx_3 >= 0 then Some (split_src_3[0:split_idx_3], split_src_3[(split_idx_3 + delim_3.length):]) else None
+      Some((mut a, mut b)) -> (a, Some b)
+      None -> (rest, None)
+      _ -> panic "non-exhaustive match"
+  (lang, territory) = match_val_3
+  CODESET: u8 = 1
+  TERRITORY: u8 = 2
+  MODIFIER: u8 = 4
+  mask = ((codeset.map_or 0 (fn (_) = CODESET)) | (territory.map_or 0 (fn (_) = TERRITORY))) | (modifier.map_or 0 (fn (_) = MODIFIER))
+  mut out = []
+  for j in 0..=mask
+    i = mask - j
+    if (i & (not mask)) != 0
+      continue
+    mut s = lang
+    if (i & TERRITORY) != 0
+      s.push "_"
+      s += territory.unwrap
+    if (i & CODESET) != 0
+      s.push "."
+      s += codeset.unwrap
+    if (i & MODIFIER) != 0
+      s.push "@"
+      s += modifier.unwrap
+    out.push s
+  out
+
+## $XDG_DATA_HOME then $XDG_DATA_DIRS (GLib's defaults when unset).
+pub def data_dirs -> Array[Path]
+  mut _dirs_l22 = [hearth_common.data_home]
+  sys = (hearth_common.env "XDG_DATA_DIRS") ?? "/usr/local/share/:/usr/share/"
+  _dirs_l22.extend (((sys.split ":").filter (fn (s) = not s.is_empty)).map (fn (_p) = Path _p))
+  _dirs_l22
+
+## A desktop entry's [Desktop Entry] group (GKeyFile: later keys win,
+## values unescaped).
+@derive(Debug, Default)
+pub struct AppInfo
+  path: Path
+  keys: Dict[String, String]
+
+impl AppInfo
+  pub def default -> AppInfo
+    AppInfo
+      path: Path ""
+      keys: Dict {}
+  pub def default_val -> AppInfo = AppInfo.default
+
+def unescape v:String -> String
+  mut out = ""
+  mut it = _ben_utf8_chars v
+  while let Some(c) = it.next
+    if c != "\\"
+      out += c
+      continue
+    match it.next
+      Some("s") -> out += " "
+      Some("n") -> out += "\n"
+      Some("t") -> out += "\t"
+      Some("r") -> out += "\r"
+      Some("\\") -> out += "\\"
+      Some(mut o) ->
+        out += "\\"
+        out += o
+      None -> out += "\\"
+  out
+
+## The [Desktop Entry] keys when it is the file's first group.
+def read_entry path:Path -> Option[Dict[String, String]]
+  text = (fs.read_text path).ok?
+  mut keys: Dict[String, String] = Dict {}
+  mut group: Option[String] = None
+  for line in str_lines text
+    l = line.trim_start
+    if l.is_empty or (l.starts_with "#")
+      continue
+    if l.starts_with "["
+      text_2 = l.trim_end
+      prefix_str = "["
+      lhs_val = (if (text_2.starts_with prefix_str) == true then Some text_2[prefix_str.length:] else None)?
+      suffix_str = "]"
+      name = (if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None)?
+      if group.is_none and (name != "Desktop Entry")
+        return None
+      group = Some name
+      continue
+    mut matched = false
+    if not matched
+      if (group.is_none)
+        matched = true
+        return None
+    if not matched
+      if ((group.is_some) and ((group.unwrap) == "Desktop Entry"))
+        matched = true
+        ()
+    if not matched
+      if (group.is_some)
+        matched = true
+        continue
+    split_src = l
+    delim = "="
+    split_idx = str_index_of split_src delim
+    let Some((mut k, mut v)) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None else
+      continue
+    keys.insert k.trim (unescape v.trim_start)
+  if (group.is_some) == true then Some keys else None
+
+impl AppInfo
+  pub def get self key:String -> Option[String]
+    (self.keys.get key).map (fn (_x) = _x)
+
+  ## g_key_file_get_locale_string: the first translation for the
+  ## current language names, else the plain key.
+  pub def locale_string self key:String -> Option[String]
+    for lang in language_names
+      if lang == "C"
+        continue
+      if let Some(v) = self.get "$key[$lang]"
+        return Some v
+    self.get key
+
+  pub def boolean self key:String -> bool
+    ((self.get key).map (fn (_x) = _x.trim)) == (Some "true")
+
+  pub def name self -> String
+    (self.locale_string "Name") ?? ""
+
+  ## get_display_name(): X-GNOME-FullName when there is one, else Name.
+  pub def display_name self -> String
+    ((self.locale_string "X-GNOME-FullName").map (fn (_x) = "$_x")) ?? self.name
+
+  pub def description self -> String
+    (self.locale_string "Comment") ?? ""
+
+  ## The Python helper's app_icon(): a themed icon's (first) name, an
+  ## icon file's path. GIO drops .png/.xpm/.svg from themed names.
+  pub def icon self -> String
+    let Some(mut icon) = (self.locale_string "Icon").filter (fn (s) = not s.is_empty) else
+      return ""
+    if icon.starts_with "/"
+      return icon
+    for ext in [".png", ".xpm", ".svg"]
+      lhs_val = icon
+      suffix_str = ext
+      if let Some(mut stem) = if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None
+        return stem
+    icon
+
+  ## g_desktop_app_info_new_from_filename's checks: an Application whose
+  ## TryExec and Exec programs exist.
+  def load path:Path -> Option[AppInfo]
+    keys = (read_entry path)?
+    info = AppInfo { path: path, keys: keys }
+    if (info.get "Type") != (Some "Application")
+      return None
+    if let Some(t) = (info.get "TryExec").filter (fn (s) = not s.is_empty)
+      (hearth_common.which t)?
+    if let Some(exec) = (info.get "Exec").filter (fn (s) = not s.is_empty)
+      argv = (shlex.split exec)?
+      (hearth_common.which (argv.first?))?
+    Some info
+
+
+## The file a desktop id names under one applications dir: `a-b.desktop`
+## may be applications/a/b.desktop.
+def find_in apps:Path id:String -> Option[Path]
+  direct = apps.join id
+  if direct.is_file
+    return Some direct
+  if not (id.contains "-")
+    return None
+  walk apps "" id
+
+## GDesktopAppInfo.new(id): the first data dir that has the id; a Hidden
+## entry hides the id, an invalid one lets later dirs answer.
+pub def app_info_for_desktop_id desktop_id:String -> Option[AppInfo]
+  if desktop_id.contains "/"
+    return None
+  for dir in data_dirs
+    let Some(mut path) = find_in (dir.join "applications") desktop_id else
+      continue
+    call_res = (read_entry path).is_some_and fn (k:Dict[String, String])
+      ((k.get "Hidden").map (fn (s:String) = s.trim)) == (Some "true")
+    if (call_res and true)
+      return None
+    if let Some(info) = AppInfo.load path
+      return Some info
+  None
+
+## The Python helper's app_info(app_id).
+pub def app_info app_id:String -> Option[AppInfo]
+  if app_id.is_empty
+    return None
+  app_info_for_desktop_id "$app_id.desktop"
+
+## What the sheets call an app: its name, else the last part of its id.
+pub def app_label app_id:String -> String
+  if let Some(info) = app_info app_id
+    d = info.display_name
+    return if (d.is_empty) == true then info.name else d
+  if not app_id.is_empty
+    return (app_id.rsplit ".").next ?? app_id
+  "An app"
+
+pub def app_icon info:Option[AppInfo] -> String
+  (info.map (fn (_x) = _x.icon)) ?? ""
+
+def unalias ctype:String -> String
+  for dir in data_dirs
+    let Ok(mut text) = fs.read_text (dir.join "mime/aliases") else
+      continue
+    for line in str_lines text
+      split_src = line
+      delim = " "
+      split_idx = str_index_of split_src delim
+      if let Some((mut a, mut b)) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+        if a == ctype
+          return b.trim
+  ctype
+
+def xml_unescape s:String -> String
+  mut out = ""
+  mut rest = s
+  while let Some(i) = rest.find "&"
+    out += rest[:i]
+    rest = rest[i:]
+    ch = (rest.find ";").and_then fn (r_end)
+      ent = rest[1:r_end]
+      c = match ent
+        "amp" -> Some "&"
+        "lt" -> Some "<"
+        "gt" -> Some ">"
+        "quot" -> Some "\""
+        "apos" -> Some "'"
+        mut e if e.starts_with "#x" -> (_ben_from_str_radix_u32 e[2:] (16 as i64)).ok.and_then char.from_u32
+        mut e if e.starts_with "#" ->
+          parsed = e[1:].parse[i64]
+          (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok.and_then char.from_u32
+        _ -> None
+      c.map (fn (c:String) = (c, r_end))
+    mut matched = false
+    if not matched
+      if (ch.is_some)
+        mut c = ((ch.unwrap)).0
+        mut r_end = ((ch.unwrap)).1
+        matched = true
+        out += c
+        rest = rest[r_end + 1:]
+    if not matched
+      if (ch.is_none)
+        matched = true
+        out += "&"
+        rest = rest[1:]
+  out += rest
+  out
+
+## The <comment> of a shared-mime-info type file for the best language
+## (GIO's language_level: earlier language names win, plain is "C").
+def comment_from_xml xml:String langs:Array[String] -> Option[String]
+  helper = fn (lang:String)
+    (langs.position (fn (l) = l == lang)).map_or 0 (fn (j) = langs.length - j)
+  mut best: Option[(i64, String)] = None
+  mut rest = xml
+  while let Some(i) = rest.find "<comment"
+    rest = rest[i + 8:]
+    let Some(mut close) = rest.find ">" else
+      break
+    attrs = rest[:close]
+    if not (attrs.is_empty or (attrs.starts_with char.is_whitespace))
+      continue
+    call_res = (attrs.find "xml:lang=").and_then fn (j)
+      a = attrs[j + 9:]
+      q = (_ben_utf8_chars a).next?
+      a_val = a[1:]
+      (a_val.find q).map (fn (e) = a_val[:e])
+    lang = call_res ?? "C"
+    body = rest[close + 1:]
+    let Some(mut r_end) = body.find "</comment>" else
+      break
+    text = xml_unescape body[:r_end]
+    l = do
+      mut lang: String = lang
+      (langs.position (fn (l) = l == lang)).map_or 0 (fn (j) = langs.length - j)
+    if l > (best.map_or 0 (fn (b) = b.0))
+      best = Some (l, text)
+    rest = body[r_end:]
+  best.map (fn (b:(i64, String)) = b.1)
+
+## Gio.content_type_get_description.
+pub def content_type_description ctype:String -> String
+  t = unalias ctype
+  langs = language_names
+  for dir in data_dirs
+    let Ok(mut xml) = fs.read_text ((dir.join "mime").join "$t.xml") else
+      continue
+    if let Some(c) = comment_from_xml xml langs
+      return c
+    break
+  "$t type"
+
+## GLib.markup_escape_text.
+pub def markup_escape s:String -> String
+  mut out = String.with_capacity s.length
+  for c in _ben_utf8_chars s
+    n = trunc_u32 c
+    mut matched = false
+    if not matched
+      if (c == "&")
+        matched = true
+        out += "&amp;"
+    if not matched
+      if (c == "<")
+        matched = true
+        out += "&lt;"
+    if not matched
+      if (c == ">")
+        matched = true
+        out += "&gt;"
+    if not matched
+      if (c == "'")
+        matched = true
+        out += "&apos;"
+    if not matched
+      if (c == "\"")
+        matched = true
+        out += "&quot;"
+    if not matched
+      if (((((((n >= 0x1) and (n <= 0x8)) or (n == 0xb)) or (n == 0xc)) or ((n >= 0xe) and (n <= 0x1f))) or ((n >= 0x7f) and (n <= 0x84))) or ((n >= 0x86) and (n <= 0x9f)))
+        matched = true
+        out += "&#x${_ben_fmt_hex (n as i64) 0 false};"
+    if not matched
+      matched = true
+      out += c
+  out
+
+## GLib.filename_to_uri(path): file:// and the path, escaped as GLib does.
+pub def filename_to_uri path:String -> String
+  mut out = "file://"
+  for b in path.bytes
+    ok = (((b >= 48) and (b <= 57)) or ((b >= 65) and (b <= 90)) or ((b >= 97) and (b <= 122))) or ([33, 36, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 58, 61, 64, 95, 126].contains b)
+    if (ok and true)
+      out += b as String
+    else
+      out += "%${_ben_fmt_hex (b as i64) 2 true}"
+  out
+
+## Gio.File.new_for_uri(uri).get_path(): a file: URI's path, else None.
+pub def uri_path uri:String -> Option[String]
+  scheme_end = (uri.find ":")?
+  if not (uri[:scheme_end].eq_ignore_ascii_case "file")
+    return None
+  rest = uri[scheme_end + 1:]
+  rest_val = do
+    text = rest
+    prefix_str = "//"
+    match if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+      Some(r) -> (r.find "/").map_or "" (fn (i) = r[i:])
+      None -> rest
+  rest_val_2 = (rest_val.split ["?", "#"]).next ?? ""
+  bytes = percent_decode rest_val_2
+  if bytes.contains 0
+    return None
+  Some bytes
+
+def percent_decode s:String -> Array[u8]
+  b = s.bytes
+  mut out: Array[u8] = []
+  mut i = 0
+  while i < b.length
+    if (b[i] == 37) and ((i + 2) < b.length)
+      hex = (Ok b[i + 1:i + 3]).ok.and_then (fn (h) = (_ben_from_str_radix_u8 h (16 as i64)).ok)
+      call_res = hex.filter fn (_)
+        ch = b[i + 1]
+        mut cond = (((ch >= 48) and (ch <= 57)) or ((ch >= 65) and (ch <= 70)) or ((ch >= 97) and (ch <= 102)))
+        if cond
+          ch_2 = b[i + 2]
+          cond = (((ch_2 >= 48) and (ch_2 <= 57)) or ((ch_2 >= 65) and (ch_2 <= 70)) or ((ch_2 >= 97) and (ch_2 <= 102)))
+        cond
+      if let Some(mut v) = call_res
+        out.push v
+        i += 3
+        continue
+    out.push b[i]
+    i += 1
+  out
+
+## urllib.parse.unquote (UTF-8, errors replaced).
+pub def unquote s:String -> String
+  percent_decode s
+
+## urllib.parse.quote(s, safe=...).
+pub def quote s:String safe:String -> String
+  mut out = ""
+  for b in s.bytes
+    if ((((b >= 48) and (b <= 57)) or ((b >= 65) and (b <= 90)) or ((b >= 97) and (b <= 122))) or ([95, 46, 45, 126].contains b)) or (safe.bytes.contains b)
+      out += b as String
+    else
+      out += "%${_ben_fmt_hex (b as i64) 2 true}"
+  out
+
+## urllib.parse.urlsplit's scheme, netloc and path.
+pub def urlsplit url:String -> (String, String, String)
+  url_val: String = ((_ben_utf8_chars (_ben_trim_end_matches (_ben_trim_start_matches url (fn (c:String) = c <= " ")) (fn (c:String) = c <= " "))).filter (fn (c:String) = not ((c == "\t") or (c == "\r") or (c == "\n")))).string.join ""
+  mut rest = url_val
+  mut scheme = ""
+  if let Some(i) = rest.find ":"
+    s = rest[:i]
+    mut cond = (not s.is_empty)
+    if cond
+      ch = (_ben_utf8_chars s).next.unwrap
+      cond = ((((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 65) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 90)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 97) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 122)))
+    mut cond_2 = cond
+    if cond_2
+      cond_2 = (_ben_utf8_chars s).all fn (c:String)
+        ch_2 = c
+        ((((if (ch_2.is_empty) == true then -1 else (str_byte_at ch_2 0)) >= 48) and ((if (ch_2.is_empty) == true then -1 else (str_byte_at ch_2 0)) <= 57)) or (((if (ch_2.is_empty) == true then -1 else (str_byte_at ch_2 0)) >= 65) and ((if (ch_2.is_empty) == true then -1 else (str_byte_at ch_2 0)) <= 90)) or (((if (ch_2.is_empty) == true then -1 else (str_byte_at ch_2 0)) >= 97) and ((if (ch_2.is_empty) == true then -1 else (str_byte_at ch_2 0)) <= 122))) or ("+-.".contains c)
+    if (cond_2 and true)
+      scheme = s.to_lower
+      rest = rest[i + 1:]
+  mut netloc = ""
+  text = rest
+  prefix_str = "//"
+  if let Some(mut r) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+    r_end = (r.find ["/", "?", "#"]) ?? r.length
+    netloc = r[:r_end]
+    rest = r[r_end:]
+  path = (rest.split ["?", "#"]).next ?? ""
+  (scheme, netloc, path)
+

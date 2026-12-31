@@ -1,0 +1,326 @@
+## Auto-ported from benos.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import env
+import path
+import datetime
+import process
+from hearth_common import emit
+from hearth_common import env
+from hearth_common import env_flag
+from hearth_common import home
+from hearth_common import json
+
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+pub def main args:Array[String] -> Result[i32, String]
+  sub = ((args.get 1).map (fn (_x) = _x)) ?? "status"
+  rest = if (args.length > 2) == true then args[2:] else []
+  match sub
+    "detect" ->
+      _os_l0 = read_os_release
+      emit (Dict { "isBenos": _os_l0.is_benos, "osId": _os_l0.id, "prettyName": _os_l0.pretty_name, "version": _os_l0.version })
+      return Ok 0
+    "status" ->
+      cfg_override = (flag_val rest "--config-dir").map (fn (_p) = Path _p)
+      (cmd_status cfg_override)?
+      return Ok 0
+    "run" ->
+      let Some(mut action) = rest.first.map (fn (_x) = _x) else
+        return (Err "usage: hearth-benos run <action> [--dry-run] [--gen N] [--config-dir DIR]")
+      flags = rest[1:]
+      dry_run = flags.any (fn (a) = a == "--dry-run")
+      gen_num = (flag_val flags "--gen").and_then fn (s:String)
+        parsed = s.parse[u64]
+        (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+      cfg_override = (flag_val flags "--config-dir").map (fn (_p) = Path _p)
+      code = (cmd_run action dry_run gen_num cfg_override)?
+      return Ok code
+    _ ->
+      other = sub
+      return (Err "unknown subcommand: $other")
+
+def flag_val args:Array[String] name:String -> Option[String]
+  ((args.windows 2).find (fn (w) = w[0] == name)).map (fn (w) = w[1].as_str)
+
+struct OsInfo
+  is_benos: bool
+  id: String
+  pretty_name: String
+  version: String
+
+def read_os_release -> OsInfo
+  mut id = ""
+  mut pretty = ""
+  mut version = ""
+  if let Ok(text) = fs.read_to_string "/etc/os-release"
+    for line in str_lines text
+      split_src = line
+      delim = "="
+      split_idx = str_index_of split_src delim
+      let Some((mut k, mut v)) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None else
+        continue
+      ts_val = _ben_trim_end_matches (_ben_trim_start_matches (_ben_trim_end_matches (_ben_trim_start_matches v.trim "\"") "\"") "'") "'"
+      v_val = "$ts_val"
+      match k.trim
+        "ID" -> id = v_val
+        "PRETTY_NAME" -> pretty = v_val
+        "VERSION" -> version = v_val
+        "VERSION_ID" if version.is_empty -> version = v_val
+        _ -> ()
+  is_benos = match (env "HEARTH_BENOS").map (fn (s) = s.to_lower)
+    Some("1" | "true" | "yes") -> true
+    Some("0" | "false" | "no") -> false
+    _ -> id.eq_ignore_ascii_case "benos"
+  if is_benos and pretty.is_empty
+    pretty = "benOS"
+  OsInfo { is_benos: is_benos, id: id, pretty_name: pretty, version: version }
+
+def ben_root -> Path
+  ((env "BEN_ROOT").map (fn (_p) = Path _p)) ?? (Path "/ben")
+
+def find_ben_bin -> Option[Path]
+  for p in ["/ben/profiles/system/sw/bin/ben", "/usr/bin/ben", "/usr/local/bin/ben"]
+    pb = Path p
+    if pb.is_file
+      return Some pb
+  if let Some(path_var) = env.get "PATH"
+    for dir in env.split_paths path_var
+      cand = dir.join "ben"
+      if cand.is_file
+        return Some cand
+  None
+
+def find_config_dir override_dir:Option[Path] -> Option[Path]
+  mut candidates: Array[Path] = []
+  if let Some(d) = override_dir
+    candidates.push d.to_path_buf
+  if let Some(mut d) = env "BENOS_CONFIG_DIR"
+    candidates.push (Path d)
+  candidates.push (Path "/etc/benos")
+  candidates.push (home.join "src/benos-config")
+  for dir in candidates
+    if (dir.join "ben.tsh").is_file
+      return Some dir
+  None
+
+def read_generations root:Path -> (Option[u64], Array[json.Json])
+  dir = root.join "profiles"
+  current_name = (fs.read_link (dir.join "system")).ok.map (fn (p) = p)
+  call_res = current_name.and_then fn (s)
+    text = s
+    prefix_str = "system-"
+    if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+  current_num = call_res.and_then fn (s)
+    parsed = s.parse[u64]
+    (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+  mut items: Array[(u64, String, i64)] = []
+  if let Ok(rd) = fs.read_dir dir
+    for entry in rd.flatten
+      fname = entry.file_name
+      name = fname
+      text_2 = name
+      prefix_str_2 = "system-"
+      let Some(mut num_str) = if (text_2.starts_with prefix_str_2) == true then Some text_2[prefix_str_2.length:] else None else
+        continue
+      parsed_2 = num_str.parse[u64]
+      let Ok(mut num) = if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error" else
+        continue
+      target = ((fs.read_link entry.path).map (fn (p) = p)) ?? ""
+      mut mtime = 0
+      match fs.symlink_metadata entry.path
+        Ok(m) ->
+          match m.modified
+            Ok(t) -> mtime = t
+            Err(_) -> ()
+        Err(_) -> ()
+      items.push (num, target, mtime)
+  items.sort_by (fn (a, b) = if (b.0 < a.0) == true then -1 else (if (b.0 > a.0) == true then 1 else 0))
+  list = items.map fn ((mut num, mut target, mut mtime))
+    text_3 = target
+    prefix_str_3 = "/ben/store/"
+    short_target = "${(if (text_3.starts_with prefix_str_3) == true then Some text_3[prefix_str_3.length:] else None) ?? target}"
+    date = do
+      if mtime > 0
+        call_res_2 = (datetime.DateTime.from_timestamp mtime 0).map fn (dt)
+          ts_val = dt.to_local.format "%Y-%m-%d %H:%M"
+          "$ts_val"
+        call_res_2 ?? ""
+      else
+        ""
+    Dict { "number": num, "target": short_target, "current": current_num == (Some num), "mtime": mtime, "date": date }
+  (current_num, list)
+
+def read_store_stats root:Path -> (i64, u64, bool)
+  store_dir = root.join "store"
+  let Ok(mut rd) = fs.read_dir store_dir else
+    return (0, 0, false)
+  mut count = 0
+  mut entries: Array[Path] = []
+  for entry in rd.flatten
+    name = entry.file_name
+    if name.starts_with "."
+      continue
+    count += 1
+    entries.push entry.path
+  deadline = os_monotonic_ms + 400
+  mut bytes = 0
+  mut complete = true
+  mut stack = entries
+  while let Some(p) = stack.pop_opt
+    if os_monotonic_ms > deadline
+      complete = false
+      break
+    let Ok(mut meta) = fs.symlink_metadata p else
+      continue
+    if meta.is_dir
+      if let Ok(sub) = fs.read_dir p
+        for e in sub.flatten
+          stack.push e.path
+    elif meta.is_file
+      bytes = bytes + (meta.blocks * 512)
+  (count, bytes, complete)
+
+def git_status dir:Path -> (String, i64)
+  if not (dir.join ".git").exists
+    return ("", 0)
+  branch = ((((((((process.Command.new "git").arg "-C").arg dir).args ["rev-parse", "--abbrev-ref", "HEAD"]).stdin 2).stderr 2).output.ok.filter (fn (o) = o.status.success)).map (fn (o) = o.stdout.trim)) ?? []
+  call_res = (((((((process.Command.new "git").arg "-C").arg dir).args ["status", "--porcelain"]).stdin 2).stderr 2).output.ok.filter (fn (o) = o.status.success)).map fn (o)
+    ((str_lines o.stdout).filter (fn (l:String) = not l.trim.is_empty)).length
+  dirty = call_res ?? 0
+  (branch, dirty)
+
+def cmd_status cfg_override:Option[Path] -> Result[(), String]
+  _os_l42 = read_os_release
+  root = ben_root
+  kernel = ((fs.read_to_string "/proc/sys/kernel/osrelease").map (fn (s) = s.trim)) ?? ""
+  ben_bin = find_ben_bin
+  daemon_sock = (env "BEN_DAEMON_SOCKET") ?? "/run/ben-daemon.sock"
+  daemon_running = (Path daemon_sock).exists
+  config_dir = find_config_dir cfg_override
+  (git_branch, git_dirty) = (config_dir.map git_status) ?? ("", 0)
+  (current_gen, generations) = read_generations root
+  (store_count, store_bytes, store_exact) = read_store_stats root
+  emit (Dict { "isBenos": _os_l42.is_benos, "osId": _os_l42.id, "prettyName": _os_l42.pretty_name, "version": _os_l42.version, "kernel": kernel, "benRoot": root, "benAvailable": ben_bin.is_some, "benBin": (ben_bin.map (fn (p:Path) = p)) ?? "", "daemonRunning": daemon_running, "configDir": (config_dir.map (fn (p:Path) = p)) ?? "", "configFile": (config_dir.map (fn (p:Path) = p.join "ben.tsh")) ?? "", "gitBranch": git_branch, "gitDirty": git_dirty, "currentGeneration": current_gen, "generations": generations, "store": Dict { "path": root.join "store", "count": store_count, "bytes": store_bytes, "exact": store_exact } })
+  Ok ()
+
+def is_root -> bool
+  ((fs.metadata "/proc/self").map (fn (m) = m.uid == 0)) ?? false
+
+def cmd_run action:String dry_run:bool gen_num:Option[u64] cfg_override:Option[Path] -> Result[i32, String]
+  config_dir = find_config_dir cfg_override
+  config_file = (config_dir.map (fn (d:Path) = d.join "ben.tsh")) ?? "ben.tsh"
+  match_val = match action
+    "outdated" -> (["outdated"], false)
+    "update" -> (["update"], false)
+    "check" -> (["check"], false)
+    "verify" -> (["store", "verify"], false)
+    "switch" ->
+      mut a = ["switch", config_file]
+      if (dry_run and true)
+        a.push "--dry-run"
+      (a, not dry_run)
+    "rollback" ->
+      mut a = ["rollback"]
+      if let Some(n) = gen_num
+        a.push "$n"
+      (a, true)
+    "gc" ->
+      mut a = ["gc"]
+      if (dry_run and true)
+        a.push "--dry-run"
+      (a, not dry_run)
+    "home-sync" ->
+      mut a = ["home", "--config", config_file, "sync"]
+      if (dry_run and true)
+        a.push "--dry-run"
+      (a, false)
+    "flatpak-sync" ->
+      mut a = ["flatpak", "--config", config_file, "sync"]
+      if (dry_run and true)
+        a.push "--dry-run"
+      (a, false)
+    _ ->
+      other = action
+      return (Err "unknown benos action: $other")
+  (ben_args, needs_root) = match_val
+  ben_bin = match find_ben_bin
+    Some(p) -> p
+    None ->
+      msg = "ben CLI was not found on PATH or in /ben/profiles/system/sw/bin/ben."
+      formatted = ben_args.join " "
+      emit (Dict { "type": "start", "action": action, "cmd": "ben $formatted" })
+      emit (Dict { "type": "line", "stream": "stderr", "text": msg })
+      emit (Dict { "type": "done", "ok": false, "code": 127 })
+      return Ok 127
+      ()
+  use_pkexec = needs_root and (not is_root)
+  display_cmd = do
+    if (use_pkexec and true)
+      formatted_2 = ben_args.join " "
+      "pkexec ${ben_bin.display} $formatted_2"
+    else
+      formatted_3 = ben_args.join " "
+      "${ben_bin.display} $formatted_3"
+  emit (Dict { "type": "start", "action": action, "cmd": display_cmd })
+  if (env_flag "HEARTH_SESSION_DRYRUN") and needs_root
+    emit (Dict { "type": "line", "stream": "stdout", "text": "[dry-run test session] would run: $display_cmd" })
+    emit (Dict { "type": "done", "ok": true, "code": 0 })
+    return Ok 0
+  mut cmd = do
+    if (use_pkexec and true)
+      mut c = process.Command.new "pkexec"
+      c.arg ben_bin
+      c.args ben_args
+      c
+    else
+      mut c = process.Command.new ben_bin
+      c.args ben_args
+      c
+  if let Some(dir) = config_dir
+    cmd.current_dir dir
+  ((cmd.stdin 2).stdout 1).stderr 1
+  mut child = match cmd.spawn
+    Ok(c) -> c
+    Err(e) ->
+      emit (Dict { "type": "line", "stream": "stderr", "text": "Failed to start command: $e" })
+      emit (Dict { "type": "done", "ok": false, "code": 1 })
+      return Ok 1
+      ()
+  stdout = child.stdout.take
+  stderr = child.stderr.take
+  task = fn ()
+    if let Some(out) = stdout
+      for line in (str_lines out).filter_map (fn (_x) = _x.ok)
+        emit (Dict { "type": "line", "stream": "stdout", "text": line })
+      ()
+    else
+      ()
+  t_out = spawn task
+  task_2 = fn ()
+    if let Some(err) = stderr
+      for line in (str_lines err).filter_map (fn (_x) = _x.ok)
+        emit (Dict { "type": "line", "stream": "stderr", "text": line })
+      ()
+    else
+      ()
+  t_err = spawn task_2
+  status = child.wait?
+  t_out.join
+  t_err.join
+  code = status.code ?? 1
+  emit (Dict { "type": "done", "ok": status.success, "code": code })
+  Ok code
+

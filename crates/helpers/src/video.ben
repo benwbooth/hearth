@@ -1,0 +1,65 @@
+## Video frame extraction backed by the real ffmpeg binary and libvips conversion.
+import fs
+import env
+import process
+import vips
+
+def _find_tool names:Array[String] store_pat:String rel:String -> String
+  for n in names
+    if fs.path_exists "/run/current-system/sw/bin/$n"
+      return "/run/current-system/sw/bin/$n"
+  for n in names
+    p = env.get "PATH" ?? ""
+    for d in p.split ":"
+      cand = "$d/$n"
+      if fs.path_exists cand
+        return cand
+  if fs.path_exists "/nix/store"
+    if let Ok(ents) = fs.read_dir "/nix/store"
+      for ent in ents
+        if let Ok(e) = ent
+          nm = e.entry_name
+          if nm.contains store_pat
+            cand = "/nix/store/$nm/$rel"
+            if fs.path_exists cand
+              return cand
+  ""
+
+## Writes the frame at about `at_secs` (the first one if the video is shorter),
+## `width` pixels wide (None = as is), to `dest`.
+pub def frame path:String at_secs:f64 width:Option[u32] dest:String -> Result[(), String]
+  mut ff = _find_tool ["ffmpeg"] "-ffmpeg" "bin/ffmpeg"
+  if ff.is_empty
+    return Err "ffmpeg isn't installed"
+  if not fs.path_exists path
+    return Err "no such video: $path"
+  tmp_png = "$dest.frame.png"
+  mut ok = false
+  mut last_err = ""
+  for ss in [at_secs, 0.0]
+    if ok
+      break
+    mut cmd = process.Command.new ff
+    cmd.args ["-hide_banner", "-loglevel", "error", "-ss", "$ss", "-i", path, "-frames:v", "1"]
+    if width.is_some
+      cmd.args ["-vf", "scale=${width.unwrap}:-2"]
+    cmd.args ["-y", tmp_png]
+    match cmd.output
+      Ok(out) ->
+        if out.status.success and fs.path_exists tmp_png
+          ok = true
+        else
+          last_err = out.stderr.trim
+          if last_err.is_empty
+            last_err = "ffmpeg couldn't decode a frame"
+      Err(e) ->
+        last_err = e
+  if not ok
+    return Err last_err
+  if dest.to_lower.ends_with ".png"
+    if tmp_png != dest
+      fs.rename tmp_png dest
+    return Ok ()
+  r = vips.convert tmp_png dest
+  fs.remove_file tmp_png
+  r

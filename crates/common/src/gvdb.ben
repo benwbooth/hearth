@@ -1,0 +1,69 @@
+## Auto-ported from gvdb.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+
+struct Item
+  parent: u32
+  name: String
+  kind: u8
+  vs: i64
+  ve: i64
+
+
+## GVDB files (dconf's user database, GResource bundles) read in process:
+## glib's gvdb-format.h. Every value item of the root table by full name,
+## as raw serialized GVariant bytes, plus whether the file is byteswapped.
+def u32_at b:Array[u8] off:i64 swap:bool -> Option[u32]
+  w: Array[u8] = ((b.get off..(off + 4))?).try_into.ok?
+  Some (if (swap) == true then (u32.from_be_bytes w) else (u32.from_le_bytes w))
+
+def u16_at b:Array[u8] off:i64 swap:bool -> Option[u16]
+  w: Array[u8] = ((b.get off..(off + 2))?).try_into.ok?
+  Some (if (swap) == true then (u16.from_be_bytes w) else (u16.from_le_bytes w))
+
+## (byteswapped, [(full name, value bytes)]) for the root table's 'v'
+## items; None if `b` isn't a GVDB file.
+pub def values b:Array[u8] -> Option[(bool, Array[(String, Array[u8])])]
+  swap = match (b.get 0..8)?
+    [71, 86, 97, 114, 105, 97, 110, 116] -> false
+    [114, 97, 86, 71, 116, 110, 97, 105] -> true
+    _ -> return None
+  (start, r_end) = (trunc_i64 ((u32_at b 16 swap)?), trunc_i64 ((u32_at b 20 swap)?))
+  if (r_end > b.length) or ((start + 8) > r_end)
+    return Some (swap, [])
+  n_bloom = trunc_i64 (((u32_at b start swap)?) & ((1 << 27) - 1))
+  n_buckets = trunc_i64 ((u32_at b (start + 4) swap)?)
+  items = ((start + 8) + (4 * n_bloom)) + (4 * n_buckets)
+  if items > r_end
+    return Some (swap, [])
+  list: Array[Item] = (0..((r_end - items) / 24)).map fn (i)
+    o = items + (i * 24)
+    ks = trunc_i64 ((u32_at b (o + 8) swap) ?? 0)
+    kl = trunc_i64 ((u16_at b (o + 12) swap) ?? 0)
+    Item { parent: (u32_at b (o + 4) swap) ?? 4294967295, name: ((b.get ks..(ks + kl)).map (fn (s:u8) = s)) ?? "", kind: (b.get (o + 14)) ?? 0, vs: trunc_i64 ((u32_at b (o + 16) swap) ?? 0), ve: trunc_i64 ((u32_at b (o + 20) swap) ?? 0) }
+  helper = fn (i_in:i64) -> String
+    mut i = i_in
+    mut parts: Array[String] = []
+    for _ in 0..64
+      parts.push list[i].name
+      p = trunc_i64 list[i].parent
+      if (list[i].parent == 4294967295) or (p >= list.length)
+        break
+      i = p
+    parts.reverse
+    parts.concat
+  out = (list.enumerate.filter (fn (pair) = ((pair.1.kind == 118) and (pair.1.vs <= pair.1.ve)) and (pair.1.ve <= b.length))).map fn (pair)
+    mut i = pair.0
+    mut it = pair.1
+    arg_val = do
+      mut i: i64 = i
+      mut parts: Array[String] = []
+      for _ in 0..64
+        parts.push list[i].name
+        p = trunc_i64 list[i].parent
+        if (list[i].parent == 4294967295) or (p >= list.length)
+          break
+        i = p
+      parts.reverse
+      parts.concat
+    (arg_val, b[it.vs:it.ve])
+  Some (swap, out)
+

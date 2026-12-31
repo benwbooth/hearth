@@ -1,0 +1,28 @@
+## Native JSON compatibility (`serde_json` API surface) over stdlib `json`.
+import json
+
+pub type Value = json.Json
+
+pub def from_str s:String -> Result[json.Json, String]
+  json.try_parse s
+
+pub def from_slice data:Array[u8] -> Result[json.Json, String]
+  from_str (libc.bytes_to_string data)
+
+pub def to_string v:json.Json -> Result[String, String]
+  Ok (json.stringify v)
+
+pub def to_vec v:json.Json -> Result[Array[u8], String]
+  Ok (json.stringify v).bytes
+
+pub struct Number
+  raw: String = "0"
+
+impl Number
+  pub def from_f64 x:f64 -> Option[f64]
+    if (x != x) or (x > 1.7976931348623157e308) or (x < -1.7976931348623157e308)
+      return None
+    Some x
+
+  pub def as_f64 self -> f64
+    (self.raw.parse[f64]) ?? 0.0

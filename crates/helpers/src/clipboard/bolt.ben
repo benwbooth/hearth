@@ -1,0 +1,80 @@
+## Auto-ported from bolt.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import path
+
+def u16le b:Array[u8] o:i64 -> Option[u16]
+  Some (u16.from_le_bytes (((b.get o..(o + 2))?).try_into.ok?))
+
+def u32le b:Array[u8] o:i64 -> Option[u32]
+  Some (u32.from_le_bytes (((b.get o..(o + 4))?).try_into.ok?))
+
+def u64le b:Array[u8] o:i64 -> Option[u64]
+  Some (u64.from_le_bytes (((b.get o..(o + 8))?).try_into.ok?))
+
+const BRANCH: u16 = 0x01
+const LEAF: u16 = 0x02
+const BUCKET_LEAF: u32 = 0x01
+const HEADER: i64 = 16
+struct Db
+  b: Array[u8]
+  page: i64
+
+impl Db
+  ## Walks the B+tree from page bytes `p` (a page, maybe inline),
+  ## collecting leaf (key, value, flags).
+  def walk self p:Array[u8] inout out:Array[(Array[u8], Array[u8], u32)] depth:i64 -> Option[()]
+    if depth > 64
+      return None
+    flags = (u16le p 8)?
+    count = trunc_i64 ((u16le p 10)?)
+    for i in 0..count
+      e = HEADER + (i * 16)
+      if (flags & LEAF) != 0
+        (f, pos, ks, vs) = ((u32le p e)?, trunc_i64 ((u32le p (e + 4))?), trunc_i64 ((u32le p (e + 8))?), trunc_i64 ((u32le p (e + 12))?))
+        k = ((p.get (e + pos)..((e + pos) + ks))?).to_vec
+        v = ((p.get ((e + pos) + ks)..(((e + pos) + ks) + vs))?).to_vec
+        out.push (k, v, f)
+      elif (flags & BRANCH) != 0
+        child = trunc_i64 ((u64le p (e + 8))?)
+        (self.walk ((self.at child)?) out (depth + 1))?
+    Some ()
+
+  ## Page `id` with its overflow pages.
+  def at self id:i64 -> Option[Array[u8]]
+    start = (id.checked_mul self.page)?
+    overflow = trunc_i64 ((u32le self.b (start + 12))?)
+    self.b.get start..(start + ((overflow + 1) * self.page))
+
+  ## A bucket's entries from its header value (root page, or inline).
+  def bucket self r_header:Array[u8] -> Option[Array[(Array[u8], Array[u8], u32)]]
+    root = trunc_i64 ((u64le r_header 0)?)
+    mut out = []
+    if root == 0
+      (self.walk ((r_header.get 16..9223372036854775807)?) out 0)?
+    else
+      (self.walk ((self.at root)?) out 0)?
+    Some out
+
+
+## (key, value) of bucket `name`, in key order; None if unreadable.
+pub def read_bucket path:Path name:Array[u8] -> Option[Array[(Array[u8], Array[u8])]]
+  b = (fs.read_bytes path).ok?
+  page = trunc_i64 ((u32le b (HEADER + 8))?)
+  if page < 512
+    return None
+  helper = fn (off:i64) -> Option[(u64, u64)]
+    (if ((((u32le b (off + HEADER))?) == 0xED0CDAED)) == true then Some () else None)?
+    Some ((u64le b ((off + HEADER) + 16))?, (u64le b ((off + HEADER) + 48))?)
+  meta = helper
+  (root, _) = ([meta 0, meta page].flatten.max_by_key (fn (m) = m.1))?
+  db = Db { b: b, page: page }
+  block_val = do
+    leb_val = root
+    mut h = [trunc_u8 (leb_val & 255), trunc_u8 ((leb_val >> 8) & 255), trunc_u8 ((leb_val >> 16) & 255), trunc_u8 ((leb_val >> 24) & 255)].to_vec
+    h.extend [0; 8]
+    h
+  top = (db.bucket block_val)?
+  (_, r_header, _) = (top.find (fn (pair) = (pair.0 == name) and ((pair.2 & BUCKET_LEAF) != 0)))?
+  Some ((((db.bucket r_header)?).filter (fn (pair) = (pair.2 & BUCKET_LEAF) == 0)).map (fn (pair) = (pair.0, pair.1)))
+

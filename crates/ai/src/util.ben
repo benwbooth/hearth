@@ -1,0 +1,961 @@
+## Auto-ported from util.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import path
+import libc
+import sync
+import datetime
+import process
+import regex
+import ureq
+import hearth_common
+import serde_json
+from datetime import Local
+
+def _ben_fmt_float val:f64 prec:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0.0
+    neg = true
+    v = -v
+  mut scale: f64 = 1.0
+  mut p: i64 = 0
+  while p < prec
+    scale = scale * 10.0
+    p += 1
+  whole = trunc_i64 (math_floor v)
+  iscale = trunc_i64 scale
+  mut frac = trunc_i64 ((v - (whole as f64)) * scale + 0.5)
+  mut w_out = whole
+  if iscale > 0 and frac >= iscale
+    w_out += 1
+    frac -= iscale
+  sgn = if neg == true then "-" else ""
+  if prec <= 0
+    return "$sgn$w_out"
+  mut fs = "$frac"
+  while fs.length < prec
+    fs = "0$fs"
+  "$sgn$w_out.$fs"
+def _ben_fmt_pad s:String width:i64 fill:String align:i64 -> String
+  if s.length >= width
+    return s
+  ch = if fill.is_empty == true then " " else fill[0:1]
+  need = width - s.length
+  if align < 0
+    mut out = s
+    mut i: i64 = 0
+    while i < need
+      out += ch
+      i += 1
+    return out
+  if align > 0
+    mut pad = ""
+    mut i: i64 = 0
+    while i < need
+      pad += ch
+      i += 1
+    return pad + s
+  left_n = need / 2
+  right_n = need - left_n
+  mut lp = ""
+  mut li: i64 = 0
+  while li < left_n
+    lp += ch
+    li += 1
+  mut rp = ""
+  mut ri: i64 = 0
+  while ri < right_n
+    rp += ch
+    ri += 1
+  lp + s + rp
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_utf8_cp c:String -> i64
+  n = c.length
+  if n <= 0
+    return 0
+  b0 = str_byte_at c 0
+  if b0 < 128
+    return b0
+  if n >= 2 and (b0 & 224) == 192
+    return ((b0 & 31) << 6) | (str_byte_at c 1 & 63)
+  if n >= 3 and (b0 & 240) == 224
+    return ((b0 & 15) << 12) | ((str_byte_at c 1 & 63) << 6) | (str_byte_at c 2 & 63)
+  if n >= 4 and (b0 & 248) == 240
+    return ((b0 & 7) << 18) | ((str_byte_at c 1 & 63) << 12) | ((str_byte_at c 2 & 63) << 6) | (str_byte_at c 3 & 63)
+  65533
+
+def go d:String pred:fn (String) -> bool inout out:Array[String] inout seen:Set[Path] depth:i64 -> ()
+  if depth > 24
+    return ()
+  if let Ok(c) = fs.canonicalize d
+    if not (seen.insert c)
+      return ()
+  for name in listdir d
+    if name.starts_with "."
+      continue
+    p = join d name
+    md = fs.metadata p
+    mut matched = false
+    if not matched
+      if (md.is_ok)
+        mut m = (md.unwrap)
+        if (m.is_dir)
+          matched = true
+          go p pred out seen (depth + 1)
+    if not matched
+      if (md.is_ok)
+        matched = true
+        if pred name
+          out.push p
+    if not matched
+      match md
+        Err(_) ->
+          matched = true
+          ()
+        _ -> ()
+
+
+pub def now -> f64
+  ((Ok (datetime.now_utc.timestamp_millis - 0)).map (fn (d) = ((trunc_i64 d) as f64) / 1000.0)) ?? 0.0
+
+pub def home -> String
+  hearth_common.home
+
+pub def log msg:String -> ()
+  eprint "hearth-ai: $msg"
+
+## "1.5 GB": B and KB whole, the rest to one decimal.
+pub def human_bytes n:f64 -> String
+  mut n = n
+  for unit in ["B", "KB", "MB", "GB", "TB"]
+    if (n < 1024.0) or (unit == "TB")
+      return if ((unit == "B") or (unit == "KB")) == true then "${(trunc_i32 (py_round_half_even n)) as i64} $unit" else "${_ben_fmt_float n 1} $unit"
+    n /= 1024.0
+  panic "unreachable"
+
+## Python's round(): halves to even.
+pub def py_round_half_even x:f64 -> f64
+  x.round_ties_even
+
+## round(x, 1) as a float.
+pub def round1 x:f64 -> f64
+  (x * 10.0).round_ties_even / 10.0
+
+## A file's text, "" when it can't be read.
+pub def read path:Path -> String
+  match fs.read_bytes path
+    Ok(b) ->
+      libc.bytes_to_string b
+    Err(_) ->
+      ""
+
+pub def read_json path:Path -> Option[json.Json]
+  match fs.read_bytes path
+    Ok(b) ->
+      (json.try_parse (libc.bytes_to_string b)).ok
+    Err(_) ->
+      None
+
+pub def expanduser p:String -> String
+  if p == "~"
+    return home
+  text = p
+  prefix_str = "~/"
+  if let Some(mut rest) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+    return "$home/$rest"
+  p
+
+## os.path.realpath: symlinks resolved as far as they exist.
+pub def realpath p:String -> String
+  if p.is_empty
+    return (env.current_dir.map (fn (d) = d)) ?? ""
+  if let Ok(c) = fs.canonicalize p
+    return c
+  path = Path p
+  abs: Path = if (path.is_absolute) == true then path else ((env.current_dir ?? "").join path)
+  mut parts: Array[String] = []
+  mut cur = abs.as_path
+  while true
+    if let Ok(mut c) = fs.canonicalize cur
+      mut out = c
+      for x in parts.rev
+        out.push x
+      return normalize out
+    match (Some (cur.parent), cur.file_name)
+      (Some(mut par), Some(mut name)) ->
+        parts.push name
+        cur = par
+      _ -> return normalize abs
+  ()
+
+## os.path.normpath for absolute paths.
+def normalize p:String -> String
+  mut out: Array[String] = []
+  for c in p.split "/"
+    match c
+      "" ->
+        ()
+      "." ->
+        ()
+      ".." ->
+        out.pop_opt
+      _ ->
+        x = c
+        out.push x
+  formatted = out.join "/"
+  "/$formatted"
+
+pub def dirname p:String -> String
+  found_idx = str_rfind p "/"
+  match if found_idx >= 0 then Some found_idx else None
+    None ->
+      ""
+    Some(i) ->
+      head = p[:i + 1]
+      t = _ben_trim_end_matches head "/"
+      if t.is_empty
+        "$head"
+      else
+        t
+
+pub def basename p:String -> String
+  (p.rsplit "/").next ?? ""
+
+## os.path.splitext(name)[0] of a basename-ish string (a leading dot is
+## not an extension).
+pub def stem p:String -> String
+  found_idx = str_rfind p "/"
+  base_start = ((if found_idx >= 0 then Some found_idx else None).map (fn (i) = i + 1)) ?? 0
+  base = p[base_start:]
+  lead = base.length - (_ben_trim_start_matches base ".").length
+  found_idx_2 = str_rfind base[lead:] "."
+  match if found_idx_2 >= 0 then Some found_idx_2 else None
+    Some(i) ->
+      "${p[:(base_start + lead) + i]}"
+    None ->
+      p
+
+pub def join a:String b:String -> String
+  if b.starts_with "/"
+    return b
+  if a.is_empty
+    return b
+  if a.ends_with "/"
+    "$a$b"
+  else
+    "$a/$b"
+
+pub def is_dir p:String -> bool
+  (Path p).is_dir
+
+pub def is_file p:String -> bool
+  (Path p).is_file
+
+pub def exists p:String -> bool
+  (Path p).exists
+
+pub def file_size p:String -> Option[u64]
+  (fs.metadata p).ok.map (fn (m) = m.length)
+
+pub def mtime p:String -> Option[f64]
+  m = (fs.metadata p).ok?
+  t = m.modified.ok?
+  Some (((Ok (t - 0)).map (fn (d) = ((trunc_i64 d) as f64) / 1000.0)) ?? 0.0)
+
+## os.access(path, X_OK)
+pub def executable p:String -> bool
+  let Ok(mut c) = Ok p else
+    return false
+  (libc.access c libc.X_OK) == 0
+
+pub def readlink p:String -> Option[String]
+  (fs.read_link p).ok.map (fn (x) = x)
+
+## shutil.which
+pub def which name:String -> Option[String]
+  if name.contains "/"
+    return if ((executable name) and (is_file name)) == true then (Some name) else None
+  path = (env.var "PATH") ?? ""
+  for d in (path.split ":").filter (fn (d) = not d.is_empty)
+    c = "$d/$name"
+    if (is_file c) and (executable c)
+      return Some c
+  None
+
+## Entries of a directory, sorted (names only).
+pub def listdir d:String -> Array[String]
+  mut v: Array[String] = match fs.read_dir d
+    Ok(rd) -> (rd.filter_map (fn (e) = e.ok)).map (fn (e) = e.file_name)
+    Err(_) -> []
+  v.sort
+  v
+
+## glob's `d/**/*<suffix>` (recursive, hidden names skipped as glob does,
+## symlinked folders followed once).
+pub def walk_files d:String pred:fn (String) -> bool -> Array[String]
+  mut out = []
+  mut seen = Set {}
+  go d pred out seen 0
+  out
+
+## Names in `d` matching a simple `*`-glob pattern (hidden ones only when
+## the pattern starts with a dot).
+pub def glob_names d:String pat:String -> Array[String]
+  rx = (regex.Regex.new (glob_to_regex pat)).unwrap
+  ((listdir d).filter (fn (n:String) = ((pat.starts_with ".") or (not (n.starts_with "."))) and (rx.is_match n))).map (fn (n:String) = join d n)
+
+def glob_to_regex pat:String -> String
+  mut s = "^"
+  for c in _ben_utf8_chars pat
+    match c
+      "*" ->
+        s += ".*"
+      "?" ->
+        s += "."
+      _ ->
+        s += regex.escape c
+  s += "\$"
+  s
+
+## A path glob whose parts may hold `*` (no `**`).
+pub def glob pattern:String -> Array[String]
+  abs = pattern.starts_with "/"
+  parts: Array[String] = (pattern.split "/").filter (fn (p) = not p.is_empty)
+  mut cur: Array[String] = [if (abs) == true then "/" else "."]
+  for (mut i, mut part) in parts.enumerate
+    last = (i + 1) == parts.length
+    mut next: Array[String] = []
+    for base in cur
+      if (part.contains "*") or (part.contains "?")
+        for p in glob_names base part
+          if last or (is_dir p)
+            next.push p
+      else
+        p_val = if (base == "/") == true then "/$part" else (join base part)
+        if (exists p_val) or (fs.symlink_metadata p_val).is_ok
+          next.push p_val
+    cur = next
+  if not abs
+    cur = cur.map (fn (p:String) = _ben_trim_start_matches p "./")
+  cur
+
+pub struct Run
+  code: i32
+  stdout: String
+  stderr: String
+  timed_out: bool
+
+pub struct Opts
+  timeout: f64
+  cwd: Option[String]
+  new_session: bool
+
+impl Opts
+  pub def default -> Opts
+    Opts { timeout: 30.0, cwd: None, new_session: false }
+
+  pub def default_val -> Opts = Opts.default
+
+## subprocess.run(capture_output=True, stdin=DEVNULL, timeout=...): on
+## timeout the process is killed and what it printed so far comes back
+## with timed_out set. Err only when it can't start.
+pub def run_opts argv:Array[String] o:Opts -> Result[Run, String]
+  mut cmd = process.Command.new argv[0]
+  (((cmd.args argv[1:]).stdin 2).stdout 1).stderr 1
+  if let Some(c) = o.cwd
+    cmd.current_dir c
+  if o.new_session
+    new_session cmd
+  mut child = cmd.spawn?
+  so_p = child.stdout.take.unwrap
+  se_p = child.stderr.take.unwrap
+  task = fn ()
+    mut b: Array[u8] = []
+    so_p.read_to_end b
+    b
+  t1 = spawn task
+  task_2 = fn ()
+    mut b: Array[u8] = []
+    se_p.read_to_end b
+    b
+  t2 = spawn task_2
+  max_val = o.timeout
+  max_val_2 = 0.0
+  deadline = os_monotonic_ms + (trunc_i64 ((if (max_val > max_val_2) == true then max_val else max_val_2) * 1000.0))
+  mut timed_out = false
+  mut match_result = None
+  while true
+    match child.try_wait?
+      Some(mut s) ->
+        match_result = Some (s)
+        break
+      None if os_monotonic_ms >= deadline ->
+        timed_out = true
+        child.kill
+        match_result = Some (child.wait?)
+        break
+      None -> sync.sleep_ms 10
+  status = match_result.unwrap
+  out = join_for t1 (2 * 1000)
+  err = join_for t2 (2 * 1000)
+  Ok (Run { code: status.code ?? -1, stdout: out, stderr: err, timed_out: timed_out })
+
+def join_for t:Task[Array[u8]] d:i64 -> Array[u8]
+  _ = d
+  t.join
+
+pub def run argv:Array[String] timeout:f64 -> Result[Run, String]
+  v: Array[String] = argv.map (fn (s:String) = s)
+  run_opts v (Opts { timeout: timeout, cwd: None, new_session: false })
+
+## The output of a command, "" when it fails to start or times out.
+pub def output argv:Array[String] timeout:f64 -> String
+  match run argv timeout
+    Ok(mut r) if not r.timed_out -> r.stdout
+    _ -> ""
+
+## start_new_session=True
+pub def new_session inout cmd:Command -> ()
+  cmd.pre_exec (fn () = Ok ())
+
+## Popen(argv, stdout=DEVNULL, stderr=DEVNULL, start_new_session=...),
+## not waited for (reaped in the background).
+pub def spawn_detached argv:Array[String] session:bool -> Result[(), String]
+  mut cmd = process.Command.new argv[0]
+  (((cmd.args argv[1:]).stdin 2).stdout 2).stderr 2
+  if (session and true)
+    new_session cmd
+  mut child_m = cmd.spawn?
+  child_f = child_m
+  task = fn ()
+    mut ch = child_f
+    ch.wait
+    ()
+  spawn task
+  Ok ()
+
+pub def kill pid:i64 sig:i32 -> Result[(), String]
+  if (libc.kill (trunc_i64 pid) sig) == 0
+    Ok ()
+  else
+    Err (libc.strerror libc.errno)
+
+## The last non-empty line of a text, or `fallback`.
+pub def last_line text:String fallback:String -> String
+  (((str_lines text.trim).last.map (fn (s:String) = s)).filter (fn (s:String) = not s.is_empty)) ?? fallback
+
+## Python's urllib.error.URLError (a refused connection, a timeout, an
+## HTTP error status) vs. an answer that isn't JSON (ValueError): callers
+## word them differently.
+@derive(Debug)
+pub enum HttpError
+  Unreachable(String)
+  Status(u16, String, Array[u8])
+  BadJson(String)
+
+impl Display for HttpError
+  def fmt self inout f:Formatter -> Result
+    match self
+      HttpError.Unreachable(r) ->
+        f += "<urlopen error $r>"
+      HttpError.Status(c, r, _) ->
+        f += "HTTP Error $c: $r"
+      HttpError.BadJson(r) ->
+        f += "$r"
+
+impl HttpError
+
+impl HttpError
+  ## URLError.reason
+  pub def reason self -> String
+    match self
+      HttpError.Unreachable(r) ->
+        r
+      HttpError.Status(_, r, _) ->
+        r
+      HttpError.BadJson(r) ->
+        r
+
+  pub def is_url_error self -> bool
+    mut match_result: Option[bool] = Some false
+    mut matched = false
+    if not matched
+      match self
+        HttpError.BadJson(_) ->
+          matched = true
+          match_result = Some (true)
+        _ -> ()
+    not (match_result ?? false)
+
+
+pub def agent timeout:Option[f64] local:bool -> ureq.Agent
+  mut b = (ureq.Agent.config_builder.http_status_as_error false).user_agent "hearth-ai"
+  if let Some(t) = timeout
+    b = b.timeout_global (Some (trunc_i64 (t * 1000.0)))
+  else
+    b = (b.timeout_connect (Some (30 * 1000))).timeout_recv_response (Some (600 * 1000))
+  if (local and true)
+    b = b.proxy None
+  b.build
+
+def is_local url:String -> bool
+  ((url.starts_with "http://127.0.0.1") or (url.starts_with "http://localhost")) or (url.starts_with "http://[::1]")
+
+def reason_of e:ureq.Error -> String
+  match e
+    ureq.Error.Transport(t) ->
+      t.message ?? t.kind
+    ureq.Error.Status(code, _) ->
+      "http status $code"
+    _ ->
+      "$e"
+
+pub def reason_phrase code:u16 -> String
+  match code
+    200 ->
+      "OK"
+    201 ->
+      "Created"
+    204 ->
+      "No Content"
+    400 ->
+      "Bad Request"
+    401 ->
+      "Unauthorized"
+    403 ->
+      "Forbidden"
+    404 ->
+      "Not Found"
+    405 ->
+      "Method Not Allowed"
+    408 ->
+      "Request Timeout"
+    409 ->
+      "Conflict"
+    413 ->
+      "Payload Too Large"
+    422 ->
+      "Unprocessable Entity"
+    429 ->
+      "Too Many Requests"
+    500 ->
+      "Internal Server Error"
+    501 ->
+      "Not Implemented"
+    502 ->
+      "Bad Gateway"
+    503 ->
+      "Service Unavailable"
+    504 ->
+      "Gateway Timeout"
+    _ ->
+      ""
+
+## One request; the body as bytes. A status >= 400 is an error (urllib's
+## HTTPError) carrying the body.
+pub def request method:String url:String body:Option[Array[u8]] headers:Array[(String, String)] timeout:Option[f64] -> Result[Array[u8], HttpError]
+  mut resp = (send method url body headers timeout)?
+  status = trunc_u16 resp.status
+  bytes = ((resp.body_mut.with_config.limit 0xffffffffffffffff).read_to_vec.map_err (fn (e:String) = HttpError.Unreachable e))?
+  if (status as i64) >= 400
+    return Err (HttpError.Status status (reason_phrase status) bytes)
+  Ok bytes
+
+## The response itself (any status), for streaming.
+pub def send method:String url:String body:Option[Array[u8]] headers:Array[(String, String)] timeout:Option[f64] -> Result[ureq.Response, HttpError]
+  ag = agent timeout (is_local url)
+  res = match (method, body)
+    ("GET", _) ->
+      mut r = if (method == "GET") == true then (ag.get url) else (ag.head url)
+      for (mut k, mut v) in headers
+        r = r.r_header k v
+      r.call
+    ("HEAD", _) ->
+      mut r = if (method == "GET") == true then (ag.get url) else (ag.head url)
+      for (mut k, mut v) in headers
+        r = r.r_header k v
+      r.call
+    ("DELETE", mut b) ->
+      mut r = ag.delete url
+      for (mut k, mut v) in headers
+        r = r.r_header k v
+      match b
+        Some(b) -> r.force_send_body.send b
+        None -> r.call
+    (_, mut b) ->
+      mut r = if (method == "PUT") == true then (ag.put url) else (ag.post url)
+      for (mut k, mut v) in headers
+        r = r.r_header k v
+      r.send (b ?? [])
+    _ -> panic "non-exhaustive match"
+  res.map_err (fn (e) = HttpError.Unreachable (reason_of e))
+
+## hearth-ai's http(): JSON in, JSON out; {} for an empty answer.
+pub def http url:String body:Option[json.Json] timeout:f64 method:Option[String] -> Result[json.Json, HttpError]
+  data = body.map (fn (b:json.Json) = (dumps b PY).into_bytes)
+  m = method ?? (if (data.is_some) == true then "POST" else "GET")
+  raw = (request m url data [("Content-Type", "application/json")] (Some timeout))?
+  text = libc.bytes_to_string raw
+  if text.trim.is_empty
+    return Ok (json.from_map (Dict {}))
+  (json.try_parse text).map_err (fn (e) = HttpError.BadJson e)
+
+## The runtimes' get(): parsed JSON, or Null when it isn't JSON.
+pub def get_json url:String timeout:f64 headers:Array[(String, String)] -> Result[json.Json, HttpError]
+  mut h = [("Accept", "application/json")]
+  h.extend_from_slice headers
+  raw = (request "GET" url None h (Some timeout))?
+  text = libc.bytes_to_string raw
+  Ok ((json.try_parse (if (text.is_empty) == true then "null" else text)) ?? json.null_val)
+
+pub def post_json url:String body:json.Json timeout:f64 headers:Array[(String, String)] -> Result[json.Json, HttpError]
+  mut h = [("Accept", "application/json"), ("Content-Type", "application/json")]
+  h.extend_from_slice headers
+  raw = (request "POST" url (Some (dumps body PY).bytes) h (Some timeout))?
+  text = libc.bytes_to_string raw
+  Ok ((json.try_parse (if (text.is_empty) == true then "null" else text)) ?? json.null_val)
+
+pub struct Dumps
+  item: String
+  key: String
+  ascii: bool
+  sort: bool
+  indent: Option[i64]
+
+## json.dumps(obj)
+pub const PY: Dumps = Dumps { item: ", ", key: ": ", ascii: true, sort: false, indent: None }
+## json.dumps(obj, separators=(",", ":"))
+pub const COMPACT: Dumps = Dumps { item: ",", key: ":", ascii: true, sort: false, indent: None }
+## json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+pub const COMPACT_UTF8: Dumps = Dumps { item: ",", key: ":", ascii: false, sort: false, indent: None }
+## json.dumps(obj, sort_keys=True)
+pub const SORTED: Dumps = Dumps { item: ", ", key: ": ", ascii: true, sort: true, indent: None }
+pub def dumps v:json.Json o:Dumps -> String
+  mut s = ""
+  write_value s v o 0
+  s
+
+def write_value inout s:String v:json.Json o:Dumps level:i64 -> ()
+  if v.is_null
+    s += "null"
+    return ()
+  if let Some(b) = v.as_bool
+    s += if b then "true" else "false"
+    return ()
+  if let Some(n) = v.as_i64
+    s += "$n"
+    return ()
+  if let Some(n) = v.as_f64
+    s += py_float n
+    return ()
+  if let Some(x) = v.as_str
+    write_str s x o.ascii
+    return ()
+  if let Some(a) = v.as_array
+    if a.is_empty
+      s += "[]"
+      return ()
+    s += "["
+    mut i: i64 = 0
+    for x in a
+      if i > 0
+        s += if o.indent.is_some then "," else o.item
+      newline s o (level + 1)
+      write_value s x o (level + 1)
+      i += 1
+    newline s o level
+    s += "]"
+    return ()
+  if let Some(m) = v.as_object
+    if m.is_empty
+      s += "{}"
+      return ()
+    s += "{"
+    mut keys: Array[String] = m.keys
+    if o.sort
+      keys.sort
+    mut i: i64 = 0
+    for k in keys
+      if i > 0
+        s += if o.indent.is_some then "," else o.item
+      newline s o (level + 1)
+      write_str s k o.ascii
+      s += o.key
+      write_value s m[k] o (level + 1)
+      i += 1
+    newline s o level
+    s += "}"
+    return ()
+  s += "null"
+
+def newline inout s:String o:Dumps level:i64 -> ()
+  if let Some(n) = o.indent
+    s += "\n"
+    for _ in 0..(n * level)
+      s += " "
+
+def py_float f:f64 -> String
+  if (((f == f) and (f < 1.7976931348623157e308) and (f > -1.7976931348623157e308)) and (f == f.trunc)) and ((math_fabs f) < 1.0e16)
+    return "${_ben_fmt_float f 1}"
+  r = "$f"
+  if let Some(i) = r.find "e"
+    m = r[:i]
+    e_val = r[(i + 1):]
+    branch_val = do
+      text = e_val
+      prefix_str = "-"
+      if let Some(mut d) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+        ("-", d)
+      else
+        ("+", e_val)
+    (sign, digits) = branch_val
+    formatted = _ben_fmt_pad "$digits" 2 "0" 1
+    return "${m}e$sign$formatted"
+  r
+
+def write_str inout s:String x:String ascii:bool -> ()
+  s += "\""
+  for c in _ben_utf8_chars x
+    cp = _ben_utf8_cp c
+    if cp == 34
+      s += "\\\""
+    elif cp == 92
+      s += "\\\\"
+    elif cp == 8
+      s += "\\b"
+    elif cp == 12
+      s += "\\f"
+    elif cp == 10
+      s += "\\n"
+    elif cp == 13
+      s += "\\r"
+    elif cp == 9
+      s += "\\t"
+    elif cp < 32
+      s += "\\u${_ben_fmt_hex cp 4 false}"
+    elif ascii and cp > 126
+      if cp <= 65535
+        s += "\\u${_ben_fmt_hex cp 4 false}"
+      else
+        v = cp - 65536
+        hi = 55296 + (v >> 10)
+        lo = 56320 + (v & 1023)
+        s += "\\u${_ben_fmt_hex hi 4 false}\\u${_ben_fmt_hex lo 4 false}"
+    else
+      s += c
+  s += "\""
+
+## The hub's stdout: one JSON line per event, as Python's emit wrote it.
+static mut OUT: Mutex[i64] = Mutex.new 0
+def _emit_locked v:json.Json -> ()
+  line = dumps v COMPACT
+  mut out = fs.stdout
+  if ((out.write_str ("$line" + "\n")).and_then (fn (_) = out.flush)).is_err
+    process.exit 0
+  ()
+pub def emit v:json.Json -> ()
+  OUT.with_lock (fn (_) = _emit_locked v)
+
+## dict.get(key) with Python's loose types, for JSON objects.
+pub protocol J
+  def g self k:String -> json.Json
+  ## str value or ""
+  def s self k:String -> String
+  def i self k:String -> i64
+  def f self k:String -> f64
+  ## truthiness of the value
+  def t self k:String -> bool
+  def arr self k:String -> Array[json.Json]
+  def has self k:String -> bool
+
+static mut NULL: json.Json = json.null_val
+impl J for json.Json
+  def g self k:String -> json.Json
+    (self.get_opt k) ?? NULL
+  def s self k:String -> String
+    (self.g k) ?? ""
+  def i self k:String -> i64
+    num_i (self.g k)
+  def f self k:String -> f64
+    num_f (self.g k)
+  def t self k:String -> bool
+    truthy (self.g k)
+  def arr self k:String -> Array[json.Json]
+    ((self.g k).as_array.map (fn (v:Array[json.Json]) = v.as_slice)) ?? []
+  def has self k:String -> bool
+    (self.get_opt k).is_some
+
+pub def num_i v:json.Json -> i64
+  if let Some(n) = v.as_i64
+    return n
+  if let Some(f) = v.as_f64
+    return trunc_i64 f
+  if let Some(b) = v.as_bool
+    return if b then 1 else 0
+  if let Some(t) = v.as_str
+    if let Some(n) = t.trim.parse[i64]
+      return n
+    if let Some(f) = t.trim.parse[f64]
+      return trunc_i64 f
+  0
+
+pub def num_f v:json.Json -> f64
+  if let Some(f) = v.as_f64
+    return f
+  if let Some(b) = v.as_bool
+    return if b then 1.0 else 0.0
+  if let Some(t) = v.as_str
+    if let Some(f) = t.trim.parse[f64]
+      return f
+  0.0
+
+pub def truthy v:json.Json -> bool
+  if v.is_null
+    return false
+  if let Some(b) = v.as_bool
+    return b
+  if let Some(f) = v.as_f64
+    return f != 0.0
+  if let Some(t) = v.as_str
+    return not t.is_empty
+  if let Some(a) = v.as_array
+    return not a.is_empty
+  if let Some(o) = v.as_object
+    return not o.is_empty
+  true
+
+## A Python-ish str() of a JSON value for messages.
+pub def py_str v:json.Json -> String
+  if let Some(t) = v.as_str
+    return t
+  if v.is_null
+    return "None"
+  if let Some(b) = v.as_bool
+    return if b then "True" else "False"
+  json.stringify v
+
+## Set a key on a JSON object (in place, keeping its position when present).
+pub def set inout v:json.Json k:String x:json.Json -> ()
+  if v.is_object
+    v.set k x
+
+pub def obj -> json.Json
+  json.from_map (Dict {})
+
+## A float that prints like Python's.
+pub def fl x:f64 -> json.Json
+  if (x != x) or (x > 1.7976931348623157e308) or (x < -1.7976931348623157e308)
+    return json.null_val
+  json.empty_obj x
+
+## Random URL-safe text (secrets.token_urlsafe(n)).
+pub def token_urlsafe n:i64 -> String
+  mut buf = [0; n]
+  if let Ok(mut f) = fs.File.open "/dev/urandom"
+    f.read_exact buf
+  A: Array[u8] = [65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 45, 95]
+  mut s = ""
+  for ch in buf.chunks 3
+    b = [ch[0], (ch.get 1) ?? 0, (ch.get 2) ?? 0]
+    n_val = (((trunc_u32 b[0]) << 16) | ((trunc_u32 b[1]) << 8)) | (trunc_u32 b[2])
+    out = [A[(trunc_i64 (n_val >> 18)) & 63], A[(trunc_i64 (n_val >> 12)) & 63], A[(trunc_i64 (n_val >> 6)) & 63], A[(trunc_i64 n_val) & 63]]
+    take = ch.length + 1
+    s += (Ok out[:take]).unwrap
+  s
+
+## str.split(None, maxsplit)
+pub def split_ws_max s:String max:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut rest = s.trim_start
+  while not rest.is_empty
+    if out.length == max
+      out.push rest
+      break
+    match rest.find char.is_whitespace
+      Some(i) ->
+        out.push "${rest[:i]}"
+        rest = rest[i:].trim_start
+      None ->
+        out.push rest
+        break
+  out
+
+## urllib.parse.quote(s, safe="/")
+pub def quote s:String safe:String -> String
+  mut out = ""
+  for b in s.bytes
+    c = b as String
+    ch = c
+    if (((((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 48) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 57)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 65) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 90)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 97) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 122))) or ("_.-~".contains c)) or (safe.contains c)
+      out += c
+    else
+      out += "%${_ben_fmt_hex (b as i64) 2 true}"
+  out
+
+## urllib.parse.urlencode of (key, value) pairs (quote_plus).
+pub def urlencode pairs:Array[(String, String)] -> String
+  call_res = pairs.map fn ((mut k, mut v))
+    formatted = (quote k "").replace "%20" "+"
+    formatted_2 = (quote v " ").replace " " "+"
+    "$formatted=$formatted_2"
+  call_res.join "&"
+
+## time.strftime with the local zone.
+pub def strftime fmt:String t:f64 -> String
+  opt_dt = (Local.timestamp_opt (trunc_i64 t) 0).single
+  dt = if opt_dt.is_some then opt_dt.unwrap else datetime.now_local
+  "${dt.format fmt}"
+

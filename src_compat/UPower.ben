@@ -1,0 +1,158 @@
+## Hearth service API:UPower compatibility module.
+## Reads /sys/class/power_supply directly (pure sysfs, no CLI tools).
+import fs
+import json
+import string
+import ui_services
+
+def _r path:String -> String
+  (fs.read_text path) ?? ""
+
+def _rf path:String defv:f64 -> f64
+  t = _r path
+  if t.is_empty
+    return defv
+  (t.trim.parse[f64]) ?? defv
+
+def _ri path:String defv:i64 -> i64
+  t = _r path
+  if t.is_empty
+    return defv
+  (t.trim.parse[i64]) ?? defv
+
+def _type_code ty:String -> i64
+  t = ty.trim
+  if t == "Battery"
+    return 2
+  if t == "UPS"
+    return 3
+  if t == "Mains" or t == "USB" or t == "USB_C" or t == "Wireless"
+    return 1
+  0
+
+def _state_code status:String -> i64
+  t = status.trim
+  if t == "Charging"
+    return 1
+  if t == "Discharging"
+    return 2
+  if t == "Empty"
+    return 3
+  if t == "Full"
+    return 4
+  if t == "Not charging"
+    return 5
+  0
+
+def _dev_obj entry:String -> json.Json
+  base = "/sys/class/power_supply/$entry"
+  ty_s = _r "$base/type"
+  if ty_s.is_empty
+    return json.null_val
+  ty = _type_code ty_s
+  is_bat = ty == 2
+  present_s = _r "$base/present"
+  mut present = true
+  if not present_s.is_empty
+    present = present_s.trim != "0"
+  if is_bat and not (fs.path_exists "$base/present")
+    present = fs.path_exists "$base/capacity" or fs.path_exists "$base/energy_now"
+  mut pct = 0.0
+  if fs.path_exists "$base/capacity"
+    pct = _rf "$base/capacity" 0.0 / 100.0
+  elif fs.path_exists "$base/energy_full"
+    full = _rf "$base/energy_full" 0.0
+    if full > 0.0
+      pct = _rf "$base/energy_now" 0.0 / full
+  elif fs.path_exists "$base/charge_full"
+    full = _rf "$base/charge_full" 0.0
+    if full > 0.0
+      pct = _rf "$base/charge_now" 0.0 / full
+  mut model = _r "$base/model_name"
+  if model.is_empty
+    model = _r "$base/model"
+  if model.is_empty
+    model = entry
+  st_s = _r "$base/status"
+  st = _state_code st_s
+  online = _ri "$base/online" 0
+  power_supply = _r "$base/scope"
+  is_power_supply = power_supply.trim != "Device"
+  energy = _rf "$base/energy_now" (_rf "$base/charge_now" 0.0)
+  energy_full = _rf "$base/energy_full" (_rf "$base/charge_full" 0.0)
+  energy_rate = _rf "$base/power_now" (_rf "$base/current_now" 0.0)
+  mut t_empty: i64 = 0
+  if energy_rate > 0.0 and energy > 0.0
+    t_empty = ((trunc_i32 (energy / energy_rate * 3600.0)) as i64)
+  json.from_entries [
+    ("id", json.from_str entry),
+    ("nativePath", json.from_str base),
+    ("type", json.from_i64 ty),
+    ("typeName", json.from_str ty_s.trim),
+    ("model", json.from_str model),
+    ("percentage", json.from_f64 pct),
+    ("state", json.from_i64 st),
+    ("stateName", json.from_str st_s.trim),
+    ("isPresent", json.from_bool present),
+    ("isRechargeable", json.from_bool is_bat),
+    ("isLaptopBattery", json.from_bool is_bat),
+    ("powerSupply", json.from_bool is_power_supply),
+    ("online", json.from_bool (online != 0)),
+    ("ready", json.from_bool true),
+    ("capacity", json.from_f64 (_rf "$base/capacity" (pct * 100.0))),
+    ("energy", json.from_f64 energy),
+    ("energyFull", json.from_f64 energy_full),
+    ("energyRate", json.from_f64 energy_rate),
+    ("timeToEmpty", json.from_i64 t_empty),
+    ("timeToFull", json.from_i64 0),
+    ("changeRate", json.from_f64 energy_rate),
+    ("health", json.from_f64 (_rf "$base/health" 100.0)),
+  ]
+
+def _all_devices -> Array[json.Json]
+  mut out: Array[json.Json] = []
+  for entry in (fs.list_dir "/sys/class/power_supply")
+    if entry.is_empty
+      continue
+    e = _dev_obj entry
+    if e.is_truthy
+      out.push e
+  out
+
+pub def devices -> json.Json
+  json.from_entries [("values", json.from_array (_all_devices))]
+
+pub def displayDevice -> json.Json
+  for d in (_all_devices)
+    if (d.get "isLaptopBattery").is_truthy and (d.get "isPresent").is_truthy
+      return d
+  for d in (_all_devices)
+    if (d.get "type").to_i64 == 2
+      return d
+  for d in (_all_devices)
+    if (d.get "type").to_i64 == 3
+      return d
+  json.null_val
+
+pub def onBattery -> bool
+  mut mains_online = false
+  mut has_bat = false
+  mut discharging = false
+  for d in (_all_devices)
+    ty = (d.get "type").to_i64
+    if ty == 1
+      if (d.get "online").is_truthy
+        mains_online = true
+    elif ty == 2 or ty == 3
+      has_bat = true
+      if (d.get "state").to_i64 == 2
+        discharging = true
+  if mains_online
+    return false
+  has_bat and discharging
+
+pub def charging -> bool
+  for d in (_all_devices)
+    if (d.get "state").to_i64 == 1
+      return true
+  false

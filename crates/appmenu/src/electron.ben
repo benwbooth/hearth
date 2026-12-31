@@ -1,0 +1,777 @@
+## Auto-ported from electron.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import path
+import regex
+import regex.bytes
+import libc
+import util
+import fancy_regex
+from regex import Regex
+from fs import SeekFrom
+from fancy_regex import Regex
+
+type BRegex = regex.bytes.Regex
+
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def flat d:json.Json prefix:String inout out:Dict[String, String] -> ()
+  let json.Json.Object(mut m) = d else
+    return ()
+  for (mut k, mut v) in m
+    key = if (prefix.is_empty) == true then k else "$prefix.$k"
+    if let json.Json.String(mut s) = v
+      (out.entry key).or_insert_with (fn () = s)
+      (out.entry k).or_insert_with (fn () = s)
+    else
+      if let Some(json.Json.String(mut s)) = (if (v.is_object) == true then Some (str_or (v.get "messageformat") (v.get "message")) else None).flatten
+        (out.entry key).or_insert_with (fn () = s)
+        (out.entry k).or_insert_with (fn () = s)
+      else
+        flat v key out
+
+
+def e x:Entry -> json.Json
+  match x
+    Entry.Separator ->
+      json.empty_obj "separator"
+    Entry.Item(label, keys) ->
+      Dict { "label": label, "keys": keys }
+    Entry.Sub(label, items) ->
+      Dict { "label": label, "items": items.map e }
+
+
+## An entry of a menu: a separator, a runnable item, or a submenu.
+@derive(Debug, Eq)
+pub enum Entry
+  Separator
+  Item(label: String, keys: String)
+  Sub(label: String, items: Array[Entry])
+
+## One top-level menu: {"title", "items"}.
+@derive(Debug, Eq)
+pub struct Menu
+  title: String
+  items: Array[Entry]
+
+def role_keys r:String -> Option[(String, String)]
+  match_val = match r
+    "undo" -> ("Undo", "Ctrl+Z")
+    "redo" -> ("Redo", "Ctrl+Shift+Z")
+    "cut" -> ("Cut", "Ctrl+X")
+    "copy" -> ("Copy", "Ctrl+C")
+    "paste" -> ("Paste", "Ctrl+V")
+    "pasteandmatchstyle" -> ("Paste and Match Style", "Ctrl+Shift+V")
+    "delete" -> ("Delete", "Del")
+    "selectall" -> ("Select All", "Ctrl+A")
+    "reload" -> ("Reload", "Ctrl+R")
+    "forcereload" -> ("Force Reload", "Ctrl+Shift+R")
+    "toggledevtools" -> ("Toggle Developer Tools", "Ctrl+Shift+I")
+    "resetzoom" -> ("Actual Size", "Ctrl+0")
+    "zoomin" -> ("Zoom In", "Ctrl++")
+    "zoomout" -> ("Zoom Out", "Ctrl+-")
+    "togglefullscreen" -> ("Toggle Full Screen", "F11")
+    "minimize" -> ("Minimize", "Ctrl+M")
+    "close" -> ("Close Window", "Ctrl+W")
+    "quit" -> ("Quit", "Ctrl+Q")
+    _ -> return None
+  Some match_val
+
+def role_menu r:String -> Option[(String, Array[Option[String]])]
+  EDIT: Array[Option[String]] = [Some "undo", Some "redo", None, Some "cut", Some "copy", Some "paste", Some "pasteandmatchstyle", Some "delete", Some "selectall"]
+  VIEW: Array[Option[String]] = [Some "reload", Some "forcereload", Some "toggledevtools", None, Some "resetzoom", Some "zoomin", Some "zoomout", None, Some "togglefullscreen"]
+  WINDOW: Array[Option[String]] = [Some "minimize", Some "close"]
+  FILE: Array[Option[String]] = [Some "close"]
+  match_val = match r
+    "editmenu" -> ("Edit", EDIT)
+    "viewmenu" -> ("View", VIEW)
+    "windowmenu" -> ("Window", WINDOW)
+    "filemenu" -> ("File", FILE)
+    _ -> return None
+  Some match_val
+
+def role_entries roles:Array[Option[String]] -> Array[Entry]
+  roles.map fn (r:Option[String])
+    match r
+      Some(r) ->
+        (l, k) = (role_keys r).unwrap
+        Entry.Item l k
+      None -> Entry.Separator
+
+const MAX_JS: u64 = (30 * 1024) * 1024
+pub protocol Files
+  def names self -> Array[String]
+  def size self name:String -> u64
+  def read self name:String -> Option[String]
+  def has self name:String -> bool
+    self.names.any (fn (n) = n == name)
+
+pub struct AsarFiles
+  path: Path
+  base: u64
+  names: Array[String]
+  files: Dict[String, (u64, u64)]
+
+impl AsarFiles
+  pub def open path:Path -> Result[AsarFiles, String]
+    mut f = (fs.File.open path)?
+    mut head = [0; 8]
+    (f.read_exact head)?
+    hsize = trunc_i64 (u32.from_le_bytes (head[4:8].try_into?))
+    mut h = [0; hsize]
+    (f.read_exact h)?
+    opt_val = h.get 4..8
+    slen = trunc_i64 (u32.from_le_bytes (((if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err "short header")?).try_into?))
+    opt_val_2 = h.get 8..(8 + slen)
+    index: json.Json = (json.try_parse ((if (opt_val_2.is_some) == true then Ok (opt_val_2.unwrap) else Err "short header")?))?
+    mut me = AsarFiles { path: path, base: 8 + (trunc_u64 hsize), names: [], files: Dict {} }
+    me.walk index ""
+    Ok me
+
+  def walk inout self node:json.Json path:String -> ()
+    let Some(mut files) = (node.get_opt "files").and_then (fn (_jv:json.Json) = _jv.as_object) else
+      return ()
+    entries = files
+    for key in entries.keys
+      mut k = key
+      mut v = entries[key]
+      p = "$path/$k"
+      if (v.get_opt "files").is_some
+        self.walk v p
+      elif (v.get_opt "offset").is_some and (not (util.truthy (v.get "unpacked")))
+        off = trunc_u64 ((util.as_int (v.get "offset")) ?? 0)
+        size = trunc_u64 ((util.as_int (v.get "size")) ?? 0)
+        name = _ben_trim_start_matches p "/"
+        if (self.files.insert name (off, size)).is_none
+          self.names.push name
+
+
+impl Files for AsarFiles
+  def names self -> Array[String]
+    self.names
+  def size self name:String -> u64
+    ((self.files.get name).map (fn (f:(u64, u64)) = f.1)) ?? 0
+  def read self name:String -> Option[String]
+    (off, size) = (self.files.get name)?
+    mut f = (fs.File.open self.path).ok?
+    (f.seek (SeekFrom.Start (self.base + off))).ok?
+    mut buf: Array[u8] = [0; trunc_i64 size]
+    (f.read_exact buf).ok?
+    Some (String.from_utf8_lossy buf)
+
+pub struct DirFiles
+  root: Path
+  names: Array[String]
+
+impl DirFiles
+  pub def open root:Path -> DirFiles
+    mut names = []
+    mut stack = [root]
+    while let Some(d) = stack.pop
+      let Ok(mut rd) = fs.read_dir d else
+        continue
+      mut _dirs_l9 = []
+      for e in rd.flatten
+        name = e.file_name
+        ft = e.file_type.ok
+        if (ft.is_some_and (fn (t) = t.is_symlink)) and e.path.is_dir
+          continue
+        if ft.is_some_and (fn (t) = t.is_dir)
+          if (name != "node_modules") and (not (name.starts_with "."))
+            _dirs_l9.push e.path
+        else
+          text = e.path
+          prefix_str = root
+          if let Ok(mut rel) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+            names.push rel
+      if names.length > 20000
+        break
+      for d in _dirs_l9.rev
+        stack.push d
+    DirFiles { root: root, names: names }
+
+
+impl Files for DirFiles
+  def names self -> Array[String]
+    self.names
+  def size self name:String -> u64
+    ((fs.metadata (self.root.join name)).map (fn (m) = m.length)) ?? 0
+  def read self name:String -> Option[String]
+    (fs.read_bytes (self.root.join name)).ok.map (fn (b:Array[u8]) = b)
+
+pub def open_app path:String -> Option[dyn Files]
+  p = Path path
+  if (path.ends_with ".asar") and p.is_file
+    return (AsarFiles.open p).ok.map (fn (a:AsarFiles) = a)
+  if p.is_dir
+    return Some (DirFiles.open p)
+  None
+
+def dirname p:String -> String
+  found_idx = str_rfind p "/"
+  ((if found_idx >= 0 then Some found_idx else None).map (fn (i) = p[:i])) ?? ""
+
+def str_or a:Option[json.Json] b:Option[json.Json] -> Option[json.Json]
+  if util.truthy a
+    a
+  else
+    b
+
+## English strings from the app's messages files: flat key -> text.
+pub def translations files:dyn Files -> Dict[String, String]
+  EN: regex.Regex = (Regex.new r"(^|[/_.-])en([_-](us|gb))?([/_.-]|$)").unwrap
+  mut out: Dict[String, String] = Dict {}
+  for n in files.names
+    low = n.to_lower
+    if ((low.contains "node_modules") or (not (low.ends_with ".json"))) or ((files.size n) > 8000000)
+      continue
+    base = (low.rsplit "/").next ?? low
+    if not (((EN.is_match low) or (base == "messages.json")) or (base == "strings.json"))
+      continue
+    let Some(mut data) = (files.read n).and_then (fn (t) = (json.try_parse t).ok) else
+      continue
+    if let json.Json.Array(mut values) = data
+      mut d = dirname n
+      mut keys: Option[json.Json] = None
+      while (not d.is_empty) and keys.is_none
+        d = dirname d
+        k = if (d.is_empty) == true then "keys.json" else "$d/keys.json"
+        if files.has k
+          keys = Some (((files.read k).and_then (fn (t) = (json.try_parse t).ok)) ?? (json.from_array []))
+      if let Some(json.Json.Array(mut keys)) = keys
+        if keys.length == values.length
+          for (k, v) in keys.zip values
+            if let Some(ks) = k.as_str
+              if let Some(vs) = v.as_str
+                if not out.contains_key ks
+                  out[ks] = vs
+      continue
+    flat data "" out
+  out
+
+def skip_string t:Array[u8] i_in:i64 -> i64
+  mut i = i_in
+  q = t[i]
+  i += 1
+  while i < t.length
+    c = t[i]
+    if c == 92
+      i += 2
+      continue
+    if (((q == 96) and (c == 36)) and ((i + 1) < t.length)) and (t[i + 1] == 123)
+      mut depth = 1
+      i += 2
+      while (i < t.length) and (depth != 0)
+        if t[i] is 34 | 39 | 96
+          i = skip_string t i
+          continue
+        match_val = match t[i]
+          123 -> 1
+          125 -> -1
+          _ -> 0
+        depth += match_val
+        i += 1
+      continue
+    if c == q
+      return i + 1
+    i += 1
+  i
+
+def closer c:u8 -> Option[u8]
+  match c
+    123 ->
+      Some 125
+    91 ->
+      Some 93
+    40 ->
+      Some 41
+    _ ->
+      None
+
+## Index after the bracket that closes t[i].
+def match_close t:Array[u8] i_in:i64 -> i64
+  mut i = i_in
+  mut stack = [(closer t[i]) ?? 125]
+  i += 1
+  while (i < t.length) and (not stack.is_empty)
+    c = t[i]
+    if (c == 34) or (c == 39) or (c == 96)
+      i = skip_string t i
+      continue
+    if let Some(cl) = closer c
+      stack.push cl
+    elif (c == 41) or (c == 93) or (c == 125)
+      if (Some c) != stack.last
+        return i + 1
+      stack.pop
+    i += 1
+  i
+
+def strip_bytes b:Array[u8] -> Array[u8]
+  mut s = 0
+  while s < b.length
+    c = b[s]
+    if not ((c == 32) or (c == 9) or (c == 10) or (c == 13) or (c == 12))
+      break
+    s += 1
+  mut e = b.length
+  while e > s
+    c = b[e - 1]
+    if not ((c == 32) or (c == 9) or (c == 10) or (c == 13) or (c == 12))
+      break
+    e -= 1
+  b[s:e]
+
+## Top-level `key: value` pairs of an object literal's source.
+def top_props obj:Array[u8] -> Dict[String, String]
+  KEY: BRegex = (BRegex.new "^\\s*(?:,\\s*)?([A-Za-z_\$][\\w\$]*|\"[^\"]*\"|'[^']*')\\s*:").unwrap
+  mut props = Dict {}
+  lhs_val = obj.length
+  lhs_val_2 = 1
+  n = if (lhs_val > lhs_val_2) == true then (lhs_val - lhs_val_2) else 0
+  mut i = 1
+  helper = fn (j_in:i64)
+    mut j = j_in
+    while (j < n) and (obj[j] != 44)
+      if obj[j] is 34 | 39 | 96
+        j = skip_string obj j
+      elif (closer obj[j]).is_some
+        j = match_close obj j
+      else
+        j += 1
+    j
+  while i < n
+    let Some(mut m) = KEY.captures obj[i:] else
+      arg_val = do
+        mut j: i64 = i
+        while (j < n) and (obj[j] != 44)
+          if obj[j] is 34 | 39 | 96
+            j = skip_string obj j
+          elif (closer obj[j]).is_some
+            j = match_close obj j
+          else
+            j += 1
+        j
+      i = arg_val + 1
+      continue
+    g = (m.get 1).unwrap
+    key = _ben_trim_end_matches (_ben_trim_start_matches g.bytes (fn (c) = (c == "\"") or (c == "'"))) (fn (c) = (c == "\"") or (c == "'"))
+    start = i + (m.get 0).unwrap.r_end
+    j = do
+      mut j: i64 = start
+      while (j < n) and (obj[j] != 44)
+        if obj[j] is 34 | 39 | 96
+          j = skip_string obj j
+        elif (closer obj[j]).is_some
+          j = match_close obj j
+        else
+          j += 1
+      j
+    v = strip_bytes obj[if (start < j) == true then start else j:j]
+    props.insert key v
+    i = j + 1
+  props
+
+## Object literals directly in an array literal's source.
+def elements arr:Array[u8] -> Array[Array[u8]]
+  mut out = []
+  lhs_val = arr.length
+  lhs_val_2 = 1
+  n = if (lhs_val > lhs_val_2) == true then (lhs_val - lhs_val_2) else 0
+  mut i = 1
+  while i < n
+    c = arr[i]
+    if c == 123
+      j = match_close arr i
+      min_val = arr.length
+      out.push arr[i:if (j < min_val) == true then j else min_val]
+      i = j
+    elif (c == 34) or (c == 39) or (c == 96)
+      i = skip_string arr i
+    elif (c == 91) or (c == 40)
+      i = match_close arr i
+    else
+      i += 1
+  out
+
+## A string literal's text (quotes off, escapes as written), or None.
+def literal v:String -> Option[String]
+  v_val = v.trim
+  b = v_val.bytes
+  if b.length < 2
+    return None
+  q = b[0]
+  if (not ((q == 34) or (q == 39) or (q == 96))) or (b[b.length - 1] != q)
+    return None
+  inner = b[1:b.length - 1]
+  for (mut k, mut c) in inner.enumerate
+    if (c == q) and ((k == 0) or (inner[k - 1] != 92))
+      return None
+  s = v_val[1:v_val.length - 1]
+  if s.contains "\${"
+    None
+  else
+    Some s
+
+## A label expression: literal, translation call, or None.
+def label_of v:Option[String] tr:Dict[String, String] -> Option[String]
+  CALL: fancy_regex.Regex = (Regex.new "[\\w\$.]+\\(\\s*([\"'`])([^\"'`]+)\\1").unwrap
+  TAGGED: regex.Regex = (Regex.new r"\.t\s*`([^`$]+)`").unwrap
+  TERNARY: regex.Regex = (Regex.new "(?s)^.+\\?\\s*(.+?)\\s*:\\s*([\"'`][^\"'`]*[\"'`])\\s*\$").unwrap
+  v_val = v?
+  if v_val.is_empty
+    return None
+  if let Some(l) = literal v_val
+    return Some l
+  if let Some(m) = CALL.captures v_val
+    key = m[2]
+    cands = [key, key.replace "|" ".", (key.rsplit ":").next ?? key, (key.rsplit ".").next ?? key, (key.rsplit "|").next ?? key]
+    for k in cands
+      if let Some(mut t) = (tr.get k).filter (fn (t:String) = not t.is_empty)
+        return Some t
+  if let Some(m) = TAGGED.captures v_val
+    return Some m[1]
+  if let Some(mut m) = TERNARY.captures v_val
+    return literal m[2]
+  None
+
+def is_word c:String -> bool
+  c.is_alphanumeric or (c == "_")
+
+def clean label:String -> String
+  chars: Array[String] = _ben_utf8_chars label
+  mut s = ""
+  for (mut i, mut c) in chars.enumerate
+    if (c == "&") and ((chars.get (i + 1)).is_some_and (fn (n:String) = is_word n))
+      continue
+    s += c
+  mut s = s.replace "&&" "&"
+  BRACES: regex.Regex = (Regex.new r"\{[^}]*\}").unwrap
+  mut s = BRACES.replace_all s ""
+  util.cap_first (_ben_trim_end_matches (_ben_trim_start_matches s py_space) py_space)
+
+## Python's str.strip() whitespace.
+pub def py_space c:String -> bool
+  c.is_whitespace or ((c >= "\u{1c}") and (c <= "\u{1f}"))
+
+def keys_of accel:String -> String
+  if accel.is_empty
+    return ""
+  call_res = (accel.split "+").map fn (p)
+    low = p.to_lower
+    m = match low
+      "cmdorctrl" -> "Ctrl"
+      "commandorcontrol" -> "Ctrl"
+      "control" -> "Ctrl"
+      "ctrl" -> "Ctrl"
+      "command" -> "Ctrl"
+      "cmd" -> "Ctrl"
+      "shift" -> "Shift"
+      "alt" -> "Alt"
+      "option" -> "Alt"
+      "super" -> "Meta"
+      "meta" -> "Meta"
+      "plus" -> "+"
+      "space" -> "Space"
+      "return" -> "Return"
+      "enter" -> "Return"
+      "escape" -> "Esc"
+      "esc" -> "Esc"
+      "delete" -> "Del"
+      "backspace" -> "Backspace"
+      "num0" -> "KP_0"
+      "numadd" -> "KP_Add"
+      "numsub" -> "KP_Subtract"
+      "nummult" -> "KP_Multiply"
+      "numdiv" -> "KP_Divide"
+      "numdec" -> "KP_Decimal"
+      _ -> return util.upper_if_one p
+    m
+  call_res.join "+"
+
+def lit_prop props:Dict[String, String] k:String -> Option[String]
+  literal (((props.get k).map (fn (_x) = _x)) ?? "")
+
+def item_of obj:Array[u8] tr:Dict[String, String] depth:u32 -> Option[Entry]
+  props = top_props obj
+  if (lit_prop props "type") == (Some "separator")
+    return Some Entry.Separator
+  role = ((lit_prop props "role") ?? "").to_lower
+  label = (label_of (props.get "label") tr).filter (fn (l:String) = not l.is_empty)
+  rmenu = role_menu role
+  if let Some(sub) = (props.get "submenu").filter (fn (s:String) = (s.starts_with "[") and (depth < 3))
+    mut items: Array[Entry] = (elements sub.bytes).filter_map (fn (o:Array[u8]) = item_of o tr (depth + 1))
+    target = (rmenu, items.is_empty)
+    if ((target.0.is_some) and (target.1 == true))
+      mut roles = ((target.0.unwrap)).1
+      items = role_entries roles
+    if label.is_some or rmenu.is_some
+      return Some (Entry.Sub (clean (label ?? rmenu.unwrap.0)) items)
+    return None
+  if let Some((mut title, mut roles)) = rmenu
+    return Some (Entry.Sub (clean (label ?? title)) (role_entries roles))
+  mut keys = keys_of ((lit_prop props "accelerator") ?? "")
+  if keys.is_empty
+    if let Some(entry) = role_keys role
+      mut k = entry.1
+      keys = k
+  label_val = label.or_else fn ()
+    (role_keys role).map (fn (pair) = pair.0)
+  match label_val
+    Some(mut l) if not keys.is_empty -> Some (Entry.Item (clean l) keys)
+    _ -> None
+
+def tidy items:Array[Entry] -> Array[Entry]
+  mut out: Array[Entry] = []
+  mut seen: Dict[String, i64] = Dict {}
+  for it in items
+    if let Entry.Item(label, keys) = it
+      if let Some(pi) = seen.get label
+        if let Entry.Item(_, mut pk) = out[pi]
+          if (pk.contains "KP_") and (not (keys.contains "KP_"))
+            pk = keys
+        continue
+      seen.insert label out.length
+    if (it == Entry.Separator) and (out.is_empty or (out.last == (Some Entry.Separator)))
+      continue
+    out.push it
+  while out.last == (Some Entry.Separator)
+    out.pop_opt
+  out
+
+def score menus:Array[(String, Array[Entry])] -> i64
+  (menus.map (fn (m:(String, Array[Entry])) = m.1.length)).sum
+
+def is_script n:String -> bool
+  ((n.ends_with ".js") or (n.ends_with ".cjs")) or (n.ends_with ".mjs")
+
+static mut SUBMENU: BRegex = (BRegex.new r"submenu\s*:\s*\[").unwrap
+## The app's menus: [{"title", "items": [{"label", "keys"} | "separator"]}].
+pub def menus_for path:String -> Array[Menu]
+  m = menus_in path
+  if not m.is_empty
+    return m
+  if not (path.ends_with ".asar")
+    return if (uses_menu_api path) == true then m else default_menu
+  let Some(mut dir) = Some ((Path path).parent) else
+    return m
+  mut others: Array[String] = ((fs.read_dir dir).flatten.flatten.map (fn (e) = e.path)).filter (fn (p) = ((p.ends_with ".asar") and (p != path)) and (not (p.ends_with "/default_app.asar")))
+  others.sort
+  for op in others
+    mm = menus_in op
+    if not mm.is_empty
+      return mm
+  if ([path].chain others).all (fn (p) = not (uses_menu_api p))
+    return default_menu
+  []
+
+## Whether the app's own scripts set the app's menu (a window's own
+## setMenu(null), Stretchly's break windows, or a tray menu from
+## buildFromTemplate leaves the default in place).
+def uses_menu_api path:String -> bool
+  let Some(mut files) = open_app path else
+    return true
+  files.names.any fn (n)
+    mut cond = (((is_script n) and (not (n.contains "node_modules"))) and ((files.size n) <= MAX_JS))
+    if cond
+      cond = (files.read n).is_some_and fn (t)
+        ["setApplicationMenu"].any (fn (k) = t.contains k)
+    cond
+
+## Electron's own menu for an app that sets none (its Linux default:
+## lib/browser/default-menu.ts), with the items hearth can run.
+def default_menu -> Array[Menu]
+  file: Array[Option[String]] = [Some "quit"]
+  edit: Array[Option[String]] = [Some "undo", Some "redo", None, Some "cut", Some "copy", Some "paste", Some "delete", None, Some "selectall"]
+  view: Array[Option[String]] = [Some "reload", Some "forcereload", Some "toggledevtools", None, Some "resetzoom", Some "zoomin", Some "zoomout", None, Some "togglefullscreen"]
+  window: Array[Option[String]] = [Some "minimize", Some "close"]
+  ([("File", file), ("Edit", edit), ("View", view), ("Window", window)].map (fn ((a, b)) = Menu { title: a, items: role_entries b }))
+
+def menus_in path:String -> Array[Menu]
+  let Some(mut files) = open_app path else
+    return []
+  tr = translations files
+  mut best: Array[(String, Array[Entry])] = []
+  for n in files.names
+    if ((not (is_script n)) or (n.contains "node_modules")) or ((files.size n) > MAX_JS)
+      continue
+    let Some(mut text) = files.read n else
+      continue
+    if (not (text.contains "submenu")) or (((not (text.contains "buildFromTemplate")) and (not (text.contains "setApplicationMenu"))) and (not (text.contains "Menu")))
+      continue
+    t = text.bytes
+    for m in SUBMENU.find_iter t
+      mut i = m.start
+      mut depth = 0
+      while i > 0
+        i -= 1
+        c = t[i]
+        if (c == 41) or (c == 93) or (c == 125)
+          depth += 1
+        elif (c == 40) or (c == 91) or (c == 123)
+          if depth == 0
+            if c == 123
+              mut j = i
+              mut d2 = 0
+              while j > 0
+                j -= 1
+                if t[j] is 41 | 93 | 125
+                  d2 += 1
+                else
+                  if t[j] is 40 | 91 | 123
+                    if d2 == 0
+                      break
+                    d2 -= 1
+              if t[j] == 91
+                min_val = match_close t j
+                min_val_2 = t.length
+                arr = t[j:if (min_val < min_val_2) == true then min_val else min_val_2]
+                menus: Array[(String, Array[Entry])] = ((elements arr).filter_map (fn (o:Array[u8]) = item_of o tr 0)).filter_map fn (e:Entry)
+                  match e
+                    Entry.Sub(label, items) -> Some (label, items)
+                    _ -> None
+                if (menus.length >= 2) and ((score menus) > (score best))
+                  best = menus
+            break
+          depth -= 1
+  if best.is_empty
+    best = loose files tr
+  mut out: Array[Menu] = []
+  for (mut label, mut items) in best
+    call_res = items.filter fn (it)
+      match it
+        Entry.Separator -> true
+        Entry.Item(_, _) -> true
+        Entry.Sub(_, items) -> not items.is_empty
+    items = tidy call_res
+    if not items.is_empty
+      out.push (Menu { title: label, items: items })
+  out
+
+## No array of top-level menus (Bitwarden builds each in its own getter,
+## Teams for Linux exports one): every labelled object with a submenu that
+## isn't inside another, with at least one item hearth can run; at most
+## eight.
+def loose files:dyn Files tr:Dict[String, String] -> Array[(String, Array[Entry])]
+  mut found = []
+  for n in files.names
+    if ((not (is_script n)) or (n.contains "node_modules")) or ((files.size n) > MAX_JS)
+      continue
+    let Some(mut text) = files.read n else
+      continue
+    if not (text.contains "submenu")
+      continue
+    t = text.bytes
+    mut spans: Array[(i64, i64)] = []
+    for m in SUBMENU.find_iter t
+      mut i = m.start
+      mut depth = 0
+      while i > 0
+        i -= 1
+        c = t[i]
+        if (c == 41) or (c == 93) or (c == 125)
+          depth += 1
+        elif (c == 40) or (c == 91) or (c == 123)
+          if depth == 0
+            break
+          depth -= 1
+      if t[i] != 123
+        continue
+      r_end = match_close t i
+      if spans.any (fn ((a, b)) = (a <= i) and (r_end <= b))
+        continue
+      spans.retain (fn ((a, b)) = not ((i <= a) and (b <= r_end)))
+      spans.push (i, r_end)
+    for (mut a, mut b) in spans
+      min_val = t.length
+      if let Some(Entry.Sub(label, items)) = item_of t[a:if (b < min_val) == true then b else min_val] tr 0
+        call_res = items.any fn (x)
+          mut match_result: Option[bool] = Some false
+          mut matched = false
+          if not matched
+            match x
+              Entry.Item(_, _) ->
+                matched = true
+                match_result = Some (true)
+              _ -> ()
+          match_result ?? false
+        if (call_res and true)
+          found.push (label, items)
+    if found.length >= 8
+      break
+  found.truncate 8
+  found
+
+## The running app's asar or directory, from its command line or next
+## to its executable (bundled Electron).
+pub def app_path pid:i64 -> String
+  extracted = fs.read_bytes "/proc/$pid/cmdline"
+  if extracted.is_err
+    return ""
+  raw = libc.bytes_to_string (extracted.unwrap)
+  mut args: Array[String] = (raw.split "\0").map (fn (_x) = "$_x")
+  if ((args.filter (fn (a:String) = not a.is_empty)).length == 1) and (args[0].contains " ")
+    args = (args[0].split " ").map (fn (_x) = "$_x")
+  root = if ((Path "/proc/$pid/root/.flatpak-info").exists) == true then "/proc/$pid/root" else ""
+  for a in args.skip 1
+    if not (a.starts_with "/")
+      continue
+    p = "$root$a"
+    if (a.ends_with ".asar") and (Path p).is_file
+      return p
+    if (Path p).is_dir and ((Path p).join "package.json").exists
+      return p
+    if (a.ends_with ".js") and (Path p).is_file
+      mut d = Some ((Path p).parent)
+      for _ in 0..6
+        let Some(mut dir) = d else
+          break
+        if (dir.join "package.json").is_file or (dir.join "node_modules").is_dir
+          return dir
+        d = Some (dir.parent)
+      return ((Some ((Path p).parent)).map (fn (d) = d)) ?? ""
+  extracted_2 = fs.read_link "/proc/$pid/exe"
+  if extracted_2.is_err
+    return ""
+  exe = Path (extracted_2.unwrap)
+  dir = exe.parent
+  for cand in ["$dir/resources/app.asar", "$dir/resources/app"]
+    if (Path "$root$cand").exists
+      return "$root$cand"
+  ""
+
+## The menus as JSON (the Python module's own output, for comparisons).
+pub def to_json menus:Array[Menu] -> json.Json
+  json.from_array (menus.map (fn (m:Menu) = Dict { "title": m.title, "items": m.items.map e }))
+

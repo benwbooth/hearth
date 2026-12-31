@@ -1,0 +1,213 @@
+## Auto-ported from lib.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import env
+import path
+import libc
+import ffi
+import sync
+import process
+import pty
+import dbus
+import systemd
+import desktop
+import secrets
+import hwids
+import arbor
+import procs
+import gvdb
+import apps
+import calc
+import bus
+
+## One JSON value as one line on stdout, flushed at once (the shell reads
+## line by line). A closed stdout (the shell went away) ends the helper.
+pub def emit v:json.Json -> ()
+  mut out = fs.stdout
+  line = (Ok (json.stringify v)) ?? "null"
+  if ((out.write_str ("$line" + "\n")).and_then (fn (_) = out.flush)).is_err
+    process.exit 0
+
+## `$HOME`, or `/` when unset.
+pub def home -> Path
+  ((env.get "HOME").map (fn (_p) = Path _p)) ?? "/"
+
+def xdg var:String fallback:String -> Path
+  match env.get var
+    Some(mut v) if not v.is_empty -> Path v
+    _ -> home.join fallback
+
+pub def config_home -> Path
+  xdg "XDG_CONFIG_HOME" ".config"
+
+pub def cache_home -> Path
+  xdg "XDG_CACHE_HOME" ".cache"
+
+pub def state_home -> Path
+  xdg "XDG_STATE_HOME" ".local/state"
+
+pub def data_home -> Path
+  xdg "XDG_DATA_HOME" ".local/share"
+
+## `$XDG_RUNTIME_DIR`, else /run/user/<uid>.
+pub def runtime_dir -> Path
+  match env.get "XDG_RUNTIME_DIR"
+    Some(mut v) if not v.is_empty -> Path v
+    _ -> Path "/run/user/$unsafe_getuid"
+
+def unsafe_getuid -> u32
+  ((fs.metadata "/proc/self").map (fn (m) = m.uid)) ?? 0
+
+## An environment variable that is set and not empty.
+pub def env name:String -> Option[String]
+  (env.var name).ok.filter (fn (s:String) = not s.is_empty)
+
+## An environment flag: "1"/"true"/"yes" (any case).
+pub def env_flag name:String -> bool
+  scrutinee = (env name).map (fn (s:String) = s.to_lower)
+  (scrutinee.is_some) and (((scrutinee.unwrap) == "1") or ((scrutinee.unwrap) == "true") or ((scrutinee.unwrap) == "yes"))
+
+## A proxy that never caches properties (each read is a fresh Get, no
+## PropertiesChanged subscription: the helpers mostly read once).
+pub def proxy conn:dbus.ZbusConn dest:String path:String iface:String -> Result[dbus.ZbusProxy, String]
+  ((((((((dbus.ZbusProxyBuilder.new conn).destination dest)?).path path)?).interface iface)?).cache_properties dbus.CacheProperties.No).build
+
+## `access(2)`: may the real user read/write/run `path` (libc::R_OK, ...)?
+pub def access path:Path mode:i32 -> bool
+  mut rc: i64 = -1
+  unsafe
+    h = ffi.dlopen ""
+    fn_acc = ffi.dlsym h "access"
+    if fn_acc != 0
+      cp = ffi.cstr path.as_str
+      rc = ffi.call2 fn_acc cp mode
+      ffi.free cp
+  rc == 0
+
+## Python's `shutil.which`: the first executable file named `cmd` on PATH
+## (or `cmd` itself when it has a slash).
+pub def which cmd:String -> Option[Path]
+  if cmd.contains "/"
+    p = Path cmd
+    if p.is_file and access p 1
+      return Some p
+    return None
+  path_s = (env.get "PATH") ?? ""
+  for d in path_s.split ":"
+    if d.is_empty
+      continue
+    p = Path d
+    cand = p.join cmd
+    if cand.is_file and access cand 1
+      return Some cand
+  None
+
+## The link this helper was started through (`share/hearth/helpers/NAME`,
+## a link to the one `hearth-helpers` binary), for helpers that find
+## hearth's files beside them (the Python and bash helpers used their own
+## path: `realpath(__file__)`, `readlink -f "$0"`). Follows argv[0] (looked
+## up on PATH when it has no slash) through links and makeWrapper scripts
+## (`exec -a "$0" "/nix/store/...-hearth/share/hearth/helpers/NAME"`) to the
+## last link before the binary. None when started as the binary itself.
+pub def self_link -> Option[Path]
+  argv = env.args
+  if argv.is_empty
+    return None
+  a0 = argv[0]
+  mut p = Path a0
+  if not a0.contains "/"
+    found = which a0
+    if found.is_none
+      return None
+    p = found.unwrap
+  if not p.as_str.starts_with "/"
+    cwd = env.get_env_or "PWD" "/"
+    p = Path "$cwd/${p.as_str}"
+  Some p
+
+## The folder of `self_link()`, links resolved (`.../share/hearth/helpers`).
+pub def helpers_dir -> Option[Path]
+  ((Some ((self_link?).parent))?).canonicalize.ok
+
+## How a `run_timeout` ended without output.
+@derive(Debug)
+pub enum RunError
+  ## It could not start (not found, not executable...).
+  Spawn(String)
+  ## Still running at the deadline: killed.
+  Timeout
+
+## Run a command (stdin from /dev/null, stderr dropped), wait at most
+## `timeout`, and return its stdout; killed when late. Like Python's
+## `subprocess.run(cmd, capture_output=True, timeout=t).stdout`.
+pub def run_timeout inout cmd:Command timeout:i64 -> Result[Array[u8], RunError]
+  mut child = ((((cmd.stdin 2).stdout 1).stderr 2).spawn.map_err RunError.Spawn)?
+  deadline = os_monotonic_ms + timeout
+  mut finished = false
+  while not finished
+    scrutinee = child.try_wait
+    if scrutinee.is_ok
+      if (scrutinee.unwrap).is_some
+        finished = true
+        break
+      if os_monotonic_ms >= deadline
+        child.kill
+        child.wait
+        return Err RunError.Timeout
+    else
+      finished = true
+      break
+    sync.sleep_ms 5
+  mut out_s = ""
+  if let Some(pout) = child.stdout.take
+    mut po = pout
+    _ = po.read_to_string out_s
+  if let Some(perr) = child.stderr.take
+    mut pe = perr
+    pe.close
+  Ok out_s.bytes
+
+## A mounted filesystem (/proc/self/mountinfo + statvfs), what df lists.
+@derive(Debug)
+pub struct Mount
+  source: String
+  fstype: String
+  target: String
+  size: u64
+  used: u64
+  avail: u64
+
+## Mounted filesystems in mount order, the pseudo ones (proc, sysfs,
+## cgroups...) and `skip` types left out; statvfs failures and zero-size
+## ones too. (df without the process.)
+pub def mounts skip:Array[String] -> Array[Mount]
+  PSEUDO: Array[String] = ["proc", "sysfs", "cgroup", "cgroup2", "devpts", "mqueue", "debugfs", "tracefs", "securityfs", "pstore", "bpf", "configfs", "fusectl", "hugetlbfs", "binfmt_misc", "nsfs", "rpc_pipefs", "selinuxfs"]
+  mut out: Array[Mount] = []
+  for line in str_lines ((fs.read_text "/proc/self/mountinfo") ?? "")
+    split_src = line
+    delim = " - "
+    split_idx = str_index_of split_src delim
+    let Some((mut pre, mut post)) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None else
+      continue
+    target = do
+      mut s: String = ((pre.split " ").nth 4) ?? ""
+      (((s.replace "\\040" " ").replace "\\011" "\t").replace "\\012" "\n").replace "\\134" "\\"
+    mut p = post.split " "
+    arg_val = do
+      mut s: String = p.next ?? ""
+      (((s.replace "\\040" " ").replace "\\011" "\t").replace "\\012" "\n").replace "\\134" "\\"
+    (fstype, source) = (p.next ?? "", arg_val)
+    if (PSEUDO.contains fstype) or (skip.contains fstype)
+      continue
+    let Ok(mut c) = Ok target else
+      continue
+    mut st: libc.statvfs = libc.statvfs {}
+    if (libc.statvfs c st) != 0
+      continue
+    f = trunc_u64 st.f_frsize
+    size = (trunc_u64 st.f_blocks) * f
+    if size == 0
+      continue
+    out.push (Mount { source: source, fstype: fstype, target: target, size: size, used: size - ((trunc_u64 st.f_bfree) * f), avail: (trunc_u64 st.f_bavail) * f })
+  out
+

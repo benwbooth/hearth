@@ -1,0 +1,280 @@
+## Native WebSocket client (`tungstenite` API subset) over BenLang TcpStream.
+import string
+import json
+import libc
+import crypto
+import encoding
+import net
+from net import TcpStream
+
+pub enum IoErrorKind
+  WouldBlock
+  TimedOut
+  Other
+
+pub struct IoError
+  kind: IoErrorKind
+  msg: String
+
+impl IoError
+  pub def to_string self -> String = self.msg
+
+pub enum Error
+  Io(IoError)
+  Protocol(String)
+  Utf8(String)
+  ConnectionClosed
+
+impl Error
+  pub def to_string self -> String
+    match self
+      Error.Io(e) -> e.msg
+      Error.Protocol(s) -> s
+      Error.Utf8(s) -> s
+      Error.ConnectionClosed -> "connection closed"
+
+pub enum Message
+  Text(String)
+  Binary(Array[u8])
+  Close(Option[i64])
+  Ping(Array[u8])
+  Pong(Array[u8])
+
+impl Message
+  pub def text s:String -> Message = Message.Text s
+  pub def binary bs:Array[u8] -> Message = Message.Binary bs
+
+pub struct Response
+  status: i64
+  headers: Array[(String, String)]
+
+pub struct WebSocket[S]
+  stream: S
+  fd: i64
+  buf: Array[u8]
+  frag_op: i64
+  frag_data: Array[u8]
+  closed: bool
+
+def io_error_for_msg msg:String -> IoError
+  if msg.contains "WouldBlock" or msg.contains "EAGAIN" or msg.contains "errno 11"
+    return IoError { kind: IoErrorKind.WouldBlock, msg: msg }
+  if msg.contains "TimedOut" or msg.contains "errno 110"
+    return IoError { kind: IoErrorKind.TimedOut, msg: msg }
+  IoError { kind: IoErrorKind.Other, msg: msg }
+
+def write_bytes_ws stream:TcpStream bytes:Array[u8] -> Result[(), String]
+  stream.write_all (libc.bytes_to_string bytes)
+
+def mask_bytes payload:Array[u8] key:Array[u8] -> Array[u8]
+  mut out: Array[u8] = []
+  mut i = 0
+  while i < payload.length
+    out.push (trunc_u8 ((payload[i] as i64) ^ (key[i % 4] as i64)))
+    i += 1
+  out
+
+def build_frame opcode:i64 payload:Array[u8] -> Array[u8]
+  mut key = (crypto.random_bytes 4) ?? [1, 2, 3, 4]
+  mut out: Array[u8] = []
+  out.push (128 | (opcode & 15))
+  n = payload.length
+  if n < 126
+    out.push (128 | n)
+  elif n <= 65535
+    out.push (128 | 126)
+    out.push (trunc_u8 ((n >> 8) & 255))
+    out.push (trunc_u8 (n & 255))
+  else
+    out.push (128 | 127)
+    mut sh = 56
+    while sh >= 0
+      out.push (trunc_u8 ((n >> sh) & 255))
+      sh -= 8
+  for b in key
+    out.push b
+  masked = mask_bytes payload key
+  for b in masked
+    out.push b
+  out
+
+## Client handshake over an established TCP stream.
+pub def client url:String stream:TcpStream -> Result[(WebSocket[TcpStream], Response), Error]
+  if not url.starts_with "ws://"
+    return Err (Error.Protocol "only ws:// URLs")
+  rest = url[5:]
+  slash = str_index_of rest "/"
+  hostport = if slash >= 0 then rest[0:slash] else rest
+  path = if slash >= 0 then rest[slash:] else "/"
+  mut key_raw = (crypto.random_bytes 16) ?? [0; 16]
+  ws_key = encoding.STANDARD.encode key_raw
+  req = "GET $path HTTP/1.1\r\nHost: $hostport\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: $ws_key\r\nSec-WebSocket-Version: 13\r\n\r\n"
+  match stream.write_all req
+    Err(e) -> return Err (Error.Io (io_error_for_msg e))
+    Ok(_) -> ()
+  mut all: Array[u8] = []
+  mut status: i64 = 0
+  mut headers: Array[(String, String)] = []
+  loop_head = true
+  while loop_head
+    chunk = match stream.read_bytes 4096
+      Ok(b) -> b
+      Err(e) -> return Err (Error.Io (io_error_for_msg e))
+    if chunk.is_empty
+      return Err (Error.ConnectionClosed)
+    for b in chunk
+      all.push b
+    text = libc.bytes_to_string all
+    if text.contains "\r\n\r\n"
+      endidx = str_index_of text "\r\n\r\n"
+      head = text[0:endidx]
+      lines = head.split "\r\n"
+      if lines.is_empty
+        return Err (Error.Protocol "empty handshake")
+      first = lines[0].split_whitespace
+      if first.length >= 2
+        status = (first[1].parse[i64]) ?? 0
+      if status != 101
+        return Err (Error.Protocol "handshake refused: $status")
+      mut li = 1
+      while li < lines.length
+        col = str_index_of lines[li] ":"
+        if col > 0
+          k = lines[li][0:col].trim.to_lower
+          v = lines[li][(col + 1):].trim
+          headers.push (k, v)
+        li += 1
+      # preserve bytes after header
+      tail_start = endidx + 4
+      mut leftover: Array[u8] = []
+      mut ti = tail_start
+      while ti < all.length
+        leftover.push all[ti]
+        ti += 1
+      ws = WebSocket { stream: stream, fd: stream.as_raw_fd, buf: leftover, frag_op: 0, frag_data: [], closed: false }
+      return Ok (ws, Response { status: status, headers: headers })
+  Err (Error.Protocol "handshake failed")
+
+pub def send inout ws:WebSocket[TcpStream] m:Message -> Result[(), String]
+  if ws.closed
+    return Err "closed"
+  match m
+    Message.Text(s) ->
+      frame = build_frame 1 s.bytes
+      write_bytes_ws ws.stream frame
+    Message.Binary(b) ->
+      frame = build_frame 2 b
+      write_bytes_ws ws.stream frame
+    Message.Ping(b) ->
+      frame = build_frame 9 b
+      write_bytes_ws ws.stream frame
+    Message.Pong(b) ->
+      frame = build_frame 10 b
+      write_bytes_ws ws.stream frame
+    Message.Close(_) ->
+      frame = build_frame 8 []
+      ws.closed = true
+      write_bytes_ws ws.stream frame
+
+pub def close inout ws:WebSocket[TcpStream] code:Option[i64] -> Result[(), String]
+  mut payload: Array[u8] = []
+  if let Some(c) = code
+    payload.push (trunc_u8 ((c >> 8) & 255))
+    payload.push (trunc_u8 (c & 255))
+  frame = build_frame 8 payload
+  ws.closed = true
+  write_bytes_ws ws.stream frame
+
+pub def flush inout ws:WebSocket[TcpStream] -> Result[(), String]
+  Ok ()
+
+pub def get_ref ws:WebSocket[TcpStream] -> TcpStream = ws.stream
+
+def ensure_bytes inout ws:WebSocket[TcpStream] n:i64 -> Result[bool, Error]
+  while ws.buf.length < n
+    chunk = match ws.stream.read_bytes 4096
+      Ok(b) -> b
+      Err(e) -> return Err (Error.Io (io_error_for_msg e))
+    if chunk.is_empty
+      return Err (Error.ConnectionClosed)
+    for b in chunk
+      ws.buf.push b
+  Ok true
+
+pub def read inout ws:WebSocket[TcpStream] -> Result[Message, Error]
+  while true
+    if ws.buf.length < 2
+      got = ensure_bytes ws 2?
+      _ = got
+    b0 = ws.buf[0] as i64
+    b1 = ws.buf[1] as i64
+    fin = (b0 & 128) != 0
+    opcode = b0 & 15
+    masked = (b1 & 128) != 0
+    mut plen = b1 & 127
+    mut offset = 2
+    if plen == 126
+      got2 = ensure_bytes ws 4?
+      _ = got2
+      plen = ((ws.buf[2] as i64) << 8) | (ws.buf[3] as i64)
+      offset = 4
+    elif plen == 127
+      got8 = ensure_bytes ws 10?
+      _ = got8
+      mut l = 0
+      mut li = 0
+      while li < 8
+        l = (l << 8) | (ws.buf[2 + li] as i64)
+        li += 1
+      plen = l
+      offset = 10
+    mask_len = if masked then 4 else 0
+    total = offset + mask_len + plen
+    got3 = ensure_bytes ws total?
+    _ = got3
+    mut payload: Array[u8] = []
+    mut mi = 0
+    while mi < plen
+      mut v = ws.buf[offset + mask_len + mi] as i64
+      if masked
+        v = v ^ (ws.buf[offset + (mi % 4)] as i64)
+      payload.push (trunc_u8 v)
+      mi += 1
+    # remove frame from buffer
+    mut rest: Array[u8] = []
+    mut ri = total
+    while ri < ws.buf.length
+      rest.push ws.buf[ri]
+      ri += 1
+    ws.buf = rest
+    if opcode == 9
+      # ping -> pong
+      mut pong = write_bytes_ws ws.stream (build_frame 10 payload)
+      continue
+    if opcode == 10
+      continue
+    if opcode == 8
+      ws.closed = true
+      return Ok (Message.Close None)
+    if opcode == 0
+      for b in payload
+        ws.frag_data.push b
+      if fin
+        op = ws.frag_op
+        data = ws.frag_data
+        ws.frag_op = 0
+        ws.frag_data = []
+        if op == 1
+          return Ok (Message.Text (libc.bytes_to_string data))
+        if op == 2
+          return Ok (Message.Binary data)
+      continue
+    if not fin
+      ws.frag_op = opcode
+      ws.frag_data = payload
+      continue
+    if opcode == 1
+      return Ok (Message.Text (libc.bytes_to_string payload))
+    if opcode == 2
+      return Ok (Message.Binary payload)
+  Err (Error.ConnectionClosed)

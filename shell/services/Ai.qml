@@ -24,6 +24,7 @@ Singleton {
         idleMinutes: 5,
         loadTimeFactor: 10,
         evictOnPressure: true,
+        computerUseHud: true,           // show the live Skydive HUD overlay during computer use
         pinned: [],                     // keys never unloaded automatically
         modelDirs: [],                  // extra folders with GGUF models
         // Context window of the llama-servers hearth starts: 0 = automatic
@@ -61,6 +62,8 @@ Singleton {
     property bool ready: false
     property string busy: ""            // "provider/model" being loaded
     property string lastError: ""
+    property bool stressRunning: false
+    property string lastStressSummary: ""
     property var pulls: ({})            // "provider/model" -> { status, completed, total }
 
     // The discrete GPU (biggest VRAM): busy %, VRAM used/free/percent, GTT.
@@ -117,8 +120,8 @@ Singleton {
     function removeKey(key) { markBusy(key, "removing"); send({ cmd: "remove", key: key }); }
     function pin(key, on) { send({ cmd: "pin", key: key, on: on }); }
     // Context options: 0 = automatic, else tokens.
-    readonly property var contextOptions: [0, 4096, 8192, 16384, 32768, 65536, 131072, 262144]
-    function contextLabel(n) { return n ? (n >= 1024 ? Math.round(n / 1024) + "K" : n) : "Automatic"; }
+    readonly property var contextOptions: [0, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576]
+    function contextLabel(n) { return n ? (n >= 1048576 ? Math.round(n / 1048576) + "M" : n >= 1024 ? Math.round(n / 1024) + "K" : n) : "Automatic"; }
     function contextFor(path) {
         const per = cfg.modelContext || {};
         return per[path] !== undefined ? Number(per[path]) : -1;   // -1: the default
@@ -138,6 +141,17 @@ Singleton {
         send({ cmd: "catalog", category: category, query: query || "", browse: true });
     }
     function server(pid, on) { send({ cmd: "server", provider: pid, on: on }); }
+    function setComputerUseHud(enabled) {
+        Settings.set("ai.computerUseHud", !!enabled);
+        send({ cmd: "computerUseHud", enabled: !!enabled });
+    }
+    function runStressTest(app, mode) {
+        const m = typeof mode === "boolean" ? (mode ? "live" : "headless") : (mode || "headless");
+        const target = app || "all";
+        stressRunning = true;
+        lastStressSummary = "Running " + (m === "window" ? "sandbox window" : m) + " test (" + target + ")…";
+        send({ cmd: "stressTest", app: target, mode: m });
+    }
 
     // --- assistant ---
     property int nextId: 1
@@ -256,6 +270,19 @@ Singleton {
         case "approved":
             if (root.approval && root.approval.id === m.id && root.approval.call === m.call) root.approval = null;
             break;
+        case "computerUseHud":
+            if (m.error) root.lastError = "Computer-use HUD: " + m.error;
+            break;
+        case "stressTest":
+            if (m.done) {
+                root.stressRunning = false;
+                root.lastStressSummary = m.summary || (m.ok ? "Tests passed." : ("Tests failed" + (m.error ? ": " + m.error : "")));
+                if (m.error) root.lastError = "App tests failed: " + m.error;
+            } else {
+                root.stressRunning = true;
+                if (m.line) root.lastStressSummary = m.line;
+            }
+            break;
         case "reply": {
             if (root.approval && root.approval.id === m.id) root.approval = null;
             const h = root.handlers[m.id];
@@ -337,6 +364,8 @@ Singleton {
         function load(provider: string, model: string): void { root.load(provider, model); }
         function unload(provider: string, model: string): void { root.unload(provider, model); }
         function unloadAll(): void { root.unloadAll(); }
+        function setComputerUseHud(enabled: bool): void { root.setComputerUseHud(enabled); }
+        function runStressTest(app: string, mode: string): void { root.runStressTest(app, mode); }
         // The AI menu's tab: loaded | installed | more (and a category id).
         function showTab(tab: string, category: string): void { root.tabRequested(tab, category); }
         // Show the Allow/Deny card without a model (testing, screenshots):

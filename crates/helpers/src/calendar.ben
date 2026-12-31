@@ -1,0 +1,283 @@
+## Auto-ported from calendar.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import env
+import path
+import libc
+import process
+import datetime
+import sync
+from sync import RecvTimeoutError
+import hearth_common
+import inotify
+from hearth_common import env
+from hearth_common import json
+from hearth_common import Value
+from inotify import EventMask
+from inotify import Inotify
+
+def _ben_fmt_dec val:i64 width:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0
+    neg = true
+    v = -v
+  mut s = "$v"
+  target_w = if neg == true then (width - 1) else width
+  while s.length < target_w
+    s = "0$s"
+  if neg
+    return "-$s"
+  s
+enum Msg
+  Line(String)
+  Eof
+  Changed
+
+def executable p:Path -> bool
+  hearth_common.access p libc.X_OK
+
+## Ben's PATH `almanac` is a devloop launcher script: running it with
+## --events would start or raise the app, so queries skip it.
+def is_devloop_wrapper path:Path -> bool
+  mut head: Array[u8] = (fs.read_bytes path) ?? []
+  (head.starts_with [35, 33]) and ((head.windows 7).any (fn (w) = (w == [100, 101, 118, 108, 111, 111, 112])))
+
+## The almanac program to ask for events (never one that opens a window).
+def query_binary -> Option[Path]
+  if let Some(e) = env "HEARTH_ALMANAC"
+    p = Path e
+    return if ((executable p)) == true then Some p else None
+  dev = hearth_common.home.join ".local/state/devloop/almanac/bin/almanac"
+  if executable dev
+    return Some dev
+  (hearth_common.which "almanac").filter (fn (f) = not (is_devloop_wrapper f))
+
+## The almanac to open things with: the desktop's launcher (devloop's
+## passes arguments on to the running copy, or starts it under devloop).
+def launch_binary -> Option[Path]
+  (((env "HEARTH_ALMANAC").map (fn (_p) = Path _p)).or_else (fn () = hearth_common.which "almanac")).or_else query_binary
+
+def _div_euclid a:i64 b:i64 -> i64
+  q = a / b
+  r = a % b
+  if r != 0 and ((r < 0) != (b < 0))
+    return q - 1
+  q
+
+def days_from_civil y:i64 m:i64 d:i64 -> i64
+  y_val = if (m <= 2) == true then (y - 1) else y
+  era = _div_euclid y_val 400
+  yoe = y_val - (era * 400)
+  doy = ((((153 * (if (m > 2) == true then (m - 3) else (m + 9))) + 2) / 5) + d) - 1
+  doe = (((yoe * 365) + (yoe / 4)) - (yoe / 100)) + doy
+  ((era * 146097) + doe) - 719468
+
+def civil_from_days z:i64 -> (i64, i64, i64)
+  z_val = z + 719468
+  era = _div_euclid z_val 146097
+  doe = z_val - (era * 146097)
+  yoe = (((doe - (doe / 1460)) + (doe / 36524)) - (doe / 146096)) / 365
+  doy = doe - (((365 * yoe) + (yoe / 4)) - (yoe / 100))
+  mp = ((5 * doy) + 2) / 153
+  d = (doy - (((153 * mp) + 2) / 5)) + 1
+  m = if (mp < 10) == true then (mp + 3) else (mp - 9)
+  (if (m <= 2) == true then ((yoe + (era * 400)) + 1) else (yoe + (era * 400)), m, d)
+
+def iso days:i64 -> String
+  (y, m, d) = civil_from_days days
+  "${_ben_fmt_dec (y as i64) 4}-${_ben_fmt_dec (m as i64) 2}-${_ben_fmt_dec (d as i64) 2}"
+
+def today -> (i64, i64, i64)
+  now = datetime.Local.now
+  (now.year, now.month, now.day)
+
+## A week before this month to a week after the month after next.
+def default_range arg:(i64, i64, i64) -> (String, String)
+  mut y = arg.0
+  mut m = arg.1
+  first = days_from_civil y m 1
+  (ey, em, _) = civil_from_days (first + 70)
+  (iso (first - 7), iso ((days_from_civil ey em 1) + 7))
+
+struct Relay
+  range: (String, String)
+  sample: bool
+  watched: Option[Path]
+  watch: Option[(inotify.Inotify, inotify.WatchDescriptor)]
+  tx: Channel[Msg]
+  last: Option[String]
+
+impl Relay
+  def emit inout self v:json.Json -> ()
+    line = (Ok (json.stringify v)) ?? ""
+    if self.last != (Some line)
+      mut out = fs.stdout
+      if ((out.write_str ("$line" + "\n")).and_then (fn (_) = out.flush)).is_err
+        process.exit 0
+      self.last = Some line
+
+  def unavailable inout self reason:json.Json -> ()
+    self.emit (Dict { "available": false, "reason": reason })
+
+  def refresh inout self -> ()
+    let Some(mut binary) = query_binary else
+      return self.unavailable "Almanac isn't installed"
+    mut cmd = process.Command.new binary
+    cmd.args ["--events", self.range.0, self.range.1]
+    if self.sample
+      cmd.arg "--sample"
+    out = match hearth_common.run_timeout cmd (20 * 1000)
+      Ok(o) -> o
+      Err(e) -> return self.unavailable "Almanac didn't answer (${run_error_name e})"
+    mut data: json.Json = match String.from_utf8 out
+      Err(_) -> return self.unavailable "Almanac didn't answer (UnicodeDecodeError)"
+      Ok(s) ->
+        match json.try_parse (if (s.is_empty) == true then "{}" else s)
+          Ok(v) -> v
+          Err(_) -> return self.unavailable "Almanac didn't answer (JSONDecodeError)"
+    let json.Json.Object(mut data) = data else
+      return self.unavailable "Almanac didn't answer"
+    if (data.contains_key "error") or (not (data.contains_key "events"))
+      reason = (data.get "error") ?? "Almanac didn't answer"
+      return self.unavailable reason
+    data.insert "available" (json.empty_obj true)
+    file = ((data.get "dataFile").and_then (fn (f:json.Json) = f.as_str)) ?? ""
+    self.watch file
+    self.emit (json.empty_obj data)
+
+  def watch inout self path:String -> ()
+    if (self.sample or path.is_empty) or (self.watched == (Some (Path path)))
+      return ()
+    path_val = Path path
+    self.watched = Some path_val
+    if let Some((mut ino, mut wd)) = self.watch.take
+      ino.watches.remove wd
+    folder = ((Some (path_val.parent)).map Path.to_path_buf) ?? ""
+    fs.mkdir_p folder
+    name = (path_val.file_name.map (fn (n) = n)) ?? ""
+    let Ok(mut ino) = inotify.Inotify.init else
+      return ()
+    let Ok(mut wd) = ino.watches.add folder ((((((2 | 4) | 8) | 64) | 128) | 256) | 512) else
+      return ()
+    tx = self.tx
+    fd = dup_inotify ino
+    task = fn ()
+      let Some(mut watch_ino) = fd else
+        return ()
+      mut buf = [0; 4096]
+      while true
+        let Ok(mut events) = watch_ino.read_events_blocking buf else
+          return ()
+        for ev in events
+          if ev.mask.contains 32768
+            return ()
+          if ((ev.name.map (fn (n) = n == name)) ?? false) and (if (tx.send Msg.Changed) == true then Ok () else Err "closed").is_err
+            return ()
+      ()
+    spawn task
+    self.watch = Some (ino, wd)
+
+  def command inout self line:String -> ()
+    parts: Array[String] = line.split_whitespace
+    scrutinee = parts.as_slice
+    mut matched = false
+    if not matched
+      if ((scrutinee.length == 3) and (scrutinee[0] == "range"))
+        mut r_from = scrutinee[1]
+        mut to = scrutinee[2]
+        matched = true
+        if ("$r_from", "$to") != self.range
+          self.range = ("$r_from", "$to")
+          self.refresh
+    if not matched
+      if ((scrutinee.length >= 1) and (scrutinee[0] == "refresh"))
+        matched = true
+        self.refresh
+    if not matched
+      if ((scrutinee.length == 3) and (scrutinee[0] == "open"))
+        mut id = scrutinee[1]
+        mut start = scrutinee[2]
+        matched = true
+        launch ["--open-event", id, start]
+    if not matched
+      if ((scrutinee.length == 2) and (scrutinee[0] == "new"))
+        mut day = scrutinee[1]
+        matched = true
+        launch ["--new-event", day]
+    if not matched
+      matched = true
+      ()
+
+
+## A second handle on the same inotify instance for the reading thread
+## (the relay keeps the first to change the watch).
+def dup_inotify ino:inotify.Inotify -> Option[inotify.Inotify]
+  fd = libc.dup ino.raw_fd
+  if fd < 0
+    return None
+  Some (Inotify.r_from (OwnedFd.from_raw_fd fd))
+
+def run_error_name e:hearth_common.RunError -> String
+  match e
+    hearth_common.RunError.Timeout ->
+      "TimeoutExpired"
+    hearth_common.RunError.Spawn(io) ->
+      match io.kind
+        ErrorKind.NotFound -> "FileNotFoundError"
+        ErrorKind.PermissionDenied -> "PermissionError"
+        _ -> "OSError"
+
+def launch args:Array[String] -> ()
+  let Some(mut binary) = launch_binary else
+    return ()
+  mut cmd = process.Command.new binary
+  (((cmd.args args).stdin 2).stdout 2).stderr 2
+  cmd.process_group 0
+  if let Err(_) = cmd.spawn
+    return ()
+  ()
+
+pub def main _args:Array[String] -> Result[i32, String]
+  chan = make_chan[i64] 0
+  (tx, rx) = (chan, chan)
+  mut relay = Relay { range: default_range today, sample: (env.var "HEARTH_ALMANAC_SAMPLE") == (Ok "1"), watched: None, watch: None, tx: tx, last: None }
+  task = fn ()
+    stdin = fs.stdin
+    while true
+      mut line = ""
+      r_val = stdin.read_line line
+      if r_val.is_err
+        break
+      if (r_val.unwrap) <= 0
+        break
+      if (tx.send (Msg.Line line)).is_err
+        return ()
+    tx.send Msg.Eof
+    ()
+  spawn task
+  relay.refresh
+  mut pending: Option[i64] = None
+  while true
+    msg: Result[Msg, RecvTimeoutError] = match pending
+      Some(t) ->
+        rto_val = rx.recv_timeout (if (t > os_monotonic_ms) == true then (t - os_monotonic_ms) else 0)
+        if (rto_val.is_some) == true then Ok (rto_val.unwrap) else Err RecvTimeoutError.Timeout
+      None ->
+        received = rx.recv
+        if (received.is_some) == true then Ok (received.unwrap) else Err RecvTimeoutError.Disconnected
+    match msg
+      Ok(Msg.Line(line_text)) ->
+        relay.command line_text.trim
+      Ok(Msg.Changed) ->
+        pending = Some (os_monotonic_ms + 400)
+      Ok(Msg.Eof) ->
+        return Ok 0
+      Err(RecvTimeoutError.Timeout) ->
+        pending = None
+        relay.refresh
+      Err(RecvTimeoutError.Disconnected) ->
+        return Ok 0
+      _ -> ()
+
+

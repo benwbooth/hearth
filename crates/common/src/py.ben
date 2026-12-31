@@ -1,0 +1,221 @@
+## Python-compatible text and JSON helpers used by ported Hearth helpers.
+import string
+import json
+import fs
+import path
+import libc
+from json import Json as V
+
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+
+def _hex4 n:i64 -> String
+  digits = "0123456789abcdef"
+  mut v = n & 0xffff
+  d3 = v & 15
+  v = v >> 4
+  d2 = v & 15
+  v = v >> 4
+  d1 = v & 15
+  v = v >> 4
+  d0 = v & 15
+  "$(digits[d0:d0 + 1])$(digits[d1:d1 + 1])$(digits[d2:d2 + 1])$(digits[d3:d3 + 1])"
+
+## `str.splitlines()`: every line break Python knows, no ends kept.
+pub def splitlines s:String -> Array[String]
+  mut out: Array[String] = []
+  chars = _ben_utf8_chars s
+  mut cur = ""
+  mut i: i64 = 0
+  while i < chars.length
+    c = chars[i]
+    brk = (c == "\n") or (c == "\r") or (c == "\x0b") or (c == "\x0c") or (c == "\x1c") or (c == "\x1d") or (c == "\x1e") or (c == "\u{85}") or (c == "\u{2028}") or (c == "\u{2029}")
+    if brk
+      out.push cur
+      cur = ""
+      if c == "\r" and i + 1 < chars.length and chars[i + 1] == "\n"
+        i += 1
+    else
+      cur += c
+    i += 1
+  if not cur.is_empty
+    out.push cur
+  out
+
+## A text file as Python's `open(path).read()` gives it: \r\n and \r
+## read as \n.
+pub def read_text path:Path -> Result[String, String]
+  b = (fs.read_bytes path.as_str)?
+  mut s = ""
+  match String.from_utf8 b
+    Ok(v) -> s = v
+    Err(_) -> return Err "invalid UTF-8 in ${path.display}"
+  if s.contains "\r"
+    s = (s.replace "\r\n" "\n").replace "\r" "\n"
+  Ok s
+
+## Python's truth of a JSON value (`if v:`).
+pub def truthy v:json.Json -> bool
+  if v.is_null
+    return false
+  if v.is_bool
+    return (v.as_bool) ?? false
+  if v.is_number
+    return ((v.as_f64) ?? 0.0) != 0.0
+  if v.is_string
+    return not ((v.as_str) ?? "").is_empty
+  if v.is_array
+    return not ((v.as_array) ?? []).is_empty
+  if v.is_object
+    return not ((v.as_object) ?? (Dict {})).is_empty
+  false
+
+## `str(v)` of a JSON value: strings as they are, True/False/None.
+pub def str v:json.Json -> String
+  if v.is_null
+    return "None"
+  if v.is_bool
+    return if ((v.as_bool) ?? false) then "True" else "False"
+  if v.is_string
+    return (v.as_str) ?? ""
+  if v.is_number
+    return (json.stringify v).trim
+  dumps v
+
+def _escape_json_string t:String -> String
+  mut out = "\""
+  for c in _ben_utf8_chars t
+    if c == "\""
+      out += "\\\""
+    elif c == "\\"
+      out += "\\\\"
+    elif c == "\n"
+      out += "\\n"
+    elif c == "\r"
+      out += "\\r"
+    elif c == "\t"
+      out += "\\t"
+    elif c == "\x08"
+      out += "\\b"
+    elif c == "\x0c"
+      out += "\\f"
+    else
+      b0 = str_byte_at c 0
+      if b0 < 32
+        out += "\\u" + _hex4 b0
+      elif b0 >= 128
+        mut cp = 0
+        if (b0 & 248) == 240
+          cp = ((b0 & 7) << 18) | (((str_byte_at c 1) & 63) << 12) | (((str_byte_at c 2) & 63) << 6) | ((str_byte_at c 3) & 63)
+        elif (b0 & 240) == 224
+          cp = ((b0 & 15) << 12) | (((str_byte_at c 1) & 63) << 6) | ((str_byte_at c 2) & 63)
+        elif (b0 & 224) == 192
+          cp = ((b0 & 31) << 6) | ((str_byte_at c 1) & 63)
+        else
+          cp = b0
+        if cp <= 0xffff
+          out += "\\u" + _hex4 cp
+        else
+          v = cp - 0x10000
+          out += "\\u" + _hex4 (0xd800 + (v >> 10))
+          out += "\\u" + _hex4 (0xdc00 + (v & 0x3ff))
+      else
+        out += c
+  out + "\""
+
+def _dump_compact v:json.Json -> String
+  if v.is_null
+    return "null"
+  if v.is_bool
+    return if ((v.as_bool) ?? false) then "true" else "false"
+  if v.is_string
+    return _escape_json_string ((v.as_str) ?? "")
+  if v.is_number
+    return (json.stringify v).trim
+  if v.is_array
+    mut parts: Array[String] = []
+    for x in ((v.as_array) ?? [])
+      parts.push (_dump_compact x)
+    return "[${parts.join ", "}]"
+  if v.is_object
+    mut parts: Array[String] = []
+    for k in v.keys
+      sub = v.get k
+      parts.push "${_escape_json_string k}: ${_dump_compact sub}"
+    return "{${parts.join ", "}}"
+  "null"
+
+## `json.dumps(v)`: ", " and ": " between items, non-ASCII as \uXXXX.
+pub def dumps v:json.Json -> String
+  _dump_compact v
+
+def _spaces n:i64 -> String
+  string.repeat " " n
+
+def _dump_indent v:json.Json n:i64 level:i64 -> String
+  if v.is_array
+    arr = (v.as_array) ?? []
+    if arr.is_empty
+      return "[]"
+    mut out = "[\n"
+    mut i: i64 = 0
+    while i < arr.length
+      if i > 0
+        out += ",\n"
+      out += _spaces (n * (level + 1))
+      out += _dump_indent arr[i] n (level + 1)
+      i += 1
+    out += "\n" + _spaces (n * level) + "]"
+    return out
+  if v.is_object
+    ks = v.keys
+    if ks.is_empty
+      return "{}"
+    mut out = "{\n"
+    mut i: i64 = 0
+    while i < ks.length
+      if i > 0
+        out += ",\n"
+      out += _spaces (n * (level + 1))
+      out += _escape_json_string ks[i] + ": "
+      out += _dump_indent (v.get ks[i]) n (level + 1)
+      i += 1
+    out += "\n" + _spaces (n * level) + "}"
+    return out
+  _dump_compact v
+
+## `json.dumps(v, indent=n)`: one item per line, "," and ": " between.
+pub def dumps_indent v:json.Json n:i64 -> String
+  _dump_indent v n 0
+
+## `repr(float)`: printable decimal form.
+pub def float f:f64 -> String
+  if f != f
+    return "NaN"
+  if f > 1.7976931348623157e308
+    return "Infinity"
+  if f < -1.7976931348623157e308
+    return "-Infinity"
+  s = "$f"
+  if s.contains "."
+    return s
+  if s.contains "e" or s.contains "E"
+    return s
+  s + ".0"

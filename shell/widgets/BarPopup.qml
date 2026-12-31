@@ -25,6 +25,10 @@ PanelWindow {
     required property Item anchorItem
     default property alias content: body.data
     property int padding: 12
+    // Glass surface styling (defaults to Theme.glassMenu / Theme.realGlassTint).
+    property color tint: Theme.glassMenu
+    property real realGlassTint: Theme.realGlassTint
+    property var glassParams: ({})
     // No frame of its own: the content draws its own glass (cascading menus).
     property bool bare: false
     // "center": centred on the anchor; "start": left edge at the anchor's
@@ -472,7 +476,9 @@ PanelWindow {
             anchors.fill: parent
             visible: !popup.bare
             shadow: !popup.bare && Theme.glassShadows
-            tint: Theme.glassMenu
+            tint: popup.tint
+            realGlassTint: popup.realGlassTint
+            glassParams: popup.glassParams
         }
 
         Item {

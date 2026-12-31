@@ -1,0 +1,116 @@
+## Auto-ported from calc.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import fs
+import regex
+import ureq
+import lib
+import fend_core
+from regex import Regex
+
+def _ben_fmt_float val:f64 prec:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0.0
+    neg = true
+    v = -v
+  mut scale: f64 = 1.0
+  mut p: i64 = 0
+  while p < prec
+    scale = scale * 10.0
+    p += 1
+  whole = trunc_i64 (math_floor v)
+  iscale = trunc_i64 scale
+  mut frac = trunc_i64 ((v - (whole as f64)) * scale + 0.5)
+  mut w_out = whole
+  if iscale > 0 and frac >= iscale
+    w_out += 1
+    frac -= iscale
+  sgn = if neg == true then "-" else ""
+  if prec <= 0
+    return "$sgn$w_out"
+  mut fs = "$frac"
+  while fs.length < prec
+    fs = "0$fs"
+  "$sgn$w_out.$fs"
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def rates -> Dict[String, f64]
+  R: Option[Dict[String, f64]] = None
+  helper = fn ()
+    cache = lib.cache_home.join "hearth/ecb-rates.xml"
+    fresh = (((fs.metadata cache).and_then (fn (m) = m.modified)).ok.and_then (fn (t) = (os_monotonic_ms - t).ok)).is_some_and (fn (a) = (a / 1000) < 86400)
+    if not fresh
+      agent = (((ureq.builder).timeout_connect 3000).timeout_read 3000).build
+      call_res = (agent.get "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml").call.and_then fn (r_in)
+        r = r_in
+        Ok r.body_text
+      if let Ok(mut body) = call_res
+        fs.mkdir_p (Some (cache.parent)).unwrap
+        fs.write_text cache body
+    text = (fs.read_text cache) ?? ""
+    re = (regex.Regex.new "currency=['\"]([A-Z]{3})['\"]\\s+rate=['\"]([0-9.]+)['\"]").unwrap
+    mut m: Dict[String, f64] = (re.captures_iter text).filter_map fn (c)
+      parsed = c[2].parse[f64]
+      Some ("${c[1]}", (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok?)
+    if not m.is_empty
+      m.insert "EUR" 1.0
+    m
+  block_val = do
+    cache = lib.cache_home.join "hearth/ecb-rates.xml"
+    fresh = (((fs.metadata cache).and_then (fn (m) = m.modified)).ok.and_then (fn (t) = (os_monotonic_ms - t).ok)).is_some_and (fn (a) = (a / 1000) < 86400)
+    if not fresh
+      agent = (((ureq.builder).timeout_connect 3000).timeout_read 3000).build
+      call_res_2 = (agent.get "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml").call.and_then fn (r_in)
+        r = r_in
+        Ok r.body_text
+      if let Ok(mut body) = call_res_2
+        fs.mkdir_p (Some (cache.parent)).unwrap
+        fs.write_text cache body
+    text = (fs.read_text cache) ?? ""
+    re = (Regex.new "currency=['\"]([A-Z]{3})['\"]\\s+rate=['\"]([0-9.]+)['\"]").unwrap
+    mut m: Dict[String, f64] = (re.captures_iter text).filter_map fn (c)
+      parsed_2 = c[2].parse[f64]
+      Some ("${c[1]}", (if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error").ok?)
+    if not m.is_empty
+      m.insert "EUR" 1.0
+    m
+  R ?? block_val
+
+def context -> fend_core.Context
+  mut ctx = fend_core.Context.new
+  helper = fn (cur:String) -> Result[f64, String]
+    match rates.get cur.to_upper
+      Some(val) -> Ok val
+      None -> Err "no rate for $cur"
+  ctx.set_exchange_rate_handler_v1 fn (cur:String) -> Result[f64, String]
+    match rates.get cur.to_upper
+      Some(val) -> Ok val
+      None -> Err "no rate for $cur"
+  ctx
+
+## The value of `expr`, or None when it isn't something to compute.
+pub def eval expr:String -> Option[String]
+  mut ctx = context
+  r = (fend_core.evaluate expr ctx).ok?
+  out = _ben_trim_start_matches r.get_main_result.trim "approx. "
+  if out.is_empty
+    return None
+  re = (Regex.new r"(\d+)\.(\d{5,})").unwrap
+  out_val = re.replace_all out fn (c:regex.Captures)
+    parsed = "${c[1]}.${c[2]}".parse[f64]
+    v: f64 = (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error") ?? 0.0
+    s = "${_ben_fmt_float v 4}"
+    _ben_trim_end_matches (_ben_trim_end_matches s "0") "."
+  Some out_val
+

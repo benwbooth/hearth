@@ -1,0 +1,696 @@
+## Auto-ported from hub.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import env
+import sync
+import process
+import arbiter
+import config
+import models as hm
+import providers
+import runtimes as rt
+import util
+import regex
+import hfdl
+import mcp
+import hearth_common
+from api import API
+from assistant import Assistant
+from sync import AtomicBool
+from sync import Ordering
+
+def _ben_powi base:f64 exp:i64 -> f64
+  mut res: f64 = 1.0
+  mut e = if exp < 0 then -exp else exp
+  mut i: i64 = 0
+  while i < e
+    res = res * base
+    i += 1
+  if exp < 0
+    return 1.0 / res
+  res
+static mut WATCHING: sync.AtomicBool = sync.AtomicBool.new false
+static mut ASST: Assistant = Assistant.default_val
+def watching -> bool
+  WATCHING.load 0
+
+def full_state with_procs:bool -> json.Json
+  ARB.snapshot with_procs false
+
+pub def parse_bytes s:String -> Option[i64]
+  c = ((regex.re r"(?i)^\s*([\d.]+)\s*([KMGT]?)i?B?\s*$").captures s)?
+  parsed = c[1].parse[f64]
+  n: f64 = (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok?
+  unit = c[2].to_upper
+  pow = trunc_i32 (("BKMGT".find (if (unit.is_empty) == true then "B" else unit)) ?? 0)
+  Some ((trunc_i32 (n * (_ben_powi (1024.0 as f64) (pow as i64)))) as i64)
+
+## hearth-ai --make-room inkling-2-mini.service | 20G: evict idle models
+## until that much VRAM is free (a unit's need is its peak VRAM last time,
+## else its model file plus room for context). Always exits 0: a unit must
+## still start when nothing can be freed.
+def make_room_cli arg:String -> ()
+  mut key = ""
+  need = match parse_bytes arg
+    Some(n) -> n
+    None ->
+      unit = if (arg.ends_with ".service") == true then arg else "$arg.service"
+      key = "service:$unit"
+      mut size = 0
+      for svc in hm.services
+        if svc.unit == unit
+          for f in hm.model_parts (hm.service_model_path svc)
+            size += trunc_i64 ((util.file_size f) ?? 0)
+      ARB.need_for key size
+  free = ARB.make_room need [key] 45.0
+  reserve = (desktop_reserve config.settings) << 20
+  eprint "hearth-ai: ${util.human_bytes ((trunc_i64 free) as f64)} free of ${util.human_bytes ((trunc_i64 (need + reserve)) as f64)} needed (${util.human_bytes ((trunc_i64 need) as f64)} for the model, ${util.human_bytes ((trunc_i64 reserve) as f64)} kept for the desktop)"
+  ARB.save true
+
+def bg[F] f:F -> ()
+  task = fn ()
+    f
+  spawn task
+
+def find_key key:String -> (Option[String], Option[json.Json])
+  for fresh in [false, true]
+    st: json.Json = match ARB.last
+      Some(mut l) if not fresh -> l
+      _ -> ARB.snapshot false false
+    for e in st.arr "loaded"
+      if (e.s "key") == key
+        return (Some "loaded", Some e)
+    for i in st.arr "installed"
+      if (i.s "key") == key
+        return (Some "installed", Some i)
+  (None, None)
+
+## Load a model, making room first, and remember how long it took.
+def timed_load p:Provider pid:String model:String key:String size:i64 cfg:json.Json -> Result[(), String]
+  need = ARB.need_for key size
+  g = (ARB.last.map (fn (l:json.Json) = l.g "gpu")) ?? json.null_val
+  if g.is_object and ((g.i "free") < need)
+    util.emit (Dict { "type": "busy", "provider": pid, "model": model, "what": "making room" })
+    ARB.make_room need [key] 45.0
+  util.emit (Dict { "type": "busy", "provider": pid, "model": model, "what": "loading" })
+  t0 = util.now
+  (p.load model (keep_minutes cfg))?
+  ARB.note key [("loadSec", util.fl (util.round1 (util.now - t0))), ("loadMeasured", true), ("lastActive", util.fl util.now)]
+  ARB.save true
+  Ok ()
+
+def keyed req:json.Json -> ()
+  ts_val = req.s "cmd"
+  cmd = "$ts_val"
+  ts_val_2 = req.s "key"
+  key = "$ts_val_2"
+  cfg = config.settings
+  mut name = key
+  helper = fn () -> Result[(), String]
+    (kind, item) = find_key key
+    item_val = (if (item.is_some) == true then Ok (item.unwrap) else Err "that model is gone")?
+    name = if (item_val.has "name") == true then (util.py_str item_val["name"]) else key
+    match cmd
+      "unloadKey" ->
+        if kind != (Some "loaded")
+          return (Err "$name isn't loaded")
+        ARB.unloading.with_lock (fn (guard) = guard.insert key util.now)
+        (unload_entry item_val)?
+      "loadKey" ->
+        runners = item_val.arr "runners"
+        want = (req.get_opt "provider").and_then (fn (v:json.Json) = v.as_str)
+        let Some(r) = (runners.find (fn (x) = want == (Some (x.s "provider")))).or_else (fn () = runners.first) else
+          return Err "nothing here can load $name"
+        provs = providers.providers cfg
+        helper_2 = fn ()
+          formatted = r.s "provider"
+          "$formatted is turned off"
+        opt_val = provs.get (r.s "provider")
+        formatted_2 = r.s "provider"
+        p = (if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err "$formatted_2 is turned off")?
+        lkey = key_of (r.s "provider") (r.s "model")
+        (timed_load p (r.s "provider") (r.s "model") lkey (item_val.i "size") cfg)?
+      "remove" ->
+        if (kind != (Some "installed")) or (not (item_val.t "deletable"))
+          return (Err "$name can't be removed from here")
+        via = item_val.g "deleteVia"
+        if util.truthy via
+          provs = providers.providers cfg
+          helper_3 = fn ()
+            formatted_3 = via.s "provider"
+            "$formatted_3 can't delete models"
+          opt_val_2 = (provs.get (via.s "provider")).filter (fn (p) = p.can_delete)
+          formatted_4 = via.s "provider"
+          p = (if (opt_val_2.is_some) == true then Ok (opt_val_2.unwrap) else Err "$formatted_4 can't delete models")?
+          (p.delete (via.s "model"))?
+        else
+          paths: Array[String] = (item_val.arr "deletePaths").map util.py_str
+          (hm.trash paths)?
+        ARB.reset_inventory
+      _ ->
+        ()
+    Ok ()
+  res = helper ()
+  mut matched = false
+  if not matched
+    if ((res.is_ok) and ((res.unwrap) == ()))
+      matched = true
+      util.emit (Dict { "type": "done", "cmd": cmd, "key": key, "model": name })
+  if not matched
+    match res
+      Err(e) ->
+        matched = true
+        util.emit (Dict { "type": "done", "cmd": cmd, "key": key, "model": name, "error": "$e" })
+      _ -> ()
+  util.emit (ARB.snapshot watching false)
+
+def pin req:json.Json -> ()
+  cfg = config.settings
+  k = req.g "key"
+  mut pins: Array[json.Json] = (cfg.arr "pinned").filter (fn (x) = x != k)
+  if req.t "on"
+    pins.push k
+  util.emit (Dict { "type": "setting", "path": "ai.pinned", "value": pins })
+
+## Get More: one section per source, each [{provider, ref, name, ...,
+## installed}]. The menu draws whatever sections come back, so a new catalog
+## is a section here and nothing in QML.
+def catalog req:json.Json -> ()
+  ts_val = req.s "category"
+  cat = "$ts_val"
+  query = (req.s "query").trim
+  browse = (not query.is_empty) or (req.t "browse")
+  mut sections: Array[json.Json] = []
+  if ARB.inv_items.is_empty
+    ARB.snapshot false false
+  inv = ARB.inv_items
+  keys: Set[String] = inv.map fn (i)
+    ts_val_2 = i.s "key"
+    "$ts_val_2"
+  runs: Set[(String, String)] = inv.flat_map fn (i)
+    (i.arr "runners").map fn (r)
+      ts_val_3 = r.s "provider"
+      ts_val_4 = r.s "model"
+      ("$ts_val_3", "$ts_val_4")
+  helper = fn (sid:String, t:String, items:Array[json.Json])
+    if not items.is_empty
+      sections.push (Dict { "id": sid, "title": t, "items": items })
+      ()
+    else
+      ()
+  helper_2 = fn () -> Result[(), String]
+    if ((cat.is_empty or (cat == "llm")) and hm.magnitude_installed) and (hm.magnitude_running 1.0).is_some
+      mut mags = []
+      match (hm.magnitude ["models", "recommend", "--json"] 20.0).and_then (fn (t) = Ok ((json.try_parse t)?))
+        Ok(rec) ->
+          for r in rec.arr "models"
+            m = r.g "model"
+            pres = m.g "presentation"
+            a = (m.g "servingState").g "assessment"
+            mut cond = (not query.is_empty)
+            if cond
+              formatted = pres.s "displayName"
+              formatted_2 = pres.s "description"
+              cond = (not ("$formatted$formatted_2".to_lower.contains query.to_lower))
+            if (cond and true)
+              continue
+            ts_val_5 = m.s "modelId"
+            rf = "$ts_val_5"
+            ctx = (a.g "served").g "contextLength"
+            formatted_3 = pres.s "displayName"
+            formatted_4 = pres.s "variantLabel"
+            mags.push (Dict { "provider": "magnitude", "source": "Magnitude", "ref": rf, "category": "llm", "name": "$formatted_3 $formatted_4", "desc": pres.s "description", "size": (m.g "storageBytes").as_i64 ?? 0, "sizeText": util.human_bytes (m.f "storageBytes"), "context": if (util.truthy ctx) == true then ctx else 0, "fits": a.s "_tag", "installed": runs.contains ("magnitude", rf) })
+        Err(e) ->
+          util.log "magnitude recommend: $e"
+      do
+        mut sid: String = "magnitude"
+        mut t: String = "Recommended by Magnitude for this computer"
+        mut items: Array[json.Json] = mags
+        if not items.is_empty
+          sections.push (Dict { "id": sid, "title": t, "items": items })
+          ()
+        else
+          ()
+    sizes = hm.catalog_sizes
+    mut picks = []
+    for p in hm.PICKS
+      if (not cat.is_empty) and ((p.s "category") != cat)
+        continue
+      mut cond_2 = (not query.is_empty)
+      if cond_2
+        formatted_5 = p.s "ref"
+        formatted_6 = p.s "desc"
+        cond_2 = (not ("$formatted_5 $formatted_6".to_lower.contains query.to_lower))
+      if (cond_2 and true)
+        continue
+      formatted_7 = p.s "provider"
+      formatted_8 = p.s "ref"
+      opt_val = sizes.get "$formatted_7:$formatted_8"
+      sz = if (opt_val.is_some) == true then opt_val.unwrap else util.obj
+      have = do
+        if (p.s "provider") == "hf"
+          formatted_9 = p.s "ref"
+          keys.contains "hf:$formatted_9"
+        else
+          formatted_10 = p.s "ref"
+          mut cond_3 = (keys.contains "ollama:$formatted_10")
+          if not cond_3
+            formatted_11 = p.s "ref"
+            cond_3 = (keys.contains "ollama:$formatted_11:latest")
+          cond_3
+      mut it = p
+      split_src = p.s "ref"
+      delim = "/"
+      split_idx = str_index_of split_src delim
+      util.set it "name" (((if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).map (fn (x) = x.1)) ?? (p.s "ref"))
+      util.set it "size" (if (sz.has "size") == true then sz["size"] else 0)
+      match_val = do
+        scrutinee = p.s "provider"
+        match scrutinee
+          "ollama" -> "Ollama"
+          "hf" -> "Hugging Face"
+          _ ->
+            x = scrutinee
+            x
+      util.set it "source" match_val
+      util.set it "sizeText" (if (sz.t "size") == true then (util.human_bytes (sz.f "size")) else "")
+      util.set it "gated" (if (sz.has "gated") == true then sz["gated"] else false)
+      util.set it "installed" have
+      picks.push it
+    do
+      mut sid: String = "picks"
+      mut t: String = "hearth's picks"
+      mut items: Array[json.Json] = picks
+      if not items.is_empty
+        sections.push (Dict { "id": sid, "title": t, "items": items })
+        ()
+      else
+        ()
+    if browse and rt.lmstudio_present
+      base = rt.lmstudio_models_dir
+      cls = fn (n:String, t:String) = hm.classify n t "" "llm"
+      lms: Array[json.Json] = (rt.lmstudio_catalog query cat cls 20).map fn (m)
+        dest = util.join base (m.s "ref")
+        Dict { "provider": "lmstudio", "source": "LM Studio", "ref": m["ref"], "name": m["name"], "category": m["category"], "downloads": m["downloads"], "desc": "", "installed": not (util.glob_names dest "*.gguf").is_empty }
+      do
+        mut sid: String = "lmstudio"
+        mut t: String = "LM Studio catalog"
+        mut items: Array[json.Json] = lms
+        if not items.is_empty
+          sections.push (Dict { "id": sid, "title": t, "items": items })
+          ()
+        else
+          ()
+    if (browse and true)
+      cfg = config.settings
+      for pv in (providers.providers cfg).iter
+        if pv.flavor != "localai"
+          continue
+        cls = fn (n:String) = hm.classify n "" "" "llm"
+        match rt.localai_catalog pv.root query cat cls 25
+          Ok(items) ->
+            formatted_12 = if (pv.port != 8080) == true then " (:${pv.port})" else ""
+            title = "LocalAI gallery$formatted_12"
+            call_res = items.map fn (m_in)
+              mut m = m_in
+              util.set m "provider" pv.id
+              util.set m "source" "LocalAI"
+              m
+            do
+              mut sid: String = "localai:${pv.id}"
+              mut t: String = title
+              mut items: Array[json.Json] = call_res
+              if not items.is_empty
+                sections.push (Dict { "id": sid, "title": t, "items": items })
+                ()
+              else
+                ()
+          Err(e) ->
+            util.log "localai gallery: $e"
+      mut search = hm.hf_search query cat 25
+      mut sm_i = 0
+      while sm_i < search.length
+        mut m = search[sm_i]
+        util.set m "source" "Hugging Face"
+        formatted_13 = m.s "ref"
+        inst = keys.contains "hf:$formatted_13"
+        util.set m "installed" inst
+        search[sm_i] = m
+        sm_i += 1
+      do
+        mut sid: String = "hf"
+        mut t: String = if (query.is_empty) == true then "Most downloaded on Hugging Face" else "Hugging Face results"
+        mut items: Array[json.Json] = search
+        if not items.is_empty
+          sections.push (Dict { "id": sid, "title": t, "items": items })
+          ()
+        else
+          ()
+    Ok ()
+  res = helper_2 ()
+  mut out = Dict { "type": "catalog", "category": cat, "query": query, "sections": sections }
+  if let Err(e) = res
+    util.set out "error" "$e"
+  util.emit out
+
+def install req:json.Json -> ()
+  ts_val = req.s "provider"
+  prov = "$ts_val"
+  ts_val_2 = req.s "model"
+  model = "$ts_val_2"
+  helper = fn (status:String, done:i64, total:i64, err:String)
+    util.emit (Dict { "type": "pull", "provider": prov, "model": model, "status": status, "completed": done, "total": total, "error": err })
+    ()
+  prog = helper
+  helper_2 = fn () -> Result[(), String]
+    if prov == "lmstudio"
+      (files, _total) = (rt.pick_gguf model)?
+      dest = util.join rt.lmstudio_models_dir model
+      (fs.mkdir_p dest)?
+      (hfdl.download_files model files dest prog)?
+    elif prov == "hf"
+      (hfdl.download_repo model prog)?
+    elif prov.starts_with "runtime:"
+      provs = providers.providers config.settings
+      let Some(p) = (provs.get prov).filter (fn (p) = p.flavor == "localai") else
+        return Err "$prov can't download models"
+      do
+        mut status: String = "starting"
+        mut done: i64 = 0
+        mut total: i64 = 0
+        mut err: String = ""
+        util.emit (Dict { "type": "pull", "provider": prov, "model": model, "status": status, "completed": done, "total": total, "error": err })
+        ()
+      (rt.localai_install p.root model prog)?
+    else
+      provs = providers.providers config.settings
+      let Some(p) = (provs.get prov).filter (fn (p) = p.can_pull) else
+        return Err "$prov can't download models"
+      (p.pull model prog)?
+    Ok ()
+  res = helper_2 ()
+  mut matched = false
+  if not matched
+    if ((res.is_ok) and ((res.unwrap) == ()))
+      matched = true
+      util.emit (Dict { "type": "pull", "provider": prov, "model": model, "status": "success", "done": true })
+      ARB.reset_inventory
+  if not matched
+    match res
+      Err(e) ->
+        matched = true
+        util.emit (Dict { "type": "pull", "provider": prov, "model": model, "status": "error", "error": "$e", "done": true })
+      _ -> ()
+  util.emit (ARB.snapshot watching false)
+
+def act req:json.Json -> ()
+  cfg = config.settings
+  provs = providers.providers cfg
+  ts_val = req.s "provider"
+  pid = "$ts_val"
+  ts_val_2 = req.s "model"
+  model = "$ts_val_2"
+  ts_val_3 = req.s "cmd"
+  cmd = "$ts_val_3"
+  helper = fn () -> Result[(), String]
+    if cmd == "unloadAll"
+      st = ARB.snapshot false false
+      for e in st.arr "loaded"
+        if (e.t "auto") and (not (e.t "pinned"))
+          if let Err(ex) = unload_entry e
+            formatted = e.s "key"
+            util.log "unload $formatted $ex"
+      return Ok ()
+    let Some(p) = provs.get pid else
+      return Err "$pid is turned off"
+    match cmd
+      "load" ->
+        st = p.state?
+        size = (((st.arr "installed").find (fn (m) = (m.s "name") == model)).map (fn (m) = m.i "size")) ?? 0
+        (timed_load p pid model "$pid:$model" size cfg)?
+      "unload" ->
+        (p.unload model)?
+      "delete" ->
+        if not p.can_delete
+          return (Err "'${p.label}' object has no attribute 'delete'")
+        (p.delete model)?
+      "pull" ->
+        helper_2 = fn (status:String, done:i64, total:i64, err:String)
+          util.emit (Dict { "type": "pull", "provider": pid, "model": model, "status": status, "completed": done, "total": total, "error": err })
+          ()
+        prog = helper_2
+        (p.pull model prog)?
+        util.emit (Dict { "type": "pull", "provider": pid, "model": model, "status": "success", "done": true })
+      _ ->
+        ()
+    Ok ()
+  res = helper ()
+  mut matched = false
+  if not matched
+    if ((res.is_ok) and ((res.unwrap) == ()))
+      matched = true
+      util.emit (Dict { "type": "done", "cmd": cmd, "provider": pid, "model": model })
+  if not matched
+    match res
+      Err(e) ->
+        matched = true
+        util.emit (Dict { "type": "done", "cmd": cmd, "provider": pid, "model": model, "error": "$e" })
+      _ -> ()
+  util.emit (full_state watching)
+
+def server req:json.Json -> ()
+  pid = if (util.truthy (req.g "provider")) == true then (util.py_str req["provider"]) else "llamacpp"
+  mut unit = provider_unit pid
+  if unit.is_empty
+    unit = (((providers.providers config.settings).get pid).map (fn (p) = p.unit)) ?? ""
+  if unit.is_empty
+    util.emit (Dict { "type": "done", "cmd": "server", "provider": pid, "error": "hearth can't start or stop that server" })
+    return ()
+  verb = if (req.t "on") == true then "start" else "stop"
+  if verb == "start"
+    make_room_cli unit
+  err = (hm.unit_job verb unit 360.0).err ?? ""
+  util.emit (Dict { "type": "done", "cmd": "server", "provider": pid, "error": err })
+  sync.sleep_ms 1500
+  util.emit (full_state watching)
+
+def computer_use_hud req:json.Json -> ()
+  enabled = req.t "enabled"
+  util.emit (Dict { "type": "setting", "path": "ai.computerUseHud", "value": enabled })
+  let Some(bin) = mcp.ben_computer_bin else
+    err = "ben-computer-use isn't installed"
+    util.emit (Dict { "type": "computerUseHud", "enabled": enabled, "ok": false, "error": err })
+    util.emit (Dict { "type": "done", "cmd": "computerUseHud", "error": err })
+    return ()
+  verb = if enabled then "start" else "stop"
+  argv: Array[String] = [bin, "hud", verb]
+  mut o = util.Opts.default_val
+  o.timeout = 10.0
+  o.new_session = true
+  mut ok = false
+  mut err = ""
+  match util.run_opts argv o
+    Ok(r) ->
+      if r.code == 0
+        ok = true
+      else
+        src = if not r.stderr.trim.is_empty then r.stderr else r.stdout
+        err = util.last_line src "exit ${r.code}"
+    Err(e) ->
+      err = "$e"
+  util.emit (Dict { "type": "computerUseHud", "enabled": enabled, "ok": ok, "error": err })
+  util.emit (Dict { "type": "done", "cmd": "computerUseHud", "error": err })
+
+def stress_test req:json.Json -> ()
+  app_raw = (req.s "app").trim
+  app = if app_raw.is_empty then "all" else app_raw
+  ms = req.s "mode"
+  mut mode = "headless"
+  if ms == "window"
+    mode = "window"
+  elif ms == "live"
+    mode = "live"
+  elif ms == "headless"
+    mode = "headless"
+  elif req.t "live"
+    mode = "live"
+  util.emit (Dict { "type": "stressTest", "status": "running", "app": app, "mode": mode, "done": false })
+  let Some(bin) = mcp.ben_computer_bin else
+    err = "ben-computer-use isn't installed"
+    util.emit (Dict { "type": "stressTest", "status": "failed", "ok": false, "app": app, "mode": mode, "summary": err, "error": err, "done": true })
+    return ()
+  mut cmd = process.Command.new bin
+  _ = cmd.arg "stress"
+  if app == "all"
+    _ = cmd.arg "--all"
+  else
+    _ = cmd.arg "--apps"
+    _ = cmd.arg app
+  if mode == "window"
+    _ = cmd.arg "--window"
+  elif mode == "live"
+    _ = cmd.arg "--live"
+  _ = ((cmd.stdin 2).stdout 1).stderr 1
+  util.new_session cmd
+  let Ok(mut child) = cmd.spawn else
+    err = "failed to spawn ben-computer-use"
+    util.emit (Dict { "type": "stressTest", "status": "failed", "ok": false, "app": app, "mode": mode, "summary": err, "error": err, "done": true })
+    return ()
+  mut stdout = child.stdout.take.unwrap
+  stderr_pipe = child.stderr.take.unwrap
+  err_chan = make_chan[String] 1
+  err_task = fn ()
+    mut stderr = stderr_pipe
+    mut s = ""
+    _ = stderr.read_to_string s
+    _ = err_chan.send s
+    ()
+  spawn err_task
+  mut last_out = ""
+  while true
+    mut line = ""
+    r_val = stdout.read_line line
+    if r_val.is_err
+      break
+    if (r_val.unwrap) <= 0
+      break
+    trimmed = line.trim
+    if trimmed.is_empty
+      continue
+    last_out = trimmed
+    util.emit (Dict { "type": "stressTest", "status": "progress", "app": app, "mode": mode, "line": trimmed, "done": false })
+  mut code: i64 = -1
+  if let Ok(st) = child.wait
+    if let Some(c) = st.code
+      code = c as i64
+  err_text = (err_chan.recv_timeout 3000) ?? ""
+  ok = code == 0
+  err = if ok then "" else util.last_line (if not err_text.trim.is_empty then err_text else last_out) "exit $code"
+  mut summary = ""
+  if not last_out.is_empty
+    summary = last_out
+  elif ok
+    summary = "Stress tests passed ($app, $mode)"
+  else
+    summary = "Stress tests failed: $err"
+  status_s = if ok then "passed" else "failed"
+  util.emit (Dict { "type": "stressTest", "status": status_s, "ok": ok, "code": code, "app": app, "mode": mode, "summary": summary, "error": err, "done": true })
+
+## The memory manager looks every 5 s (2 s while a UI watches); the shell
+## gets the state every 30 s unless it watches.
+def poller serve_apps:bool -> ()
+  mut (last, last_emit) = (0.0, 0.0)
+  while true
+    sync.sleep_ms 500
+    now = util.now
+    period = if (watching) == true then 2.0 else 5.0
+    if (now - last) < period
+      continue
+    last = now
+    if (serve_apps and true)
+      mut api_s = API.raw_lock
+      api_s.sync config.settings
+      API.raw_store api_s
+      API.unlock
+    st = ARB.snapshot watching true
+    taken = ARB.notices.get
+    ARB.notices.set ([])
+    notices: Array[json.Json] = taken
+    for n in notices
+      util.emit n
+    util.emit (Dict { "type": "gpu", "gpu": st["gpu"], "loadedCount": (st.arr "loaded").length })
+    if watching or ((now - last_emit) >= 30.0)
+      last_emit = now
+      util.emit st
+
+pub def main args:Array[String] -> Result[i32, String]
+  match (args.get 1).map (fn (s:String) = s)
+    Some("--help") ->
+      print "usage: hearth-ai [--state | --computer-mcp | --make-room <UNIT|BYTES> | --help]"
+      return Ok 0
+    Some("-h") ->
+      print "usage: hearth-ai [--state | --computer-mcp | --make-room <UNIT|BYTES> | --help]"
+      return Ok 0
+    Some("--state") ->
+      mut updated = PY
+      updated.indent = Some 1
+      print "${util.dumps (full_state true) updated}"
+      return Ok 0
+    Some("--computer-mcp") ->
+      mcp.computer_mcp_proxy?
+      return Ok 0
+    Some("--make-room") if args.length > 2 ->
+      make_room_cli args[2]
+      return Ok 0
+    _ -> ()
+  serve_apps = ((env.var "HEARTH_SESSION_DRYRUN") != (Ok "1")) or (hearth_common.env "HEARTH_AI_API_PORT").is_some
+  spawn (fn () = poller serve_apps)
+  test_shell = (env.var "HEARTH_SESSION_DRYRUN") == (Ok "1")
+  while true
+    mut line = ""
+    r_val = fs.stdin.read_line line
+    if r_val.is_err
+      break
+    if (r_val.unwrap) <= 0
+      break
+    let Ok(mut req) = json.try_parse line else
+      continue
+    if not req.is_object
+      continue
+    ts_val = req.s "cmd"
+    cmd = "$ts_val"
+    if test_shell and (["load", "unload", "unloadAll", "delete", "pull", "server", "loadKey", "unloadKey", "remove", "install", "computerUseHud", "stressTest"].contains cmd)
+      util.emit (Dict { "type": "done", "cmd": cmd, "provider": req.g "provider", "model": req.g "model", "error": "not in a test session" })
+      continue
+    if test_shell and (cmd == "ask")
+      util.emit (Dict { "type": "reply", "id": util.num_i (req.g "id"), "done": true, "text": "(Test session: the assistant doesn't run models here.)" })
+      continue
+    match cmd
+      "refresh" ->
+        bg (fn () = util.emit (full_state watching))
+      "watch" ->
+        WATCHING.store (req.t "on") 0
+        if (watching and true)
+          bg (fn () = util.emit (full_state true))
+      "load" ->
+        bg (fn () = act req)
+      "unload" ->
+        bg (fn () = act req)
+      "unloadAll" ->
+        bg (fn () = act req)
+      "delete" ->
+        bg (fn () = act req)
+      "pull" ->
+        bg (fn () = act req)
+      "loadKey" ->
+        bg (fn () = keyed req)
+      "unloadKey" ->
+        bg (fn () = keyed req)
+      "remove" ->
+        bg (fn () = keyed req)
+      "pin" ->
+        pin req
+      "catalog" ->
+        bg (fn () = catalog req)
+      "install" ->
+        bg (fn () = install req)
+      "server" ->
+        bg (fn () = server req)
+      "computerUseHud" ->
+        bg (fn () = computer_use_hud req)
+      "stressTest" ->
+        bg (fn () = stress_test req)
+      "ask" ->
+        ASST.cancelled.with_lock (fn (guard) = guard.remove (util.num_i (req.g "id")))
+        bg (fn () = ASST.ask req)
+      "warm" ->
+        bg (fn () = ASST.warm req)
+      "toolResult" ->
+        ASST.tool_result (util.num_i (req.g "id")) (util.num_i (req.g "call")) (util.py_str ((req.get "result") ?? (json.empty_obj "")))
+      "cancel" ->
+        ASST.cancelled.with_lock (fn (guard_2) = guard_2.insert (util.num_i (req.g "id")))
+      _ ->
+        ()
+  API.with_lock (fn (guard_3) = guard_3.stop)
+  Ok 0
+

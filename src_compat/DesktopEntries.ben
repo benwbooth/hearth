@@ -1,0 +1,206 @@
+## Hearth DesktopEntries service module.
+## Scans XDG .desktop files (user overrides win) and exposes the Hearth
+## DesktopEntry objects as JSON records.
+import fs
+import env
+import json
+import string
+
+static mut _entries_cache: json.Json = json.null_val
+
+def _scan_dirs -> Array[String]
+  mut out: Array[String] = []
+  home = env.get_env_or "HOME" "/tmp"
+  xdg_data = env.get_env_or "XDG_DATA_HOME" "$home/.local/share"
+  out.push "$xdg_data/applications"
+  dirs_env = env.get_env_or "XDG_DATA_DIRS" "/usr/local/share:/usr/share"
+  for d in dirs_env.string.split ":"
+    dd = d.trim
+    if not dd.is_empty
+      out.push "$dd/applications"
+  out.push "/run/current-system/sw/share/applications"
+  out.push "/nix/var/nix/profiles/default/share/applications"
+  out.push "/ben/profiles/system/sw/share/applications"
+  out.push "/usr/share/applications"
+  mut uniq: Array[String] = []
+  for x in out
+    if not (uniq.contains x)
+      uniq.push x
+  uniq
+
+def _str_list raw:String -> json.Json
+  mut xs: Array[json.Json] = []
+  for p in raw.string.split ";"
+    t = p.trim
+    if not t.is_empty
+      xs.push (json.from_str t)
+  json.from_array xs
+
+def _strip_exec_codes raw:String -> String
+  mut parts: Array[String] = []
+  for tok in raw.string.split " "
+    if tok.is_empty
+      continue
+    if tok == "%f" or tok == "%F" or tok == "%u" or tok == "%U" or tok == "%i" or tok == "%c" or tok == "%k" or tok == "%d" or tok == "%D" or tok == "%n" or tok == "%N" or tok == "%v" or tok == "%m"
+      continue
+    parts.push tok
+  parts.string.join " "
+
+def _parse_desktop path:String fname:String -> json.Json
+  body = (fs.read_text path) ?? ""
+  if body.is_empty
+    return json.null_val
+  mut in_entry = false
+  mut name = ""
+  mut generic = ""
+  mut comment = ""
+  mut icon = ""
+  mut exec_s = ""
+  mut cats = ""
+  mut keywords = ""
+  mut no_display = false
+  mut hidden = false
+  mut startup_class = ""
+  mut terminal = false
+  mut ty = "Application"
+  mut try_exec = ""
+  mut path_wd = ""
+  for raw_ln in body.string.split "\n"
+    t = raw_ln.trim
+    if t.starts_with "["
+      in_entry = t == "[Desktop Entry]"
+      continue
+    if not in_entry or t.is_empty or t.starts_with "#"
+      continue
+    eq = str_index_of t "="
+    if eq <= 0
+      continue
+    k = t[0:eq].trim
+    v = t[(eq + 1):].trim
+    if k == "Name" and name.is_empty
+      name = v
+    elif k == "GenericName" and generic.is_empty
+      generic = v
+    elif k == "Comment" and comment.is_empty
+      comment = v
+    elif k == "Icon" and icon.is_empty
+      icon = v
+    elif k == "Exec" and exec_s.is_empty
+      exec_s = v
+    elif k == "Categories" and cats.is_empty
+      cats = v
+    elif k == "Keywords" and keywords.is_empty
+      keywords = v
+    elif k == "NoDisplay"
+      no_display = v.to_lower == "true"
+    elif k == "Hidden"
+      hidden = v.to_lower == "true"
+    elif k == "StartupWMClass" and startup_class.is_empty
+      startup_class = v
+    elif k == "Terminal"
+      terminal = v.to_lower == "true"
+    elif k == "Type"
+      ty = v
+    elif k == "TryExec" and try_exec.is_empty
+      try_exec = v
+    elif k == "Path" and path_wd.is_empty
+      path_wd = v
+  if name.is_empty or hidden or ty != "Application"
+    return json.null_val
+  mut disp = fname
+  if disp.ends_with ".desktop"
+    disp = disp[0:(disp.length - 8)]
+  mut slug = disp
+  us = str_rfind slug "_"
+  # keep the desktop id intact; StartupWMClass or id both work for lookup
+  json.from_entries [
+    ("id", json.from_str disp),
+    ("desktopId", json.from_str "$disp.desktop"),
+    ("name", json.from_str name),
+    ("genericName", json.from_str generic),
+    ("comment", json.from_str comment),
+    ("icon", json.from_str icon),
+    ("exec", json.from_str (_strip_exec_codes exec_s)),
+    ("rawExec", json.from_str exec_s),
+    ("categories", _str_list cats),
+    ("keywords", _str_list keywords),
+    ("noDisplay", json.from_bool (no_display or hidden)),
+    ("startupClass", json.from_str startup_class),
+    ("terminal", json.from_bool terminal),
+    ("type", json.from_str ty),
+    ("tryExec", json.from_str try_exec),
+    ("workingDirectory", json.from_str path_wd),
+    ("path", json.from_str path),
+    ("found", json.from_bool true),
+  ]
+
+def _load -> json.Json
+  if _entries_cache.is_truthy
+    return _entries_cache
+  mut seen: Dict[String, bool] = Dict {}
+  mut vals: Array[json.Json] = []
+  for dir in (_scan_dirs)
+    if not (fs.path_exists dir)
+      continue
+    for fp in (fs.glob_files dir "*.desktop")
+      base = fs.basename fp
+      if seen.contains_key base
+        continue
+      e = _parse_desktop fp base
+      if e.is_truthy
+        seen[base] = true
+        vals.push e
+  _entries_cache = json.from_entries [("values", json.from_array vals)]
+  _entries_cache
+
+pub def applications -> json.Json
+  _load
+
+def _match_one e:json.Json key:String -> bool
+  if not e.is_truthy
+    return false
+  mut k = key.trim.to_lower
+  if k.is_empty
+    return false
+  if k.ends_with ".desktop"
+    k = k[0:(k.length - 8)]
+  id = (e.get "id").to_str.to_lower
+  nm = (e.get "name").to_str.to_lower
+  sc = (e.get "startupClass").to_str.to_lower
+  ex = (e.get "exec").to_str.to_lower
+  if id == k or nm == k or sc == k
+    return true
+  # exec basename
+  if not ex.is_empty
+    first = (ex.string.split " ")[0]
+    bn = fs.basename first
+    if bn == k or bn.to_lower == k
+      return true
+  if sc.is_empty and id.ends_with ".$k"
+    return true
+  false
+
+pub def byId id:String -> json.Json
+  apps = _load
+  for e in ((apps.get "values").items)
+    if _match_one e id
+      return e
+  json.null_val
+
+pub def heuristicLookup app_id:String -> json.Json
+  apps = _load
+  key = app_id.trim.to_lower
+  if key.is_empty
+    return json.null_val
+  # exact first
+  for e in ((apps.get "values").items)
+    if _match_one e key
+      return e
+  # contains heuristic (app id in desktop id/name/exec)
+  for e in ((apps.get "values").items)
+    id = (e.get "id").to_str.to_lower
+    nm = (e.get "name").to_str.to_lower
+    sc = (e.get "startupClass").to_str.to_lower
+    if (not key.is_empty) and ((not id.is_empty and (id.contains key or key.contains id)) or (not nm.is_empty and nm.contains key) or (not sc.is_empty and (sc == key or sc.contains key)))
+      return e
+  json.null_val

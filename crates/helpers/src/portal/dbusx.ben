@@ -1,0 +1,81 @@
+## Typed D-Bus encoding helpers over the stdlib dbus module.
+import dbus
+import zvariant
+
+pub def append_zvariant it:DbusIter v:zvariant.Value -> bool
+  match v
+    zvariant.Value.Bool(b) -> it.append_bool b
+    zvariant.Value.U8(n) -> it.append_u8 (n as i64)
+    zvariant.Value.I16(n) -> it.append_i16 (n as i64)
+    zvariant.Value.U16(n) -> it.append_u16 (n as i64)
+    zvariant.Value.I32(n) -> it.append_i32 (n as i64)
+    zvariant.Value.U32(n) -> it.append_u32 (n as i64)
+    zvariant.Value.I64(n) -> it.append_i64 n
+    zvariant.Value.U64(n) -> it.append_u64 (trunc_i64 n)
+    zvariant.Value.F64(n) -> it.append_double n
+    zvariant.Value.Str(sv) -> it.append_string sv
+    zvariant.Value.ObjectPath(sv) -> it.append_object_path sv
+    zvariant.Value.Signature(sv) -> it.append_signature sv
+    zvariant.Value.Structure(items) ->
+      mut st = it.open_container dbus.TYPE_STRUCT "" false
+      mut ok = true
+      for x in items
+        if not append_zvariant st x
+          ok = false
+          break
+      _ = it.close_container st
+      ok
+    zvariant.Value.Array(a) ->
+      mut sub = it.open_container dbus.TYPE_ARRAY a.sig true
+      mut ok = true
+      for x in a.inner
+        if not append_zvariant sub x
+          ok = false
+          break
+      _ = it.close_container sub
+      ok
+    zvariant.Value.Dict(d) ->
+      elem = if d.sig.starts_with "a" then d.sig[1:] else d.sig
+      mut sub = it.open_container dbus.TYPE_ARRAY elem true
+      mut ok = true
+      for pair in d.pairs
+        mut entry = sub.open_container dbus.TYPE_DICT_ENTRY "" false
+        if not append_zvariant entry pair.0
+          ok = false
+          _ = sub.close_container entry
+          break
+        if not append_zvariant entry pair.1
+          ok = false
+          _ = sub.close_container entry
+          break
+        _ = sub.close_container entry
+      _ = it.close_container sub
+      ok
+    zvariant.Value.Value(inner) ->
+      mut var = it.open_container dbus.TYPE_VARIANT inner.signature true
+      ok = append_zvariant var inner
+      _ = it.close_container var
+      ok
+    zvariant.Value.Other(sv) -> it.append_string sv
+
+pub def send_reply_values raw:i64 call_ptr:i64 args:Array[zvariant.Value] -> bool
+  rp = dbus.raw_reply_new call_ptr
+  if rp == 0
+    return false
+  mut it = dbus.iter_append_ptr rp
+  for a in args
+    _ = append_zvariant it a
+  it.free
+  ok = dbus.raw_send_msg raw rp
+  dbus.raw_msg_unref rp
+  ok
+
+pub def emit_signal raw:i64 path:String iface:String member:String args:Array[zvariant.Value] -> bool
+  mut msg = dbus.new_signal path iface member
+  if msg.ptr == 0
+    return false
+  mut it = dbus.iter_init_append msg
+  for a in args
+    _ = append_zvariant it a
+  it.free
+  dbus.raw_send_new_msg raw msg

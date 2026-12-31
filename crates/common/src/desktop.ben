@@ -1,0 +1,53 @@
+## Desktop integration: file manager reveal and freedesktop trash.
+import dbus
+import bus
+import lib
+import fs
+import datetime
+
+def e err:Display -> String
+  "$err"
+
+## org.freedesktop.FileManager1.ShowItems: show `paths` selected in grove.
+pub def show_items paths:Array[String] -> Result[(), String]
+  if paths.is_empty
+    return Ok ()
+  for p in paths
+    if not p.is_empty
+      _ = dbus.dbus_open_file_in_manager p
+  Ok ()
+
+def _trash_home -> String
+  lib.data_home.join "Trash"
+
+def _unique_name files_dir:String base:String -> String
+  mut name = base
+  mut n: i64 = 1
+  while fs.path_exists "$files_dir/$name"
+    name = "$base.$n"
+    n += 1
+  name
+
+## Moves `path` to the freedesktop home trash, writing .trashinfo metadata.
+pub def trash path:String -> Result[(), String]
+  if path.is_empty
+    return Err "empty path"
+  if not fs.path_exists path
+    return Err "not found: $path"
+  base = fs.basename path
+  if base.is_empty
+    return Err "invalid path: $path"
+  root = _trash_home
+  files_dir = "$root/files"
+  info_dir = "$root/info"
+  r1 = fs.mkdir_p files_dir
+  r2 = fs.mkdir_p info_dir
+  name = _unique_name files_dir base
+  dest = "$files_dir/$name"
+  mv = fs.move_path path dest
+  if mv.is_err
+    return Err "couldn't move $path to the trash"
+  now = (datetime.now_local).format "%Y-%m-%dT%H:%M:%S"
+  info = "[Trash Info]\nPath=$path\nDeletionDate=$now\n"
+  wr = fs.write_text "$info_dir/$name.trashinfo" info
+  Ok ()

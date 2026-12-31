@@ -1,0 +1,257 @@
+## Auto-ported from greeter_info.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import path
+import libc
+import hearth_common.bus as bus
+import hearth_common.passwd as passwd
+import hearth_common
+import zbus.blocking.fdo
+import dbus
+import zbus.names
+from hearth_common import emit
+from hearth_common import env
+from hearth_common import json
+from hearth_common import Value
+
+const NOLOGIN: Array[String] = ["nologin", "false", "shutdown", "halt", "sync"]
+const ICON_DIR: String = "/var/lib/AccountsService/icons"
+pub def main _args:Array[String] -> Result[i32, String]
+  users = users
+  sessions = sessions
+  emit (Dict { "users": users, "sessions": sessions })
+  Ok 0
+
+struct Account
+  real_name: String
+  icon: String
+  hidden: bool
+
+## { name: account } from org.freedesktop.Accounts.
+def accounts_service all:Array[passwd.Entry] -> Dict[String, Account]
+  mut out = Dict {}
+  let Ok(mut conn) = bus.system_timeout (3 * 1000) else
+    return out
+  let Ok(mut mgr) = hearth_common.proxy conn "org.freedesktop.Accounts" "/org/freedesktop/Accounts" "org.freedesktop.Accounts" else
+    return out
+  for p in all.filter (fn (p:passwd.Entry) = usable p)
+    helper = fn () -> Result[Account, String]
+      _pj = (dbus.call_method_json conn.bus_type "org.freedesktop.Accounts" "/org/freedesktop/Accounts" "org.freedesktop.Accounts" "FindUserByName" [json.from_str p.name] 3000)?
+      path: String = (_pj.as_str) ?? "/"
+      props = (((((zbus.blocking.fdo.PropertiesProxy.builder conn).destination "org.freedesktop.Accounts")?).path path)?).build?
+      a = (props.get_all (zbus.names.InterfaceName.from_static_str_unchecked "org.freedesktop.Accounts.User"))?
+      arg_val = do
+        mut k: String = "RealName"
+        ((a.get k).and_then (fn (v) = v.as_str)) ?? ""
+      arg_val_2 = do
+        mut k: String = "IconFile"
+        ((a.get k).and_then (fn (v) = v.as_str)) ?? ""
+      mut cond = do
+        mut k: String = "SystemAccount"
+        ((a.get k).and_then (fn (v) = v.as_bool)) ?? false
+      if not cond
+        cond = do
+          mut k: String = "Locked"
+          ((a.get k).and_then (fn (v) = v.as_bool)) ?? false
+      Ok (Account { real_name: arg_val, icon: arg_val_2, hidden: cond })
+    found = helper ()
+    if let Ok(acc) = found
+      out.insert p.name acc
+  out
+
+def usable p:passwd.Entry -> bool
+  if not ((p.uid >= 1000) and (p.uid < 60000))
+    return false
+  shell = ((Path p.shell).file_name.map (fn (s) = s)) ?? ""
+  (not shell.is_empty) and (not (NOLOGIN.contains shell))
+
+def readable_image path:Path -> bool
+  ((not path.as_os_str.is_empty) and (((fs.metadata path).map (fn (m) = m.is_file and (m.length > 0))) ?? false)) and (hearth_common.access path libc.R_OK)
+
+def users -> Array[json.Json]
+  mut all = passwd.all
+  acc = accounts_service all
+  pics = avatars
+  all.sort_by_key (fn (p) = p.uid)
+  mut res = []
+  for p in all.filter (fn (p) = usable p)
+    a = acc.get p.name
+    if a.is_some_and (fn (a:Account) = a.hidden)
+      continue
+    real = match a.map (fn (a) = a.real_name)
+      Some(mut r) if not r.is_empty -> r
+      _ -> (p.gecos.split ",").next ?? ""
+    mut icon = (a.map (fn (a) = a.icon)) ?? ""
+    if not (readable_image (Path icon))
+      icon = "$ICON_DIR/${p.name}"
+      if not (readable_image (Path icon))
+        icon = if (pics.is_empty) == true then "" else pics[(trunc_i64 (crc32 p.name.bytes)) % pics.length]
+    res.push (Dict { "name": p.name, "realName": real, "icon": icon })
+  res
+
+## zlib's crc32 (the built-in picture for a name must stay the one the
+## Python helper picked).
+def crc32 data:Array[u8] -> u32
+  mut crc = ~0
+  for b in data
+    crc = (crc ^ (trunc_u32 b))
+    for _ in 0..8
+      crc = if ((crc & 1) != 0) == true then ((crc >> 1) ^ 0xEDB88320) else (crc >> 1)
+  not crc
+
+## Files in `dir` matching `*<suffix>` (no hidden ones, like glob), sorted.
+def glob_sorted dir:Path suffix:String -> Array[Path]
+  call_res = (fs.read_dir dir).map fn (d)
+    call_res_2 = d.flatten.filter fn (e)
+      n = e.file_name
+      (not (n.starts_with ".")) and (n.ends_with suffix)
+    call_res_2.map (fn (e) = dir.join e.file_name)
+  mut out: Array[Path] = call_res ?? []
+  out.sort
+  out
+
+def sessions -> Array[json.Json]
+  mut res = []
+  mut seen = Set {}
+  mut _dirs_l17: Array[String] = ((((env "HEARTH_GREETER_SESSIONS") ?? "").split ":").filter (fn (d) = not d.is_empty)).map (fn (_x) = "$_x")
+  if _dirs_l17.is_empty
+    _dirs_l17 = ["/run/current-system/sw/share/wayland-sessions", "/usr/share/wayland-sessions"]
+  for d in _dirs_l17
+    for f in glob_sorted (Path d) ".desktop"
+      file = f.file_name ?? ""
+      sid = file[:file.length - ".desktop".length]
+      if seen.contains sid
+        continue
+      let Ok(mut text) = fs.read_text f else
+        continue
+      let Some(mut e) = desktop_entry text else
+        continue
+      helper = fn (k:String)
+        arg_val = do
+          mut k: String = k
+          e.get k
+        (arg_val ?? "").to_lower == "true"
+      mut cond = do
+        mut k: String = "Hidden"
+        arg_val_2 = do
+          mut k: String = k
+          e.get k
+        (arg_val_2 ?? "").to_lower == "true"
+      if not cond
+        cond = do
+          mut k: String = "NoDisplay"
+          arg_val_3 = do
+            mut k: String = k
+            e.get k
+          (arg_val_3 ?? "").to_lower == "true"
+      if (cond and true)
+        continue
+      arg_val_4 = do
+        mut k: String = "Exec"
+        e.get k
+      ex = (arg_val_4 ?? "").trim
+      if ex.is_empty
+        continue
+      seen.insert sid
+      arg_val_5 = do
+        mut k: String = "DesktopNames"
+        e.get k
+      names: Array[String] = (((arg_val_5 ?? "").split ";").filter (fn (x) = not x.is_empty)).map (fn (_x) = "$_x")
+      arg_val_6 = do
+        mut k: String = "Name"
+        e.get k
+      arg_val_7 = do
+        mut k: String = "Comment"
+        e.get k
+      res.push (Dict { "id": sid, "name": arg_val_6 ?? sid, "comment": arg_val_7 ?? "", "exec": ex, "desktopNames": names })
+  res
+
+## The [Desktop Entry] group the way Python's configparser (strict=False,
+## no interpolation, keys case-kept) reads it: `key=value` or `key: value`,
+## `#`/`;` comment lines, indented lines continue the previous value, the
+## last of a repeated key wins. None when configparser would refuse the file
+## (a key before any group, a line that is no key) or the group is missing.
+def desktop_entry text:String -> Option[Dict[String, String]]
+  mut groups: Dict[String, Dict[String, Array[String]]] = Dict {}
+  mut cur: Option[String] = None
+  mut last_key: Option[String] = None
+  mut key_indent = 0
+  mut error = false
+  text_2 = text
+  prefix_str = "\u{feff}"
+  text_val = (if (text_2.starts_with prefix_str) == true then Some text_2[prefix_str.length:] else None) ?? text
+  for raw in str_lines text_val
+    stripped = raw.trim
+    if (stripped.starts_with "#") or (stripped.starts_with ";")
+      continue
+    indent = raw.length - raw.trim_start.length
+    if stripped.is_empty
+      if let (Some(mut g), Some(mut k)) = (cur, last_key)
+        ((((groups.get_mut g)?).get_mut k)?).push ""
+      continue
+    if let (Some(mut g), Some(mut k)) = (cur, last_key)
+      if indent > key_indent
+        ((((groups.get_mut g)?).get_mut k)?).push stripped
+        continue
+    key_indent = indent
+    if stripped.starts_with "["
+      found_idx = str_rfind stripped "]"
+      if let Some(mut r_end) = (if found_idx >= 0 then Some found_idx else None).filter (fn (e) = e > 1)
+        name = stripped[1:r_end]
+        (groups.entry name).or_default
+        cur = Some name
+        last_key = None
+        continue
+    let Some(mut g) = cur else
+      return None
+    match stripped.find ["=", ":"]
+      Some(0) ->
+        error = true
+        last_key = None
+      Some(mut i) ->
+        key = stripped[:i].trim_end
+        val = stripped[i + 1:].trim
+        ((groups.get_mut g)?).insert key [val]
+        last_key = Some key
+      None ->
+        error = true
+        last_key = None
+  if (error and true)
+    return None
+  rem_key = "Desktop Entry"
+  rem_val = groups.get rem_key
+  _ = groups.remove rem_key
+  g = rem_val?
+  Some (g.map (fn ((a, b)) = (a, (b.join "\n").trim_end)))
+
+## The built-in pictures, in index.json order (else every image there).
+def avatars -> Array[String]
+  let Some(mut d) = env "HEARTH_AVATAR_DIR" else
+    return []
+  d_val = Path d
+  if not d_val.is_dir
+    return []
+  helper = fn () -> Option[Array[Path]]
+    v: json.Json = (json.try_parse ((fs.read_text (d_val.join "index.json")).ok?)).ok?
+    (v.as_array?).map fn (e:json.Json)
+      ((e.get_opt "file")?).as_str.map (fn (f:String) = d_val.join f)
+  from_index = helper
+  helper_2 = fn ()
+    call_res = (fs.read_dir d_val).map fn (r)
+      (r.flatten.filter (fn (e) = not (e.file_name.starts_with "."))).map (fn (e) = d_val.join e.file_name)
+    mut all: Array[Path] = call_res ?? []
+    all.sort
+    all
+  opt_val = from_index ()
+  block_val = do
+    call_res_2 = (fs.read_dir d_val).map fn (r)
+      (r.flatten.filter (fn (e) = not (e.file_name.starts_with "."))).map (fn (e) = d_val.join e.file_name)
+    mut all: Array[Path] = call_res_2 ?? []
+    all.sort
+    all
+  files = opt_val ?? block_val
+  call_res_3 = files.filter fn (f:Path)
+    l = f.to_lower
+    ([".png", ".jpg", ".jpeg", ".webp"].any (fn (x) = l.ends_with x)) and (readable_image f)
+  call_res_3.map (fn (f:Path) = f)
+

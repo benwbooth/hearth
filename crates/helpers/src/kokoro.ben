@@ -1,0 +1,521 @@
+## Auto-ported from kokoro.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import path
+import libc
+import process
+import ureq
+import regex
+import pw_audio
+import hearth_common
+import ort
+from hearth_common import emit
+from hearth_common import json
+from hearth_common import Value
+from regex import Regex
+from pw_audio import Playback
+
+def _ben_fmt_float val:f64 prec:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0.0
+    neg = true
+    v = -v
+  mut scale: f64 = 1.0
+  mut p: i64 = 0
+  while p < prec
+    scale = scale * 10.0
+    p += 1
+  whole = trunc_i64 (math_floor v)
+  iscale = trunc_i64 scale
+  mut frac = trunc_i64 ((v - (whole as f64)) * scale + 0.5)
+  mut w_out = whole
+  if iscale > 0 and frac >= iscale
+    w_out += 1
+    frac -= iscale
+  sgn = if neg == true then "-" else ""
+  if prec <= 0
+    return "$sgn$w_out"
+  mut fs = "$frac"
+  while fs.length < prec
+    fs = "0$fs"
+  "$sgn$w_out.$fs"
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+const RATE: u32 = 24000
+const REPO: String = "onnx-community/Kokoro-82M-v1.0-ONNX"
+## Phoneme tokens per model call (512 with the padding at both ends).
+const MAX_TOKENS: i64 = 510
+## Kokoro-82M v1.0's phoneme vocabulary (its config.json / tokenizer.json).
+const VOCAB: Array[(String, i64)] = [(";", 1), (":", 2), (",", 3), (".", 4), ("!", 5), ("?", 6), ("—", 9), ("…", 10), ("\"", 11), ("(", 12), (")", 13), ("“", 14), ("”", 15), (" ", 16), ("\u{303}", 17), ("ʣ", 18), ("ʥ", 19), ("ʦ", 20), ("ʨ", 21), ("ᵝ", 22), ("ꭧ", 23), ("A", 24), ("I", 25), ("O", 31), ("Q", 33), ("S", 35), ("T", 36), ("W", 39), ("Y", 41), ("ᵊ", 42), ("a", 43), ("b", 44), ("c", 45), ("d", 46), ("e", 47), ("f", 48), ("h", 50), ("i", 51), ("j", 52), ("k", 53), ("l", 54), ("m", 55), ("n", 56), ("o", 57), ("p", 58), ("q", 59), ("r", 60), ("s", 61), ("t", 62), ("u", 63), ("v", 64), ("w", 65), ("x", 66), ("y", 67), ("z", 68), ("ɑ", 69), ("ɐ", 70), ("ɒ", 71), ("æ", 72), ("β", 75), ("ɔ", 76), ("ɕ", 77), ("ç", 78), ("ɖ", 80), ("ð", 81), ("ʤ", 82), ("ə", 83), ("ɚ", 85), ("ɛ", 86), ("ɜ", 87), ("ɟ", 90), ("ɡ", 92), ("ɥ", 99), ("ɨ", 101), ("ɪ", 102), ("ʝ", 103), ("ɯ", 110), ("ɰ", 111), ("ŋ", 112), ("ɳ", 113), ("ɲ", 114), ("ɴ", 115), ("ø", 116), ("ɸ", 118), ("θ", 119), ("œ", 120), ("ɹ", 123), ("ɾ", 125), ("ɻ", 126), ("ʁ", 128), ("ɽ", 129), ("ʂ", 130), ("ʃ", 131), ("ʈ", 132), ("ʧ", 133), ("ʊ", 135), ("ʋ", 136), ("ʌ", 138), ("ɣ", 139), ("ɤ", 140), ("χ", 142), ("ʎ", 143), ("ʒ", 147), ("ʔ", 148), ("ˈ", 156), ("ˌ", 157), ("ː", 158), ("ʰ", 162), ("ʲ", 164), ("↓", 169), ("→", 171), ("↗", 172), ("↘", 173), ("ᵻ", 177)]
+def token c:String -> Option[i64]
+  (VOCAB.find (fn (pair) = pair.0 == c)).map (fn (pair) = pair.1)
+
+## Where text is cut into pieces that are made and played one after another:
+## after a sentence's end (., !, ?, …, : or ; followed by a space) and at
+## line breaks. (Python's `(?<=[.!?…:;])["')\]]*\s+|\n+`; the regex crate
+## has no lookbehind.)
+def split_sentences text:String -> Array[String]
+  AFTER_END: Regex = (Regex.new "^[\"')\\]]*\\s+").unwrap
+  NEWLINES: Regex = (Regex.new r"^\n+").unwrap
+  mut out: Array[String] = []
+  mut start = 0
+  mut prev: Option[String] = None
+  mut i = 0
+  while i < text.length
+    rest = text[i:]
+    m = ((prev.filter (fn (c:String) = ".!?…:;".contains c)).and_then (fn (_) = AFTER_END.find rest)).or_else (fn () = NEWLINES.find rest)
+    if let Some(mut m) = m.filter (fn (m) = m.r_end > 0)
+      out.push "${text[start:i]}"
+      i += m.r_end
+      start = i
+      prev = (_ben_utf8_chars text[:i]).next_back
+      continue
+    c_val = (_ben_utf8_chars rest).next.unwrap
+    prev = Some c_val
+    i += c_val.len_utf8
+  out.push "${text[start:]}"
+  out.filter (fn (s:String) = not s.trim.is_empty)
+
+## espeak-ng's voice for a Kokoro voice's language (its first letter).
+def espeak_lang voice:String -> String
+  match (_ben_utf8_chars voice).next
+    Some("b") -> "en-gb"
+    Some("e") -> "es"
+    Some("f") -> "fr-fr"
+    Some("h") -> "hi"
+    Some("i") -> "it"
+    Some("j") -> "ja"
+    Some("p") -> "pt-br"
+    Some("z") -> "cmn"
+    _ -> "en-us"
+
+const PUNCT: String = ";:,.!?—…\"()“”"
+## Text split at punctuation (kept, it shapes Kokoro's pauses and tone):
+## (words, punctuation after them). A "." or "," between two letters or
+## digits (3.5, 1,000, e.g) stays inside the words.
+def split_punct text:String -> Array[(String, String)]
+  chars: Array[String] = _ben_utf8_chars text
+  mut out = []
+  mut (words, punct) = ("", "")
+  mut i = 0
+  while i < chars.length
+    c = chars[i]
+    if PUNCT.contains c
+      inside = (((i > 0) and chars[i - 1].is_alphanumeric) and ((chars.get (i + 1)).is_some_and (fn (n:String) = n.is_alphanumeric))) and (".,:".contains c)
+      if not inside
+        mut j = i
+        while (j < chars.length) and ((PUNCT.contains chars[j]) or chars[j].is_whitespace)
+          if not chars[j].is_whitespace
+            punct += chars[j]
+          j += 1
+        spaced = (j > i) and chars[j - 1].is_whitespace
+        if spaced and (j < chars.length)
+          punct += " "
+        out.push (words, punct)
+        i = j
+        continue
+    words += c
+    i += 1
+  if (not words.trim.is_empty) or (not punct.is_empty)
+    out.push (words, punct)
+  out
+
+## espeak-ng's IPA for some words (no punctuation): one line, ties as "^".
+def espeak words:String lang:String -> Result[String, String]
+  out = hearth_common.run_timeout (((process.Command.new espeak_bin).args ["-q", "--ipa", "--tie=^", "-v", lang, "--"]).arg words) (10 * 1000)
+  match out
+    Ok(mut o) -> Ok ((libc.bytes_to_string o).split_whitespace.join " ")
+    Err(hearth_common.RunError.Spawn(e)) -> return (Err "espeak-ng: $e")
+    Err(hearth_common.RunError.Timeout) -> return (Err "espeak-ng took too long")
+    _ -> panic "non-exhaustive match"
+
+def espeak_bin -> String
+  (hearth_common.env "HEARTH_ESPEAK") ?? "espeak-ng"
+
+## espeak's IPA -> Kokoro's phonemes (misaki's EspeakFallback: E2M, then
+## the American or British fixes).
+def espeak_to_kokoro ps:String lang:String -> String
+  E2M: Array[(String, String)] = [("ʔˌn\u{329}", "tᵊn"), ("ʔn\u{329}", "tᵊn"), ("a^ɪ", "I"), ("a^ʊ", "W"), ("d^ʒ", "ʤ"), ("e^ɪ", "A"), ("t^ʃ", "ʧ"), ("ɔ^ɪ", "Y"), ("ə^l", "ᵊl"), ("ʔn", "tᵊn"), ("ʲo", "jo"), ("ʲə", "jə"), ("ʔ", "t"), ("e", "A"), ("ʲ", ""), ("ɚ", "əɹ"), ("r", "ɹ"), ("x", "k"), ("ç", "k"), ("ɐ", "ə"), ("ɬ", "l"), ("\u{303}", "")]
+  SYLLABIC: Regex = (Regex.new "(\\S)\u{329}").unwrap
+  english = lang.starts_with "en"
+  mut ps = ps
+  if (english and true)
+    for (mut old, mut new) in E2M
+      ps = ps.replace old new
+    ps = (SYLLABIC.replace_all ps "ᵊ\$1").replace "\u{329}" ""
+    if lang == "en-gb"
+      ps = ((ps.replace "e^ə" "ɛː").replace "iə" "ɪə").replace "ə^ʊ" "Q"
+    else
+      ps = ((((ps.replace "o^ʊ" "O").replace "ɜːɹ" "ɜɹ").replace "ɜː" "ɜɹ").replace "ɪə" "iə").replace "ː" ""
+  ps.replace "^" ""
+
+## A piece of text as Kokoro's phonemes.
+def phonemize text:String lang:String -> Result[String, String]
+  mut out = ""
+  for (mut words, mut punct) in split_punct text
+    if not words.trim.is_empty
+      if (not out.is_empty) and (not (out.ends_with " "))
+        out += " "
+      out += espeak_to_kokoro ((espeak words.trim lang)?) lang
+    out += punct
+  Ok (((_ben_utf8_chars out).filter (fn (c:String) = (token c).is_some)).string.join "").trim
+
+## Phonemes cut into pieces the model takes in one go (at spaces, else anywhere).
+def chunk_phonemes ps:String -> Array[String]
+  chars: Array[String] = _ben_utf8_chars ps
+  mut out: Array[String] = []
+  mut start = 0
+  while (chars.length - start) > MAX_TOKENS
+    r_end = start + MAX_TOKENS
+    mut cut = r_end
+    mut bi = r_end - 1
+    while bi > start
+      if chars[bi] == " "
+        cut = bi
+        break
+      bi -= 1
+    out.push (chars[start:cut].string.join "").trim
+    start = cut
+  out.push (chars[start:].string.join "").trim
+  out.filter (fn (s:String) = not s.is_empty)
+
+## huggingface_hub's cache folder.
+def hf_cache -> Path
+  if let Some(c) = hearth_common.env "HF_HUB_CACHE"
+    return c
+  if let Some(h) = hearth_common.env "HF_HOME"
+    return (Path h).join "hub"
+  hearth_common.cache_home.join "huggingface/hub"
+
+## A file of a Hugging Face model repo, from the cache or downloaded into
+## it (blobs/<etag>, snapshots/<commit>/<file> -> blob, refs/main), the way
+## hf_hub_download lays it out, so other tools find it too.
+pub def hf_file repo:String file:String -> Result[Path, String]
+  formatted = repo.replace "/" "--"
+  root = hf_cache.join "models--$formatted"
+  if let Ok(commit) = fs.read_text (root.join "refs/main")
+    p = ((root.join "snapshots").join commit.trim).join file
+    if p.exists
+      return Ok p
+  if hearth_common.env_flag "HF_HUB_OFFLINE"
+    return (Err "$repo/$file isn't downloaded (HF_HUB_OFFLINE)")
+  url = "https://huggingface.co/$repo/resolve/main/$file"
+  head: ureq.Agent = (((ureq.Agent.config_builder.max_redirects 0).http_status_as_error false).timeout_global (Some (30 * 1000))).build
+  r = ((head.head url).r_header "User-Agent" "hearth-kokoro").call?
+  status = r.status
+  if status < 200 or status >= 400
+    return (Err "$url: HTTP $status")
+  arg_val = r.header "x-repo-commit"
+  mut commit_raw = arg_val ?? ""
+  commit_val = _ben_trim_end_matches (_ben_trim_start_matches commit_raw "\"") "\""
+  if commit_val.is_empty
+    return (Err "$url: no commit in the answer")
+  arg_val_2 = r.header "x-linked-etag"
+  mut etag_raw = arg_val_2 ?? ""
+  if etag_raw.is_empty
+    etag_raw = r.header "etag" ?? ""
+  etag = _ben_trim_end_matches (_ben_trim_start_matches etag_raw "\"") "\""
+  if etag.is_empty
+    return (Err "$url: no etag in the answer")
+  blob = (root.join "blobs").join etag
+  if not blob.exists
+    (fs.mkdir_p (root.join "blobs"))?
+    get: ureq.Agent = (ureq.Agent.config_builder.timeout_connect (Some (30 * 1000))).build
+    mut resp = ((get.get url).r_header "User-Agent" "hearth-kokoro").call?
+    tmp = (root.join "blobs").join "$etag.incomplete"
+    mut f = (fs.File.create tmp)?
+    data_out = (resp.body_mut.read_to_vec)?
+    (f.write_all data_out)?
+    f.sync_all?
+    (fs.rename tmp blob)?
+  snap = ((root.join "snapshots").join commit_val).join file
+  (fs.mkdir_p (Some (snap.parent)).unwrap)?
+  depth = (file.matches "/").length + 2
+  rel = ((Path ("../".string.repeat depth)).join "blobs").join etag
+  fs.remove_file snap
+  (fs.symlink rel snap)?
+  (fs.mkdir_p (root.join "refs"))?
+  (fs.write_text (root.join "refs/main") commit_val)?
+  Ok snap
+
+struct Kokoro
+  session: ort.Session
+  voices: Dict[String, Array[f32]]
+  _env: ort.Environment
+
+def ort_library -> String
+  call_res = (hearth_common.env "ORT_DYLIB_PATH").or_else fn ()
+    (env.get "HEARTH_ONNXRUNTIME").map (fn (_s) = "$_s")
+  call_res ?? "libonnxruntime.so"
+
+impl Kokoro
+  def load -> Result[Kokoro, String]
+    name = (hearth_common.env "HEARTH_KOKORO_MODEL") ?? "model"
+    model = (hf_file REPO "onnx/$name.onnx")?
+    mut env_b = (ort.init_from ort_library)?
+    env_b = env_b.with_name "hearth-kokoro"
+    env = (env_b.build)?
+    call_res = (hearth_common.env "HEARTH_KOKORO_THREADS").and_then fn (s)
+      parsed = s.parse[i64]
+      (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+    threads = call_res ?? 6
+    mut sb = (ort.Session.builder env)?
+    sb = (sb.with_intra_threads threads)?
+    sess = (sb.commit_from_file "${model}")?
+    Ok (Kokoro { session: sess, voices: Dict {}, _env: env })
+
+  ## A voice's style vectors (510 x 256: one per phoneme count).
+  def voice inout self voice:String -> Result[Array[f32], String]
+    if not (self.voices.contains_key voice)
+      mut cond = voice.is_empty
+      if not cond
+        call_res = (_ben_utf8_chars voice).all fn (c:String)
+          ch = c
+          ((((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 48) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 57)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 65) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 90)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 97) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 122))) or (c == "_")
+        cond = (not call_res)
+      if (cond and true)
+        return (Err "unknown voice $voice")
+      path = (hf_file REPO "voices/$voice.bin")?
+      bytes = (fs.read_bytes path)?
+      v: Array[f32] = (bytes.chunks_exact 4).map (fn (b) = f32.from_le_bytes [b[0], b[1], b[2], b[3]])
+      if (v.length < 256) or ((v.length % 256) != 0)
+        return (Err "voice $voice is damaged")
+      self.voices.insert voice v
+    Ok self.voices[voice]
+
+  ## One piece of phonemes -> samples (24 kHz mono float).
+  def synth inout self ps:String voice:String speed:f32 -> Result[Array[f32], String]
+    mut ids: Array[i64] = [0]
+    ids.extend ((_ben_utf8_chars ps).filter_map token)
+    ids.push 0
+    n = ids.length - 2
+    pack = (self.voice voice)?
+    rows = pack.length / 256
+    lhs_val = 1
+    min_val = if (n > lhs_val) == true then (n - lhs_val) else 0
+    min_val_2 = rows - 1
+    row = if (min_val < min_val_2) == true then min_val else min_val_2
+    style = pack[row * 256:(row + 1) * 256].to_vec
+    audio = (self.session.run_kokoro ids style speed)?
+    Ok audio
+
+  ## Text -> the pieces of audio, one at a time (f returns false to stop).
+  def speak inout self text:String voice:String speed:f32 f_in:fn (Array[f32]) -> bool -> Result[(), String]
+    mut f = f_in
+    lang = espeak_lang voice
+    for sentence in split_sentences text
+      ps = (phonemize sentence lang)?
+      for piece in chunk_phonemes ps
+        audio = (self.synth piece voice speed)?
+        if not (f audio)
+          return Ok ()
+    Ok ()
+
+
+def to_i16 audio:Array[f32] -> Array[i16]
+  audio.map (fn (x:f32) = trunc_i16 ((if (x < -1.0) == true then -1.0 else (if (x > 1.0) == true then 1.0 else x)) * 32767.0))
+
+def to_s16 audio:Array[f32] -> Array[u8]
+  audio.flat_map fn (x:f32)
+    leb_val = (trunc_i16 ((if (x < -1.0) == true then -1.0 else (if (x > 1.0) == true then 1.0 else x)) * 32767.0))
+    [trunc_u8 (leb_val & 255), trunc_u8 ((leb_val >> 8) & 255), trunc_u8 ((leb_val >> 16) & 255), trunc_u8 ((leb_val >> 24) & 255)]
+
+def wav samples:Array[u8] -> Array[u8]
+  mut h = []
+  len = trunc_u32 samples.length
+  h.extend_from_slice [82, 73, 70, 70]
+  leb_val = (36 + len)
+  h.extend_from_slice [trunc_u8 (leb_val & 255), trunc_u8 ((leb_val >> 8) & 255), trunc_u8 ((leb_val >> 16) & 255), trunc_u8 ((leb_val >> 24) & 255)]
+  h.extend_from_slice [87, 65, 86, 69, 102, 109, 116, 32]
+  leb_val_2 = 16
+  h.extend_from_slice [trunc_u8 (leb_val_2 & 255), trunc_u8 ((leb_val_2 >> 8) & 255), trunc_u8 ((leb_val_2 >> 16) & 255), trunc_u8 ((leb_val_2 >> 24) & 255)]
+  leb_val_3 = 1
+  h.extend_from_slice [trunc_u8 (leb_val_3 & 255), trunc_u8 ((leb_val_3 >> 8) & 255), trunc_u8 ((leb_val_3 >> 16) & 255), trunc_u8 ((leb_val_3 >> 24) & 255)]
+  leb_val_4 = 1
+  h.extend_from_slice [trunc_u8 (leb_val_4 & 255), trunc_u8 ((leb_val_4 >> 8) & 255), trunc_u8 ((leb_val_4 >> 16) & 255), trunc_u8 ((leb_val_4 >> 24) & 255)]
+  leb_val_5 = RATE
+  h.extend_from_slice [trunc_u8 (leb_val_5 & 255), trunc_u8 ((leb_val_5 >> 8) & 255), trunc_u8 ((leb_val_5 >> 16) & 255), trunc_u8 ((leb_val_5 >> 24) & 255)]
+  leb_val_6 = (RATE * 2)
+  h.extend_from_slice [trunc_u8 (leb_val_6 & 255), trunc_u8 ((leb_val_6 >> 8) & 255), trunc_u8 ((leb_val_6 >> 16) & 255), trunc_u8 ((leb_val_6 >> 24) & 255)]
+  leb_val_7 = 2
+  h.extend_from_slice [trunc_u8 (leb_val_7 & 255), trunc_u8 ((leb_val_7 >> 8) & 255), trunc_u8 ((leb_val_7 >> 16) & 255), trunc_u8 ((leb_val_7 >> 24) & 255)]
+  leb_val_8 = 16
+  h.extend_from_slice [trunc_u8 (leb_val_8 & 255), trunc_u8 ((leb_val_8 >> 8) & 255), trunc_u8 ((leb_val_8 >> 16) & 255), trunc_u8 ((leb_val_8 >> 24) & 255)]
+  h.extend_from_slice [100, 97, 116, 97]
+  leb_val_9 = len
+  h.extend_from_slice [trunc_u8 (leb_val_9 & 255), trunc_u8 ((leb_val_9 >> 8) & 255), trunc_u8 ((leb_val_9 >> 16) & 255), trunc_u8 ((leb_val_9 >> 24) & 255)]
+  h.extend_from_slice samples
+  h
+
+## Bumped by every stop or new reply: playback of an older one ends.
+struct Current
+  generation: u64
+
+type Shared = Mutex[Current]
+def lock s:Shared -> Current
+  s.with_lock (fn (c:Current) = c)
+
+def emit_py v:json.Json -> ()
+  emit v
+
+def stop cur:Shared -> ()
+  mut g = cur.raw_lock
+  g.generation += 1
+  cur.raw_store g
+  cur.unlock
+
+def reader cur:Shared jobs:Channel[(u64, json.Json)] -> ()
+  while true
+    mut line = ""
+    r_val = fs.stdin.read_line line
+    if r_val.is_err
+      break
+    if (r_val.unwrap) <= 0
+      break
+    let Ok(mut req) = json.try_parse line else
+      continue
+    if ((req.get "cmd").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some "stop")
+      stop cur
+    elif ((req.get "text").and_then (fn (_jv:json.Json) = _jv.as_str)).is_some_and (fn (t:String) = not t.is_empty)
+      stop cur
+      generation = (lock cur).generation
+      if (jobs.send (generation, req)) == true then Ok () else Err "closed"
+  process.exit 0
+
+def speed_of req:json.Json -> f32
+  match req.get_opt "speed"
+    Some(v) ->
+      if let Some(n) = v.as_f64
+        if n != 0.0
+          return trunc_f32 n
+      if let Some(st) = v.as_str
+        if let Some(parsed) = st.trim.parse[f32]
+          if parsed != 0.0
+            return parsed
+      1.0
+    None -> 1.0
+
+def play_one inout k:Kokoro cur:Shared generation:u64 req:json.Json -> Result[(), String]
+  text = req["text"].as_str ?? ""
+  voice = (((req.get_opt "voice").and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (s:String) = not s.is_empty)) ?? "af_heart"
+  stale = fn () = (lock cur).generation != generation
+  mut play = (Playback.open RATE "Assistant")?
+  mut started = false
+  res = k.speak text voice (speed_of req) fn (audio)
+    arg_val = do
+      (lock cur).generation != generation
+    if (arg_val and true)
+      return false
+    if not started
+      started = true
+      emit_py (Dict { "type": "start" })
+    play.write (to_i16 audio)
+  play.finish stale
+  res
+
+def serve -> Result[i32, String]
+  cur: Shared = Mutex.new (Current { generation: 0 })
+  chan = make_chan[(u64, json.Json)] 0
+  (tx, rx) = (chan, chan)
+  spawn (fn () = reader cur tx)
+  mut k = do
+    call_res = Kokoro.load.and_then fn (k_in:Kokoro)
+      mut k = k_in
+      (k.voice "af_heart")?
+      Ok k
+    match call_res
+      Ok(k) -> k
+      Err(e) ->
+        eprint "hearth-kokoro: $e"
+        rto_val = rx.recv_timeout 100
+        if (if (rto_val.is_some) == true then Ok (rto_val.unwrap) else Err "timeout").is_ok
+          emit_py (Dict { "type": "error", "message": "$e" })
+        return Ok 1
+        ()
+  emit_py (Dict { "type": "ready" })
+  while let Some((mut generation, mut req)) = rx.recv
+    if let Err(e) = play_one k cur generation req
+      emit_py (Dict { "type": "error", "message": "$e" })
+    latest_val = do
+      mut c = lock cur
+      latest = c.generation == generation
+      latest
+    if (latest_val and true)
+      emit_py (Dict { "type": "done" })
+  Ok 0
+
+def to_wav args:Array[String] -> Result[i32, String]
+  mut out = None
+  mut voice = "af_heart"
+  mut speed: f32 = 1.0
+  mut text = []
+  mut it = args
+  while let Some(a) = it.next
+    match a
+      "--wav" ->
+        out = it.next
+      "--voice" ->
+        voice = it.next ?? voice
+      "--speed" ->
+        call_res = it.next.and_then fn (s:String)
+          parsed = s.parse[f32]
+          (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+        speed = call_res ?? 1.0
+      _ ->
+        text.push a
+  mut out = (if (out.is_some) == true then Ok (out.unwrap) else Err "usage: hearth-kokoro --wav OUT.wav [--voice V] [--speed S] TEXT")?
+  mut k = Kokoro.load?
+  mut pcm = []
+  call_res_2 = k.speak (text.join " ") voice speed fn (a)
+    pcm.extend (to_s16 a)
+    true
+  call_res_2?
+  (fs.write_bytes out (wav pcm))?
+  eprint "$out: ${_ben_fmt_float ((((trunc_i64 pcm.length) as f64) / 2.0) / ((trunc_i64 RATE) as f64)) 2} s"
+  Ok 0
+
+pub def main args:Array[String] -> Result[i32, String]
+  if args.any (fn (a:String) = a == "--wav")
+    return to_wav args[1:]
+  if args.any (fn (a:String) = a == "--phonemes")
+    text: Array[String] = (args[1:].filter (fn (a) = a != "--phonemes")).map (fn (_x) = _x)
+    for s in split_sentences (text.join " ")
+      formatted = (phonemize s "en-us")?
+      print "$formatted"
+    return Ok 0
+  serve
+

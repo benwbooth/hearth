@@ -1,0 +1,861 @@
+## Auto-ported from sysinfo.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import env
+import path
+import libc
+import process
+import ffi
+import net
+import regex
+import hearth_common
+import hearth_common.arbor
+import hearth_common.hwids
+import hearth_common.bus
+import zvariant
+import pw_audio
+from hearth_common import emit
+from hearth_common import json
+from hearth_common import Value
+from regex import Regex
+from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
+
+def _ben_fmt_float val:f64 prec:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0.0
+    neg = true
+    v = -v
+  mut scale: f64 = 1.0
+  mut p: i64 = 0
+  while p < prec
+    scale = scale * 10.0
+    p += 1
+  whole = trunc_i64 (math_floor v)
+  iscale = trunc_i64 scale
+  mut frac = trunc_i64 ((v - (whole as f64)) * scale + 0.5)
+  mut w_out = whole
+  if iscale > 0 and frac >= iscale
+    w_out += 1
+    frac -= iscale
+  sgn = if neg == true then "-" else ""
+  if prec <= 0
+    return "$sgn$w_out"
+  mut fs = "$frac"
+  while fs.length < prec
+    fs = "0$fs"
+  "$sgn$w_out.$fs"
+def _ben_fmt_dec val:i64 width:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0
+    neg = true
+    v = -v
+  mut s = "$v"
+  target_w = if neg == true then (width - 1) else width
+  while s.length < target_w
+    s = "0$s"
+  if neg
+    return "-$s"
+  s
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def read path:String -> String
+  ((fs.read_text path).map (fn (s) = s.trim)) ?? ""
+
+def re p:String -> Regex
+  (Regex.new p).expect "regex"
+
+def isdigit s:String -> bool
+  (not s.is_empty) and (s.bytes.all (fn (b) = (b >= 48) and (b <= 57)))
+
+## Python's round(x) (ties to even), as an integer.
+def round_int x:f64 -> i64
+  trunc_i64 x.round_ties_even
+
+## Python's round(x, n): the correctly rounded decimal.
+def round_to x:f64 n:i64 -> f64
+  parsed = "${_ben_fmt_float x (n as i64)}".parse[f64]
+  (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error") ?? x
+
+## 1536 -> "2 KB", 1.5e9 (step 1000) -> "1.5 GB".
+def human n:f64 unit:String step:f64 -> String
+  mut n = n
+  for u in ["", "K", "M", "G", "T", "P"]
+    if (n < step) or (u == "P")
+      return if ((u.is_empty or (u == "K")) or (n >= 100.0)) == true then "${_ben_fmt_float n 0} $u$unit" else "${_ben_fmt_float n 1} $u$unit"
+    n /= step
+  panic "unreachable"
+
+struct Uname
+  release: String
+  machine: String
+
+def uname -> Uname
+  mut rel = ""
+  mut mach = ""
+  unsafe
+    h = ffi.dlopen ""
+    fn_u = ffi.dlsym h "uname"
+    if fn_u != 0
+      buf = ffi.alloc 512
+      if buf != 0
+        ffi.memset buf 0 512
+        rc = libc.c_i32 (ffi.call1 fn_u buf)
+        if rc == 0
+          rel = ffi.read_cstr (buf + 130)
+          mach = ffi.read_cstr (buf + 260)
+        ffi.free buf
+  Uname { release: rel, machine: mach }
+
+def hostname -> String
+  libc.gethostname
+
+def machine -> json.Json
+  dmi = "/sys/class/dmi/id/"
+  vendor = read "${dmi}sys_vendor"
+  product = read "${dmi}product_name"
+  formatted = read "${dmi}board_vendor"
+  formatted_2 = read "${dmi}board_name"
+  board = "$formatted $formatted_2"
+  junk = re r"(?i)to be filled|default string|system product name|not specified|^o\.e\.m"
+  mut name = ([vendor, product].filter (fn (x) = (not x.is_empty) and (not (junk.is_match x)))).join " "
+  if name.is_empty
+    name = board.trim
+  Dict { "hostname": hostname, "model": if (name.is_empty) == true then "PC" else name, "board": board.trim, "chassis": read "${dmi}chassis_type" }
+
+def cpu_count -> i64
+  max_val = libc.sysconf libc._SC_NPROCESSORS_ONLN
+  max_val_2 = 0
+  trunc_i64 (if (max_val > max_val_2) == true then max_val else max_val_2)
+
+def cpu u:Uname -> json.Json
+  info = read "/proc/cpuinfo"
+  call_res = ((str_lines info).find (fn (l:String) = l.starts_with "model name")).and_then fn (l:String)
+    split_src = l
+    delim = ":"
+    split_idx = str_index_of split_src delim
+    if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+  model = (call_res.map (fn (pair) = pair.1.trim)) ?? ""
+  model_val = (re r"\(R\)|\(TM\)|CPU @.*| \d+-Core Processor|Processor").replace_all model ""
+  model_val_2 = ((re r"\s+").replace_all model_val " ").trim
+  threads = cpu_count
+  mut cores_seen: Array[String] = []
+  mut cur_phys = ""
+  for l in str_lines info
+    if l.starts_with "physical id"
+      parts = l.split ":"
+      if parts.length > 1
+        cur_phys = parts[1].trim
+    elif l.starts_with "core id"
+      parts = l.split ":"
+      if parts.length > 1
+        key = "$cur_phys:${parts[1].trim}"
+        if not cores_seen.contains key
+          cores_seen.push key
+  cores = if cores_seen.is_empty then threads else cores_seen.length
+  mhz = read "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"
+  ghz = do
+    if isdigit mhz
+      parsed = mhz.parse[f64]
+      ((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").map (fn (k) = json.empty_obj (round_to (k / 1.0e6) 1))) ?? json.null_val
+    else
+      json.null_val
+  Dict { "model": model_val_2, "cores": cores, "threads": threads, "maxGHz": ghz, "arch": u.machine }
+
+## PCI devices from sysfs: (slot as lspci shows it, class, vendor, device ids).
+def pci_devices -> Array[(String, String, String, String)]
+  mut v: Array[(String, String, String, String)] = (fs.read_dir "/sys/bus/pci/devices").flatten.flatten.map fn (e)
+    p = e.path
+    slot = _ben_trim_start_matches e.file_name "0000:"
+    arg_val = do
+      mut f: String = "class"
+      read (p.join f)
+    arg_val_2 = do
+      mut f: String = "vendor"
+      read (p.join f)
+    arg_val_3 = do
+      mut f: String = "device"
+      read (p.join f)
+    (slot, arg_val, arg_val_2, arg_val_3)
+  v.sort
+  v
+
+def gpus vk:Array[json.Json] db:hwids.PciDb -> Array[json.Json]
+  mut out: Array[json.Json] = []
+  for (mut slot, mut r_class, mut vid, mut did) in pci_devices
+    if not ((_ben_trim_start_matches r_class "0x").starts_with "03")
+      continue
+    vendor = db.vendor vid
+    dev = db.device vid did
+    name = (((re r"\[(.+)\]").captures dev).map (fn (c) = c[1])) ?? dev
+    vendor_val = ((vendor.replace "Advanced Micro Devices, Inc. [AMD/ATI]" "AMD").replace "NVIDIA Corporation" "NVIDIA").replace "Intel Corporation" "Intel"
+    mut vram: i64 = 0
+    for card_ent in (fs.read_dir "/sys/class/drm").flatten.flatten
+      card = card_ent.file_name
+      if (card.contains "-") or (not (card.starts_with "card"))
+        continue
+      dev_path = ((fs.canonicalize "/sys/class/drm/$card/device").map (fn (p) = p)) ?? "/sys/class/drm/$card/device"
+      if (dev_path.ends_with slot) or (dev_path.ends_with "0000:$slot")
+        v = read "/sys/class/drm/$card/device/mem_info_vram_total"
+        vram = do
+          if isdigit v
+            parsed = v.parse[i64]
+            (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error") ?? 0
+          else
+            0
+    out.push (Dict { "name": "$vendor_val $name", "slot": slot, "vram": vram, "vramText": if (vram != 0) == true then (human ((trunc_i64 vram) as f64) "B" 1024.0) else "", "integrated": (0 < vram) and (vram < (4 << 30)) })
+  call_res = out.any fn (g:json.Json)
+    arg_val = do
+      mut g: json.Json = g
+      g["name"].as_str ?? ""
+    arg_val.contains "/"
+  if (call_res and true)
+    paren = re r"\s*\(.*\)$"
+    mut vks: Array[String] = []
+    for gdata in vk
+      if let Some(dn) = gdata.get_opt "deviceName"
+        if let Some(nm) = dn.as_str
+          vks.push (paren.replace nm.trim "")
+    for found_idx in 0..out.length
+      name = do
+        mut g: json.Json = out[found_idx]
+        out[found_idx]["name"].as_str ?? ""
+      if not (name.contains "/")
+        continue
+      first = (name.split "/").next ?? ""
+      words: Array[String] = first.split_whitespace
+      lhs_val = words.length
+      lhs_val_2 = 2
+      tail = words[if (lhs_val > lhs_val_2) == true then (lhs_val - lhs_val_2) else 0:].join " "
+      mut hit_opt: Option[String] = None
+      for vk_name in vks
+        if not words.is_empty and vk_name.contains tail
+          hit_opt = Some vk_name
+          break
+      if let Some(h) = hit_opt
+        branch_val = do
+          if ((h.starts_with "AMD") or (h.starts_with "NVIDIA")) or (h.starts_with "Intel")
+            h
+          else
+            formatted = (name.split " ").next ?? ""
+            "$formatted $h"
+        out[found_idx]["name"] = json.empty_obj branch_val
+  out.sort_by_key (fn (g) = (g["integrated"].as_bool ?? false, -(g["vram"].as_i64 ?? 0)))
+  out
+
+def memory -> json.Json
+  mut total = 0
+  mut avail = 0
+  mut swap = 0
+  for l in str_lines (read "/proc/meminfo")
+    f: Array[String] = l.split_whitespace
+    call_res = ((f.get 1).filter (fn (v:String) = isdigit v)).and_then fn (v:String)
+      parsed = v.parse[i64]
+      (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+    let Some(mut v) = call_res else
+      continue
+    match (l.split ":").next ?? ""
+      "MemTotal" ->
+        total = v * 1024
+      "MemAvailable" ->
+        avail = v * 1024
+      "SwapTotal" ->
+        swap = v * 1024
+      _ ->
+        ()
+  Dict { "total": total, "installed": installed total, "installedText": "${(installed total) >> 30} GB", "available": avail, "swap": swap }
+
+## The kernel and firmware keep some: installed RAM is the next common
+## module total (61.9 GB visible = 64 GB installed).
+def installed total:i64 -> i64
+  gib = ((trunc_i64 total) as f64) / ((trunc_i64 (1 << 30)) as f64)
+  SIZES: Array[i64] = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048]
+  ((SIZES.find (fn (g) = ((trunc_i64 g) as f64) >= (gib * 0.999))) ?? (((trunc_i32 gib) as i64) + 1)) << 30
+
+def storage -> Array[json.Json]
+  mut seen = Set {}
+  mut out = []
+  for m in hearth_common.mounts ["tmpfs", "devtmpfs", "efivarfs", "overlay", "squashfs", "fuse.portal"]
+    f = [m.source, m.fstype, "", "", "", m.target]
+    if not (f[0].starts_with "/dev/")
+      continue
+    if (seen.contains f[0]) or (["/nix/store", "/boot", "/efi"].any (fn (p) = f[5].starts_with p))
+      continue
+    seen.insert f[0]
+    (size, used, free) = (trunc_i64 m.size, trunc_i64 m.used, trunc_i64 m.avail)
+    if size < (1 << 30)
+      continue
+    base = (f[5].rsplit "/").next ?? ""
+    label = do
+      if f[5] == "/"
+        "System"
+      elif base.is_empty
+        f[5]
+      else
+        base
+    out.push (Dict { "device": f[0], "fstype": f[1], "size": size, "used": used, "free": free, "mount": f[5], "label": label, "sizeText": human ((trunc_i64 size) as f64) "B" 1000.0, "freeText": human ((trunc_i64 free) as f64) "B" 1000.0 })
+  out
+
+def os_info u:Uname -> json.Json
+  mut rel: Dict[String, String] = Dict {}
+  for l in str_lines (read "/etc/os-release")
+    split_src = l
+    delim = "="
+    split_idx = str_index_of split_src delim
+    if let Some((mut k, mut v)) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+      rel.insert k (_ben_trim_end_matches (_ben_trim_start_matches v "\"") "\"")
+  helper = fn (k:String, d:String)
+    (rel.get k) ?? d
+  arbor = (hearth_common.arbor.request (json.empty_obj "Version") (4 * 1000)).ok.and_then (fn (v:json.Json) = v.as_str) ?? ""
+  uptime = read "/proc/uptime"
+  call_res = uptime.split_whitespace.next.and_then fn (s)
+    parsed = s.parse[f64]
+    (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+  uptime_val = (trunc_i32 (call_res ?? 0.0)) as i64
+  arg_val = do
+    mut k: String = "NAME"
+    mut d: String = "Linux"
+    (rel.get k) ?? d
+  arg_val_2 = do
+    mut k: String = "PRETTY_NAME"
+    mut d: String = ""
+    (rel.get k) ?? d
+  arg_val_3 = do
+    mut k: String = "VERSION_ID"
+    mut d: String = ""
+    (rel.get k) ?? d
+  arg_val_4 = do
+    mut k: String = "VERSION_CODENAME"
+    mut d: String = ""
+    (rel.get k) ?? d
+  arg_val_5 = do
+    mut k: String = "VERSION"
+    mut d: String = ""
+    (rel.get k) ?? d
+  Dict { "name": arg_val, "pretty": arg_val_2, "version": arg_val_3, "codename": arg_val_4, "nixos": nixos_version arg_val_5, "kernel": u.release, "arbor": arbor.replace "arbor " "", "hearth": (env.var "HEARTH_VERSION") ?? "development checkout", "uptime": uptime_val }
+
+## Python truthiness of a JSON value.
+def truthy v:json.Json -> bool
+  if v.is_null
+    return false
+  if let Some(b) = v.as_bool
+    return b
+  if let Some(f) = v.as_f64
+    return f != 0.0
+  if let Some(t) = v.as_str
+    return not t.is_empty
+  if let Some(a) = v.as_array
+    return not a.is_empty
+  if let Some(o) = v.as_object
+    return not o.is_empty
+  true
+
+def displays_from data:json.Json -> Array[json.Json]
+  mut out = []
+  let Some(mut data) = data.as_object else
+    return out
+  entries = data
+  for key in entries.keys
+    mut name = key
+    mut o = entries[key]
+    let Some(mut o) = o.as_object else
+      continue
+    modes = (((o.get "modes").filter (fn (m) = truthy m)).and_then (fn (m) = m.as_array)) ?? []
+    mode = ((o.get "current_mode").and_then (fn (c) = c.as_u64)).and_then (fn (c) = modes.get (trunc_i64 c))
+    empty = Dict {}
+    logical = ((o.get "logical").filter (fn (l) = truthy l)) ?? empty
+    size = (((o.get "physical_size").filter (fn (s) = truthy s)).and_then (fn (s) = s.as_array)) ?? []
+    w = ((size.get 0).and_then (fn (v) = v.as_f64)) ?? 0.0
+    h = ((size.get 1).and_then (fn (v) = v.as_f64)) ?? 0.0
+    inches = if (w != 0.0) == true then (json.empty_obj (round_int ((math_sqrt ((w * w) + (h * h))) / 25.4))) else json.null_val
+    helper = fn (k:String)
+      (mode.and_then (fn (m:json.Json) = m.get_opt k)) ?? (json.empty_obj 0)
+    m = helper
+    refresh = (((mode.and_then (fn (m:json.Json) = m.get_opt "refresh_rate")).and_then (fn (r:json.Json) = r.as_f64)).map (fn (r:f64) = round_int (r / 1000.0))) ?? 0
+    arg_val = do
+      mut k: String = "width"
+      (mode.and_then (fn (m:json.Json) = m.get_opt k)) ?? (json.empty_obj 0)
+    arg_val_2 = do
+      mut k: String = "height"
+      (mode.and_then (fn (m:json.Json) = m.get_opt k)) ?? (json.empty_obj 0)
+    out.push (Dict { "name": name, "make": (o.get "make") ?? "", "model": (o.get "model") ?? "", "width": arg_val, "height": arg_val_2, "refresh": refresh, "scale": (logical.get "scale") ?? json.null_val, "inches": inches })
+  out
+
+def displays -> Array[json.Json]
+  data = (hearth_common.arbor.request (json.empty_obj "Outputs") (4 * 1000)).ok ?? json.empty_obj
+  displays_from data
+
+def pci db:hwids.PciDb -> Array[json.Json]
+  pci_devices.map (fn (pair) = Dict { "slot": pair.0, "class": db.r_class pair.1, "vendor": db.vendor pair.2, "device": db.device pair.2 pair.3 })
+
+## USB devices from sysfs, named from usb.ids (else the device's own
+## strings), root hubs left out: what lsusb listed.
+def usb -> Array[json.Json]
+  mut rows: Array[(u32, u32, json.Json)] = []
+  for e in (fs.read_dir "/sys/bus/usb/devices").flatten.flatten
+    p = e.path
+    r = fn (f:String) = read (p.join f)
+    arg_val = do
+      mut f: String = "idVendor"
+      read (p.join f)
+    arg_val_2 = do
+      mut f: String = "idProduct"
+      read (p.join f)
+    (vid, pid) = (arg_val, arg_val_2)
+    if vid.is_empty or (vid == "1d6b")
+      continue
+    arg_val_3 = do
+      mut f: String = "busnum"
+      read (p.join f)
+    parsed = arg_val_3.parse[u32]
+    arg_val_4 = do
+      mut f: String = "devnum"
+      read (p.join f)
+    parsed_2 = arg_val_4.parse[u32]
+    (bus, dev) = ((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error") ?? 0, (if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error") ?? 0)
+    (vn, pn) = hearth_common.hwids.usb_names vid pid
+    branch_val = do
+      if vn.is_empty
+        do
+          mut f: String = "manufacturer"
+          read (p.join f)
+      else
+        vn
+    branch_val_2 = do
+      if pn.is_empty
+        do
+          mut f: String = "product"
+          read (p.join f)
+      else
+        pn
+    mut (vn, pn) = (branch_val, branch_val_2)
+    name = "$vn $pn".trim
+    rows.push (bus, dev, Dict { "bus": "${_ben_fmt_dec (bus as i64) 3}", "device": "${_ben_fmt_dec (dev as i64) 3}", "id": "$vid:$pid", "name": if (name.is_empty) == true then "Unknown device" else name })
+  rows.sort_by_key (fn (r) = (r.0, r.1))
+  rows.map (fn (r:(u32, u32, json.Json)) = r.2)
+
+def inputs_from text:String -> Array[json.Json]
+  mut out = []
+  mut name: Option[String] = None
+  for line in str_lines text
+    text_2 = line
+    prefix_str = "N: Name="
+    if let Some(mut n) = if (text_2.starts_with prefix_str) == true then Some text_2[prefix_str.length:] else None
+      name = Some (_ben_trim_end_matches (_ben_trim_start_matches n "\"") "\"")
+    else
+      text_3 = line
+      prefix_str_2 = "H: Handlers="
+      if let (Some(mut h), Some(mut n)) = (if (text_3.starts_with prefix_str_2) == true then Some text_3[prefix_str_2.length:] else None, name)
+        kind = do
+          if (h.contains "kbd") and (not (h.contains "mouse"))
+            "Keyboard"
+          elif h.contains "mouse"
+            "Mouse / touchpad"
+          else
+            ""
+        if (not kind.is_empty) and (not n.is_empty)
+          out.push (Dict { "name": n, "kind": kind })
+        if not n.is_empty
+          name = None
+  out
+
+## NetworkManager's devices: interface -> (type as nmcli says it, connection).
+def nm_devices -> Dict[String, (String, String)]
+  mut out: Dict[String, (String, String)] = Dict {}
+  match hearth_common.bus.system
+    Err(_) -> return out
+    Ok conn -> ()
+  NM: String = "org.freedesktop.NetworkManager"
+  mut mgr: dbus.ZbusProxy = dbus.ZbusProxy { bus_type: 1, dest: NM, path: "/org/freedesktop/NetworkManager", iface: NM }
+  mut devs: Array[json.Json] = []
+  match mgr.call_json "GetDevices" []
+    Ok(v) ->
+      if let Some(a) = v.as_array
+        devs = a
+    Err(_) -> return out
+  for d_j in devs
+    mut d = ""
+    if let Some(ds) = d_j.as_str
+      d = ds
+    else
+      d = "$d_j"
+    if not d.starts_with "/"
+      continue
+    mut p = dbus.ZbusProxy { bus_type: 1, dest: NM, path: d, iface: "org.freedesktop.NetworkManager.Device" }
+    mut iface = ""
+    match p.get_property_json_val "Interface"
+      Ok(v) -> iface = v.as_str ?? ""
+      Err(_) -> ()
+    mut dtype: i64 = 0
+    match p.get_property_json_val "DeviceType"
+      Ok(v) ->
+        if let Some(n) = v.as_i64
+          dtype = n
+      Err(_) -> ()
+    mut ty = ""
+    if dtype == 1
+      ty = "ethernet"
+    elif dtype == 2
+      ty = "wifi"
+    elif dtype == 5
+      ty = "bt"
+    elif dtype == 8
+      ty = "modem"
+    elif dtype == 11
+      ty = "vlan"
+    elif dtype == 13
+      ty = "bridge"
+    elif dtype == 14
+      ty = "loopback"
+    elif dtype == 16
+      ty = "tun"
+    elif dtype == 20
+      ty = "veth"
+    elif dtype == 22
+      ty = "wireguard"
+    elif dtype == 29
+      ty = "wifi-p2p"
+    elif dtype == 32
+      ty = "loopback"
+    mut ac = "/"
+    match p.get_property_json_val "ActiveConnection"
+      Ok(v) ->
+        if let Some(x) = v.as_str
+          ac = x
+      Err(_) -> ()
+    mut id = ""
+    if ac != "/"
+      mut a = dbus.ZbusProxy { bus_type: 1, dest: NM, path: ac, iface: "org.freedesktop.NetworkManager.Connection.Active" }
+      match a.get_property_json_val "Id"
+        Ok(v) -> id = v.as_str ?? ""
+        Err(_) -> ()
+    out.insert iface (ty, id)
+  out
+
+def _run_out prog:String args:Array[String] -> Option[String]
+  mut cmd = process.Command.new prog
+  cmd.args args
+  cmd.env "LC_ALL" "C"
+  cmd.stdin 2
+  cmd.stdout 1
+  cmd.stderr 2
+  mut child = match cmd.spawn
+    Ok(c) -> c
+    Err(_) -> return None
+  mut out = ""
+  if let Some(p) = child.stdout.take
+    mut pipe = p
+    _ = pipe.read_to_string out
+  _ = child.wait
+  Some out
+
+## Interfaces with their MAC, state and global addresses, typed by
+## NetworkManager: what `ip -j addr` + nmcli gave.
+def network -> Array[json.Json]
+  nm = nm_devices
+  mut addrs: Dict[String, Array[String]] = Dict {}
+  mut names: Array[String] = []
+  if let Some(text) = _run_out "ip" ["-j", "addr"]
+    if let Ok(parsed) = json.try_parse text
+      if let Some(ifaces) = parsed.as_array
+        for item in ifaces
+          mut ifname = item["ifname"].as_str ?? ""
+          if ifname.is_empty
+            continue
+          if not names.contains ifname
+            names.push ifname
+          if let Some(ai) = item["addr_info"].as_array
+            for a in ai
+              fam = a["family"].as_str ?? ""
+              local = a["local"].as_str ?? ""
+              plen = a["prefixlen"].as_i64 ?? 0
+              if fam != "inet" and fam != "inet6"
+                continue
+              if ifname == "lo" or local.starts_with "127." or local == "::1"
+                continue
+              if fam == "inet6" and (local.starts_with "fe80:" or local.starts_with "fe8" or local.starts_with "fe9" or local.starts_with "fea" or local.starts_with "feb")
+                continue
+              (addrs.entry ifname).or_default.push "$local/$plen"
+  mut out: Array[json.Json] = []
+  for name in names
+    if (name == "lo") or (["veth", "br-", "docker", "virbr"].any (fn (p) = name.starts_with p))
+      continue
+    n = nm.get name
+    arg_val = do
+      mut f: String = "address"
+      read "/sys/class/net/$name/$f"
+    arg_val_2 = do
+      mut f: String = "operstate"
+      read "/sys/class/net/$name/$f"
+    out.push (json.empty_obj (Dict { "name": name, "mac": arg_val, "state": arg_val_2.to_upper, "type": (n.map (fn (n:(String, String)) = n.0)) ?? "", "connection": (n.map (fn (n) = n.1)) ?? "", "addresses": (addrs.get name) ?? [] }))
+  out
+
+def audio -> json.Json
+  let Ok((mut outs, mut ins)) = pw_audio.devices else
+    return Dict { "outputs": [], "inputs": [] }
+  helper = fn (v:Array[Device])
+    v.map fn (d:Device)
+      Dict { "name": d.name, "default": d.default, "volume": d.volume.map (fn (x) = round_int (x * 100.0)), "muted": d.muted }
+  arg_val = do
+    mut v: Array[Device] = outs
+    v.map fn (d:Device)
+      Dict { "name": d.name, "default": d.default, "volume": d.volume.map (fn (x) = round_int (x * 100.0)), "muted": d.muted }
+  arg_val_2 = do
+    mut v: Array[Device] = ins
+    v.map fn (d:Device)
+      Dict { "name": d.name, "default": d.default, "volume": d.volume.map (fn (x) = round_int (x * 100.0)), "muted": d.muted }
+  Dict { "outputs": arg_val, "inputs": arg_val_2 }
+
+## The Vulkan devices (llvmpipe left out): deviceName, driverName,
+## driverInfo, apiVersion, from libvulkan in process.
+def vulkan -> Array[json.Json]
+  _dirs_l122 = (env.var "XDG_DATA_DIRS") ?? ""
+  if not (_dirs_l122.contains "/run/opengl-driver/share")
+    formatted = if (_dirs_l122.is_empty) == true then "/run/current-system/sw/share" else _dirs_l122
+    env.set_var "XDG_DATA_DIRS" "/run/opengl-driver/share:$formatted"
+  mut out: Array[json.Json] = []
+  unsafe
+    mut h: i64 = 0
+    if let Some(lp) = env.get "HEARTH_VULKAN_LOADER"
+      h = ffi.dlopen lp
+    if h == 0
+      h = ffi.dlopen "libvulkan.so.1"
+    if h == 0
+      h = ffi.dlopen "libvulkan.so"
+    if h == 0
+      return []
+    fn_create = ffi.dlsym h "vkCreateInstance"
+    fn_destroy = ffi.dlsym h "vkDestroyInstance"
+    fn_gipa = ffi.dlsym h "vkGetInstanceProcAddr"
+    if fn_create == 0 or fn_gipa == 0
+      return []
+    app = ffi.alloc 128
+    ci = ffi.alloc 256
+    inst_box = ffi.alloc 8
+    if app == 0 or ci == 0 or inst_box == 0
+      if app != 0
+        ffi.free app
+      if ci != 0
+        ffi.free ci
+      if inst_box != 0
+        ffi.free inst_box
+      return []
+    ffi.memset app 0 128
+    ffi.memset ci 0 256
+    ffi.memset inst_box 0 8
+    # VkApplicationInfo: sType 1, apiVersion 1.1 = 0x00401000
+    ffi.write_i32 app 0 1
+    ffi.write_i32 app 44 4198400
+    # VkInstanceCreateInfo: sType 1, pApplicationInfo
+    ffi.write_i32 ci 0 1
+    ffi.write_i64 ci 24 app
+    rc = libc.c_i32 (ffi.call3 fn_create ci 0 inst_box)
+    inst = ffi.read_i64 inst_box 0
+    if rc != 0 or inst == 0
+      ffi.free app
+      ffi.free ci
+      ffi.free inst_box
+      return []
+    c_enum = ffi.cstr "vkEnumeratePhysicalDevices"
+    fn_enum = ffi.call2 fn_gipa inst c_enum
+    ffi.free c_enum
+    c_props = ffi.cstr "vkGetPhysicalDeviceProperties2"
+    fn_props = ffi.call2 fn_gipa inst c_props
+    ffi.free c_props
+    if fn_enum != 0 and fn_props != 0
+      cnt_box = ffi.alloc 8
+      if cnt_box != 0
+        ffi.write_i32 cnt_box 0 0
+        _ = libc.c_i32 (ffi.call3 fn_enum inst cnt_box 0)
+        count = ffi.read_i32 cnt_box 0
+        if count > 0
+          devs = ffi.alloc (count * 8)
+          if devs != 0
+            ffi.memset devs 0 (count * 8)
+            _ = libc.c_i32 (ffi.call3 fn_enum inst cnt_box devs)
+            mut di = 0
+            while di < count
+              pd = ffi.read_i64 devs (di * 8)
+              drv = ffi.alloc 1024
+              p2 = ffi.alloc 4096
+              if drv != 0 and p2 != 0
+                ffi.memset drv 0 1024
+                ffi.memset p2 0 4096
+                # VkPhysicalDeviceDriverProperties
+                ffi.write_i32 drv 0 1000196000
+                # VkPhysicalDeviceProperties2
+                ffi.write_i32 p2 0 1000059001
+                ffi.write_i64 p2 8 drv
+                _ = ffi.call2 fn_props pd p2
+                api_v = ffi.read_i32 p2 16
+                name_ptr = p2 + 16 + 20
+                name = ffi.read_cstr name_ptr
+                if not name.contains "llvmpipe"
+                  dname = ffi.read_cstr (drv + 20)
+                  dinfo = ffi.read_cstr (drv + 276)
+                  major = (api_v >> 22) & 1023
+                  minor = (api_v >> 12) & 1023
+                  patch = api_v & 4095
+                  out.push (json.empty_obj (Dict { "deviceName": name, "driverName": dname, "driverInfo": dinfo, "apiVersion": "$major.$minor.$patch" }))
+              if drv != 0
+                ffi.free drv
+              if p2 != 0
+                ffi.free p2
+              di += 1
+            ffi.free devs
+        ffi.free cnt_box
+    if fn_destroy != 0
+      _ = ffi.call2 fn_destroy inst 0
+    ffi.free app
+    ffi.free ci
+    ffi.free inst_box
+  out
+
+def firmware -> json.Json
+  mut secure = json.null_val
+  vars = "/sys/firmware/efi/efivars"
+  mut sb_opt: Option[String] = None
+  if let Ok(entries) = fs.read_dir vars
+    for er in entries
+      if let Ok(e) = er
+        if e.file_name.starts_with "SecureBoot-"
+          sb_opt = Some e.file_name
+          break
+  if let Some(sb) = sb_opt
+    if let Ok(b) = fs.read_bytes "$vars/$sb"
+      if let Some(last) = b.last
+        secure = json.empty_obj (last == 1)
+  arg_val = do
+    mut f: String = "bios_vendor"
+    read "/sys/class/dmi/id/$f"
+  arg_val_2 = do
+    mut f: String = "bios_version"
+    read "/sys/class/dmi/id/$f"
+  arg_val_3 = do
+    mut f: String = "bios_date"
+    read "/sys/class/dmi/id/$f"
+  arg_val_4 = do
+    mut f: String = "board_vendor"
+    read "/sys/class/dmi/id/$f"
+  arg_val_5 = do
+    mut f: String = "board_name"
+    read "/sys/class/dmi/id/$f"
+  arg_val_6 = do
+    mut f: String = "board_version"
+    read "/sys/class/dmi/id/$f"
+  Dict { "biosVendor": arg_val, "biosVersion": arg_val_2, "biosDate": arg_val_3, "board": "$arg_val_4 $arg_val_5".trim, "boardVersion": arg_val_6, "boot": if ((Path "/sys/firmware/efi").is_dir) == true then "UEFI" else "BIOS (legacy)", "secureBoot": secure }
+
+def energy -> Array[json.Json]
+  base = "/sys/class/power_supply"
+  mut names: Array[String] = (fs.read_dir base).flatten.flatten.map (fn (e) = e.file_name)
+  names.sort
+  mut out = []
+  for name in names
+    p = "$base/$name"
+    helper = fn (a:String, b:String)
+      if a.is_empty
+        do
+          mut f: String = b
+          read "$p/$f"
+      else
+        a
+    arg_val = do
+      mut f: String = "type"
+      read "$p/$f"
+    match arg_val
+      "Battery" ->
+        arg_val_2 = do
+          mut f: String = "energy_full"
+          read "$p/$f"
+        full = do
+          mut a: String = arg_val_2
+          mut b: String = "charge_full"
+          if a.is_empty
+            do
+              mut f: String = b
+              read "$p/$f"
+          else
+            a
+        arg_val_3 = do
+          mut f: String = "energy_full_design"
+          read "$p/$f"
+        design = do
+          mut a: String = arg_val_3
+          mut b: String = "charge_full_design"
+          if a.is_empty
+            do
+              mut f: String = b
+              read "$p/$f"
+          else
+            a
+        health = do
+          parsed = full.parse[f64]
+          parsed_2 = design.parse[f64]
+          match (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error", if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error")
+            (Ok(mut f), Ok(mut d)) if (isdigit full) and (isdigit design) and d != 0.0 -> json.empty_obj (round_int ((100.0 * f) / d))
+            _ -> json.null_val
+        arg_val_4 = do
+          mut f: String = "status"
+          read "$p/$f"
+        arg_val_5 = do
+          mut f: String = "capacity"
+          read "$p/$f"
+        arg_val_6 = do
+          mut f: String = "cycle_count"
+          read "$p/$f"
+        arg_val_7 = do
+          mut f: String = "model_name"
+          read "$p/$f"
+        out.push (Dict { "name": name, "kind": "Battery", "status": arg_val_4, "capacity": arg_val_5, "health": health, "cycles": arg_val_6, "model": arg_val_7 })
+      "Mains" ->
+        arg_val_8 = do
+          mut f: String = "online"
+          read "$p/$f"
+        out.push (Dict { "name": name, "kind": "Power adapter", "online": arg_val_8 == "1" })
+      _ ->
+        ()
+  out
+
+pub def main args:Array[String] -> Result[i32, String]
+  full = (args.skip 1).any (fn (a) = a == "--full")
+  t0 = os_monotonic_ms
+  u = uname
+  vk_data = vulkan
+  pci_db = hearth_common.hwids.PciDb.load
+  mut info = Dict { "machine": machine, "cpu": cpu u, "gpus": gpus vk_data pci_db, "memory": memory, "storage": storage, "os": os_info u, "displays": displays }
+  if (full and true)
+    extra = Dict { "pci": pci pci_db, "usb": usb, "inputs": inputs_from (read "/proc/bus/input/devices"), "audio": audio, "network": network, "firmware": firmware, "energy": energy, "graphics": vk_data }
+    entries = extra.as_object ?? Dict {}
+    for key in entries.keys
+      mut k = key
+      mut v = entries[key]
+      info[k] = v
+  info["seconds"] = json.empty_obj (round_to (((trunc_i64 (os_monotonic_ms - t0)) as f64) / 1000.0) 2)
+  emit info
+  Ok 0
+
+## What `nixos-version` prints: the system's version file plus the
+## codename os-release has in parentheses ("26.11.2026... (Zokor)").
+def nixos_version os_version:String -> String
+  v = (read "/run/current-system/nixos-version").trim
+  if v.is_empty
+    return v
+  match os_version.find "("
+    Some(i) ->
+      "$v ${os_version[i:]}"
+    None ->
+      v
+

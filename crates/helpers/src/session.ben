@@ -1,0 +1,167 @@
+## Auto-ported from session.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import env
+import path
+import libc
+import sync
+import process
+import hearth_common
+import hearth_common.procs
+import hearth_common.systemd
+import hearth_common.systemd.login
+import hearth_common.arbor
+import hearth_common.passwd
+
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def dry -> bool
+  ((env.var "HEARTH_SESSION_DRYRUN").map (fn (v:String) = v == "1")) ?? false
+
+## Runs the command in place of this process (bash's `exec`); with
+## HEARTH_SESSION_DRYRUN=1 only says what it would run.
+def run cmd:Array[String] -> i32
+  if (dry and true)
+    line = cmd.join " "
+    eprint "hearth-session: dry run: $line"
+    if let Ok(msg) = Ok "hearth-session: dry run: $line"
+      libc.syslog (libc.LOG_USER | libc.LOG_NOTICE) "%s" msg
+    return 0
+  exec cmd
+
+def exec cmd:Array[String] -> i32
+  e = ((process.Command.new cmd[0]).args cmd[1:]).exec
+  eprint "hearth-session: exec: ${cmd[0]}: $e"
+  if e.kind == "NotFound"
+    127
+  else
+    126
+
+def quiet cmd:Array[String] -> bool
+  ((((((process.Command.new cmd[0]).args cmd[1:]).stdin 2).stdout 2).stderr 2).status.map (fn (s) = s.success)) ?? false
+
+## share/hearth: the folder above the helpers'.
+def here -> Path
+  call_res = hearth_common.helpers_dir.or_else fn ()
+    env.current_exe.ok.and_then fn (e)
+      (Some (e.parent)).map (fn (p) = p.to_path_buf)
+  call_res_2 = call_res.and_then fn (d)
+    (Some (d.parent)).map (fn (p) = p.to_path_buf)
+  call_res_2 ?? (Path "/")
+
+## wlogout's margins centring five bw x bh buttons (gap apart) on a w x h
+## screen: (left/right, top/bottom).
+def margins w:i64 h:i64 -> (i64, i64)
+  (bw, bh, gap) = (200, 220, 20)
+  max_val = ((w - (5 * bw)) - (4 * gap)) / 2
+  max_val_2 = 0
+  max_val_3 = (h - bh) / 2
+  max_val_4 = 0
+  (if (max_val > max_val_2) == true then max_val else max_val_2, if (max_val_3 > max_val_4) == true then max_val_3 else max_val_4)
+
+pub def main args:Array[String] -> Result[i32, String]
+  helper = fn (i:i64)
+    ((args.get i).map (fn (_x) = _x)) ?? ""
+  mut cond = (args.length > 1)
+  if cond
+    arg_val = do
+      mut i: i64 = 1
+      ((args.get i).map (fn (_x) = _x)) ?? ""
+    cond = (not arg_val.is_empty)
+  action = do
+    mut cond_2 = (args.length > 1)
+    if cond_2
+      arg_val_2 = do
+        mut i: i64 = 1
+        ((args.get i).map (fn (_x) = _x)) ?? ""
+      cond_2 = (not arg_val_2.is_empty)
+    if (cond_2 and true)
+      do
+        mut i: i64 = 1
+        ((args.get i).map (fn (_x) = _x)) ?? ""
+    else
+      "menu"
+  match_val = match action
+    "lock" ->
+      arg_val_3 = do
+        mut i: i64 = 2
+        ((args.get i).map (fn (_x) = _x)) ?? ""
+      why_val = do
+        arg_val_4 = do
+          mut i: i64 = 2
+          ((args.get i).map (fn (_x) = _x)) ?? ""
+        if arg_val_4.is_empty
+          "manual"
+        else
+          do
+            mut i: i64 = 2
+            ((args.get i).map (fn (_x) = _x)) ?? ""
+      if (dry and true)
+        mut cmd = ["hearth-ipc", "call", "lock", "lock", why_val]
+        arg_val_5 = do
+          mut i: i64 = 3
+          ((args.get i).map (fn (_x) = _x)) ?? ""
+        cmd.extend arg_val_5.split_whitespace
+        run cmd
+        return Ok 0
+      if quiet ["hearth-ipc", "call", "lock", "lock", why_val]
+        arg_val_6 = do
+          mut i: i64 = 3
+          ((args.get i).map (fn (_x) = _x)) ?? ""
+        if arg_val_6 == "--wait"
+          for _ in 0..30
+            secure = (((((process.Command.new "hearth-ipc").args ["call", "lock", "isSecure"]).stdin 2).stderr 2).output.map (fn (o) = (_ben_trim_end_matches o.stdout "\n") == "true")) ?? false
+            if (secure and true)
+              return Ok 0
+            sync.sleep_ms 100
+        return Ok 0
+      eprint "hearth-session: hearth didn't answer, locking with hyprlock"
+      if (not (hearth_common.procs.by_name "hyprlock").is_empty) == true then 0 else (exec ["hyprlock"])
+    mut what if (what == "suspend") or (what == "hibernate") or (what == "reboot") or (what == "poweroff") ->
+      if (dry and true)
+        run ["power", what]
+        return Ok 0
+      match hearth_common.systemd.login.power what
+        Ok(()) -> 0
+        Err(e) ->
+          eprint "hearth-session: $what: $e"
+          1
+        _ -> panic "non-exhaustive match"
+    "logout" ->
+      if (dry and true)
+        run ["arbor", "quit", "--skip-confirmation"]
+      else
+        match hearth_common.arbor.action "Quit" (Dict { "skip_confirmation": true })
+          Ok(()) -> 0
+          Err(e) ->
+            eprint "hearth-session: logout: $e"
+            1
+          _ -> panic "non-exhaustive match"
+    "menu" ->
+      uid = "${hearth_common.passwd.uid}"
+      uid
+      open = not (hearth_common.procs.by_name "wlogout").is_empty
+      if (open and true)
+        return Ok 0
+      (w, h) = arbor_focused_size ?? (1920, 1080)
+      (lr, tb) = margins w h
+      here = here
+      mut (lr, tb) = ("$lr", "$tb")
+      layout = (here.join "wlogout/layout").to_string
+      css = (here.join "wlogout/style.css").to_string
+      exec ["wlogout", "-l", layout, "-C", css, "-b", "5", "-c", "20", "-L", lr, "-R", lr, "-T", tb, "-B", tb, "-n"]
+    _ ->
+      eprint "usage: hearth-session lock|suspend|hibernate|reboot|poweroff|logout|menu"
+      2
+  Ok match_val
+
+## The focused output's logical size, from arbor's socket.
+def arbor_focused_size -> Option[(i64, i64)]
+  o = (hearth_common.arbor.request "FocusedOutput" (2 * 1000)).ok?
+  l = (o.get "logical")?
+  Some (((l.get "width")?).as_i64?, ((l.get "height")?).as_i64?)
+

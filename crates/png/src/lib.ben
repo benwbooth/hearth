@@ -1,0 +1,277 @@
+## Native PNG encoding/decoding via libpng simplified API (FFI), real zlib streams.
+import env
+import fs
+import libc
+import ffi
+
+pub enum ColorType
+  Grayscale
+  GrayscaleAlpha
+  Rgb
+  Rgba
+  Indexed
+
+pub enum BitDepth
+  One
+  Two
+  Four
+  Eight
+  Sixteen
+
+pub enum Compression
+  Fast
+  Default
+  Best
+
+pub struct Transformations
+  bits: i64 = 0
+
+impl Transformations
+  pub def EXPAND -> i64 = 16
+  pub def STRIP_16 -> i64 = 32
+  pub def IDENTITY -> i64 = 0
+  pub def ALPHA -> i64 = 8
+
+pub struct Encoder
+  out: fs.File
+  width: u32
+  height: u32
+  color: ColorType = ColorType.Rgba
+  depth: BitDepth = BitDepth.Eight
+  comp: Compression = Compression.Default
+
+pub struct Writer
+  out: fs.File
+  width: u32
+  height: u32
+  color: ColorType
+
+impl Encoder
+  pub def new writer:fs.File width:u32 height:u32 -> Encoder
+    Encoder { out: writer, width, height }
+
+  pub def set_color inout self c:ColorType -> ()
+    self.color = c
+
+  pub def set_depth inout self d:BitDepth -> ()
+    self.depth = d
+
+  pub def set_compression inout self c:Compression -> ()
+    self.comp = c
+
+  pub def write_header self -> Result[Writer, String]
+    Ok (Writer { out: self.out, width: self.width, height: self.height, color: self.color })
+
+def _png_sym lib:i64 name:String -> i64
+  unsafe
+    ffi.dlsym lib name
+
+def _png_probe_store root:String -> i64
+  mut lib: i64 = 0
+  if fs.path_exists root
+    if let Ok(ents) = fs.read_dir root
+      for ent in ents
+        if lib != 0
+          break
+        if let Ok(e) = ent
+          nm = e.entry_name
+          if nm.contains "-libpng" or nm.starts_with "libpng"
+            p1 = "$root/$nm/lib/libpng16.so.16"
+            p2 = "$root/$nm/lib/libpng16.so"
+            unsafe
+              if fs.path_exists p1
+                lib = ffi.dlopen p1
+              elif fs.path_exists p2
+                lib = ffi.dlopen p2
+  lib
+
+def _png_is_benos_env -> bool
+  not (env.get "BENOS_SESSION" ?? "").is_empty or not (fs.path_exists "/run/current-system/sw/lib")
+
+def _png_dlopen -> i64
+  benos_env = _png_is_benos_env
+  mut lib: i64 = 0
+  unsafe
+    lib = ffi.dlopen "libpng16.so.16"
+    if benos_env
+      if lib == 0
+        lib = ffi.dlopen "/ben/profiles/system/sw/lib/libpng16.so.16"
+      if lib == 0
+        lib = ffi.dlopen "/ben/profiles/system/sw/lib/libpng16.so"
+    if lib == 0
+      lib = ffi.dlopen "/run/current-system/sw/lib/libpng16.so.16"
+    if lib == 0
+      lib = ffi.dlopen "/run/current-system/sw/lib/libpng16.so"
+    if lib == 0
+      lib = ffi.dlopen "libpng16.so"
+  if lib == 0 and benos_env
+    lib = _png_probe_store "/ben/store"
+  if lib == 0
+    lib = _png_probe_store "/nix/store"
+  lib
+
+def _format_of c:ColorType -> i64
+  match c
+    ColorType.Grayscale -> 0
+    ColorType.GrayscaleAlpha -> 1
+    ColorType.Rgb -> 2
+    ColorType.Rgba -> 6
+    ColorType.Indexed -> 2
+
+def _channels_of c:ColorType -> i64
+  match c
+    ColorType.Grayscale -> 1
+    ColorType.GrayscaleAlpha -> 2
+    ColorType.Rgb -> 3
+    ColorType.Rgba -> 4
+    ColorType.Indexed -> 3
+
+impl Writer
+  pub def write_image_data self data:Array[u8] -> Result[(), String]
+    lib = _png_dlopen
+    if lib == 0
+      return Err "libpng16 unavailable"
+    mut png_bytes: Array[u8] = []
+    unsafe
+      fn_w = _png_sym lib "png_image_write_to_memory"
+      if fn_w == 0
+        return Err "libpng png_image_write_to_memory missing"
+      st = ffi.alloc 128
+      if st == 0
+        return Err "out of memory"
+      ffi.memset st 0 128
+      ffi.write_i32 st 8 1
+      ffi.write_i32 st 12 self.width
+      ffi.write_i32 st 16 self.height
+      ffi.write_i32 st 20 (_format_of self.color)
+      ch = _channels_of self.color
+      stride = (trunc_i64 self.width) * ch
+      dp = libc.bytes_to_ptr data
+      szp = ffi.alloc 8
+      ffi.write_i64 szp 0 64
+      rc0 = ffi.sext_i32 (ffi.call7 fn_w st 0 szp 1 dp stride 0)
+      if rc0 == 0
+        msg = ffi.read_cstr (st + 36)
+        ffi.free szp
+        if dp != 0
+          ffi.free dp
+        ffi.free st
+        return Err "libpng encode failed: $msg"
+      need = ffi.read_i64 szp 0
+      outp = ffi.alloc need
+      ffi.write_i64 szp 0 need
+      rc = ffi.sext_i32 (ffi.call7 fn_w st outp szp 1 dp stride 0)
+      if rc != 0
+        actual = ffi.read_i64 szp 0
+        png_bytes = libc.ptr_to_bytes outp actual
+      ffi.free outp
+      ffi.free szp
+      if dp != 0
+        ffi.free dp
+      ffi.free st
+    if png_bytes.is_empty
+      return Err "libpng encode failed"
+    if (self.out.write_all png_bytes).is_err
+      return Err "writing PNG failed"
+    Ok ()
+
+pub struct OutputInfo
+  width: u32
+  height: u32
+  color_type: ColorType
+  line_size: i64
+
+pub struct Reader
+  data: Array[u8]
+  width: u32
+  height: u32
+
+impl Reader
+  pub def output_buffer_size self -> Option[i64]
+    Some ((trunc_i64 self.width) * (trunc_i64 self.height) * 4)
+
+  pub def next_frame inout self inout buf:Array[u8] -> Result[OutputInfo, String]
+    lib = _png_dlopen
+    if lib == 0
+      return Err "libpng16 unavailable"
+    if self.data.is_empty
+      return Err "empty PNG"
+    mut ok = false
+    unsafe
+      fn_b = _png_sym lib "png_image_begin_read_from_memory"
+      fn_f = _png_sym lib "png_image_finish_read"
+      fn_free = _png_sym lib "png_image_free"
+      if fn_b == 0 or fn_f == 0
+        return Err "libpng symbols missing"
+      st = ffi.alloc 128
+      if st == 0
+        return Err "out of memory"
+      ffi.memset st 0 128
+      ffi.write_i32 st 8 1
+      sp = libc.bytes_to_ptr self.data
+      rc_b = ffi.sext_i32 (ffi.call3 fn_b st sp self.data.length)
+      if rc_b != 0
+        ffi.write_i32 st 20 6
+        n = (trunc_i64 self.width) * (trunc_i64 self.height) * 4
+        dst = ffi.alloc n
+        if dst != 0
+          rc_f = ffi.sext_i32 (ffi.call5 fn_f st 0 dst ((trunc_i64 self.width) * 4) 0)
+          if rc_f != 0
+            got = libc.ptr_to_bytes dst n
+            mut i: i64 = 0
+            while i < n and i < buf.length
+              buf[i] = got[i]
+              i += 1
+            ok = true
+          ffi.free dst
+      if sp != 0
+        ffi.free sp
+      if fn_free != 0
+        _ = ffi.call1 fn_free st
+      ffi.free st
+    if not ok
+      return Err "PNG decode failed"
+    Ok (OutputInfo { width: self.width, height: self.height, color_type: ColorType.Rgba, line_size: (trunc_i64 self.width) * 4 })
+
+pub struct Decoder
+  path: String
+
+impl Decoder
+  pub def new source:String -> Decoder
+    Decoder { path: source }
+
+  pub def set_transformations inout self _t:i64 -> ()
+    ()
+
+  pub def read_info self -> Result[Reader, String]
+    data = (fs.read_bytes self.path)?
+    lib = _png_dlopen
+    if lib == 0
+      return Err "libpng16 unavailable"
+    mut w: u32 = 0
+    mut h: u32 = 0
+    mut ok = false
+    unsafe
+      fn_b = _png_sym lib "png_image_begin_read_from_memory"
+      fn_free = _png_sym lib "png_image_free"
+      if fn_b == 0
+        return Err "libpng symbols missing"
+      st = ffi.alloc 128
+      if st == 0
+        return Err "out of memory"
+      ffi.memset st 0 128
+      ffi.write_i32 st 8 1
+      sp = libc.bytes_to_ptr data
+      if sp != 0
+        rc = ffi.sext_i32 (ffi.call3 fn_b st sp data.length)
+        if rc != 0
+          w = (ffi.read_u32 st 12) as u32
+          h = (ffi.read_u32 st 16) as u32
+          ok = true
+        if fn_free != 0
+          _ = ffi.call1 fn_free st
+        ffi.free sp
+      ffi.free st
+    if not ok
+      return Err "not a PNG: ${self.path}"
+    Ok (Reader { data: data, width: w, height: h })

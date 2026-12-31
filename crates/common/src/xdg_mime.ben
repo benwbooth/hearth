@@ -1,0 +1,145 @@
+## Native shared-mime-info compatible MIME detection for Hearth's helper crates.
+import fs
+import env
+
+pub struct Mime
+  raw: String
+
+impl Mime
+  pub def from_str s:String -> Result[Mime, String]
+    t = s.trim.to_lower
+    if not t.contains "/"
+      return Err "invalid mime type: $s"
+    Ok Mime { raw: t }
+
+  pub def to_str self -> String = self.raw
+  pub def as_str self -> String = self.raw
+
+def _mime_data_file name:String -> String
+  mut dirs: Array[String] = []
+  if let Some(de) = env.get "XDG_DATA_DIRS"
+    if not de.is_empty
+      for d in de.split ":"
+        if not d.trim.is_empty
+          dirs.push d.trim
+  if let Some(hd) = env.get "XDG_DATA_HOME"
+    if not hd.is_empty
+      dirs.push hd
+  dirs.push "/home/ben/.local/share"
+  dirs.push "/run/current-system/sw/share"
+  dirs.push "/usr/local/share"
+  dirs.push "/usr/share"
+  mut out = ""
+  for dd in dirs
+    p = "$dd/mime/$name"
+    if fs.path_exists p
+      if let Ok(t) = fs.read_to_string p
+        out += t
+        out += "\n"
+  out
+
+pub struct MimeGuess
+  mtype: String
+
+impl MimeGuess
+  pub def mime_type self -> Mime
+    Mime { raw: self.mtype }
+
+pub struct MimeGuessBuilder
+  fname: String
+  bytes: Array[u8]
+
+impl MimeGuessBuilder
+  pub def file_name self path:String -> MimeGuessBuilder
+    MimeGuessBuilder { fname: path, bytes: self.bytes }
+
+  pub def data self data:Array[u8] -> MimeGuessBuilder
+    MimeGuessBuilder { fname: self.fname, bytes: data }
+
+  def _guess_by_globs self name:String -> String
+    low = name.to_lower
+    txt = _mime_data_file "globs2"
+    mut best_mime = ""
+    mut best_weight: i64 = -1
+    for ln in txt.split "\n"
+      t = ln.trim
+      if t.is_empty or t.starts_with "#"
+        continue
+      p1 = t.index_of ":"
+      if p1 <= 0
+        continue
+      rest = t[(p1 + 1):]
+      p2rel = rest.index_of ":"
+      if p2rel <= 0
+        continue
+      w = (t[0:p1].trim).parse[i64] ?? 50
+      mt = rest[0:p2rel].trim
+      glob = rest[(p2rel + 1):].to_lower
+      if mt.is_empty or glob.is_empty
+        continue
+      mut hit = false
+      if glob == low
+        hit = true
+      elif glob.starts_with "*."
+        hit = low.ends_with glob[1:]
+      elif glob.starts_with "*. "
+        hit = false
+      if hit and w > best_weight
+        best_weight = w
+        best_mime = mt
+    best_mime
+
+  def _sniff self bytes:Array[u8] -> String
+    if bytes.is_empty
+      return "application/x-zerosize"
+    # PNG 89 50 4E 47
+    if bytes.length >= 8 and bytes[0] == 137 and bytes[1] == 80 and bytes[2] == 78 and bytes[3] == 71
+      return "image/png"
+    # JPEG FF D8 FF
+    if bytes.length >= 3 and bytes[0] == 255 and bytes[1] == 216 and bytes[2] == 255
+      return "image/jpeg"
+    # GIF87a / GIF89a
+    if bytes.length >= 6 and bytes[0] == 71 and bytes[1] == 73 and bytes[2] == 70
+      return "image/gif"
+    # PDF %PDF
+    if bytes.length >= 4 and bytes[0] == 37 and bytes[1] == 80 and bytes[2] == 68 and bytes[3] == 70
+      return "application/pdf"
+    for b in bytes
+      if b == 0
+        return "application/octet-stream"
+    "text/plain"
+
+  pub def guess self -> MimeGuess
+    name = self.fname
+    mut mt = ""
+    if not name.is_empty
+      mt = self._guess_by_globs name
+    if mt.is_empty
+      mt = self._sniff self.bytes
+    MimeGuess { mtype: mt }
+
+pub struct SharedMimeInfo
+  version: i64 = 1
+
+impl SharedMimeInfo
+  pub def new -> SharedMimeInfo
+    SharedMimeInfo { version: 1 }
+
+  pub def guess_mime_type self -> MimeGuessBuilder
+    MimeGuessBuilder { fname: "", bytes: [] }
+
+  pub def get_parents self m:Mime -> Option[Array[Mime]]
+    txt = _mime_data_file "subclasses"
+    mut out: Array[Mime] = []
+    for ln in txt.split "\n"
+      t = ln.trim
+      if t.is_empty or t.starts_with "#"
+        continue
+      sp = t.index_of " "
+      if sp <= 0
+        continue
+      child = t[0:sp]
+      parent = t[(sp + 1):].trim
+      if child == m.raw and not parent.is_empty
+        out.push Mime { raw: parent }
+    Some out

@@ -1,0 +1,17 @@
+## Auto-ported from indexer.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import process
+import hearth_common
+
+pub def main _args:Array[String] -> Result[i32, String]
+  match (((process.Command.new "hearth-search").arg "--write-config").stdout 2).status
+    Ok(mut s) if s.success -> ()
+    Ok(mut s) -> return Ok (s.code ?? 1)
+    Err(e) ->
+      eprint "hearth-indexer: hearth-search: $e"
+      return Ok 127
+  conf = (hearth_common.env "RECOLL_CONFDIR") ?? (hearth_common.config_home.join "hearth/recoll")
+  delay = (hearth_common.env "HEARTH_INDEX_DELAY") ?? "60"
+  e = ((process.Command.new "recollindex").args ["-c", conf, "-m", "-D", "-x", "-w", delay]).exec
+  eprint "hearth-indexer: recollindex: $e"
+  Ok (if (e.kind == "NotFound") == true then 127 else 126)
+

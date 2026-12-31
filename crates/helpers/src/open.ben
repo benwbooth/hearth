@@ -1,0 +1,62 @@
+## Auto-ported from open.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import env
+import libc
+import process
+import hearth_common
+import hearth_common.apps
+
+## The hearth hearth's dev loop builds from the checkout, when there is one
+## (hearth-launch hands over the same way): its copy, without a rebuild.
+## `tool` is the wrapper's name in its bin/ (hearth-open, hearth-launch);
+## `flag` the variable that marks the handed-over run. Returns only when
+## there is nothing to hand over to.
+pub def hand_over tool:String flag:String args:Array[String] -> ()
+  if (hearth_common.env flag).is_some
+    return ()
+  dev = hearth_common.home.join ".local/state/devloop/hearth/result"
+  bin = (dev.join "bin").join tool
+  if not (hearth_common.access bin 1)
+    return ()
+  theirs = (dev.join "share/hearth/helpers").canonicalize.ok
+  mine = hearth_common.helpers_dir
+  if theirs.is_some and (theirs == mine)
+    return ()
+  e = (((process.Command.new bin).args args[1:]).env flag "1").exec
+  eprint "$tool: ${bin.display}: $e"
+
+const HELP: String = "hearth-open: xdg-open (and `open`, the same) for the Hearth desktop.\n\n  xdg-open FILE|URL...   each with its default app\n"
+pub def main args:Array[String] -> Result[i32, String]
+  hand_over "hearth-open" "HEARTH_OPEN_HANDED_OVER" args
+  env.remove_var "HEARTH_OPEN_HANDED_OVER"
+  match ((args.get 1).map (fn (_x) = _x)) ?? ""
+    "" ->
+      print "$HELP"
+      return Ok (if ((args.get 1).is_some_and (fn (a:String) = not a.is_empty)) == true then 0 else 1)
+    "-h" ->
+      print "$HELP"
+      return Ok (if ((args.get 1).is_some_and (fn (a:String) = not a.is_empty)) == true then 0 else 1)
+    "--help" ->
+      print "$HELP"
+      return Ok (if ((args.get 1).is_some_and (fn (a:String) = not a.is_empty)) == true then 0 else 1)
+    "--manual" ->
+      print "$HELP"
+      return Ok (if ((args.get 1).is_some_and (fn (a:String) = not a.is_empty)) == true then 0 else 1)
+    "--version" ->
+      print "hearth-open 1"
+      return Ok 0
+    "--which" ->
+      for a in args[2:]
+        (mime, _) = hearth_common.apps.classify a
+        (default, _) = hearth_common.apps.apps_for mime
+        formatted = default ?? ""
+        print "$a\t$mime\t$formatted"
+      return Ok 0
+    _ ->
+      ()
+  mut status = 0
+  for a in args[1:]
+    if let Err(e) = hearth_common.apps.open a
+      eprint "xdg-open: $a: $e"
+      status = 4
+  Ok status
+

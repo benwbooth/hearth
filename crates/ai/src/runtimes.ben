@@ -1,0 +1,545 @@
+## Auto-ported from runtimes.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import sync
+import regex
+import net
+import util
+import models
+from lib import re
+from regex import Regex
+from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
+
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+## id, label, process pattern (argv / exe / cwd, lower case), usual ports,
+## api: OpenAI base path, multi: serves several models (load/unload per
+## model) or one, flavor: its own load/unload/list API (see Runtime in
+## providers.rs), app: a desktop app that manages its models itself (hearth
+## doesn't stop or unload them), dirs: where its models live, fingerprint: a
+## GET that only this runtime answers (for one found by port alone).
+pub static mut RUNTIMES: Array[json.Json] = [Dict { "id": "lmstudio", "label": "LM Studio", "pattern": r"lm[ -]?studio|/\.lmstudio/|\bllmster\b|(^|/)lms(\s|$)", "ports": [1234], "api": "/v1", "multi": true, "flavor": "lmstudio", "dirs": ["~/.lmstudio/models", "~/.cache/lm-studio/models"], "fingerprint": "/api/v0/models" }, Dict { "id": "vllm", "label": "vLLM", "pattern": r"\bvllm\b", "ports": [8000], "api": "/v1", "multi": false, "fingerprint": "/version" }, Dict { "id": "sglang", "label": "SGLang", "pattern": r"\bsglang\b", "ports": [30000], "api": "/v1", "multi": false, "fingerprint": "/get_model_info" }, Dict { "id": "koboldcpp", "label": "KoboldCpp", "pattern": r"koboldcpp", "ports": [5001], "api": "/v1", "multi": false, "fingerprint": "/api/extra/version" }, Dict { "id": "textgen", "label": "text-generation-webui", "pattern": r"text-generation-webui|oobabooga|textgen", "ports": [5000], "api": "/v1", "multi": true, "flavor": "textgen", "dirs": ["~/text-generation-webui/user_data/models", "~/text-generation-webui/models", "~/src/text-generation-webui/user_data/models", "~/src/text-generation-webui/models"], "cwdDirs": ["user_data/models", "models"], "fingerprint": "/v1/internal/model/info" }, Dict { "id": "tabbyapi", "label": "TabbyAPI", "pattern": r"tabbyapi", "ports": [5000], "api": "/v1", "multi": true, "flavor": "tabby", "dirs": ["~/tabbyAPI/models", "~/src/tabbyAPI/models"], "cwdDirs": ["models"], "fingerprint": "/v1/model/list" }, Dict { "id": "localai", "label": "LocalAI", "pattern": r"local-ai|localai", "ports": [8080], "api": "/v1", "multi": true, "flavor": "localai", "cwdDirs": ["models"], "argDirs": ["--models-path"], "envDirs": ["LOCALAI_MODELS_PATH", "MODELS_PATH"], "fingerprint": "/system" }, Dict { "id": "llamafile", "label": "llamafile", "pattern": r"llamafile", "ports": [8080], "api": "/v1", "multi": false }, Dict { "id": "lemonade", "label": "Lemonade", "pattern": r"lemonade", "ports": [8000], "api": "/api/v1", "multi": true, "flavor": "lemonade", "fingerprint": "/api/v1/health" }, Dict { "id": "jan", "label": "Jan", "pattern": r"(^|/)jan(\s|$)|/jan/|\.jan\b", "ports": [1337], "api": "/v1", "multi": true, "app": true, "dirs": ["~/.local/share/Jan/data/llamacpp/models", "~/.local/share/Jan/data/models", "~/jan/models"] }, Dict { "id": "gpt4all", "label": "GPT4All", "pattern": r"gpt4all|nomic\.ai", "ports": [4891], "api": "/v1", "multi": true, "app": true, "dirs": ["~/.local/share/nomic.ai/GPT4All"] }, Dict { "id": "docker", "label": "Docker Model Runner", "pattern": r"model-runner|docker-model", "ports": [12434], "api": "/engines/v1", "multi": true, "flavor": "docker", "fingerprint": "/engines/v1/models" }, Dict { "id": "comfyui", "label": "ComfyUI", "pattern": r"comfyui|comfy", "ports": [8188], "api": "", "multi": false, "flavor": "comfyui", "fingerprint": "/system_stats" }]
+static mut PATTERNS: Array[regex.Regex] = RUNTIMES.map (fn (r:json.Json) = (Regex.new (r.s "pattern")).unwrap)
+pub static mut GENERIC: json.Json = Dict { "id": "openai", "label": "OpenAI-compatible server", "pattern": "", "ports": [], "api": "/v1", "multi": true }
+## A runtime by id, else the generic OpenAI-compatible one.
+pub def by_id id:String -> json.Json
+  (RUNTIMES.find (fn (r:json.Json) = (r.s "id") == id)) ?? GENERIC
+
+## {port: inode} for TCP sockets listening on loopback or every address, by port.
+pub def listening -> Array[(u16, String)]
+  mut out: Array[(u16, String)] = []
+  for (mut f, mut v6) in [("/proc/net/tcp", false), ("/proc/net/tcp6", true)]
+    for line in (str_lines (util.read f)).skip 1
+      p: Array[String] = line.split_whitespace
+      if (p.length < 10) or (p[3] != "0A")
+        continue
+      split_src = p[1]
+      delim = ":"
+      split_idx = str_index_of split_src delim
+      let Some((mut addr, mut port)) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None else
+        continue
+      let Ok(mut port) = _ben_from_str_radix_i64 port (16 as i64) else
+        continue
+      ok = do
+        if (v6 and true)
+          mut cond = (addr == ("0".string.repeat 32))
+          if not cond
+            formatted = "0".string.repeat 31
+            cond = (addr == "${formatted}1")
+          (cond or (addr == "0000000000000000FFFF00000100007F")) or (addr == "0000000000000000FFFF000000000000")
+        else
+          (addr == "00000000") or (addr == "0100007F")
+      if ok and (not (out.any (fn (pair) = pair.0 == port)))
+        out.push (port, p[9])
+  out.sort_by_key (fn (pair) = pair.0)
+  out
+
+## The range the kernel hands out for port 0 (ip_local_port_range).
+pub def ephemeral_range text:String -> (u32, u32)
+  v: Array[u32] = text.split_whitespace.filter_map fn (x)
+    parsed = x.parse[i64]
+    (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+  if v.length == 2
+    (v[0], v[1])
+  else
+    (32768, 60999)
+
+## Whether port is in the range the kernel hands out for port 0.
+pub def ephemeral port:u16 -> bool
+  (lo, hi) = ephemeral_range (util.read "/proc/sys/net/ipv4/ip_local_port_range")
+  (lo <= (trunc_u32 port)) and ((trunc_u32 port) <= hi)
+
+## socket inode -> pid, for this user's processes (others' fds aren't readable).
+def inode_pids -> Dict[String, i64]
+  mut out = Dict {}
+  for pid in models.pids
+    for fd in util.listdir "/proc/$pid/fd"
+      if let Some(t) = util.readlink "/proc/$pid/fd/$fd"
+        text = t
+        prefix_str = "socket:["
+        target = (if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None).and_then fn (x)
+          lhs_val = x
+          suffix_str = "]"
+          if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None
+        if (target.is_some)
+          mut i = (target.unwrap)
+          (out.entry "$i").or_insert pid
+  out
+
+## {pid, argv, exe, cwd, comm, ppid, start} of a process ({} when gone).
+pub def proc_info pid:i64 -> json.Json
+  if pid == 0
+    return util.obj
+  argv: Array[String] = (((util.read "/proc/$pid/cmdline").split "\0").filter (fn (a) = not a.is_empty)).map (fn (_s) = "$_s")
+  if argv.is_empty and (not (util.exists "/proc/$pid"))
+    return util.obj
+  exe = (util.readlink "/proc/$pid/exe") ?? ""
+  cwd = (util.readlink "/proc/$pid/cwd") ?? ""
+  stat = util.read "/proc/$pid/stat"
+  rest: Array[String] = do
+    found_idx = str_rfind stat ")"
+    match if found_idx >= 0 then Some found_idx else None
+      Some(mut i) if stat.length > (i + 2) -> stat[i + 2:].split_whitespace.map (fn (_s) = "$_s")
+      _ -> []
+  call_res = (rest.get 1).and_then fn (x:String)
+    parsed = x.parse[i64]
+    (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+  Dict { "pid": pid, "argv": argv, "exe": exe, "cwd": cwd, "comm": (util.read "/proc/$pid/comm").trim, "ppid": call_res ?? 0, "start": (rest.get 19) ?? "" }
+
+## The runtime a process belongs to, from it or its two nearest parents
+## (LM Studio's server is a child of the app; Jan's too).
+pub def identify info:json.Json -> Option[json.Json]
+  mut p = info
+  mut hops = 0
+  while (p.as_object.is_some_and (fn (m:Map[String, json.Json]) = not m.is_empty)) and (hops < 3)
+    mut parts: Array[String] = ((p.arr "argv").take 6).map (fn (a) = a ?? "")
+    parts.push (p.s "exe")
+    parts.push (p.s "cwd")
+    parts.push (p.s "comm")
+    text = (parts.join " ").to_lower
+    for (mut i, mut rx) in PATTERNS.enumerate
+      if rx.is_match text
+        return Some RUNTIMES[i]
+    p = if ((p.i "ppid") > 1) == true then (proc_info (p.i "ppid")) else util.obj
+    hops += 1
+  None
+
+## pid and its descendants (a runtime's model workers: LocalAI backends,
+## vLLM's engine core, LM Studio's model processes).
+pub def children pid:i64 -> Array[i64]
+  mut kids: Dict[i64, Array[i64]] = Dict {}
+  for p in models.pids
+    s = util.read "/proc/$p/stat"
+    found_idx = str_rfind s ")"
+    let Some(mut i) = if found_idx >= 0 then Some found_idx else None else
+      continue
+    if s.length <= (i + 2)
+      continue
+    rest: Array[String] = s[i + 2:].split_whitespace
+    call_res = (rest.get 1).and_then fn (x:String)
+      parsed = x.parse[i64]
+      (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+    if let Some(mut pp) = call_res
+      (kids.entry pp).or_default.push p
+  mut (out, todo) = ([], [pid])
+  while let Some(p) = todo.pop
+    if out.length >= 256
+      break
+    out.push p
+    todo.extend ((kids.get p) ?? [])
+  out
+
+## (port, pid, start) -> (when, result or None)
+static mut PROBE: Mutex[Dict[(u16, i64, String), (f64, Option[json.Json])]] = Mutex.new (Dict {})
+## [listening inodes, inode -> pid]
+static mut OWNERS: Mutex[(Option[Array[String]], Dict[String, i64])] = Mutex.new ((None, Dict {}))
+## An OpenAI-style /models list: its entries, or None when it isn't one.
+pub def models base:String timeout:f64 -> Result[Option[Array[json.Json]], HttpError]
+  r_val = (util.get_json "$base/models" timeout [])?
+  if let Some(mut d) = (r_val.get_opt "data").and_then (fn (d:json.Json) = d.as_array)
+    return Ok (Some d)
+  if let Some(mut d) = (r_val.get_opt "models").and_then (fn (d:json.Json) = d.as_array)
+    return Ok (Some d)
+  Ok None
+
+## [{runtime, port, pid, proc}] for model servers listening here.
+##
+## skip_ports: ports the caller covers itself. skip_pid(pid): processes it
+## covers (llama-server instances, model units).
+pub def discover skip_ports:Set[u16] skip_pid:fn (i64) -> bool -> Array[json.Json]
+  listening = listening
+  if listening.is_empty
+    return []
+  mut inodes: Array[String] = listening.map (fn (pair) = pair.1)
+  inodes.sort
+  inodes.dedup
+  owners = do
+    lock = OWNERS
+    mut o = lock.raw_lock
+    mut lock_held = true
+    defer
+      if lock_held
+        lock.raw_store o
+        lock.unlock
+    if o.0 != (Some inodes)
+      o = (Some inodes, inode_pids)
+    o.1
+  mut found: Array[json.Json] = []
+  now = util.now
+  for (mut port, mut inode) in listening
+    if skip_ports.contains port
+      continue
+    pid = (owners.get inode) ?? 0
+    info = if (pid != 0) == true then (proc_info pid) else util.obj
+    if (info.s "comm") == "systemd"
+      continue
+    if (pid != 0) and (skip_pid pid)
+      continue
+    rt = if (info.as_object.is_some_and (fn (m:Map[String, json.Json]) = not m.is_empty)) == true then (identify info) else None
+    rts: Array[json.Json] = do
+      if pid == 0
+        r_val: Array[json.Json] = RUNTIMES.filter fn (r:json.Json)
+          (r.arr "ports").any (fn (p) = p.as_u64 == (Some (trunc_u64 port)))
+        if r_val.is_empty
+          continue
+        r_val
+      elif let Some(mut rt) = rt
+        [rt]
+      else
+        if ephemeral port
+          continue
+        [GENERIC]
+    generic_only = (rts.length == 1) and ((rts[0].s "id") == "openai")
+    ts_val = info.s "start"
+    key = (port, pid, "$ts_val")
+    hit = PROBE.with_lock (fn (guard) = guard.get key)
+    if let Some((mut t, mut res)) = hit
+      ttl = do
+        if res.is_none and generic_only
+          600.0
+        elif res.is_none
+          120.0
+        else
+          0.0
+      if res.is_some or ((now - t) < ttl)
+        if let Some(mut r) = res
+          mut r = r
+          util.set r "proc" info
+          found.push r
+        continue
+    mut result = None
+    base = "http://127.0.0.1:$port"
+    for r in rts
+      if ((pid == 0) and (rts.length > 1)) and (r.t "fingerprint")
+        formatted = r.s "fingerprint"
+        match util.get_json "$base$formatted" 0.5 []
+          Ok(mut v) if not (v == 0) -> ()
+          _ -> continue
+      ok = do
+        if (r.s "flavor") == "comfyui"
+          scrutinee = util.get_json "$base/system_stats" 0.6 []
+          mut match_result = false
+          if (scrutinee.is_ok)
+            mut v = (scrutinee.unwrap)
+            if not (v == 0)
+              match_result = true
+          match_result
+        else
+          formatted_2 = r.s "api"
+          scrutinee_2 = models "$base$formatted_2" 0.6
+          (scrutinee_2.is_ok) and ((scrutinee_2.unwrap).is_some)
+      if (ok and true)
+        result = Some (Dict { "runtime": r.s "id", "port": port, "pid": pid })
+        break
+    PROBE.with_lock (fn (guard_2) = guard_2.insert key (now, result))
+    if let Some(mut r) = result
+      util.set r "proc" info
+      found.push r
+  PROBE.with_lock (fn (guard_3) = guard_3.retain (fn (_, v) = (now - v.0) <= 3600.0))
+  found
+
+## [(dir, label)] where each runtime keeps its models: its usual folders, and
+## for a running one its working directory's models folder, a --models-path
+## argument, or a MODELS_PATH-style variable.
+pub def model_dirs found:Array[json.Json] -> Array[(String, String)]
+  mut out: Array[(String, String)] = []
+  for r in RUNTIMES
+    for d in r.arr "dirs"
+      du = util.expanduser (d ?? "")
+      if util.is_dir du
+        out.push (du, r.s "label")
+  for f in found
+    r_val = by_id (f.s "runtime")
+    info = f.g "proc"
+    if ((r_val.s "id") == "openai") or (not (info.as_object.is_some_and (fn (m:Map[String, json.Json]) = not m.is_empty)))
+      continue
+    for sub in r_val.arr "cwdDirs"
+      d = util.join (info.s "cwd") (sub ?? "")
+      if (not (info.s "cwd").is_empty) and (util.is_dir d)
+        out.push (d, r_val.s "label")
+    argv: Array[String] = (info.arr "argv").map (fn (a) = a ?? "")
+    for a0 in r_val.arr "argDirs"
+      a = a0 ?? ""
+      for (mut i, mut x) in argv.enumerate
+        v = do
+          if (x == a) and ((i + 1) < argv.length)
+            argv[i + 1]
+          else
+            text = x
+            prefix_str = "$a="
+            if let Some(mut v) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+              "$v"
+            else
+              ""
+        if (not v.is_empty) and (util.is_dir v)
+          out.push (v, r_val.s "label")
+    if (f.i "pid") != 0
+      formatted = f.i "pid"
+      _env_l68 = util.read "/proc/$formatted/environ"
+      for e in _env_l68.split "\0"
+        split_src = e
+        delim = "="
+        split_idx = str_index_of split_src delim
+        (k, v) = (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None) ?? (e, "")
+        if ((r_val.arr "envDirs").any (fn (x) = x == (Some k))) and (util.is_dir v)
+          out.push (v, r_val.s "label")
+  mut seen = Set {}
+  mut uniq = []
+  for (mut d, mut label) in out
+    d = util.realpath d
+    if seen.insert d
+      uniq.push (d, label)
+  uniq
+
+pub def lms_bin -> String
+  h = util.home
+  for b in ["$h/.lmstudio/bin/lms", "$h/.cache/lm-studio/bin/lms"]
+    if util.executable b
+      return b
+  (util.which "lms") ?? ""
+
+## TabbyAPI's admin key (its api_tokens.yml), for load and unload.
+pub def tabby_admin_key cwd:String -> String
+  text = util.read (util.join cwd "api_tokens.yml")
+  (((re "(?m)^admin_key:\\s*['\"]?([^'\"\\s]+)").captures text).map (fn (c) = "${c[1]}")) ?? ""
+
+## A command whose failure is an error (its last line).
+pub def run_cmd argv:Array[String] timeout:f64 -> Result[String, String]
+  r_val = (util.run argv timeout)?
+  if r_val.timed_out
+    return (Err "${argv[0]} timed out")
+  if r_val.code != 0
+    t = do
+      if not r_val.stderr.trim.is_empty
+        r_val.stderr
+      elif not r_val.stdout.trim.is_empty
+        r_val.stdout
+      else
+        "failed"
+    formatted = util.last_line t "failed"
+    return (Err "$formatted")
+  Ok r_val.stdout
+
+pub def port_open port:u16 -> bool
+  ip = Ipv4Addr.new 127 0 0 1
+  addr: SocketAddr = SocketAddr.new (IpAddr.V4 ip) (trunc_i64 port)
+  (TcpStream.connect_timeout addr 300).is_ok
+
+pub const LMSTUDIO_PUBLISHER: String = "lmstudio-community"
+pub def lmstudio_present -> bool
+  (not lms_bin.is_empty) or (util.is_dir "${util.home}/.lmstudio")
+
+pub def lmstudio_models_dir -> String
+  h = util.home
+  for d in ["$h/.lmstudio/models", "$h/.cache/lm-studio/models"]
+    if util.is_dir d
+      return d
+  "$h/.lmstudio/models"
+
+## LM Studio's catalog: its lmstudio-community GGUF builds on Hugging Face,
+## most downloaded first ([{ref, name, downloads, tag, category}]). Many
+## have no task tag, so the category comes from classify(name, tag).
+pub def lmstudio_catalog query:String category:String classify:fn (String, String) -> String limit:i64 -> Array[json.Json]
+  mut q = [("author", LMSTUDIO_PUBLISHER), ("filter", "gguf"), ("sort", "downloads"), ("direction", "-1"), ("limit", "100")]
+  if not query.is_empty
+    q.push ("search", query)
+  res = (models.http_json "https://huggingface.co/api/models?${util.urlencode q}" 10.0) ?? json.null_val
+  mut out = []
+  for m in res.as_array ?? []
+    ts_val = if (m.t "id") == true then (m.s "id") else (m.s "modelId")
+    rid = "$ts_val"
+    if rid.is_empty or (rid.to_lower.contains "mlx")
+      continue
+    ts_val_2 = m.s "pipeline_tag"
+    tag = "$ts_val_2"
+    cat = classify rid tag
+    if (not category.is_empty) and (cat != category)
+      continue
+    split_src = rid
+    delim = "/"
+    split_idx = str_index_of split_src delim
+    out.push (Dict { "ref": rid, "name": ((if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).map (fn (x) = x.1)) ?? rid, "downloads": (m.g "downloads").as_i64 ?? 0, "tag": tag, "category": cat })
+    if out.length >= limit
+      break
+  out
+
+## The GGUF to download from a repo: Q4_K_M (the usual default), else the
+## nearest 4- or 5-bit, else the smallest; a split model's every part.
+## Returns ([filenames], total bytes).
+pub def pick_gguf repo:String -> Result[(Array[String], i64), String]
+  formatted = util.quote repo "/"
+  d = (models.http_json "https://huggingface.co/api/models/$formatted?blobs=true" 15.0)?
+  pick_gguf_from repo d
+
+pub def pick_gguf_from repo:String d:json.Json -> Result[(Array[String], i64), String]
+  sib = d.arr "siblings"
+  files: Array[(String, i64)] = (sib.filter (fn (s) = ((s.s "rfilename").ends_with ".gguf") and (not ((s.s "rfilename").to_lower.contains "mmproj")))).map fn (s)
+    ts_val = s.s "rfilename"
+    ("$ts_val", s.i "size")
+  if files.is_empty
+    return (Err "$repo has no GGUF files")
+  mut hit: Array[(String, i64)] = []
+  for pat in [r"q4_k_m", r"q4_k_s|iq4_xs|q4_0", r"q5_k_m|q5_k_s", r"q6_k|q8_0"]
+    rx = (Regex.new pat).unwrap
+    hit = files.filter (fn (f:(String, i64)) = rx.is_match f.0.to_lower)
+    if not hit.is_empty
+      break
+  if hit.is_empty
+    mut best = files[0]
+    for f in files
+      if f.1 < best.1
+        best = f
+    hit = [best]
+  first = hit[0].0
+  if let Some(m) = (re r"-0000\d-of-(\d+)\.gguf$").find first
+    st = first[:m.start]
+    hit = files.filter (fn (f:(String, i64)) = f.0.starts_with st)
+  else
+    hit.truncate 1
+  proj: Array[(String, i64)] = (sib.filter (fn (s) = ((s.s "rfilename").to_lower.contains "mmproj") and ((s.s "rfilename").ends_with ".gguf"))).map fn (s)
+    ts_val_2 = s.s "rfilename"
+    ("$ts_val_2", s.i "size")
+  if not proj.is_empty
+    mut best = proj[0]
+    for f in proj
+      if f.1 < best.1
+        best = f
+    hit.push best
+  total = (hit.map (fn (f:(String, i64)) = f.1)).sum
+  Ok (hit.map (fn (f:(String, i64)) = f.0), total)
+
+## A running LocalAI's model gallery ([{ref, name, desc, category, installed}]):
+## GET /api/models (newer, with term/tag) or GET /models/available.
+pub def localai_catalog root:String query:String category:String classify:fn (String) -> String limit:i64 -> Result[Array[json.Json], String]
+  items = do
+    formatted = util.urlencode [("term", query), ("collapse_variants", "true")]
+    match util.get_json "$root/api/models?$formatted" 15.0 []
+      Ok(r) -> (r.get_opt "models").and_then (fn (m:json.Json) = m.as_array)
+      Err(_) -> None
+  items_val = match items
+    Some(i) -> i
+    None -> ((util.get_json "$root/models/available" 30.0 [])?).as_array ?? []
+  tagcat: Array[(String, String)] = [(r"text-to-speech|\btts\b", "tts"), (r"speech|whisper|\bstt\b|transcri", "stt"), (r"embedding|rerank", "embedding"), (r"image-gen|stablediffusion|diffusers|flux|text-to-image", "image"), (r"video", "video"), (r"music|audio", "audio"), (r"vision|multimodal|vlm", "vision"), (r"\bllm\b|gguf|chat|instruct", "llm")]
+  q = query.to_lower
+  mut out = []
+  for m in items_val
+    if not m.is_object
+      continue
+    ts_val = if (m.t "name") == true then (m.s "name") else (m.s "id")
+    name = "$ts_val"
+    tags = (((m.arr "tags").map util.py_str).join " ").to_lower
+    desc: String = (_ben_arr_take_str (_ben_utf8_chars (((m.s "description").trim.split "\n").next ?? "")) (200 as i64)).string.join ""
+    if (not q.is_empty) and (not ("$name $tags $desc".to_lower.contains q))
+      continue
+    mut cat = ((tagcat.find (fn (pair) = (Regex.new pair.0).unwrap.is_match tags)).map (fn (pair) = "${pair.1}")) ?? ""
+    if cat.is_empty
+      cat = classify name
+    if (not category.is_empty) and (cat != category)
+      continue
+    gallery = ((((m.g "gallery").get "name").and_then (fn (v) = v)).filter (fn (s) = not s.is_empty)) ?? "localai"
+    id = util.py_str (m.g "id")
+    r_val = if ((m.has "id") and (id.contains "@")) == true then id else "$gallery@$name"
+    out.push (Dict { "ref": r_val, "name": name, "desc": desc, "category": cat, "installed": m.t "installed" })
+    if out.length >= limit
+      break
+  Ok out
+
+## POST /models/apply {"id": "gallery@name"}, then follow /models/jobs/<uuid>.
+pub def localai_install root:String r:String progress:fn (String, i64, i64, String) -> () -> Result[(), String]
+  res = (util.post_json "$root/models/apply" (Dict { "id": r }) 60.0 [])?
+  ts_val = res.s "uuid"
+  uid = "$ts_val"
+  if uid.is_empty
+    return (Err "LocalAI didn't start the install")
+  while true
+    sync.sleep_ms 1500
+    j = (util.get_json "$root/models/jobs/$uid" 15.0 [])?
+    if j.t "error"
+      formatted = util.py_str (j.g "error")
+      return (Err "$formatted")
+    pct = j.g "progress"
+    if pct.is_number
+      progress "downloading" (util.num_i pct) 100 ""
+    elif j.t "totalBytes"
+      progress "downloading" (j.i "currentBytes") (j.i "totalBytes") ""
+    else
+      progress (if (j.t "message") == true then (j.s "message") else "downloading") 0 0 ""
+    if j.t "processed"
+      return Ok ()
+  ()
+

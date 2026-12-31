@@ -1,0 +1,813 @@
+## Auto-ported from mcp.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import sync
+import process
+import net
+import util
+import hearth_common
+from sync import Ordering
+from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
+
+def _ben_fmt_float val:f64 prec:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0.0
+    neg = true
+    v = -v
+  mut scale: f64 = 1.0
+  mut p: i64 = 0
+  while p < prec
+    scale = scale * 10.0
+    p += 1
+  whole = trunc_i64 (math_floor v)
+  iscale = trunc_i64 scale
+  mut frac = trunc_i64 ((v - (whole as f64)) * scale + 0.5)
+  mut w_out = whole
+  if iscale > 0 and frac >= iscale
+    w_out += 1
+    frac -= iscale
+  sgn = if neg == true then "-" else ""
+  if prec <= 0
+    return "$sgn$w_out"
+  mut fs = "$frac"
+  while fs.length < prec
+    fs = "0$fs"
+  "$sgn$w_out.$fs"
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+def strip v:json.Json -> json.Json
+  match v
+    json.Json.Object(mut m) ->
+      mut out = Dict {}
+      for (mut k, mut x) in m
+        if ["object_ref", "bus_name", "object_path"].contains k
+          continue
+        x = strip x
+        empty = match x
+          json.Json.Null -> true
+          json.Json.String(mut s) -> s.is_empty
+          json.Json.Array(mut a) -> a.is_empty
+          json.Json.Object(mut o) -> o.is_empty
+          _ -> false
+        if (empty and true)
+          continue
+        out.insert k x
+      json.from_map out
+    json.Json.Array(mut a) -> json.from_array (a.map strip)
+    mut v -> v
+
+
+@derive(Eq)
+pub enum Flavor
+  ## The computer-use MCP server Codex uses (codex-computer-use-linux,
+  ## /etc/nixos packages): it reads windows through AT-SPI, takes
+  ## screenshots, and clicks and types through the portal or ydotool.
+  Computer
+  ## The Turbine editor's MCP server (`turbine mcp`, ~/src/turbine): it
+  ## drives a running Turbine through its automation socket and widget
+  ## tree, visibly, so edits are exact instead of screenshot clicks. Only
+  ## while a Turbine runs; a newer Turbine replaces the server's
+  ## connection.
+  Turbine
+
+## System setup, and window geometry the assistant has no use for. Each
+## tool's description is part of every prompt, and a local model reads
+## prompts at a few hundred tokens a second, so fewer tools answer sooner.
+## list_windows needs a GNOME Shell backend (arbor has none): list_apps.
+pub const COMPUTER_HIDDEN: Array[String] = ["doctor", "setup_accessibility", "setup_window_targeting", "move_window", "resize_window", "drag", "focused_window", "list_windows"]
+pub const BEN_COMPUTER_BIN: String = "ben-computer-use"
+pub const COMPUTER_BIN: String = "codex-computer-use-linux"
+const BEN_COMPUTER_READONLY: Array[String] = ["list_apps", "list_windows", "list_outputs", "focused_window", "screenshot", "diff_screenshots", "session_status", "clipboard_get", "set_thought"]
+## turbine mcp sends no annotations
+const TURBINE_READONLY: Array[String] = ["look", "read", "wait"]
+
+## Resolve `ben-computer-use` on PATH or at `$HOME/.local/bin/ben-computer-use`.
+pub def ben_computer_bin -> Option[String]
+  if let Some(p) = util.which BEN_COMPUTER_BIN
+    return Some p
+  local = "${util.home}/.local/bin/$BEN_COMPUTER_BIN"
+  if (util.is_file local) and (util.executable local)
+    return Some local
+  None
+
+type Waiting = Mutex[Dict[u64, Channel[json.Json]]]
+@derive(Default)
+struct Inner
+  child: Option[process.Child]
+  stdin: Option[process.ChildPipe]
+  defs: Array[json.Json]
+  readonly: Set[String]
+  sock: Option[String]
+  is_ben_computer: bool
+
+impl Inner
+  pub def default -> Inner
+    Inner
+      child: None
+      stdin: None
+      defs: []
+      readonly: Set {}
+      sock: None
+      is_ben_computer: false
+  pub def default_val -> Inner = Inner.default
+
+## Client for a stdio MCP tool server: one process, started on first use.
+## The flavor names the command; the prefix namespaces the tools the model
+## sees (turbine_look), so two servers' tools never clash.
+pub struct Mcp
+  flavor: Flavor
+  inner: Mutex[Inner]
+  starting: Mutex[()]
+  waiting: Waiting
+  nid: sync.AtomicUsize
+
+pub static mut COMPUTER: Mcp = Mcp.new Flavor.Computer
+pub static mut TURBINE: Mcp = Mcp.new Flavor.Turbine
+impl Mcp
+  def new flavor:Flavor -> Mcp
+    Mcp { flavor: flavor, inner: Mutex.new Inner.default_val, starting: Mutex.new (), waiting: Mutex.default_val, nid: sync.AtomicUsize.new 0 }
+
+  pub def prefix self -> String
+    match self.flavor
+      Flavor.Computer ->
+        ""
+      Flavor.Turbine ->
+        "turbine_"
+
+  pub def label self -> String
+    match self.flavor
+      Flavor.Computer ->
+        "computer use"
+      Flavor.Turbine ->
+        "Turbine"
+
+  def hidden self -> Array[String]
+    match self.flavor
+      Flavor.Computer ->
+        COMPUTER_HIDDEN
+      Flavor.Turbine ->
+        []
+
+  ## argv of the server, or None when it can't run now.
+  pub def command self -> Option[Array[String]]
+    match self.flavor
+      Flavor.Computer ->
+        if let Some(e) = ben_computer_bin
+          Some [e, "serve", "--live"]
+        else
+          (util.which COMPUTER_BIN).map (fn (e) = [e, "mcp"])
+      Flavor.Turbine ->
+        exe = (util.which "turbine")?
+        sock = self.inner.get.sock?
+        Some [exe, "mcp", "--socket", sock]
+
+  pub def available self -> bool
+    match self.flavor
+      Flavor.Computer ->
+        self.command.is_some
+      Flavor.Turbine ->
+        (util.which "turbine").is_some and turbine_socket.is_some
+
+  def is_readonly self t:json.Json -> bool
+    match self.flavor
+      Flavor.Computer ->
+        ((t.g "annotations").t "readOnlyHint") or ((t.s "name") == "screenshot") or (BEN_COMPUTER_READONLY.contains (t.s "name"))
+      Flavor.Turbine ->
+        TURBINE_READONLY.contains (t.s "name")
+
+  pub def running self -> bool
+    lock = self.inner
+    mut i = lock.raw_lock
+    mut lock_held = true
+    defer
+      if lock_held
+        lock.raw_store i
+        lock.unlock
+    match i.child
+      Some(c) ->
+        scrutinee = c.try_wait
+        (scrutinee.is_ok) and ((scrutinee.unwrap).is_none)
+      None ->
+        false
+
+  pub def stop self -> ()
+    lock = self.inner
+    mut i = lock.raw_lock
+    mut lock_held = true
+    defer
+      if lock_held
+        lock.raw_store i
+        lock.unlock
+    i.stdin = None
+    if let Some(mut c) = i.child.take
+      r_end = os_monotonic_ms + (2 * 1000)
+      while true
+        match c.try_wait
+          Ok(Some(_)) -> break
+          Ok(None) if os_monotonic_ms < r_end -> sync.sleep_ms 20
+          _ ->
+            c.kill
+            c.wait
+            break
+  def write self msg:json.Json -> Result[(), String]
+    lock = self.inner
+    mut i = lock.raw_lock
+    mut lock_held = true
+    defer
+      if lock_held
+        lock.raw_store i
+        lock.unlock
+    let Some(mut s) = i.stdin else
+      return Err "the ${self.label} server isn't running"
+    _ = s.write_all ("${util.dumps msg PY}" + "\n")
+    s.flush?
+    Ok ()
+
+  def rpc self method:String params:json.Json timeout:f64 -> Result[json.Json, String]
+    rid = (self.nid.fetch_add 1 0) + 1
+    chan = make_chan[json.Json] 0
+    (tx, rx) = (chan, chan)
+    self.waiting.with_lock (fn (guard) = guard.insert rid tx)
+    params_val = if (params.is_null) == true then (Dict {}) else params
+    sent = self.write (Dict { "jsonrpc": "2.0", "id": rid, "method": method, "params": params_val })
+    got = sent.and_then fn (_)
+      rto_val = rx.recv_timeout (trunc_i64 (timeout * 1000.0))
+      (if (rto_val.is_some) == true then Ok (rto_val.unwrap) else Err "timeout").map_err (fn (_) = "the ${self.label} server didn't answer $method")
+    self.waiting.with_lock (fn (guard_2) = guard_2.remove rid)
+    m = got?
+    if util.truthy (m.g "error")
+      e = m.g "error"
+      branch_val = do
+        if e.t "message"
+          ts_val = e.s "message"
+          "$ts_val"
+        else
+          util.py_str e
+      return (Err "$branch_val")
+    Ok (if (util.truthy (m.g "result")) == true then m["result"] else (Dict {}))
+
+  ## Start the server and read its tools (true), or false when it can't run.
+  pub def start self -> Result[bool, String]
+    lock = self.starting
+    mut _g = lock.raw_lock
+    mut lock_held = true
+    defer
+      if lock_held
+        lock.raw_store _g
+        lock.unlock
+    if self.flavor == Flavor.Turbine
+      sock = if ((util.which "turbine").is_some) == true then turbine_socket else None
+      old = self.inner.get.sock
+      if sock != old
+        self.stop
+        lock_2 = self.inner
+        mut i = lock_2.raw_lock
+        mut lock_held_2 = true
+        defer
+          if lock_held_2
+            lock_2.raw_store i
+            lock_2.unlock
+        i.sock = sock
+        i.defs.clear
+      if sock.is_none
+        return Ok false
+    if self.running
+      return Ok true
+    let Some(mut argv) = self.command else
+      return Ok false
+    is_ben = (self.flavor == Flavor.Computer) and ((util.basename argv[0]) == BEN_COMPUTER_BIN)
+    mut cmd = process.Command.new argv[0]
+    (((cmd.args argv[1:]).stdin 1).stdout 1).stderr 2
+    util.new_session cmd
+    mut child = cmd.spawn?
+    stdout = child.stdout.take.unwrap
+    stdin = child.stdin.take
+    lock_3 = self.inner
+    mut i = lock_3.raw_lock
+    mut lock_held_3 = true
+    defer
+      if lock_held_3
+        lock_3.raw_store i
+        lock_3.unlock
+    i.child = Some child
+    i.stdin = stdin
+    i.is_ben_computer = is_ben
+    waiting = self.waiting
+    task = fn ()
+      mut rdout = stdout
+      while true
+        mut line = ""
+        r_val = rdout.read_line line
+        if r_val.is_err
+          break
+        if (r_val.unwrap) <= 0
+          break
+        let Ok(mut m) = json.try_parse line else
+          continue
+        let Some(mut id) = (m.get "id").and_then (fn (v) = v.as_u64) else
+          continue
+        if let Some(tx) = waiting.with_lock (fn (guard) = guard.get id)
+          tx.send m
+      ()
+    spawn task
+    (self.rpc "initialize" (Dict { "protocolVersion": "2025-06-18", "capabilities": Dict {}, "clientInfo": Dict { "name": "hearth", "version": "1" } }) 20.0)?
+    (self.write (Dict { "jsonrpc": "2.0", "method": "notifications/initialized" }))?
+    tools = (self.rpc "tools/list" json.null_val 20.0)?
+    hidden_list: Array[String] = if is_ben then [] else self.hidden
+    defs: Array[json.Json] = ((tools.arr "tools").filter (fn (t) = not (hidden_list.contains (t.s "name")))).map (fn (t) = if is_ben then t else hide_fixed_params t)
+    ro: Set[String] = (defs.filter (fn (t:json.Json) = self.is_readonly t)).map fn (t:json.Json)
+      ts_val = t.s "name"
+      "$ts_val"
+    lock_4 = self.inner
+    mut i = lock_4.raw_lock
+    mut lock_held_4 = true
+    defer
+      if lock_held_4
+        lock_4.raw_store i
+        lock_4.unlock
+    i.defs = defs
+    i.readonly = ro
+    Ok true
+
+  ## The tools as the model sees them ([] when the server can't run).
+  pub def tools self vision:bool -> Array[json.Json]
+    match self.start
+      Ok(started) ->
+        if not started
+          return []
+      Err(e) ->
+        util.log "${self.label}: $e"
+        self.stop
+        return []
+    defs = self.inner.get.defs
+    (defs.filter (fn (t:json.Json) = vision or ((t.s "name") != "screenshot"))).map fn (t:json.Json)
+      schema = if (util.truthy (t.g "inputSchema")) == true then t["inputSchema"] else (Dict { "type": "object", "properties": Dict {} })
+      formatted = t.s "name"
+      Dict { "type": "function", "function": Dict { "name": "${self.prefix}$formatted", "description": brief (t.s "description") 240, "parameters": slim_schema schema } }
+
+  pub def names self -> Set[String]
+    self.inner.get.defs.map fn (t:json.Json)
+      formatted = t.s "name"
+      "${self.prefix}$formatted"
+
+  pub def readonly self -> Array[String]
+    mut v: Array[String] = self.inner.get.readonly
+    v.sort
+    v
+
+  pub def unprefixed self name:String -> String
+    p = self.prefix
+    if not p.is_empty
+      text = name
+      prefix_str = p
+      (if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None) ?? name
+    else
+      name
+
+  ## Whether a (prefixed) tool changes something.
+  pub def acts self name:String -> bool
+    not (self.inner.get.readonly.contains (self.unprefixed name))
+
+  ## -> (text, [(mime, base64)...])
+  pub def call self name:String args:json.Json -> Result[(String, Array[(String, String)]), String]
+    name_val = "${self.unprefixed name}"
+    self.start?
+    mut args = if (args.is_object) == true then args else (Dict {})
+    is_codex_computer = (self.flavor == Flavor.Computer) and (not self.inner.get.is_ben_computer)
+    if is_codex_computer and (name_val == "get_app_state")
+      args = app_state_args args
+    mut r: Option[json.Json] = None
+    if (is_codex_computer and true)
+      if let Some(act) = click_as_action name_val args
+        got = (self.rpc "tools/call" (Dict { "name": "perform_action", "arguments": act }) 90.0)?
+        if not (action_failed got)
+          r = Some got
+    mut r = match r
+      Some(r) -> r
+      None -> (self.rpc "tools/call" (Dict { "name": name_val, "arguments": args }) 90.0)?
+    mut (texts, images) = ([], [])
+    for c in r.arr "content"
+      if (c.s "type") == "text"
+        ts_val = c.s "text"
+        texts.push "$ts_val"
+      elif ((c.s "type") == "image") and (c.t "data")
+        ts_val_2 = c.s "data"
+        images.push (if (c.t "mimeType") == true then (c.s "mimeType") else "image/png", "$ts_val_2")
+    if (util.truthy (r.g "structuredContent")) and texts.is_empty
+      texts.push (util.dumps r["structuredContent"] PY)
+    joined = texts.join "\n"
+    mut text = if is_codex_computer then compact_result joined.trim name_val 4000 else joined.trim
+    if text.is_empty
+      text = if (r.t "isError") == true then "Error." else "Done."
+    n = (_ben_utf8_chars text).length
+    if n > 6000
+      formatted = (_ben_arr_take_str (_ben_utf8_chars text) (6000 as i64)).string.join ""
+      text = "$formatted\n[cut: ${n - 6000} more characters]"
+    if (r.t "isError") and (not (text.to_lower.starts_with "error"))
+      text = "Error: $text"
+    Ok (text, images)
+
+
+## TURBINE_SOCKET, else the newest $XDG_RUNTIME_DIR/turbine-*.sock that
+## answers (a crashed Turbine leaves its file behind).
+pub def turbine_socket -> Option[String]
+  cands: Array[String] = match hearth_common.env "TURBINE_SOCKET"
+    Some(e) -> [e]
+    None ->
+      dir = (hearth_common.env "XDG_RUNTIME_DIR") ?? "/tmp"
+      mut v = util.glob_names dir "turbine-*.sock"
+      v.sort_by (fn (a, b) = (Some (if (((util.mtime b) ?? 0.0) < ((util.mtime a) ?? 0.0)) == true then -1 else (if (((util.mtime b) ?? 0.0) > ((util.mtime a) ?? 0.0)) == true then 1 else 0))).unwrap)
+      v
+  for p in cands
+    if let Ok(s) = UnixStream.connect p
+      return Some p
+  None
+
+## The first sentences of a description, up to `limit` characters.
+pub def brief text:String limit:i64 -> String
+  text_val = text.split_whitespace.join " "
+  chars: Array[String] = _ben_utf8_chars text_val
+  if chars.length <= limit
+    return text_val
+  cut: String = chars[:limit]
+  found_idx = str_rfind cut ". "
+  match if found_idx >= 0 then Some found_idx else None
+    Some(mut r_end) if (_ben_utf8_chars cut[:r_end]).length > (limit / 3) -> "${cut[:r_end + 1]}"
+    _ -> "${cut.trim_end}…"
+
+## The same parameters with shorter descriptions (they repeat in every prompt).
+pub def slim_schema schema:json.Json -> json.Json
+  match schema
+    json.Json.Object(mut m) ->
+      mut out = Dict {}
+      for (mut k, mut v) in m
+        if (k == "description") and v.is_string
+          out.insert k (json.empty_obj (brief (v.as_str ?? "") 90))
+        elif ["examples", "default", "title", "\$schema", "format"].contains k
+          continue
+        else
+          out.insert k (slim_schema v)
+      json.from_map out
+    json.Json.Array(mut a) -> json.from_array (a.map slim_schema)
+    mut v -> v
+
+const QUIET_STATES: Array[String] = ["enabled", "sensitive", "showing", "visible", "focusable", "selectable", "opaque", "single line", "multi line", "horizontal", "vertical", "transient", "editable"]
+def ws s:String -> String
+  s.split_whitespace.join " "
+
+## %g of a number, as Python formats it.
+def g_fmt x:f64 -> String
+  if (x == x.trunc) and ((math_fabs x) < 1.0e16)
+    return "${(trunc_i32 x) as i64}"
+  s = "${_ben_fmt_float x 6}"
+  s_val = _ben_trim_end_matches (_ben_trim_end_matches s "0") "."
+  call_res = (_ben_utf8_chars s_val).filter fn (c:String)
+    ch = c
+    ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 48) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 57)
+  digits = call_res.length
+  if digits <= 6
+    s_val
+  else
+    lhs_val = 6
+    lhs_val_2 = (trunc_i64 (math_floor (math_fabs x).log10)) + 1
+    "${if (lhs_val > lhs_val_2) == true then (lhs_val - lhs_val_2) else 0}"
+
+## get_app_state as one short line per control the model can use. The
+## server's JSON (bounds, object paths, action descriptions, every state, a
+## base64 screenshot) came to ~3,000 tokens per call after the 6,000
+## character cut: each step that read a window waited ~6 s for the prompt
+## alone. Element indexes stay the server's, so clicks still match.
+pub def app_state_outline data:json.Json limit:i64 -> String
+  nodes = data.arr "accessibility_tree"
+  mut lines: Array[String] = []
+  mut said: Set[String] = Set {}
+  for n in nodes
+    role = if (n.t "role") == true then (util.py_str n["role"]) else "?"
+    name = ws (if (util.truthy (n.g "name")) == true then (util.py_str n["name"]) else "")
+    mut desc = ws (if (util.truthy (n.g "description")) == true then (util.py_str n["description"]) else "")
+    if (desc.starts_with "/") or (desc == name)
+      desc = ""
+    states: Set[String] = (n.arr "states").map util.py_str
+    text = if ((n.g "text").is_object) == true then n["text"] else util.obj
+    content = ws ((if (util.truthy (text.g "content")) == true then (util.py_str text["content"]) else "").replace "\u{fffc}" "")
+    value = n.g "value"
+    mut acts: Array[String] = []
+    for a in n.arr "actions"
+      an = do
+        if a.is_object
+          ts_val = a.s "name"
+          "$ts_val"
+        else
+          util.py_str a
+      if ((not an.is_empty) and (an != "SetFocus")) and (not (acts.contains an))
+        acts.push an
+    editable = (n.t "supports_editable_text") or (states.contains "editable")
+    r = role
+    if ((not states.is_empty) and (not (states.contains "showing"))) and (not (["frame", "window", "dialog", "application"].contains r))
+      continue
+    if not (((((((not name.is_empty) or (not desc.is_empty)) or (not content.is_empty)) or (util.truthy value)) or (not acts.is_empty)) or editable) or (["frame", "window", "dialog"].contains r))
+      continue
+    if ((["static", "label", "text", "section", "paragraph", "generic"].contains r) and (not editable)) and (said.contains (if (not name.is_empty) == true then name else content))
+      continue
+    for x in [name, content]
+      if not x.is_empty
+        said.insert x
+    mut idx = "None"
+    if n.has "index"
+      nv = n.get "index"
+      if not nv.is_null and (nv.as_i64 != Some 0)
+        idx = util.py_str nv
+    mut parts = ["[$idx] $role"]
+    if not name.is_empty
+      parts.push "\"${brief name 80}\""
+    if not desc.is_empty
+      parts.push "(${brief desc 60})"
+    if (editable and true)
+      formatted = if (content.is_empty) == true then ", empty" else ""
+      parts.push "editable$formatted"
+    if (not content.is_empty) and (content != name)
+      parts.push "text \"${brief content 100}\""
+    cur_v = value.get "current"
+    if value.is_object and cur_v.is_number and cur_v.to_i64 != 0
+      lo = if (util.truthy (value.g "minimum")) == true then (value.f "minimum") else 0.0
+      cur = util.round1 (value.f "current")
+      mut s = "value ${g_fmt cur}"
+      max_v = value.get "maximum"
+      if max_v.is_number and max_v.to_i64 != 0
+        formatted_2 = g_fmt (value.f "maximum")
+        s += " of ${g_fmt lo}–$formatted_2"
+      parts.push s
+    mut flags: Array[String] = states.filter (fn (s) = not (QUIET_STATES.contains s))
+    flags.sort
+    if (not states.is_empty) and (not (states.contains "enabled"))
+      flags.push "disabled"
+    if ((not states.is_empty) and (not (states.contains "showing"))) and (["frame", "window", "dialog"].contains r)
+      flags.push "hidden"
+    if not flags.is_empty
+      parts.push (flags.join ", ")
+    if (not acts.is_empty) and (acts != ["Press"])
+      formatted_3 = acts.join "/"
+      parts.push "actions $formatted_3"
+    lines.push (parts.join " ")
+  app = if (data.t "app_name_or_bundle_identifier") == true then (util.py_str data["app_name_or_bundle_identifier"]) else "App"
+  head = "$app: ${nodes.length} controls"
+  mut errs: Array[String] = (["accessibility_error", "window_error"].filter (fn (k) = data.t k)).map (fn (k) = util.py_str data[k])
+  if nodes.is_empty and (data.t "message")
+    errs.push (util.py_str data["message"])
+  mut all = [head]
+  all.extend errs
+  all.extend lines
+  out = all.join "\n"
+  if (_ben_utf8_chars out).length > limit
+    pre: String = (_ben_arr_take_str (_ben_utf8_chars out) (limit as i64)).string.join ""
+    cut = do
+      found_idx = str_rfind pre "\n"
+      match if found_idx >= 0 then Some found_idx else None
+        Some(i) -> "${pre[:i]}"
+        None -> pre
+    rest = out[cut.length:]
+    formatted_4 = (rest.matches "\n").length
+    return "$cut\n[$formatted_4 more controls not shown]"
+  out
+
+## A JSON tool result without what the model can't use (nulls, empty values,
+## AT-SPI object paths): list_apps went from ~2,600 tokens to about half, and
+## every token is read at a few hundred a second.
+pub def compact_result text:String tool:String limit:i64 -> String
+  let Ok(mut data) = json.try_parse text else
+    return text
+  if (tool == "list_apps") and (data.g "accessible_apps").is_array
+    mut seen = Set {}
+    mut apps: Array[String] = []
+    for a in data.arr "accessible_apps"
+      n = if (util.truthy (a.g "name")) == true then (util.py_str a["name"]).trim else ""
+      pid = util.py_str ((a.get "pid") ?? json.null_val)
+      if (not n.is_empty) and (seen.insert (n, pid))
+        apps.push "$n (pid $pid)"
+    formatted = apps.join "; "
+    return "Running apps: $formatted"
+  if (tool == "get_app_state") and (data.g "accessibility_tree").is_array
+    return app_state_outline data limit
+  util.dumps (strip data) COMPACT_UTF8
+
+## get_app_state's arguments with hearth's defaults: deep enough for
+## browser-engine apps (the server reads 12 levels and 120 nodes unless
+## asked; Spotify's tracks are 15-27 levels down) and no screenshot (it took
+## one on every call, and the result drops it anyway).
+pub def app_state_args args:json.Json -> json.Json
+  mut a = if (args.is_object) == true then args else (Dict {})
+  util.set a "max_depth" 40
+  util.set a "max_nodes" 1500
+  util.set a "include_screenshot" false
+  a
+
+## A click on an element by its index, as that element's own action. The
+## server clicks through ydotool at the element's AT-SPI position, and on
+## Wayland a browser engine reports positions inside its window, so
+## Spotify's links and buttons were clicked somewhere else; the action
+## presses them where they are. None when it's a real click (coordinates, a
+## right or double click).
+pub def click_as_action name:String args:json.Json -> Option[json.Json]
+  if name != "click"
+    return None
+  idx = ((args.get_opt "element_index").filter (fn (v:json.Json) = not v.is_null))?
+  for k in ["x", "y", "button", "click_count", "coordinate"]
+    scrutinee = args.get_opt k
+    mut matched = false
+    if not matched
+      if (scrutinee.is_none)
+        matched = true
+        ()
+    if not matched
+      if ((scrutinee.is_some) and ((scrutinee.unwrap).is_null))
+        matched = true
+        ()
+    if not matched
+      if ((scrutinee.is_some) and ((scrutinee.unwrap).as_str.is_some))
+        mut s = ((scrutinee.unwrap).as_str.unwrap)
+        if (s.is_empty or (s == "left"))
+          matched = true
+          ()
+    if not matched
+      if ((scrutinee.is_some) and ((scrutinee.unwrap).as_f64.is_some))
+        mut n = ((scrutinee.unwrap).as_f64.unwrap)
+        if (n.as_f64 == (Some 1.0))
+          matched = true
+          ()
+    if not matched
+      if ((scrutinee.is_some) and (((scrutinee.unwrap).as_bool.is_some) and (((scrutinee.unwrap).as_bool.unwrap) == true)))
+        matched = true
+        ()
+    if not matched
+      matched = true
+      return None
+  Some (Dict { "element_index": idx })
+
+## Whether a perform_action result says it didn't press anything.
+pub def action_failed result:json.Json -> bool
+  if (not result.is_object) or (result.t "isError")
+    return true
+  text = (((result.arr "content").filter (fn (c) = (c.s "type") == "text")).map (fn (c) = c.s "text")).join " "
+  (text.replace " " "").contains "\"ok\":false"
+
+const APP_STATE_FIXED: Array[String] = ["max_depth", "max_nodes", "include_screenshot", "verbose", "format", "quality", "max_bytes", "max_width", "max_height", "scale"]
+## get_app_state's schema without the knobs app_state_args sets.
+pub def hide_fixed_params t:json.Json -> json.Json
+  mut t = t
+  if (t.s "name") == "get_app_state"
+    mut sch = if ((t.g "inputSchema").is_object) == true then t["inputSchema"] else (Dict {})
+    call_res = (sch.g "properties").as_object.map fn (m:Map[String, json.Json])
+      (m.filter (fn (pair) = not (APP_STATE_FIXED.contains pair.0))).map (fn (pair) = (pair.0, pair.1))
+    props: Map[String, json.Json] = call_res ?? Dict {}
+    util.set sch "properties" (json.from_map props)
+    util.set t "inputSchema" sch
+  t
+
+## The computer-use MCP server with hearth's trimming, for Claude as the
+## assistant: the same tools minus setup ones (COMPUTER_HIDDEN), results
+## through compact_result (a window's state was 2.3 MB of JSON with a
+## screenshot; Claude saved it to a file and dug through it with jq for
+## 15 s), images only from the screenshot tool.
+pub def computer_mcp_proxy -> Result[(), String]
+  let Some(argv) = COMPUTER.command else
+    return Err "neither $BEN_COMPUTER_BIN nor $COMPUTER_BIN is installed"
+  is_ben = (util.basename argv[0]) == BEN_COMPUTER_BIN
+  mut child = (((((process.Command.new argv[0]).args argv[1:]).stdin 1).stdout 1).stderr 2).spawn?
+  stdin = Mutex.new child.stdin.take.unwrap
+  stdout = child.stdout.take.unwrap
+  calls: Mutex[Dict[String, String]] = Mutex.new (Dict {})
+  clicks: Mutex[Dict[String, String]] = Mutex.new (Dict {})
+  send = do
+    fn (line:String)
+      mut s = stdin.get
+      s.write_all line.bytes
+      s.flush
+      ()
+  task = fn ()
+    mut out = fs.stdout
+    mut rdout = stdout
+    while true
+      mut line = ""
+      r_val = rdout.read_line line
+      if r_val.is_err
+        break
+      if (r_val.unwrap) <= 0
+        break
+      if is_ben
+        _ = out.write_str ("${line.trim}\n")
+        _ = out.flush
+        continue
+      let Ok(mut m) = json.try_parse line else
+        continue
+      id = do
+        mut v: json.Json = m
+        util.dumps ((v.get_opt "id") ?? json.null_val) COMPACT
+      if let Some(orig) = clicks.with_lock (fn (guard) = (fn (_rk) = (fn (_rv) = (fn (_) = _rv) (guard.remove _rk)) (guard.get _rk)) id)
+        r = (m.get "result") ?? (Dict { "isError": true })
+        if action_failed r
+          send orig
+          continue
+      name = calls.with_lock (fn (guard_2) = (fn (_rk) = (fn (_rv) = (fn (_) = _rv) (guard_2.remove _rk)) (guard_2.get _rk)) id)
+      if let Some(mut r) = (m.get_mut "result").filter (fn (r) = r.is_object)
+        mut tools_opt: Option[Array[json.Json]] = None
+        if let Some(tv) = r.get_opt "tools"
+          tools_opt = tv.as_array
+        if let Some(tools) = tools_opt
+          t_val: Array[json.Json] = (tools.filter (fn (t:json.Json) = not (COMPUTER_HIDDEN.contains (t.s "name")))).map hide_fixed_params
+          util.set r "tools" t_val
+        if let Some(mut name) = name
+          mut texts: Array[String] = ((r.arr "content").filter (fn (c) = (c.s "type") == "text")).map fn (c)
+            ts_val = c.s "text"
+            "$ts_val"
+          if (util.truthy (r.g "structuredContent")) and texts.is_empty
+            texts = [util.dumps r["structuredContent"] PY]
+          mut text = compact_result (texts.join "\n").trim name 16000
+          if text.is_empty
+            text = if (r.t "isError") == true then "Error." else "Done."
+          n = (_ben_utf8_chars text).length
+          if n > 16000
+            formatted = (_ben_arr_take_str (_ben_utf8_chars text) (16000 as i64)).string.join ""
+            text = "$formatted\n[cut: ${n - 16000} more characters]"
+          mut content = [Dict { "type": "text", "text": text }]
+          if name == "screenshot"
+            content.extend (((r.arr "content").filter (fn (c) = (c.s "type") == "image")).take 1)
+          util.set r "content" content
+          if let json.Json.Object(mut o) = r
+            o.remove "structuredContent"
+        util.set m "result" r
+      out.write_str ("${util.dumps m COMPACT_UTF8}" + "\n")
+      out.flush
+    ()
+  spawn task
+  while true
+    mut line = ""
+    r_val_2 = fs.stdin.read_line line
+    if r_val_2.is_err
+      break
+    if (r_val_2.unwrap) <= 0
+      break
+    line = line.trim
+    mut out = "$line\n"
+    if not is_ben
+      if let Ok(mut m) = json.try_parse line
+        if (m.s "method") == "tools/call"
+          id = do
+            mut v: json.Json = m
+            util.dumps ((v.get_opt "id") ?? json.null_val) COMPACT
+          mut params = if ((m.g "params").is_object) == true then m["params"] else (Dict {})
+          ts_val_2 = params.s "name"
+          calls.with_lock (fn (guard_3) = guard_3.insert id "$ts_val_2")
+          if (params.s "name") == "get_app_state"
+            a = app_state_args (params.g "arguments")
+            util.set params "arguments" a
+            util.set m "params" params
+            out = "${util.dumps m PY}\n"
+          if let Some(act) = click_as_action (params.s "name") (params.g "arguments")
+            clicks.with_lock (fn (guard_4) = guard_4.insert id out)
+            mut p2 = params
+            util.set p2 "name" "perform_action"
+            util.set p2 "arguments" act
+            mut m2 = m
+            util.set m2 "params" p2
+            out = "${util.dumps m2 PY}\n"
+    send out
+  r_end = os_monotonic_ms + (5 * 1000)
+  while os_monotonic_ms < r_end
+    if let Ok(Some(_)) = child.try_wait
+      break
+    sync.sleep_ms 20
+  Ok ()
+

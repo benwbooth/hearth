@@ -1,0 +1,256 @@
+## Native dconf integration using the real dconf CLI (no GVariant serialization needed).
+import json
+import fs
+import process
+import hearth_common
+import zvariant
+import sync
+
+const WRITER: String = "ca.desrt.dconf"
+const WRITER_PATH: String = "/ca/desrt/dconf/Writer/user"
+const WRITER_IFACE: String = "ca.desrt.dconf.Writer"
+def user_db -> Path
+  hearth_common.config_home.join "dconf/user"
+
+def _run args:Array[String] -> Result[String, String]
+  mut cmd = process.Command.new "dconf"
+  cmd.args args
+  out = cmd.output?
+  if not out.status.success
+    mut m = out.stderr.trim
+    if m.is_empty
+      m = "dconf failed"
+    return Err m
+  Ok out.stdout
+
+def _read_quoted s:String start:i64 -> (String, i64)
+  mut i = start
+  mut out = ""
+  while i < s.length
+    c = s[i:i + 1]
+    if c == "\\"
+      if i + 1 < s.length
+        n = s[i + 1:i + 2]
+        if n == "n"
+          out += "\n"
+        elif n == "t"
+          out += "\t"
+        else
+          out += n
+        i += 2
+        continue
+    if c == "'"
+      return (out, i + 1)
+    out += c
+    i += 1
+  (out, i)
+
+def _parse_val s:String inout i:i64 -> Option[zvariant.Value]
+  n = s.length
+  while i < n and (s[i:i + 1] == " " or s[i:i + 1] == "\n" or s[i:i + 1] == "\t" or s[i:i + 1] == "\r")
+    i += 1
+  if i >= n
+    return None
+  mut c = s[i:i + 1]
+  if c == "@"
+    mut j = i + 1
+    while j < n and (s[j:j + 1] != " " and s[j:j + 1] != "[")
+      j += 1
+    i = j
+    while i < n and s[i:i + 1] == " "
+      i += 1
+    if i >= n
+      return None
+    c = s[i:i + 1]
+  elif c != "'"
+    for kw in ["uint32", "int32", "uint64", "int64", "byte", "int16", "uint16", "double", "boolean", "string", "objectpath", "signature"]
+      if s[i:].starts_with kw
+        i += kw.length
+        while i < n and s[i:i + 1] == " "
+          i += 1
+        c = if i < n then s[i:i + 1] else ""
+        break
+  if c == "'"
+    (strv, ni) = _read_quoted s (i + 1)
+    i = ni
+    return Some (zvariant.Value.Str strv)
+  if c == "["
+    i += 1
+    mut items: Array[zvariant.Value] = []
+    while i < n
+      while i < n and (s[i:i + 1] == " " or s[i:i + 1] == "," or s[i:i + 1] == "\n")
+        i += 1
+      if i >= n or s[i:i + 1] == "]"
+        if i < n
+          i += 1
+        break
+      v = _parse_val s i
+      if v.is_none
+        return None
+      items.push v.unwrap
+      while i < n and (s[i:i + 1] == " " or s[i:i + 1] == "\n")
+        i += 1
+      if i < n and s[i:i + 1] == ","
+        i += 1
+    return Some (zvariant.make_array items)
+  if c == "("
+    i += 1
+    mut items: Array[zvariant.Value] = []
+    while i < n
+      while i < n and (s[i:i + 1] == " " or s[i:i + 1] == ",")
+        i += 1
+      if i >= n or s[i:i + 1] == ")"
+        if i < n
+          i += 1
+        break
+      v = _parse_val s i
+      if v.is_none
+        return None
+      items.push v.unwrap
+    return Some (zvariant.Value.Structure items)
+  mut j = i
+  while j < n
+    ch = s[j:j + 1]
+    if ch == "," or ch == "]" or ch == ")" or ch == " " or ch == "\n" or ch == "\t"
+      break
+    j += 1
+  tok = s[i:j]
+  i = j
+  if tok == "true"
+    return Some (zvariant.Value.Bool true)
+  if tok == "false"
+    return Some (zvariant.Value.Bool false)
+  pi = tok.parse[i64]
+  if pi.is_some
+    return Some (zvariant.Value.I64 pi.unwrap)
+  pf = tok.parse[f64]
+  if pf.is_some
+    return Some (zvariant.Value.F64 pf.unwrap)
+  Some (zvariant.Value.Str tok)
+
+pub def parse_gvariant text:String -> Option[zvariant.Value]
+  t = text.trim
+  if t.is_empty
+    return None
+  mut i: i64 = 0
+  _parse_val t i
+
+def _quote s:String -> String
+  mut out = "'"
+  mut i = 0
+  while i < s.length
+    c = s[i:i + 1]
+    if c == "'" or c == "\\"
+      out += "\\"
+    out += c
+    i += 1
+  out + "'"
+
+def gvariant_text v:zvariant.Value -> String
+  match v
+    zvariant.Value.Bool(b) -> if b then "true" else "false"
+    zvariant.Value.U8(n) -> "uint32 ${n as i64}"
+    zvariant.Value.I16(n) -> "int32 ${n as i64}"
+    zvariant.Value.U16(n) -> "uint32 ${n as i64}"
+    zvariant.Value.I32(n) -> "$n"
+    zvariant.Value.U32(n) -> "uint32 $n"
+    zvariant.Value.I64(n) -> "$n"
+    zvariant.Value.U64(n) -> "uint64 ${trunc_i64 n}"
+    zvariant.Value.F64(n) -> "$n"
+    zvariant.Value.Str(s) -> _quote s
+    zvariant.Value.ObjectPath(s) -> "objectpath ${_quote s}"
+    zvariant.Value.Signature(s) -> "signature ${_quote s}"
+    zvariant.Value.Array(items) ->
+      if items.is_empty
+        "@as []"
+      else
+        mut parts: Array[String] = []
+        for it in items.inner
+          parts.push (gvariant_text it)
+        "[${parts.join ", "}]"
+    zvariant.Value.Structure(items) ->
+      mut parts: Array[String] = []
+      for it in items
+        parts.push (gvariant_text it)
+      "(${parts.join ", "})"
+    _ -> "''"
+
+## Every key set in the user database under `prefix` ("/org/gnome/"):
+## full key path -> value. Missing or unreadable database: empty.
+pub def dump prefix:String -> Dict[String, zvariant.Value]
+  mut out: Dict[String, zvariant.Value] = Dict {}
+  mut text = ""
+  match _run ["dump", prefix]
+    Ok(t) -> text = t
+    Err(_) -> return out
+  mut section = ""
+  for line in text.split "\n"
+    t = line.trim
+    if t.is_empty or t.starts_with "#"
+      continue
+    if t.starts_with "[" and t.ends_with "]"
+      section = t[1:t.length - 1]
+      continue
+    eq = t.index_of "="
+    if eq <= 0
+      continue
+    k = t[0:eq].trim
+    valtxt = t[(eq + 1):]
+    key = if section.is_empty then "/$k" else "/$section/$k"
+    if let Some(v) = parse_gvariant valtxt
+      out[key] = v
+  out
+
+## One key's value, if set.
+pub def read key:String -> Option[zvariant.Value]
+  match _run ["read", key]
+    Ok(t) ->
+      if t.trim.is_empty
+        return None
+      parse_gvariant t
+    Err(_) -> None
+
+## Sets `key` (None resets it), like `dconf write` / `dconf reset`.
+pub def write key:String value:Option[zvariant.Value] -> Result[(), String]
+  match value
+    None ->
+      _ = (_run ["reset", key])?
+      Ok ()
+    Some(v) ->
+      _ = (_run ["write", key, gvariant_text v])?
+      Ok ()
+
+## Calls `changed(prefix, keys)` for each change dconf-service announces
+## (`dconf watch`). Blocks; returns when the bus goes away.
+pub def watch changed_in:fn (String, Array[String]) -> () -> Result[(), String]
+  mut changed = changed_in
+  mut cmd = process.Command.new "dconf"
+  cmd.arg "watch"
+  cmd.stdout 1
+  mut child = cmd.spawn?
+  if child.stdout.is_none
+    return Err "dconf watch produced no output"
+  mut pipe = child.stdout.unwrap
+  mut f = fs.File.from_raw_fd pipe.fd
+  mut current = ""
+  mut line_bytes: Array[u8] = []
+  mut buf = [0; 1]
+  while true
+    r = f.read_exact buf
+    if r.is_err
+      break
+    ch = buf[0]
+    if ch == 10
+      t = (String.from_utf8 line_bytes) ?? ""
+      line_bytes = []
+      if t.starts_with "/"
+        current = t
+      elif not current.is_empty and not t.is_empty
+        idx = str_rfind current "/"
+        prefix = if idx > 0 then current[0:idx] else current
+        key = if idx >= 0 then current[(idx + 1):] else current
+        changed prefix [key]
+        current = ""
+    else
+      line_bytes.push ch
+  Ok ()

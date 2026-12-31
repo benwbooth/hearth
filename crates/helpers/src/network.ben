@@ -1,0 +1,173 @@
+## Auto-ported from network.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import ffi
+import path
+import dbus
+import hearth_common
+import hearth_common.bus
+import zbus
+import zbus.message
+import zbus.blocking
+from hearth_common import emit
+from hearth_common import json
+from dbus import ZbusConn as Connection
+
+type OwnedObjectPath = String
+const NM: String = "org.freedesktop.NetworkManager"
+const NM_PATH: String = "/org/freedesktop/NetworkManager"
+@derive(Eq)
+struct Vpn
+  name: String
+  kind: String
+  uuid: String
+  path: String
+  active: Option[String]
+
+def e err:Display -> String
+  s = "$err"
+  split_src = s
+  delim = ": "
+  split_idx = str_index_of split_src delim
+  match if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+    Some((mut name, mut rest)) if name.contains "." and not (name.contains " ") -> "$rest"
+    _ -> s
+
+def vpns conn:dbus.ZbusConn -> Result[Array[Vpn], String]
+  settings = ((hearth_common.proxy conn NM "/org/freedesktop/NetworkManager/Settings" "org.freedesktop.NetworkManager.Settings").map_err e)?
+  _paths_j = ((settings.call_json "ListConnections" []).map_err e)?
+  mut paths: Array[String] = []
+  if let Some(arr) = _paths_j.as_array
+    for it in arr
+      paths.push ((it.as_str) ?? "")
+  mgr = ((hearth_common.proxy conn NM NM_PATH NM).map_err e)?
+  _active_j = (mgr.get_property_json_val "ActiveConnections").ok ?? json.empty_arr
+  mut active: Array[String] = []
+  if let Some(arr) = _active_j.as_array
+    for it in arr
+      active.push ((it.as_str) ?? "")
+  mut by_uuid = Dict {}
+  for a in active
+    if let Ok(p) = hearth_common.proxy conn NM a "org.freedesktop.NetworkManager.Connection.Active"
+      if let Ok(inner_val) = p.get_property_json_val "Uuid"
+        u = (inner_val.as_str) ?? ""
+        by_uuid.insert u a
+  mut out: Array[Vpn] = []
+  for path in paths
+    let Ok(mut c) = hearth_common.proxy conn NM path "org.freedesktop.NetworkManager.Settings.Connection" else
+      continue
+    let Ok(s) = c.call_json "GetSettings" [] else
+      continue
+    connjson = s.get "connection"
+    if not connjson.found
+      continue
+    sec = connjson
+    kind = (sec.get "type").as_str ?? ""
+    if (kind != "vpn") and (kind != "wireguard")
+      continue
+    uuid = (sec.get "uuid").as_str ?? ""
+    conn_id = (sec.get "id").as_str ?? ""
+    out.push (Vpn { name: conn_id, kind: kind, active: by_uuid.get uuid, uuid: uuid, path: path })
+  out.sort_by (fn (a, b) = if (a.name.to_lower < b.name.to_lower) == true then -1 else (if (a.name.to_lower > b.name.to_lower) == true then 1 else 0))
+  Ok out
+
+def _ignore_sigpipe -> ()
+  unsafe
+    h = ffi.dlopen ""
+    fn_sig = ffi.dlsym h "signal"
+    if fn_sig != 0
+      _ = ffi.call2 fn_sig 13 1
+
+def emit_vpns list:Array[Vpn] -> bool
+  v = Dict { "vpns": list.map (fn (v:Vpn) = Dict { "name": v.name, "type": v.kind, "uuid": v.uuid, "active": v.active.is_some }) }
+  mut out = fs.stdout
+  line = json.stringify v
+  if ((out.write_str ("$line" + "\n")).and_then (fn (_) = out.flush)).is_err
+    return false
+  true
+
+def watch -> Result[i32, String]
+  _ignore_sigpipe
+  conn = hearth_common.bus.system?
+  rule = (((zbus.MatchRule.builder.msg_type zbus.message.Type.Signal).sender NM)?).build
+  it = (zbus.blocking.MessageIterator.for_match_rule rule conn None)?
+  mut last = (vpns conn) ?? []
+  if not (emit_vpns last)
+    return Ok 0
+  chan = make_chan[()] 0
+  (tx, rx) = (chan, chan)
+  task = fn ()
+    while it.next.is_some
+      if (tx.send ()).is_err
+        return ()
+    ()
+  spawn task
+  while true
+    received = rx.recv
+    if received.is_none
+      return Ok 0
+    mut until = os_monotonic_ms + 400
+    while true
+      rem = until - os_monotonic_ms
+      if rem <= 0
+        break
+      if (rx.recv_timeout rem).is_some
+        until = os_monotonic_ms + 400
+      else
+        break
+    now = (vpns conn) ?? []
+    if now != last
+      if not (emit_vpns now)
+        return Ok 0
+      last = now
+  Ok 0
+
+def toggle up:bool which:String -> Result[i32, String]
+  conn = hearth_common.bus.system?
+  list = ((vpns conn).map_err error.anyhow)?
+  call_res = (list.find (fn (v:Vpn) = v.uuid == which)).or_else fn ()
+    list.find (fn (v:Vpn) = v.name == which)
+  let Some(mut v) = call_res else
+    eprint "No VPN called $which."
+    return Ok 1
+  conn_val = (hearth_common.bus.system_timeout (90 * 1000))?
+  mgr = (hearth_common.proxy conn_val NM NM_PATH NM)?
+  r = do
+    if (up and true)
+      root = "/"
+      (mgr.call_json "ActivateConnection" [json.from_str v.path, json.from_str root, json.from_str root]).map (fn (_) = ())
+    elif let Some(a) = v.active
+      (mgr.call_json "DeactivateConnection" [json.from_str a]).map (fn (_) = ())
+    else
+      Ok ()
+  match r
+    Ok(()) -> Ok 0
+    Err(err) ->
+      eprint "${e err}"
+      Ok 1
+    _ -> panic "non-exhaustive match"
+
+pub def main args:Array[String] -> Result[i32, String]
+  scrutinee = ((args.get 1).map (fn (_x) = _x), args.get 2)
+  mut matched = false
+  mut match_result: Option[Result[i32, String]] = None
+  if not matched
+    if (((scrutinee.0.is_some) and ((scrutinee.0.unwrap) == "vpns")))
+      matched = true
+      match_result = Some (watch)
+  if not matched
+    if (((scrutinee.0.is_some) and ((scrutinee.0.unwrap) == "up")) and (scrutinee.1.is_some))
+      mut w = (scrutinee.1.unwrap)
+      matched = true
+      match_result = Some (toggle true w)
+  if not matched
+    if (((scrutinee.0.is_some) and ((scrutinee.0.unwrap) == "down")) and (scrutinee.1.is_some))
+      mut w = (scrutinee.1.unwrap)
+      matched = true
+      match_result = Some (toggle false w)
+  if not matched
+    matched = true
+    eprint "usage: hearth-network vpns | up NAME | down NAME"
+    match_result = Some (Ok 2)
+  match_result.unwrap
+

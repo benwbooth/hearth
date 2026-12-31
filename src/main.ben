@@ -1,9 +1,13 @@
 ## Hearth desktop shell — pure BenLang + retained BenUI (qmlc-dir + ui_core/ui_items/ui_scene).
 import bridge
+import crash_reporter
 import env
+import ffi
 import fs
 import json
 import process
+import sync
+import sys_io
 import ui.qml_registry
 import ui_controls_basic
 import ui_core
@@ -61,6 +65,70 @@ def has_arg args:Array[String] name:String -> bool
     i += 1
   false
 
+def get_arg_val args:Array[String] name:String -> String
+  mut i = 0
+  while i + 1 < args.length
+    if args[i] == name
+      return args[i + 1]
+    i += 1
+  ""
+
+def _sext32 v:i64 -> i64
+  u = v & 4294967295
+  if u >= 2147483648
+    return u - 4294967296
+  u
+
+static mut G_LOCK_FD: i64 = -1
+
+def _acquire_instance_lock -> i32
+  rdir = sys_io.ipc_runtime_dir
+  _ = fs.mkdir_p rdir
+  key = sys_io.ipc_sanitize sys_io.ipc_display_key
+  lockf = "$rdir/launcher-$key.lock"
+  pidf = "$lockf.pid"
+  mut fd: i64 = -1
+  mut fn_flock: i64 = 0
+  unsafe
+    h = ffi.dlopen ""
+    fn_open = ffi.dlsym h "open"
+    fn_flock = ffi.dlsym h "flock"
+    if fn_open != 0 and fn_flock != 0
+      cf = ffi.cstr lockf
+      ## O_RDWR(2) | O_CREAT(64) | O_CLOEXEC(524288) = 524354, mode 0o600 = 384
+      fd = _sext32 (ffi.call3 fn_open cf 524354 384)
+      ffi.free cf
+  if fd < 0 or fn_flock == 0
+    return 0
+  ## LOCK_EX(2) | LOCK_NB(4) = 6
+  mut rc: i64 = -1
+  unsafe
+    rc = _sext32 (ffi.call2 fn_flock fd 6)
+  if rc != 0
+    fb = env.get "HEARTH_FALLBACK" ?? ""
+    if not fb.is_empty
+      eprint "hearth: already running in this session; the fallback isn't needed"
+      return 0
+    old_s = ((fs.read_text pidf) ?? "").trim
+    eprint "hearth: replacing the one already running in this session (pid $old_s)"
+    if let Some(opid) = old_s.parse[i64].ok
+      if opid > 1 and opid != (process.id as i64)
+        _ = process.kill_pid opid 15
+    mut waited: i64 = 0
+    while waited < 10000
+      sync.sleep_ms 50
+      waited += 50
+      unsafe
+        rc = _sext32 (ffi.call2 fn_flock fd 6)
+      if rc == 0
+        break
+    if rc != 0
+      eprint "hearth: the running one didn't stop; not starting another"
+      return 1
+  G_LOCK_FD = fd
+  _ = fs.write_text pidf "${process.id}\n"
+  -1
+
 def print_helpers_list -> ()
   print "hearth-accounts"
   print "hearth-ai"
@@ -108,7 +176,11 @@ def print_version -> ()
 
 def print_help -> ()
   print "hearth — desktop shell built with BenLang + BenUI"
-  print "usage: hearth [--version] [--help] [--greeter] [--bar] [--dock] [--popup NAME] [--with-dock]"
+  print "usage: hearth [--version] [--help] [--shell] [--greeter] [--bar] [--dock] [--with-dock] [--panel]"
+  print "              [--settings] [--search] [--launchpad] [--lock] [--popup NAME] [--no-lock]"
+  print "              [--crash-report JSON_PATH]"
+  print "       hearth ipc [--pid PID] call <target> <method> [args...] | show"
+  print "       hearth-ipc [--pid PID] call <target> <method> [args...] | show"
   print "       hearth-helpers --list | hearth-helpers NAME [ARGS...]"
   print "components: bar, dock, desktop background, popup windows, lock screen, greeter"
   print "multicall helpers: hearth-helpers --list (hearth-accounts, hearth-sysinfo, hearth-ai, ...)"
@@ -212,9 +284,24 @@ def compiled_helper_argv0 argv0:String -> String
 def run_shell_cli args:Array[String] -> i32
   argv_all = env.args
   if not argv_all.is_empty
-    mut hname = compiled_helper_argv0 argv_all[0]
+    a0 = argv_all[0]
+    if a0 == "hearth-ipc" or a0.ends_with "/hearth-ipc" or a0 == "hearth-ben-ipc" or a0.ends_with "/hearth-ben-ipc"
+      mut ipc_a: Array[String] = []
+      mut ii = 1
+      while ii < argv_all.length
+        ipc_a.push argv_all[ii]
+        ii += 1
+      return sys_io.ipc_client_run ipc_a
+    mut hname = compiled_helper_argv0 a0
     if not hname.is_empty
       return run_compiled_helper hname argv_all
+  if not args.is_empty and (args[0] == "ipc" or args[0] == "hearth-ipc")
+    mut ipc_a2: Array[String] = []
+    mut ii2 = 1
+    while ii2 < args.length
+      ipc_a2.push args[ii2]
+      ii2 += 1
+    return sys_io.ipc_client_run ipc_a2
   if not args.is_empty and (args[0] == "--version" or args[0] == "-V")
     print_version
     return 0
@@ -226,12 +313,15 @@ def run_shell_cli args:Array[String] -> i32
       if args.length < 2 or args[1] == "--list"
         print_helpers_list
         return if args.length < 2 then 2 else 0
-      mut h_args: Array[String] = [args[1]]
+      h_req = if args[1].starts_with "hearth-" then args[1] else "hearth-${args[1]}"
+      mut h_args: Array[String] = [h_req]
       mut hi = 2
       while hi < args.length
         h_args.push args[hi]
         hi += 1
-      hc = run_compiled_helper args[1] h_args
+      mut hc = run_compiled_helper args[1] h_args
+      if hc == -2 and h_req != args[1]
+        hc = run_compiled_helper h_req h_args
       if hc != -2
         return hc
       print "hearth-helpers: no helper named ${args[1]}"
@@ -241,12 +331,15 @@ def run_shell_cli args:Array[String] -> i32
         print_helpers_list
         return 0
       if args.length >= 2
-        mut h_args2: Array[String] = [args[1]]
+        h_req2 = if args[1].starts_with "hearth-" then args[1] else "hearth-${args[1]}"
+        mut h_args2: Array[String] = [h_req2]
         mut hi2 = 2
         while hi2 < args.length
           h_args2.push args[hi2]
           hi2 += 1
-        hc2 = run_compiled_helper args[1] h_args2
+        mut hc2 = run_compiled_helper args[1] h_args2
+        if hc2 == -2 and h_req2 != args[1]
+          hc2 = run_compiled_helper h_req2 h_args2
         if hc2 != -2
           return hc2
   return -1
@@ -287,6 +380,71 @@ def _trace_mem tag:String -> ()
       if tc[k] >= 250
         eprint "  TYPE[$tag] $k: ${tc[k]}"
 
+def _call_singleton_method name:String meth:String args:Array[ui_js.Val] -> bool
+  sv = ui_core.lookup ui_core.root_ctx -1 name
+  if ui_js.is_ref sv
+    _ = ui_js.call_method sv meth args
+    return true
+  false
+
+def _open_named_popup win:i64 raw_name:String -> ()
+  nm = raw_name.trim.to_lower
+  if nm.is_empty
+    return ()
+  if nm == "settings"
+    sw_obj = _find_child_by_type win "SettingsWindow"
+    if sw_obj >= 0
+      ui_core.set_value sw_obj "open" (ui_js.bool true)
+    else
+      _ = _call_singleton_method "Settings" "open" []
+    return ()
+  if nm == "search"
+    _ = _call_singleton_method "Search" "open" []
+    return ()
+  if nm == "launchpad"
+    _ = _call_singleton_method "Launchpad" "open" []
+    return ()
+  if nm == "clipboard"
+    _ = _call_singleton_method "Clipboard" "open" []
+    return ()
+  if nm == "notifications"
+    _ = _call_singleton_method "Notifications" "open" []
+    return ()
+  if nm == "session"
+    _ = _call_singleton_method "Session" "open" []
+    return ()
+  if nm == "help"
+    _ = _call_singleton_method "Help" "shortcuts" []
+    return ()
+  if nm == "about"
+    _ = _call_singleton_method "About" "open" []
+    return ()
+  if nm == "lock"
+    _ = _call_singleton_method "Lock" "lock" [(ui_js.str "cli")]
+    return ()
+  if nm == "overview"
+    ov = _find_child_by_type win "Overview"
+    if ov >= 0
+      _ = ui_js.call_method (ui_js.ref ov) "open" []
+    return ()
+  if nm == "voice"
+    _ = _call_singleton_method "Voice" "toggle" []
+    return ()
+  if nm == "controlcenter" or nm == "control-center" or nm == "cc"
+    cc = _find_child_by_type win "ControlCenter"
+    if cc >= 0
+      _ = ui_js.call_method (ui_js.ref cc) "open" []
+    return ()
+  ## Generic indicator popup lookup (e.g. weather, volume, network, bluetooth, clock, calendar, battery)
+  mut i: i64 = 0
+  while i < ui_core.OBJS.length
+    if ui_core.alive i and ui_core.inherits i "Indicator"
+      inm = (ui_core.peek_str i "ipcName").to_lower
+      if inm == nm or ("indicator-$inm") == nm
+        _ = ui_js.call_method (ui_js.ref i) "open" []
+        return ()
+    i += 1
+
 def main -> ()
   args = env.args
   mut cli: Array[String] = []
@@ -301,6 +459,18 @@ def main -> ()
   shot = env.get "BENUI_SCREENSHOT" ?? ""
   is_probe = not (env.get "UIPROBE_SCRIPT" ?? "").is_empty
   headless = (not shot.is_empty) or is_probe
+
+  crash_path = get_arg_val cli "--crash-report"
+  if not crash_path.is_empty
+    crc = crash_reporter.present_crash_dialog crash_path headless
+    process.exit crc
+
+  is_greeter = has_arg cli "--greeter"
+  no_lock = has_arg cli "--no-lock"
+  if (not headless) and (not is_greeter) and (not no_lock)
+    lrc = _acquire_instance_lock
+    if lrc >= 0
+      process.exit lrc
 
   mut win_w = W
   mut win_h = H
@@ -321,13 +491,17 @@ def main -> ()
   _trace_mem "post_reg_all"
   ui_core.end_create
 
-  root_type = if has_arg cli "--greeter" then "greeter" else "shell"
+  root_type = if is_greeter then "greeter" else "shell"
   _trace_mem "pre_create"
   win = ui_core.create root_type ui_core.root_ctx -1
   _trace_mem "post_create"
   if win < 0
     eprint "hearth: failed to create $root_type root"
     process.exit 1
+
+  if not headless and bridge.primary_screen_w > 0.5 and bridge.primary_screen_h > 0.5
+    win_w = bridge.primary_screen_w
+    win_h = bridge.primary_screen_h
 
   ui_core.write_raw win "width" (ui_js.num win_w)
   ui_core.write_raw win "height" (ui_js.num win_h)
@@ -349,15 +523,45 @@ def main -> ()
     ui_js.Val.Undef
   ) false
 
+  if has_arg cli "--panel"
+    _ = _call_singleton_method "Settings" "set" [(ui_js.str "layout"), (ui_js.str "panel")]
+
+  if has_arg cli "--bar"
+    dock_b = _find_child_by_type win "Dock"
+    if dock_b >= 0
+      ui_core.set_value dock_b "visible" (ui_js.bool false)
+
+  if has_arg cli "--dock"
+    bar_d = _find_child_by_type win "Bar"
+    if bar_d >= 0
+      ui_core.set_value bar_d "visible" (ui_js.bool false)
+    dock_d = _find_child_by_type win "Dock"
+    if dock_d >= 0
+      ui_core.set_value dock_d "held" (ui_js.bool true)
+
   if has_arg cli "--with-dock"
     dock_obj = _find_child_by_type win "Dock"
     if dock_obj >= 0
       ui_core.set_value dock_obj "held" (ui_js.bool true)
 
   if has_arg cli "--settings"
-    sw_obj = _find_child_by_type win "SettingsWindow"
-    if sw_obj >= 0
-      ui_core.set_value sw_obj "open" (ui_js.bool true)
+    _open_named_popup win "settings"
+
+  if has_arg cli "--search"
+    _open_named_popup win "search"
+
+  if has_arg cli "--launchpad"
+    _open_named_popup win "launchpad"
+
+  if has_arg cli "--lock"
+    _open_named_popup win "lock"
+
+  popup_nm = get_arg_val cli "--popup"
+  if not popup_nm.is_empty
+    _open_named_popup win popup_nm
+
+  if not headless or not (env.get "HEARTH_IPC_SOCKET" ?? "").is_empty
+    _ = bridge.start_ipc_server
 
   bridge.sync_layout
   _trace_mem "post_sync1"
@@ -374,6 +578,7 @@ def main -> ()
     bridge.sync_layout
     _trace_mem "post_headless_prep"
 
+  ui_scene.add_wake_hook (fn () -> () = bridge.pump_tick)
   pump_timer = ui_core.create "Timer" ui_core.root_ctx win
   ui_core.write_raw pump_timer "interval" (ui_js.num 250.0)
   ui_core.write_raw pump_timer "repeat" (ui_js.bool true)
@@ -384,4 +589,5 @@ def main -> ()
   ) false
 
   rc = ui_scene.run win
+  bridge.stop_ipc_server
   process.exit (rc as i32)

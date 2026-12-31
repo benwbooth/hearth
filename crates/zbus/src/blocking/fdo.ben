@@ -1,0 +1,36 @@
+## `zbus::blocking::fdo::PropertiesProxy` compatibility layer.
+import dbus
+import zbus
+import zbus.names
+import json
+
+pub struct PropertiesProxy
+  proxy: dbus.ZbusProxy
+
+pub struct PropertiesProxyBuilder
+  conn: dbus.ZbusConn
+  dest: String = ""
+  path: String = ""
+  cache: dbus.CacheProperties = dbus.CacheProperties.No
+
+impl PropertiesProxyBuilder
+  pub def destination self d:String -> Result[PropertiesProxyBuilder, String]
+    Ok (PropertiesProxyBuilder { conn: self.conn, dest: d, path: self.path, cache: self.cache })
+
+  pub def path self p:String -> Result[PropertiesProxyBuilder, String]
+    Ok (PropertiesProxyBuilder { conn: self.conn, dest: self.dest, path: p, cache: self.cache })
+
+  pub def cache_properties self cp:dbus.CacheProperties -> PropertiesProxyBuilder
+    PropertiesProxyBuilder { conn: self.conn, dest: self.dest, path: self.path, cache: cp }
+
+  pub def build self -> Result[PropertiesProxy, String]
+    if self.dest.is_empty or self.path.is_empty
+      return Err "invalid proxy"
+    Ok (PropertiesProxy { proxy: dbus.ZbusProxy { bus_type: self.conn.bus_type, dest: self.dest, path: self.path, iface: "org.freedesktop.DBus.Properties" } })
+
+impl PropertiesProxy
+  pub def builder conn:dbus.ZbusConn -> PropertiesProxyBuilder
+    PropertiesProxyBuilder { conn: conn }
+
+  pub def get_all self iface:zbus.names.InterfaceName -> Result[Dict[String, json.Json], String]
+    self.proxy.get_all_json iface.raw

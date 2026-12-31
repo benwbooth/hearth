@@ -1,0 +1,43 @@
+## Auto-ported from camera_users.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import path
+from hearth_common import emit
+from hearth_common import Value
+from hearth_common import json
+
+pub def main _args:Array[String] -> Result[i32, String]
+  mut out = []
+  let Ok(mut procs) = fs.read_dir "/proc" else
+    emit (json.from_array out)
+    return Ok 0
+  for p in procs.flatten
+    name = p.file_name
+    call_res = name.to_str.and_then fn (s:String)
+      parsed = s.parse[i64]
+      (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+    let Some(mut pid) = call_res else
+      continue
+    let Some(mut dev) = video_fd pid else
+      continue
+    let Ok(mut comm) = fs.read_to_string "/proc/$pid/comm" else
+      continue
+    comm_val = comm.trim
+    if skipped comm_val
+      continue
+    base = ((Path dev).file_name.map (fn (s) = s)) ?? ""
+    device = ((fs.read_to_string "/sys/class/video4linux/$base/name").map (fn (s) = s.trim)) ?? dev
+    out.push (Dict { "pid": pid, "name": comm_val, "device": device })
+  emit (json.from_array out)
+  Ok 0
+
+## The first /dev/video* among a process's open files.
+def video_fd pid:i64 -> Option[String]
+  fds = (fs.read_dir "/proc/$pid/fd").ok?
+  fds.flatten.find_map fn (fd)
+    t = (fs.read_link fd.path).ok?
+    if ((t.starts_with "/dev/video")) == true then Some t else None
+
+def skipped comm:String -> bool
+  ((comm == "pipewire") or (comm == "wireplumber") or (comm == "pipewire-media-session")) or (comm.starts_with ".pipewire")
+

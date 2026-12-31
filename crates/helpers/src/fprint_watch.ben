@@ -1,0 +1,217 @@
+## hearth-fprint-watch: tells the shell when sudo is waiting for a fingerprint.
+import json
+import fs
+import path
+import libc
+import dbus
+import hearth_common.bus as bus
+from hearth_common import emit
+
+const DEV_IFACE: String = "net.reactivated.Fprint.Device"
+const FPRINT: String = "net.reactivated.Fprint"
+
+def utf8_take s:String n:i64 -> String
+  mut out = ""
+  mut count = 0
+  mut i = 0
+  while i < s.length and count < n
+    b = str_byte_at s i
+    mut step = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > s.length
+      end = s.length
+    out += s[i:end]
+    i = end
+    count += 1
+  out
+
+pub def main _args:Array[String] -> Result[i32, String]
+  conn = bus.system?
+  rules: Array[String] = ["type='signal',sender='net.reactivated.Fprint',interface='net.reactivated.Fprint.Device',member='VerifyFingerSelected'", "type='signal',sender='net.reactivated.Fprint',interface='net.reactivated.Fprint.Device',member='VerifyStatus'", "type='signal',sender='net.reactivated.Fprint',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'"]
+  for rule in rules
+    if not (dbus.add_match conn.bus_type rule)
+      return Err "cannot subscribe: $rule"
+  emit (json.empty_obj (Dict { "type": "ready" }))
+  mut active: Option[json.Json] = None
+  mut next_check: Option[i64] = None
+  while true
+    mut wait_ms = 1000
+    if let Some(t) = next_check
+      rem = t - os_monotonic_ms
+      wait_ms = if rem < 0 then 0 else (if rem > 1000 then 1000 else rem)
+    match dbus.poll_signal conn.bus_type wait_ms
+      Some(sig) ->
+        if sig.member == "VerifyFingerSelected" and sig.json_args.length >= 1
+          finger = sig.json_args[0].as_str ?? ""
+          start active next_check finger
+        elif sig.member == "VerifyStatus" and sig.json_args.length >= 2
+          result = sig.json_args[0].as_str ?? ""
+          done = sig.json_args[1].as_bool ?? false
+          emit (json.empty_obj (Dict { "type": "status", "result": result, "done": done }))
+        elif sig.member == "PropertiesChanged" and sig.json_args.length >= 2
+          iface = sig.json_args[0].as_str ?? ""
+          if iface == DEV_IFACE
+            mut finger_needed = false
+            if let Some(changed) = sig.json_args[1].as_object
+              if let Some(v) = changed.get "finger-needed"
+                if let Some(b) = v.as_bool
+                  finger_needed = b
+            if finger_needed and active.is_none
+              start active next_check ""
+      None -> ()
+    if let Some(t) = next_check
+      if os_monotonic_ms >= t
+        if check active
+          next_check = Some (os_monotonic_ms + 500)
+        else
+          if active.is_some
+            emit (json.empty_obj (Dict { "type": "end" }))
+          active = None
+          next_check = None
+  Ok 0
+
+def start inout active:Option[json.Json] inout next_check:Option[i64] finger:String -> ()
+  mut who = claimant
+  if who.is_object
+    who["type"] = json.empty_obj "start"
+    who["finger"] = json.empty_obj finger
+    emit who
+  active = Some who
+  if next_check.is_none
+    next_check = Some (os_monotonic_ms + 500)
+
+## /proc/PID/stat: (tty_nr, starttime).
+def stat pid:String -> Option[(i64, u64)]
+  mut s = ""
+  match fs.read_text "/proc/$pid/stat"
+    Ok(t) -> s = t
+    Err(_) -> return None
+  parse_stat s
+
+def parse_stat s:String -> Option[(i64, u64)]
+  rp = str_rfind s ")"
+  if rp < 0 or rp + 2 > s.length
+    return None
+  parts = s[(rp + 2):].split_whitespace
+  if parts.length <= 19
+    return None
+  tty_opt = parts[4].parse[i64]
+  start_opt = parts[19].parse[u64]
+  if tty_opt.is_none or start_opt.is_none
+    return None
+  Some (tty_opt.unwrap, start_opt.unwrap)
+
+def comm pid:String -> String
+  match fs.read_text "/proc/$pid/comm"
+    Ok(s) -> s.trim
+    Err(_) -> ""
+
+def argv pid:u32 -> Array[String]
+  mut out: Array[String] = []
+  match fs.read_bytes "/proc/$pid/cmdline"
+    Ok(b) ->
+      raw = libc.bytes_to_string b
+      for part in raw.split "\x00"
+        if not part.is_empty
+          out.push part
+    Err(_) -> ()
+  out
+
+def pids -> Array[String]
+  mut out: Array[String] = []
+  match fs.read_dir "/proc"
+    Ok(entries) ->
+      for er in entries
+        if let Ok(e) = er
+          nm = e.entry_name
+          if not nm.is_empty and nm.parse[i64].is_some
+            out.push nm
+    Err(_) -> ()
+  out
+
+## The newest process that runs pam_fprintd: sudo, or polkit's agent helper.
+def claimant -> json.Json
+  mut best: Option[(i64, u64, u32, String)] = None
+  for pid in pids
+    c = comm pid
+    if not ("sudo" == c or "polkit-agent-he" == c or "polkit-agent-helper-1" == c or "su" == c or "run0" == c)
+      continue
+    st_opt = stat pid
+    if st_opt.is_none
+      continue
+    st = st_opt.unwrap
+    tty = st.0
+    start_t = st.1
+    mut better = best.is_none
+    if best.is_some
+      better = start_t > (best.unwrap).1
+    if better
+      pid_num = (pid.parse[u32]) ?? 0
+      best = Some (tty, start_t, pid_num, c)
+  if best.is_none
+    return json.empty_obj (Dict { "who": "other", "command": "", "pid": 0, "tty": false })
+  b = best.unwrap
+  tty = b.0
+  pid_num = b.2
+  c = b.3
+  who = if c.starts_with "polkit" then "polkit" else c
+  all_args = argv pid_num
+  mut args: Array[String] = []
+  mut i = 1
+  while i < all_args.length
+    args.push all_args[i]
+    i += 1
+  command = command_of who args
+  json.empty_obj (Dict { "who": who, "command": command, "pid": pid_num, "tty": tty != 0 })
+
+def command_of who:String args_in:Array[String] -> String
+  mut args = args_in
+  if who == "sudo"
+    TAKES: Array[String] = ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "--user", "--group", "--prompt"]
+    mut i = 0
+    while i < args.length and args[i].starts_with "-"
+      i += if TAKES.contains args[i] then 2 else 1
+    mut rest: Array[String] = []
+    while i < args.length
+      rest.push args[i]
+      i += 1
+    args = rest
+  utf8_take (args.join " ") 200
+
+## Whether the verify still runs: false when the asking process is gone or
+## has moved on to its password prompt (sudo starts the askpass helper).
+def check active:Option[json.Json] -> bool
+  if active.is_none
+    return false
+  a = active.unwrap
+  pid = a["pid"].as_u64 ?? 0
+  if pid == 0
+    return true
+  if not (Path "/proc/$pid").exists
+    return false
+  for p in pids
+    if not (comm p).starts_with "hearth-askpass"
+      continue
+    st_opt = stat p
+    if st_opt.is_none
+      continue
+    mut ppid: u64 = 0
+    match fs.read_text "/proc/$p/status"
+      Ok(text) ->
+        for line in text.split "\n"
+          if line.starts_with "PPid:"
+            ws = line.split_whitespace
+            if ws.length >= 2
+              if let Some(x) = ws[1].parse[u64]
+                ppid = x
+            break
+      Err(_) -> ()
+    if ppid == pid
+      return false
+  true

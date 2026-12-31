@@ -1,0 +1,48 @@
+## zbus message types/headers compatibility layer.
+import json
+
+pub enum Type
+  MethodCall
+  MethodReturn
+  Error
+  Signal
+
+pub struct Body
+  items: Array[json.Json] = []
+
+impl Body
+  pub def items self -> Array[json.Json]
+    self.items
+
+  pub def deserialize_str self -> Result[String, String]
+    if self.items.is_empty
+      return Err "empty message body"
+    match self.items[0].as_str
+      Some(s) -> Ok s
+      None -> Err "not a string"
+
+  pub def deserialize_bool self -> Result[bool, String]
+    if self.items.is_empty
+      return Err "empty message body"
+    match self.items[0].as_bool
+      Some(b) -> Ok b
+      None -> Err "not a boolean"
+
+
+pub struct Header
+  message_type: Type = Type.Signal
+  path: Option[String] = None
+  interface: Option[String] = None
+  member: Option[String] = None
+  sender: Option[String] = None
+
+pub struct Message
+  body: Body = Body { items: [] }
+  header: Header = Header {}
+
+impl Message
+  pub def r_header self -> Header = self.header
+  pub def member self -> String = self.header.member ?? ""
+  pub def interface self -> String = self.header.interface ?? ""
+  pub def path self -> String = self.header.path ?? ""
+  pub def sender self -> String = self.header.sender ?? ""

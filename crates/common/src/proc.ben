@@ -1,0 +1,86 @@
+## Auto-ported from proc.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import sync
+import process
+import dbus
+
+@derive(Debug)
+pub enum Ran
+  ## It ran: the exit code (-N when signal N ended it, as Python's
+  ## returncode) and its output.
+  Done(code: i32, stdout: String, stderr: String)
+  ## The program isn't there.
+  NotFound
+  ## It took longer than the limit and was killed.
+  TimedOut
+
+impl Ran
+  ## (exit code, stdout, stderr), with 127 for a missing program, 124
+  ## for a timeout and -signal for a killed one (as the Python helpers
+  ## reported them).
+  pub def triple self program:String -> (i32, String, String)
+    match self
+      Ran.Done(code, stdout, stderr) ->
+        (code, stdout, stderr)
+      Ran.NotFound ->
+        (127, "", "$program is not installed")
+      Ran.TimedOut ->
+        (124, "", "$program took too long")
+
+
+## Runs `cmd` (program and arguments), with `input` on its stdin (else
+## /dev/null), killed after `timeout`.
+pub def run cmd:Array[String] timeout:i64 input:Option[Array[u8]] -> Ran
+  mut c = process.Command.new cmd[0]
+  (((c.args cmd[1:]).stdout 1).stderr 1).stdin (if (input.is_some) == true then 1 else 2)
+  mut child = match c.spawn
+    Ok(mut ch) -> ch
+    Err(e) if e.kind == "NotFound" -> return Ran.NotFound
+    Err(_) -> return Ran.NotFound
+  mut writer: Option[Task[()]] = None
+  if let Some(data) = input
+    stdin_p = child.stdin.take.unwrap
+    data_c = data.to_vec
+    _sp5_w = fn ()
+      stdin_p.write_all data_c
+      ()
+    writer = Some (spawn _sp5_w)
+  so = child.stdout.take.unwrap
+  se = child.stderr.take.unwrap
+  _sp7_r = fn ()
+    mut s = ""
+    so.read_to_string s
+    s
+  out_t = spawn _sp7_r
+  _sp8_r = fn ()
+    mut s = ""
+    se.read_to_string s
+    s
+  err_t = spawn _sp8_r
+  deadline = os_monotonic_ms + timeout
+  mut match_result = None
+  while true
+    match child.try_wait
+      Ok(Some(mut st)) ->
+        match_result = Some (Some st)
+        break
+      Ok(None) if os_monotonic_ms >= deadline ->
+        match_result = Some (None)
+        break
+      Ok(None) -> sync.sleep_ms 5
+      Err(_) ->
+        match_result = Some (None)
+        break
+      _ -> ()
+  status = match_result.unwrap
+  let Some(mut status) = status else
+    child.kill
+    child.wait
+    return Ran.TimedOut
+  if let Some(w) = writer
+    w.join
+  stdout = out_t.join ?? ""
+  stderr = err_t.join ?? ""
+  code = (status.code) ?? (-(status.signal ?? 0))
+  Ran.Done code stdout stderr
+

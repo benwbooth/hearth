@@ -1,0 +1,553 @@
+## Auto-ported from rclone.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import path
+import libc
+import process
+import hearth_common.proc as proc
+import hearth_common.py as py
+import regex
+import hearth_common
+import hearth_common.py
+from hearth_common.proc import Ran
+from hearth_common.py import truthy
+from hearth_common import Value
+from hearth_common import emit
+from hearth_common import json
+from regex import Regex
+
+def _ben_fmt_float val:f64 prec:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0.0
+    neg = true
+    v = -v
+  mut scale: f64 = 1.0
+  mut p: i64 = 0
+  while p < prec
+    scale = scale * 10.0
+    p += 1
+  whole = trunc_i64 (math_floor v)
+  iscale = trunc_i64 scale
+  mut frac = trunc_i64 ((v - (whole as f64)) * scale + 0.5)
+  mut w_out = whole
+  if iscale > 0 and frac >= iscale
+    w_out += 1
+    frac -= iscale
+  sgn = if neg == true then "-" else ""
+  if prec <= 0
+    return "$sgn$w_out"
+  mut fs = "$frac"
+  while fs.length < prec
+    fs = "0$fs"
+  "$sgn$w_out.$fs"
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+const POPULAR: Array[String] = ["drive", "onedrive", "dropbox", "iclouddrive", "protondrive", "box", "pcloud", "mega", "s3:AWS", "s3:Cloudflare", "b2", "s3:Wasabi", "sftp", "webdav", "smb", "ftp", "google photos", "koofr", "yandex", "seafile", "jottacloud", "s3:DigitalOcean", "s3:Minio", "internetarchive", "crypt"]
+const SUMMARY_KEYS: Array[String] = ["provider", "host", "user", "username", "url", "endpoint", "region", "remote", "upstreams", "account", "vendor", "apple_id", "email", "drive_type", "scope"]
+static mut SECRET: Regex = (Regex.new r"(?i)pass|secret|token|key|cookie|credential|sas_url|connection_string|otp").unwrap
+def pidfile -> Path
+  run = (hearth_common.env "XDG_RUNTIME_DIR") ?? "/tmp"
+  (Path run).join "hearth-rclone-${libc.getuid}.pid"
+
+def out pairs:Array[(String, json.Json)] -> ()
+  mut m = Dict {}
+  for (mut k, mut v) in pairs
+    m.insert k v
+  emit (json.empty_obj m)
+
+def r_fail msg:String -> ()
+  out [("ok", false), ("error", msg)]
+  process.exit 1
+
+def have_rclone -> ()
+  if (hearth_common.which "rclone").is_none
+    r_fail "Cloud drives need rclone, which isn't installed."
+
+## `rclone ARGS`: (code, stdout, stderr), or None when it took too long.
+def try_run args:Array[String] timeout:u64 stdin:Option[String] -> Option[(i32, String, String)]
+  mut cmd = ["rclone"]
+  cmd.extend_from_slice args
+  scrutinee = proc.run cmd (timeout * 1000) (stdin.map (fn (s:String) = s.bytes))
+  match scrutinee
+    Ran.TimedOut ->
+      None
+    _ ->
+      r = scrutinee
+      Some (r.triple "rclone")
+
+def run args:Array[String] timeout:u64 stdin:Option[String] -> (i32, String, String)
+  (try_run args timeout stdin) ?? (r_fail "rclone didn't answer in time.")
+
+def last_error stderr:String fallback:String -> String
+  lines: Array[String] = (hearth_common.py.splitlines stderr).filter (fn (l) = (not l.trim.is_empty) and (not (l.contains "NOTICE")))
+  let Some(mut line) = lines.last else
+    return fallback
+  RES: Array[Regex] = [(Regex.new r"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d (ERROR|CRITICAL|Failed to \w+)\s*:?\s*").unwrap, (Regex.new r"^(Error|Failed to \w+):\s*").unwrap, (Regex.new "^Failed to create file system for \"[^\"]*\":\\s*").unwrap, (Regex.new r"^NewFs:\s*").unwrap]
+  mut line = line.trim
+  for r in RES
+    line = r.replace line ""
+  (_ben_arr_take_str (_ben_utf8_chars line) (400 as i64)).string.join ""
+
+def all_providers -> Array[json.Json]
+  (code, so, _) = run ["config", "providers"] 60 None
+  if code != 0
+    r_fail "rclone couldn't list the kinds of drives."
+  match json.try_parse so
+    Ok(v) ->
+      if let Some(a) = v.as_array
+        return a
+    Err(_) ->
+      ()
+  r_fail "rclone couldn't list the kinds of drives."
+  []
+
+def short_desc d:String -> String
+  RE: Regex = (Regex.new r"^(.*?)(\s+including\b|\s*\(|,)").unwrap
+  match RE.captures d
+    Some(mut c) if (_ben_utf8_chars c[1]).length > 2 -> "${c[1]}"
+    _ -> d
+
+def s v:Option[json.Json] -> String
+  (v.and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+
+## The list the wizard picks from: every backend, S3's providers as their
+## own entries, popular ones first.
+def providers_json all:Array[json.Json] -> Array[json.Json]
+  mut res: Array[Map[String, json.Json]] = []
+  for p in all
+    if ((p.get_opt "Hide").map truthy) ?? false
+      continue
+    name = p["Name"]
+    desc = s (p.get_opt "Description")
+    mut m: Dict[String, json.Json] = Dict {}
+    m.insert "name" name
+    m.insert "prefix" ((p.get_opt "Prefix") ?? name)
+    m.insert "title" (short_desc desc)
+    m.insert "description" p["Description"]
+    m.insert "preset" (Dict {})
+    res.push m
+    if name == "s3"
+      opts: Array[json.Json] = ((p.get_opt "Options").and_then (fn (_jv:json.Json) = _jv.as_array)) ?? []
+      mut prov_opt: Option[json.Json] = None
+      for o_i in opts
+        if o_i["Name"] == "provider"
+          prov_opt = Some o_i
+          break
+      if let Some(mut o) = prov_opt
+        examples = ((o.get_opt "Examples").and_then (fn (_jv:json.Json) = _jv.as_array)) ?? []
+        for e in examples
+          v = s (e.get_opt "Value")
+          title = do
+            if v == "Other"
+              "Other S3-compatible storage"
+            else
+              help = (((e.get_opt "Help").filter (fn (h:json.Json) = truthy h)).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? v
+              (help.split "\n").next ?? ""
+          mut m: Dict[String, json.Json] = Dict {}
+          m.insert "name" "s3"
+          m.insert "prefix" "s3"
+          m.insert "title" title
+          m.insert "description" "S3 storage: $title"
+          m.insert "preset" (Dict { "provider": e["Value"] })
+          m.insert "key" "s3:$v"
+          res.push m
+  for found_idx in 0..res.length
+    key = match res[found_idx].get "key"
+      Some(mut k) if truthy k -> k
+      _ -> res[found_idx]["name"]
+    call_res = key.as_str.and_then fn (k:String)
+      POPULAR.position (fn (p) = p == k)
+    rank = call_res ?? 999
+    res[found_idx].insert "key" key
+    res[found_idx].insert "rank" rank
+    res[found_idx].insert "popular" (rank < 999)
+  res.sort_by_key (fn (r) = (r["rank"].as_u64 ?? 999, (s (r.get "title")).to_lower))
+  res.map (fn (m:Map[String, json.Json]) = json.empty_obj m)
+
+def cmd_providers -> ()
+  have_rclone
+  out [("ok", true), ("providers", json.from_array (providers_json all_providers))]
+
+## rclone's questions for one backend (the ones its configurator shows).
+def options_json p:json.Json -> Array[json.Json]
+  KEYS: Array[String] = ["Name", "Help", "Provider", "DefaultStr", "Examples", "Required", "IsPassword", "Advanced", "Exclusive", "Type", "Sensitive"]
+  opts = ((p.get_opt "Options").and_then (fn (_jv:json.Json) = _jv.as_array)) ?? []
+  call_res = opts.filter fn (o:json.Json)
+    ((((o.get_opt "Hide").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 0) & 2) == 0
+  call_res.map fn (o:json.Json)
+    json.empty_obj (KEYS.map (fn (k) = ("$k", (o.get_opt k) ?? json.null_val)))
+
+def cmd_options typ:String -> ()
+  have_rclone
+  for p in all_providers
+    if (p["Name"] == typ) or (((p.get_opt "Prefix").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some typ))
+      out [("ok", true), ("type", p["Name"]), ("options", json.from_array (options_json p))]
+      return ()
+  r_fail "rclone doesn't know a drive of kind “$typ”."
+
+def dump -> Map[String, json.Json]
+  (code, so, se) = run ["config", "dump"] 60 None
+  if code != 0
+    formatted = last_error se "rclone stopped"
+    r_fail "Couldn't read rclone's drives: $formatted"
+  match json.try_parse (if (so.is_empty) == true then "{}" else so)
+    Ok(json.Json.Object(mut m)) -> m
+    _ -> Dict {}
+
+def drives_json conf:Map[String, json.Json] -> Array[json.Json]
+  mut names: Array[(String, json.Json)] = conf.keys.map (fn (k:String) = (k, conf[k]))
+  names.sort_by_key (fn (pair) = pair.0.to_lower)
+  names.map fn ((mut name, mut c))
+    bits: Array[String] = SUMMARY_KEYS.filter_map fn (k)
+      ((c.get k).filter (fn (v) = (truthy v) and (not (SECRET.is_match k)))).map (fn (v:json.Json) = py.str v)
+    Dict { "name": name, "type": (c.get "type") ?? "", "summary": (_ben_arr_take_str bits (3 as i64)).join " · ", "signedIn": (c.get_opt "token").is_some }
+
+def cmd_drives -> ()
+  have_rclone
+  out [("ok", true), ("drives", json.from_array (drives_json dump))]
+
+## A drive's settings without its secrets: (values, names of the secrets).
+def split_secrets conf:Map[String, json.Json] -> (Map[String, json.Json], Array[json.Json])
+  NOT_SECRET: Array[String] = ["key_file", "key_use_agent", "pubkey_file", "service_account_file", "box_config_file"]
+  mut (values, secrets) = (Dict {}, [])
+  entries = conf
+  for key in entries.keys
+    mut k = key
+    mut v = entries[key]
+    if k == "type"
+      continue
+    if (SECRET.is_match k) and (not (NOT_SECRET.contains k))
+      secrets.push (json.empty_obj k)
+    else
+      values.insert k v
+  (values, secrets)
+
+def cmd_get name:String -> ()
+  have_rclone
+  d = dump
+  let Some(json.Json.Object(mut conf)) = d.get name else
+    r_fail "There's no drive called “$name”."
+  (values, secrets) = split_secrets conf
+  out [("ok", true), ("type", (conf.get "type") ?? ""), ("values", json.empty_obj values), ("secrets", json.from_array secrets)]
+
+def valid_name name:String -> bool
+  (((not name.is_empty) and (not (name.contains [":", "/", "\\"]))) and (not (name.starts_with "-"))) and (name == name.trim)
+
+def cmd_delete name:String -> ()
+  have_rclone
+  (code, _, se) = run ["config", "delete", name] 60 None
+  if code != 0
+    formatted = last_error se "rclone stopped"
+    r_fail "Couldn't remove “$name”: $formatted"
+  out [("ok", true)]
+
+## An rclone config file read as Python's configparser (RawConfigParser,
+## strict=False) reads it: [(section, [(key, value)])], DEFAULT apart.
+type Ini = Array[(String, Array[(String, String)])]
+def parse_ini text:String -> Option[(Array[(String, String)], Ini)]
+  HEADER: Regex = (Regex.new r"^\[(.+)\]").unwrap
+  mut secs: Array[(String, Array[(String, Array[String])])] = [("DEFAULT", [])]
+  mut cur: Option[i64] = None
+  mut opt: Option[i64] = None
+  mut indent_level = 9223372036854775807
+  for raw in text.split "\n"
+    stripped = raw.trim
+    comment = (stripped.starts_with "#") or (stripped.starts_with ";")
+    clean = if (comment) == true then "" else stripped
+    if clean.is_empty
+      if let (false, Some(mut c), Some(mut o)) = (comment, cur, opt)
+        secs[c].1[o].1.push ""
+      continue
+    cur_indent = raw.length - raw.trim_start.length
+    if let (Some(mut c), Some(mut o)) = (cur, opt)
+      if cur_indent > indent_level
+        secs[c].1[o].1.push clean
+        continue
+    indent_level = cur_indent
+    if let Some(h) = HEADER.captures clean
+      name = "${h[1]}"
+      match_val = match secs.position (fn (pair) = pair.0 == name)
+        Some(i) -> i
+        None ->
+          secs.push (name, [])
+          secs.length - 1
+      cur = Some match_val
+      opt = None
+      continue
+    c = cur?
+    at = (clean.find ["=", ":"])?
+    key = clean[:at].trim_end
+    if key.is_empty
+      return None
+    value = clean[at + 1:].trim
+    mut list = secs[c].1
+    match_val_2 = match list.position (fn (pair) = pair.0 == key)
+      Some(i) ->
+        list[i].1 = [value]
+        i
+      None ->
+        list.push (key, [value])
+        list.length - 1
+    opt = Some match_val_2
+  helper = fn (l:Array[(String, Array[String])]) -> Array[(String, String)]
+    l.map (fn ((a, b)) = (a, (b.join "\n").trim_end))
+  mut it = secs
+  defaults = do
+    mut l: Array[(String, Array[String])] = it.next.unwrap.1
+    l.map (fn ((a, b)) = (a, (b.join "\n").trim_end))
+  call_res = it.map fn ((mut n, mut l))
+    arg_val = do
+      mut l: Array[(String, Array[String])] = l
+      l.map (fn ((a, b)) = (a, (b.join "\n").trim_end))
+    (n, arg_val)
+  Some (defaults, call_res)
+
+## The config with section `old` named `new` (rclone writes the file the
+## same way: no comments kept), or None when `old` isn't there.
+def renamed_ini text:String old:String new:String -> Result[Option[String], ()]
+  opt_val = parse_ini text
+  (defaults, sections) = (if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err ())?
+  if not (sections.any (fn (pair) = pair.0 == old))
+    return Ok None
+  mut lines: Array[String] = []
+  for (mut sec, mut items) in sections
+    lines.push "[${if (sec == old) == true then new else sec}]"
+    mut merged = defaults
+    for (mut k, mut v) in items
+      match merged.find (fn (pair) = pair.0 == k)
+        Some(mut e) ->
+          e.1 = v
+        None ->
+          merged.push (k, v)
+    for (mut k, mut v) in merged
+      lines.push "$k = $v"
+    lines.push ""
+  Ok (Some (lines.join "\n"))
+
+def cmd_rename old:String new:String -> ()
+  have_rclone
+  new_val = new.trim
+  if not (valid_name new_val)
+    r_fail "Give the drive a name without “:”, “/” or “\\”."
+  if dump.contains_key new_val
+    r_fail "There's already a drive called “$new_val”."
+  (code, so, _) = run ["config", "file"] 60 None
+  path = if (code == 0) == true then ((hearth_common.py.splitlines so.trim).last ?? "") else ""
+  let Ok(mut text) = hearth_common.py.read_text path else
+    r_fail "Couldn't read rclone's config file."
+  if text.starts_with "# Encrypted rclone configuration"
+    r_fail "rclone's config file is encrypted; rename the drive with `rclone config`."
+  out_text = match renamed_ini text old new_val
+    Ok(Some(mut t)) -> t
+    Ok(None) -> r_fail "There's no drive called “$old”."
+    Err(()) -> r_fail "Couldn't read rclone's config file."
+    _ -> panic "non-exhaustive match"
+  tmp = "$path.hearth-tmp"
+  call_res = (fs.write_text tmp out_text).and_then fn (_)
+    fs.set_permissions tmp (fs.from_mode 0o600)
+  written = call_res.and_then (fn (_) = fs.rename tmp path)
+  if let Err(e) = written
+    r_fail "Couldn't write rclone's config file: $e"
+  out [("ok", true), ("name", new_val)]
+
+## A byte count as people read it ("1.5 GB"), decimal units.
+def human n:f64 -> String
+  mut n = n
+  for unit in ["bytes", "KB", "MB", "GB", "TB", "PB"]
+    if ((math_fabs n) < 1000.0) or (unit == "PB")
+      return if (unit == "bytes") == true then "${trunc_i64 n} $unit" else "${_ben_fmt_float n 1} $unit"
+    n /= 1000.0
+  panic "unreachable"
+
+def human_v v:json.Json -> String
+  human (v.as_f64 ?? 0.0)
+
+def about_summary a:json.Json -> String
+  used = (a.get_opt "used").filter (fn (u:json.Json) = not u.is_null)
+  match (used, (a.get_opt "total").filter (fn (t:json.Json) = truthy t))
+    (Some(mut u), Some(mut t)) -> "Works. ${human_v u} used of ${human_v t}."
+    (Some(mut u), None) -> "Works. ${human_v u} used."
+    _ -> "Works."
+
+def cmd_test name:String -> ()
+  have_rclone
+  remote = "$name:"
+  timeout = fn () = r_fail "It didn't answer within 25 seconds."
+  opt_val = try_run ["about", remote, "--json"] 25 None
+  (code, so, _) = if (opt_val.is_some) == true then opt_val.unwrap else (timeout ())
+  if code == 0
+    a: json.Json = (json.try_parse (if (so.is_empty) == true then "{}" else so)) ?? (Dict {})
+    out [("ok", true), ("summary", about_summary a)]
+    return ()
+  opt_val_2 = try_run ["lsf", remote, "--max-depth", "1", "--dirs-only"] 25 None
+  mut (code, so, se) = if (opt_val_2.is_some) == true then opt_val_2.unwrap else (timeout ())
+  if code == 0
+    n = ((hearth_common.py.splitlines so).filter (fn (l) = not l.trim.is_empty)).length
+    formatted = if (n == 1) == true then "" else "s"
+    out [("ok", true), ("summary", "Works. $n folder$formatted at the top.")]
+    return ()
+  formatted_2 = last_error se "rclone stopped"
+  r_fail "It didn't answer: $formatted_2"
+
+def cmd_cancel -> ()
+  if let Ok(t) = fs.read_text pidfile
+    parsed = t.trim.parse[i32]
+    if let Ok(mut pid) = if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error"
+      libc.kill pid libc.SIGTERM
+  out [("ok", true)]
+
+def obscure pw:String -> String
+  (code, so, _) = run ["obscure", "-"] 20 (Some pw)
+  if code != 0
+    r_fail "rclone couldn't prepare the password."
+  so.trim
+
+## Runs a config step; rclone waits here for browser sign-ins (`cancel`
+## stops it through the pid file).
+def rclone_json args:Array[String] -> json.Json
+  child = (((((process.Command.new "rclone").args args).stdin 2).stdout 1).stderr 1).spawn
+  let Ok(mut child) = child else
+    r_fail "Cloud drives need rclone, which isn't installed."
+  fs.write_text pidfile "${child.id}"
+  res = child.wait_with_output
+  fs.remove_file pidfile
+  let Ok(mut o) = res else
+    r_fail "Stopped."
+  if o.status.code.is_none
+    r_fail "Stopped."
+  so = o.stdout
+  match json.try_parse so.trim
+    Ok(mut v) -> v
+    Err(_) if o.status.success -> Dict { "State": "" }
+    Err(_) -> r_fail (last_error o.stderr "rclone stopped")
+
+## The rclone arguments for one wizard step (obscuring passwords on the
+## way), or Err(()) when an update changes nothing.
+def step_args v:json.Json name:String inout obscure:fn (String) -> String inout exists:fn () -> bool -> Result[Array[String], ()]
+  typ = (((v.get_opt "type").filter (fn (t:json.Json) = truthy t)).map (fn (v:json.Json) = py.str v)) ?? []
+  state = (((v.get_opt "state").filter (fn (t:json.Json) = truthy t)).map (fn (v:json.Json) = py.str v)) ?? []
+  mut result = match v.get_opt "result"
+    Some(mut r) if not r.is_null -> py.str r
+    _ -> ""
+  secret: Array[String] = (((v.get_opt "passwords").and_then (fn (_jv:json.Json) = _jv.as_array)).map (fn (a:Array[json.Json]) = a.map (fn (v:json.Json) = py.str v))) ?? []
+  call_res = ((v.get_opt "params").and_then (fn (_jv:json.Json) = _jv.as_object)).map fn (m:Map[String, json.Json])
+    m.map (fn ((a, b)) = (a, py.str b))
+  params: Array[(String, String)] = call_res ?? []
+  mut args: Array[String] = []
+  arg_val = do
+    mut k: String = "update"
+    ((v.get_opt k).map truthy) ?? false
+  if arg_val and state.is_empty
+    if not exists
+      r_fail "There's no drive called “$name”."
+    args = ["config", "update", name]
+    for (mut k, mut val) in params
+      val = if ((secret.contains k) and (not val.is_empty)) == true then (obscure val) else val
+      args.push "$k=$val"
+    if args.length == 3
+      return Err ()
+    args.extend ["--non-interactive", "--no-obscure"]
+  else
+    mut cond = state.is_empty
+    if cond
+      arg_val_2 = do
+        mut k: String = "started"
+        ((v.get_opt k).map truthy) ?? false
+      cond = (not arg_val_2)
+    if (cond and true)
+      if (exists and true)
+        r_fail "There's already a drive called “$name”. Pick another name."
+      args = ["config", "create", name, typ]
+      for (mut k, mut val) in params
+        if val.is_empty
+          continue
+        val = if (secret.contains k) == true then (obscure val) else val
+        args.push "$k=$val"
+      args.extend ["--non-interactive", "--no-obscure"]
+    else
+      arg_val_3 = do
+        mut k: String = "password"
+        ((v.get_opt k).map truthy) ?? false
+      if arg_val_3 and (not result.is_empty)
+        result = obscure result
+      args = (["config", "update", name, "--continue", "--state", state, "--result", result, "--non-interactive", "--no-obscure"].map (fn (s) = "$s"))
+  Ok args
+
+def cmd_step -> ()
+  have_rclone
+  mut line = ""
+  fs.stdin.read_line line
+  v: json.Json = do
+    scrutinee = json.try_parse (if (line.is_empty) == true then "{}" else line)
+    mut matched = false
+    mut match_result: Option[json.Json] = None
+    if not matched
+      if ((scrutinee.is_ok) and ((scrutinee.unwrap).as_object.is_some))
+        mut v = (scrutinee.unwrap)
+        matched = true
+        match_result = Some (v)
+    if not matched
+      matched = true
+      match_result = Some (r_fail "The setup sent something rclone can't read.")
+    match_result.unwrap
+  name = ((((v.get_opt "name").filter (fn (n:json.Json) = truthy n)).map (fn (v:json.Json) = py.str v)) ?? []).trim
+  if not (valid_name name)
+    r_fail "Give the drive a name without “:”, “/” or “\\”."
+  args = match step_args v name (fn (p) = obscure p) (fn () = dump.contains_key name)
+    Ok(mut a) -> a
+    Err(()) ->
+      out [("ok", true), ("done", true), ("name", name), ("error", "")]
+      return ()
+      ()
+    _ -> panic "non-exhaustive match"
+  r = rclone_json args
+  err = ((r.get_opt "Error").filter (fn (e:json.Json) = truthy e)) ?? ""
+  match (r.get_opt "State").filter (fn (s:json.Json) = truthy s)
+    None ->
+      out [("ok", true), ("done", true), ("name", name), ("error", err)]
+    Some(nxt) ->
+      out [("ok", true), ("state", nxt), ("option", (r.get_opt "Option") ?? json.null_val), ("error", err)]
+
+pub def main args:Array[String] -> Result[i32, String]
+  a: Array[String] = (args.skip 1).map (fn (_x) = _x)
+  if a.is_empty
+    r_fail "usage: hearth-rclone providers|options|drives|delete|rename|test|cancel|step"
+  match (a[0], a.length)
+    ("providers", _) -> cmd_providers
+    ("options", 2) -> cmd_options a[1]
+    ("drives", _) -> cmd_drives
+    ("get", 2) -> cmd_get a[1]
+    ("delete", 2) -> cmd_delete a[1]
+    ("rename", 3) -> cmd_rename a[1] a[2]
+    ("test", 2) -> cmd_test a[1]
+    ("cancel", _) -> cmd_cancel
+    ("step", _) -> cmd_step
+    _ -> r_fail "unknown command"
+  Ok 0
+

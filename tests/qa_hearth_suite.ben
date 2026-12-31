@@ -71,8 +71,8 @@ def test_cli_and_helpers counts:Array[i64] -> ()
   uinfo = sh "$SAFE_ENV timeout 6 $BIN hearth-helpers hearth-user info 2>&1"
   record counts "Helper hearth-user info" (uinfo.contains "\"ok\":true") "out='$uinfo'"
 
-  ## 7. hearth-network vpns
-  vpns = sh "$SAFE_ENV timeout 6 $BIN hearth-helpers hearth-network vpns 2>&1"
+  ## 7. hearth-network vpns (streaming D-Bus watcher; capture initial JSON snapshot)
+  vpns = sh "($SAFE_ENV timeout 2 $BIN hearth-helpers hearth-network vpns 2>&1) || true"
   record counts "Helper hearth-network vpns" (vpns.contains "\"vpns\"") "out='$vpns'"
 
   ## 8. Regression: hearth-appmenu --help must NOT segfault (Bug #11: exits 139 SIGSEGV)
@@ -99,25 +99,32 @@ def test_headless_probe counts:Array[i64] -> ()
   record counts "Regression: Greeter parses hearth-greeter-info & shows user" (greeter_rc == "0" and bad_info == "0" and no_users == "0") "rc=$greeter_rc bad_info=$bad_info no_users_msg=$no_users"
 
 def test_sandbox_window counts:Array[i64] -> ()
-  warm = sh "test -f /run/user/1000/ben-computer-use/warm-window.json && echo YES || echo NO"
-  if warm != "YES"
-    print "  [SKIP] Sandbox Window tests: /run/user/1000/ben-computer-use/warm-window.json not found"
+  mut cfg_path = ""
+  ww_sock = sh "python3 -c \"import json,os; d=json.load(open('/run/user/1000/ben-computer-use/warm-window.json')); print(d['arbor_socket'] if os.path.exists(d['arbor_socket']) else '')\" 2>/dev/null || true"
+  if not ww_sock.is_empty
+    cfg_path = "/run/user/1000/ben-computer-use/warm-window.json"
+  else
+    _ = sh "ben-computer-use warm --outputs headless-1=1440x900 >/dev/null 2>&1 || true"
+    w_sock = sh "python3 -c \"import json,os; d=json.load(open('/run/user/1000/ben-computer-use/warm.json')); print(d['arbor_socket'] if os.path.exists(d['arbor_socket']) else '')\" 2>/dev/null || true"
+    if not w_sock.is_empty
+      cfg_path = "/run/user/1000/ben-computer-use/warm.json"
+  if cfg_path.is_empty
+    print "  [SKIP] Sandbox Wayland tests: no live Arbor sandbox socket available"
     return
 
-  sock = sh "python3 -c \"import json; d=json.load(open('/run/user/1000/ben-computer-use/warm-window.json')); print(d['arbor_socket'])\""
-  rdir = sh "python3 -c \"import json; d=json.load(open('/run/user/1000/ben-computer-use/warm-window.json')); print(d['runtime_dir'])\""
-  wdisp = sh "python3 -c \"import json; d=json.load(open('/run/user/1000/ben-computer-use/warm-window.json')); print(d['wayland_display'])\""
-  arbor_bin = sh "python3 -c \"import json; d=json.load(open('/run/user/1000/ben-computer-use/warm-window.json')); print(d['arbor_bin'])\""
+  sock = sh "python3 -c \"import json; d=json.load(open('$cfg_path')); print(d['arbor_socket'])\""
+  rdir = sh "python3 -c \"import json; d=json.load(open('$cfg_path')); print(d['runtime_dir'])\""
+  wdisp = sh "python3 -c \"import json; d=json.load(open('$cfg_path')); print(d['wayland_display'])\""
+  arbor_bin = sh "python3 -c \"import json; d=json.load(open('$cfg_path')); print(d['arbor_bin'])\""
 
-  _ = sh "ben-computer-use thought 'Running pure-BenLang qa_hearth_suite live Sandbox Window checks...' --task 'QA: qa_hearth_suite.ben' --window >/dev/null 2>&1 || true"
   _ = sh "mkdir -p $QA_DIR/sb_home/.config/hearth $QA_DIR/sb_home/.cache $QA_DIR/sb_home/.local/share $QA_DIR/sb_home/.local/state"
 
-  ## Launch hearth_ben inside Sandbox Window
+  ## Launch hearth_ben inside nested Arbor Wayland compositor
   launch_cmd = "( export HOME=$QA_DIR/sb_home XDG_CONFIG_HOME=$QA_DIR/sb_home/.config XDG_CACHE_HOME=$QA_DIR/sb_home/.cache XDG_DATA_HOME=$QA_DIR/sb_home/.local/share XDG_STATE_HOME=$QA_DIR/sb_home/.local/state XDG_RUNTIME_DIR=$rdir WAYLAND_DISPLAY=$wdisp ARBOR_SOCKET=$sock BEN_NO_CRASH_UI=1 BEN_CRASH_DIR=$QA_DIR/crashes HEARTH_NO_DDC=1 GSETTINGS_BACKEND=memory HEARTH_POLKIT=0 HEARTH_APPMENU_REGISTRAR=0 HEARTH_SESSION_DRYRUN=1 HEARTH_NOTIFICATIONS=0 HEARTH_KEYRING_PROMPTER=0 HEARTH_PORTAL=0 HEARTH_FPRINT_PROMPT=0 HEARTH_BT_AGENT=0 HEARTH_AI_MANAGE_DRYRUN=1; unset DISPLAY NIRI_SOCKET NOTIFY_SOCKET HYPRLAND_INSTANCE_SIGNATURE; setsid $BIN --with-dock >$QA_DIR/sb_hearth.log 2>&1 </dev/null & echo \$! >$QA_DIR/sb_hearth.pid )"
   _ = sh launch_cmd
 
-  ## Wait up to 25s for either layer-shell surface or window
-  _ = sh "for _ in \$(seq 50); do ARBOR_SOCKET=$sock XDG_RUNTIME_DIR=$rdir $arbor_bin msg windows 2>/dev/null | grep -q hearth_ben && break; ARBOR_SOCKET=$sock XDG_RUNTIME_DIR=$rdir $arbor_bin msg layers 2>/dev/null | grep -q hearth-menubar && break; sleep 0.5; done; sleep 1"
+  ## Wait up to 25s for layer-shell surfaces (hearth-menubar + hearth-dock)
+  _ = sh "for _ in \$(seq 50); do ARBOR_SOCKET=$sock XDG_RUNTIME_DIR=$rdir $arbor_bin msg layers 2>/dev/null | grep -q hearth-menubar && break; sleep 0.5; done; sleep 1"
 
   pid = sh "cat $QA_DIR/sb_hearth.pid 2>/dev/null || echo 0"
   alive = sh "ps -p $pid -o pid= 2>/dev/null | tr -d ' '"
@@ -128,7 +135,12 @@ def test_sandbox_window counts:Array[i64] -> ()
   has_layers = (layers.contains "hearth-menubar") and (layers.contains "hearth-dock")
   record counts "Regression: registers Wayland layer-shell (hearth-menubar + hearth-dock)" has_layers "layer_shell=$has_layers"
 
-  ## 13. Regression: startup RSS budget < 512 MB (Bug #2 / #7)
+  ## 13. Live hearth-ipc roundtrip against running nested hearth_ben
+  ipc_show = sh "XDG_RUNTIME_DIR=$rdir WAYLAND_DISPLAY=$wdisp BEN_NO_CRASH_UI=1 timeout 5 $REPO/out/hearth-ipc show 2>&1 || true"
+  ipc_ok = (ipc_show.contains "target ") and ((ipc_show.contains "search") or (ipc_show.contains "lock") or (ipc_show.contains "session"))
+  record counts "Live hearth-ipc show roundtrip" ipc_ok "targets_found=$ipc_ok"
+
+  ## 14. Regression: startup RSS budget < 512 MB (Bug #2 / #7)
   rss_mb_str = sh "ps -p $pid -o rss= 2>/dev/null | awk '{printf \"%d\", \$1/1024}'"
   rss_mb = (rss_mb_str.parse[i64]).value_or 0
   record counts "Regression: startup RSS under 512 MB" (rss_mb > 0 and rss_mb < 512) "rss=${rss_mb}MB"

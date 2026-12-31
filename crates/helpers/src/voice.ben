@@ -1,0 +1,920 @@
+## hearth-voice: voice input and spoken replies (WhisperLive, Piper, Kokoro).
+import string
+import json
+import fs
+import env
+import path
+import sync
+import process
+import ureq
+import net
+import regex
+import pw_audio
+import hearth_common
+import glob
+import tungstenite
+from hearth_common import emit
+from regex import Regex
+from net import TcpStream
+from tungstenite import Message
+from pw_audio import Capture
+from pw_audio import Playback
+from glob import Pattern
+
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > s.length
+      end = s.length
+    out.push s[i:end]
+    i = end
+  out
+
+const VOICE_BASE: String = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+const RATE: u32 = 16000
+const CHUNK: i64 = 1600
+const CATALOG: Array[(String, String)] = [("en_US-ryan-high", "Ryan (US English, man)"), ("en_US-amy-medium", "Amy (US English, woman)"), ("en_US-lessac-high", "Lessac (US English, woman)"), ("en_US-joe-medium", "Joe (US English, man)"), ("en_GB-alba-medium", "Alba (British English, woman)"), ("en_GB-northern_english_male-medium", "Northern English (man)")]
+
+def voices_dir -> Path
+  hearth_common.data_home.join "hearth/piper"
+
+def settings -> Map[String, json.Json]
+  mut cfg: Map[String, json.Json] = Dict { "whisperUrl": "ws://127.0.0.1:9090", "whisperModel": "small", "language": "en", "silenceMs": 1000, "maxSeconds": 15, "speak": false, "piperVoice": "en_US-ryan-high", "ttsEngine": "kokoro", "kokoroVoice": "af_heart" }
+  file = hearth_common.config_home.join "hearth/settings.json"
+  match fs.read_text file.to_string
+    Ok(t) ->
+      match json.try_parse t
+        Ok(j) ->
+          if let Some(vj) = j.get_opt "voice"
+            if let Some(v) = vj.as_object
+              for k in v.keys
+                cfg[k] = v[k]
+        Err(_) -> ()
+    Err(_) -> ()
+  cfg
+
+def cfg_str cfg:Map[String, json.Json] k:String -> String
+  if not cfg.contains_key k
+    return ""
+  v = cfg[k]
+  if let Some(s) = v.as_str
+    return s
+  if v.is_null
+    return ""
+  "$v"
+
+def cfg_num cfg:Map[String, json.Json] k:String default:f64 -> f64
+  if not cfg.contains_key k
+    return default
+  v = cfg[k]
+  if let Some(f) = v.as_f64
+    return f
+  if let Some(i) = v.as_i64
+    return i as f64
+  if let Some(s) = v.as_str
+    if let Some(f) = s.trim.parse[f64]
+      return f
+  default
+
+def truthy_json v:json.Json -> bool
+  if v.is_null
+    return false
+  if let Some(b) = v.as_bool
+    return b
+  if let Some(i) = v.as_i64
+    return i != 0
+  if let Some(f) = v.as_f64
+    return f != 0.0
+  if let Some(s) = v.as_str
+    return not s.is_empty
+  if let Some(a) = v.as_array
+    return not a.is_empty
+  if let Some(o) = v.as_object
+    return not o.keys.is_empty
+  true
+
+def spoken text:String -> String
+  LABELS: Regex = (Regex.new r"\([^)]*\)|\[[^\]]*\]|\*[^*]*\*").unwrap
+  (LABELS.replace_all text " ").split_whitespace.join " "
+
+def rms_level samples:Array[f32] -> (f64, f64)
+  mut sum: f64 = 0.0
+  for x in samples
+    xf = x as f64
+    sum += xf * xf
+  mut denom = samples.length
+  if denom < 1
+    denom = 1
+  rms = math_sqrt (sum / (denom as f64))
+  mut lvl = math_sqrt rms * 3.0
+  if lvl > 1.0
+    lvl = 1.0
+  (rms, lvl)
+
+def round3 x:f64 -> f64
+  (math_round (x * 1000.0)) / 1000.0
+
+struct Source
+  kind: String
+  cap: Option[pw_audio.Capture]
+  pending: Array[f32]
+  samples: Array[f32]
+  pos: i64
+  t0: i64
+
+impl Source
+  def next_chunk inout self stopped:fn () -> bool -> Option[Array[f32]]
+    if self.kind == "mic"
+      mut waited = 0
+      while self.pending.length < CHUNK
+        if stopped()
+          return None
+        if self.cap.is_none
+          return None
+        got = self.cap.unwrap.read 100
+        if got.is_some
+          arr = got.unwrap
+          for x in arr
+            self.pending.push x
+          waited = 0
+        else
+          waited += 1
+          if waited >= 30
+            return None
+      mut out: Array[f32] = []
+      mut i = 0
+      while i < CHUNK and i < self.pending.length
+        out.push self.pending[i]
+        i += 1
+      self.pending = self.pending[i:]
+      return Some out
+    if self.pos >= self.samples.length
+      return None
+    mut r_end = self.pos + CHUNK
+    if r_end > self.samples.length
+      r_end = self.samples.length
+    due = self.t0 + (trunc_i64 ((((trunc_i64 r_end) as f64) / ((trunc_i64 RATE) as f64)) * 1000.0))
+    now = os_monotonic_ms
+    if due > now
+      sync.sleep_ms (due - now)
+    mut out: Array[f32] = []
+    mut i = self.pos
+    while i < r_end
+      out.push self.samples[i]
+      i += 1
+    self.pos = r_end
+    Some out
+
+def _le16 b:Array[u8] o:i64 -> i64
+  (b[o] as i64) | ((b[o + 1] as i64) << 8)
+
+def _le32 b:Array[u8] o:i64 -> i64
+  (b[o] as i64) | ((b[o + 1] as i64) << 8) | ((b[o + 2] as i64) << 16) | ((b[o + 3] as i64) << 24)
+
+def read_wav path:Path -> Result[Array[f32], String]
+  b = match fs.read_bytes path.to_string
+    Ok(x) -> x
+    Err(e) -> return Err e
+  if b.length <= 12 or b[0] != 82 or b[1] != 73 or b[2] != 70 or b[3] != 70 or b[8] != 87 or b[9] != 65 or b[10] != 86 or b[11] != 69
+    return Err "${path.display} isn't a WAV file"
+  mut tag: i64 = 0
+  mut channels: i64 = 0
+  mut rate: i64 = 0
+  mut bits: i64 = 0
+  mut have_fmt = false
+  mut i = 12
+  while i + 8 <= b.length
+    is_fmt = b[i] == 102 and b[i + 1] == 109 and b[i + 2] == 116 and b[i + 3] == 32
+    is_data = b[i] == 100 and b[i + 1] == 97 and b[i + 2] == 116 and b[i + 3] == 97
+    ln = _le32 b (i + 4)
+    if ln < 0
+      break
+    body_start = i + 8
+    mut body_end = body_start + ln
+    if body_end > b.length
+      body_end = b.length
+    if is_fmt and body_end - body_start >= 16
+      tag = _le16 b body_start
+      channels = _le16 b (body_start + 2)
+      rate = _le32 b (body_start + 4)
+      bits = _le16 b (body_start + 14)
+      have_fmt = true
+    elif is_data
+      if not have_fmt
+        return Err "WAV data before its format"
+      if channels != 1 or rate != (RATE as i64)
+        return Err "HEARTH_VOICE_INPUT must be $RATE Hz mono"
+      mut out: Array[f32] = []
+      if tag == 1 and bits == 16
+        mut p = body_start
+        while p + 2 <= body_end
+          mut u = _le16 b p
+          if u >= 32768
+            u -= 65536
+          out.push (trunc_f32 ((u as f64) / 32768.0))
+          p += 2
+        return Ok out
+      if tag == 3 and bits == 32
+        mut p = body_start
+        while p + 4 <= body_end
+          bs = [b[p], b[p + 1], b[p + 2], b[p + 3]]
+          out.push (f32.from_le_bytes bs)
+          p += 4
+        return Ok out
+      return Err "HEARTH_VOICE_INPUT must be 16-bit or float WAV"
+    i = i + 8 + ln + (ln & 1)
+  Err "${path.display}: no audio data"
+
+type Ws = tungstenite.WebSocket[TcpStream]
+
+def ws_connect url:String timeout:i64 -> Result[Ws, String]
+  if not url.starts_with "ws://"
+    return Err "only ws:// URLs"
+  rest = url[5:]
+  hostport = (rest.split "/").next ?? rest
+  mut hp = hostport
+  if not hp.ends_with "]" and not hp.contains ":"
+    hp = "$hp:80"
+  elif hp.starts_with "["
+    if not hp.contains "]:"
+      hp = "$hp:80"
+  mut addr: Option[net.SocketAddr] = None
+  colon = str_rfind hp ":"
+  if hp.starts_with "["
+    rb = str_index_of hp "]:"
+    if rb >= 0
+      host = hp[1:rb]
+      port = (hp[(rb + 2):].parse[i64]) ?? 80
+      match net.resolve_host_port host port
+        Ok(a) -> addr = Some a
+        Err(e) -> return Err e
+  elif colon > 0
+    match net.resolve_host_port hp[0:colon] ((hp[(colon + 1):].parse[i64]) ?? 80)
+      Ok(a) -> addr = Some a
+      Err(e) -> return Err e
+  if addr.is_none
+    return Err "no address"
+  stream = (TcpStream.connect_timeout addr.unwrap timeout)?
+  (stream.set_read_timeout (Some timeout))?
+  (stream.set_write_timeout (Some timeout))?
+  res = tungstenite.client url stream
+  if res.is_err
+    return Err "$res"
+  pair = res.unwrap
+  ws = pair.0
+  ws_ref = tungstenite.get_ref ws
+  (ws_ref.set_write_timeout None)?
+  (ws_ref.set_read_timeout (Some 20))?
+  Ok ws
+
+def ws_send ws:Mutex[Ws] m:Message -> bool
+  mut w = ws.raw_lock
+  r = tungstenite.send w m
+  ws.raw_store w
+  ws.unlock
+  r.is_ok
+
+def ws_read ws:Mutex[Ws] -> Result[Message, tungstenite.Error]
+  mut w = ws.raw_lock
+  r = tungstenite.read w
+  ws.raw_store w
+  ws.unlock
+  r
+
+def ws_close ws:Mutex[Ws] -> ()
+  mut w = ws.raw_lock
+  _ = tungstenite.close w None
+  _ = tungstenite.flush w
+  ws.raw_store w
+  ws.unlock
+
+struct Transcript
+  segments: Dict[i64, String]
+  text: String
+
+impl Transcript
+  pub def default -> Transcript
+    Transcript { segments: Dict {}, text: "" }
+  pub def default_val -> Transcript = Transcript.default
+
+def take_segments inout t:Transcript msg:json.Json -> bool
+  mut segs_opt: Option[Array[json.Json]] = None
+  if let Some(sv) = msg.get_opt "segments"
+    if let Some(a) = sv.as_array
+      if not a.is_empty
+        segs_opt = Some a
+  if segs_opt.is_none
+    return false
+  for s in segs_opt.unwrap
+    mut start: f64 = 0.0
+    if let Some(stv) = s.get_opt "start"
+      if let Some(f) = stv.as_f64
+        start = f
+      elif let Some(x) = stv.as_str
+        if let Some(f) = x.trim.parse[f64]
+          start = f
+    mut text = ""
+    if let Some(tv) = s.get_opt "text"
+      text = (tv.as_str ?? "").trim
+    t.segments[trunc_i64 (math_round (start * 10.0))] = text
+  mut parts: Array[String] = []
+  for k in t.segments.keys
+    v = t.segments[k]
+    if not v.is_empty
+      parts.push v
+  new_text = (parts.join " ").trim
+  if not new_text.is_empty and new_text != t.text
+    t.text = new_text
+    return true
+  false
+
+def transcript_text ts:Mutex[Transcript] -> String
+  ts.with_lock (fn (t:Transcript) = t.text)
+
+struct Listener
+  thread: Mutex[Option[process.Child]]
+  stop: sync.AtomicBool
+  cancel: sync.AtomicBool
+
+impl Listener
+  def busy self -> bool
+    self.thread.with_lock (fn (t:Option[process.Child]) = t.is_some)
+
+  def start self follow:bool -> ()
+    if self.busy
+      return ()
+    self.stop.store false 0
+    self.cancel.store false 0
+    me = self
+    mut th = self.thread.raw_lock
+    th = None
+    self.thread.raw_store th
+    self.thread.unlock
+    spawn (fn () = me.run follow)
+
+  def stopped self -> bool
+    (self.stop.load 0) or (self.cancel.load 0)
+
+  def source -> Result[Source, String]
+    if let Some(test) = hearth_common.env "HEARTH_VOICE_INPUT"
+      samples = (read_wav (Path test))?
+      return Ok (Source { kind: "file", cap: None, pending: [], samples: samples, pos: 0, t0: os_monotonic_ms })
+    cap = (Capture.open RATE "Communication")?
+    Ok (Source { kind: "mic", cap: Some cap, pending: [], samples: [], pos: 0, t0: 0 })
+
+  def run self follow:bool -> ()
+    cfg = settings
+    emit (json.empty_obj (Dict { "type": "state", "state": "connecting" }))
+    url = cfg_str cfg "whisperUrl"
+    ws0 = match ws_connect url (3 * 1000)
+      Err(_) ->
+        emit (json.empty_obj (Dict { "type": "error", "message": "Speech recognition isn't running (no Whisper server at $url). It comes with whisper-typer; see Settings > Voice." }))
+        emit (json.empty_obj (Dict { "type": "state", "state": "idle" }))
+        return ()
+      Ok(sock) -> sock
+    ws = Mutex.new ws0
+    transcript = Mutex.new Transcript.default_val
+    ready = sync.AtomicBool.new false
+    closed = sync.AtomicBool.new false
+    done = sync.AtomicBool.new false
+    reader = fn ()
+      while not done.load 0
+        r = ws_read ws
+        match r
+          Ok(Message.Text(t)) ->
+            match json.try_parse t
+              Err(_) -> ()
+              Ok(msg) ->
+                if let Some(mv) = msg.get_opt "message"
+                  if mv.as_str == Some "SERVER_READY"
+                    ready.store true 0
+                  if mv.as_str == Some "DISCONNECT"
+                    break
+                if let Some(sv) = msg.get_opt "status"
+                  if sv.as_str == Some "WAIT"
+                    emit (json.empty_obj (Dict { "type": "error", "message": "The Whisper server is busy; try again in a moment." }))
+                mut tr = transcript.raw_lock
+                changed = take_segments tr msg
+                txt = tr.text
+                transcript.raw_store tr
+                transcript.unlock
+                if changed
+                  emit (json.empty_obj (Dict { "type": "partial", "text": txt }))
+          Ok(Message.Close(_)) -> break
+          Ok(_) -> ()
+          Err(tungstenite.Error.Io(ioe)) ->
+            if ioe.kind == tungstenite.IoErrorKind.WouldBlock or ioe.kind == tungstenite.IoErrorKind.TimedOut
+              sync.sleep_ms 5
+            else
+              break
+          Err(_) -> break
+      closed.store true 0
+      ()
+    spawn reader
+    options: Dict[String, json.Json] = Dict { "uid": "hearth-voice-${process.id}", "language": cfg.get "language"?, "task": "transcribe", "model": cfg.get "whisperModel"?, "use_vad": true, "vad_parameters": Dict { "onset": 0.5, "offset": 0.35, "min_speech_duration_ms": 0, "min_silence_duration_ms": 300, "speech_pad_ms": 100 } }
+    _ = ws_send ws (Message.text (json.stringify (json.empty_obj options)))
+    t0 = os_monotonic_ms
+    while (not ready.load 0) and (not closed.load 0) and ((os_monotonic_ms - t0) < 5000)
+      sync.sleep_ms 20
+    src = match Listener.source
+      Err(e) ->
+        emit (json.empty_obj (Dict { "type": "error", "message": "Can't open the microphone: $e" }))
+        done.store true 0
+        ws_close ws
+        emit (json.empty_obj (Dict { "type": "state", "state": "idle" }))
+        return ()
+      Ok(s) -> s
+    mut source = src
+    emit (json.empty_obj (Dict { "type": "state", "state": "listening" }))
+    started = os_monotonic_ms
+    mut noise: Option[f64] = None
+    mut spoke_at: Option[i64] = None
+    mut last_loud: Option[i64] = None
+    silence = (cfg_num cfg "silenceMs" 1000.0) / 1000.0
+    max_seconds = cfg_num cfg "maxSeconds" 15.0
+    wait_for_speech = if follow then 10.0 else 6.0
+    mut all_zero = true
+    while not self.stopped()
+      nxt = source.next_chunk (fn () = self.stopped())
+      if nxt.is_none
+        break
+      samples = nxt.unwrap
+      if all_zero
+        for x in samples
+          if x != 0.0
+            all_zero = false
+            break
+      if all_zero and ((os_monotonic_ms - started) > 1000)
+        done.store true 0
+        ws_close ws
+        emit (json.empty_obj (Dict { "type": "error", "mic": "muted", "message": "Your microphone is muted. Unmute it (Sound in the menu bar) and try again." }))
+        emit (json.empty_obj (Dict { "type": "state", "state": "idle" }))
+        return ()
+      (rms, level) = rms_level samples
+      mut chunk: Array[u8] = []
+      for x in samples
+        bs = x.to_le_bytes
+        for b in bs
+          chunk.push b
+      now = os_monotonic_ms
+      if noise.is_none or (spoke_at.is_none and (((now - started) as f64) / 1000.0) < 0.3)
+        mut nv = rms
+        if let Some(n) = noise
+          nv = (n * 0.7) + (rms * 0.3)
+        noise = Some nv
+      mut thresh = (noise ?? 0.0) * 3.0
+      if thresh < 0.012
+        thresh = 0.012
+      loud = rms > thresh
+      if loud
+        last_loud = Some now
+        if spoke_at.is_none
+          spoke_at = Some now
+      emit (json.empty_obj (Dict { "type": "level", "level": round3 level }))
+      if not (ws_send ws (Message.binary chunk))
+        break
+      now2 = os_monotonic_ms
+      mut stop_now = false
+      if let Some(sa) = spoke_at
+        if let Some(ll) = last_loud
+          q = ((now2 - ll) as f64) / 1000.0
+          if q >= silence and ((now2 - sa) as f64 / 1000.0) > 0.4
+            if not (spoken (transcript_text transcript)).is_empty
+              stop_now = true
+      if not stop_now
+        if ((now2 - started) as f64 / 1000.0) > wait_for_speech
+          mut quiet = true
+          if let Some(ll) = last_loud
+            quiet = ((now2 - ll) as f64 / 1000.0) >= silence
+          if quiet and (spoken (transcript_text transcript)).is_empty
+            stop_now = true
+      if stop_now
+        break
+      if ((now2 - started) as f64 / 1000.0) > max_seconds
+        break
+    if self.cancel.load 0
+      done.store true 0
+      ws_close ws
+      emit (json.empty_obj (Dict { "type": "state", "state": "idle" }))
+      return ()
+    emit (json.empty_obj (Dict { "type": "state", "state": "transcribing" }))
+    emit (json.empty_obj (Dict { "type": "level", "level": 0 }))
+    _ = ws_send ws (Message.binary [69, 78, 68, 95, 79, 70, 95, 65, 85, 68, 73, 79])
+    deadline = os_monotonic_ms + 3000
+    mut last = transcript_text transcript
+    mut stable_since = os_monotonic_ms
+    while (os_monotonic_ms < deadline) and (not closed.load 0)
+      sync.sleep_ms 100
+      now_text = transcript_text transcript
+      if now_text != last
+        last = now_text
+        stable_since = os_monotonic_ms
+      elif (not last.is_empty) and ((os_monotonic_ms - stable_since) > 800)
+        break
+    done.store true 0
+    ws_close ws
+    raw = transcript_text transcript
+    text = if (spoken raw).is_empty then "" else raw.trim
+    if text.is_empty
+      emit (json.empty_obj (Dict { "type": "final", "text": "", "heard": spoke_at.is_some }))
+    else
+      emit (json.empty_obj (Dict { "type": "final", "text": text }))
+    emit (json.empty_obj (Dict { "type": "state", "state": "idle" }))
+
+struct Kokoro
+  proc: Mutex[Option[(process.Child, process.ChildPipe)]]
+
+impl Kokoro
+  def running p:Option[(process.Child, process.ChildPipe)] -> bool
+    if p.is_none
+      return false
+    pair = p.unwrap
+    mut ch = pair.0
+    match ch.try_wait
+      Ok(Some(_)) -> false
+      _ -> true
+
+  def spawn inout p:Option[(process.Child, process.ChildPipe)] -> ()
+    if Kokoro.running p
+      return ()
+    if p.is_some
+      old = p.unwrap
+      mut ch = old.0
+      _ = ch.wait
+      p = None
+    exe = match env.current_exe
+      Ok(pt) -> pt.to_string
+      Err(_) -> "hearth-helpers"
+    base = (exe.rsplit "/").next ?? exe
+    mut cmd = process.Command.new exe
+    if base != "hearth-helpers"
+      _ = cmd.arg "hearth-helpers"
+    _ = cmd.arg "hearth-kokoro"
+    cmd.stdin 1
+    cmd.stdout 1
+    cmd.stderr 2
+    child = match cmd.spawn
+      Err(_) -> return ()
+      Ok(c) -> c
+    mut child = child
+    stdin_p = child.stdin.take
+    stdout_p = child.stdout.take
+    if stdin_p.is_none or stdout_p.is_none
+      return ()
+    stdout = stdout_p.unwrap
+    spawn (fn () = Kokoro.relay stdout)
+    p = Some (child, stdin_p.unwrap)
+
+  def relay stdout:process.ChildPipe -> ()
+    mut stdout_pipe = stdout
+    while true
+      mut line = ""
+      n_res = stdout_pipe.read_line line
+      if n_res.is_err
+        break
+      if n_res.unwrap == 0
+        break
+      m = match json.try_parse line
+        Err(_) -> continue
+        Ok(v) -> v
+      mut mt = ""
+      if let Some(tv) = m.get_opt "type"
+        mt = tv.as_str ?? ""
+      if mt == "start"
+        emit (json.empty_obj (Dict { "type": "talking" }))
+      elif mt == "done"
+        emit (json.empty_obj (Dict { "type": "speaking", "on": false }))
+      elif mt == "error"
+        mut msg = ""
+        if let Some(mv) = m.get_opt "message"
+          msg = mv.as_str ?? ""
+        emit (json.empty_obj (Dict { "type": "error", "message": "Couldn't speak: $msg" }))
+        emit (json.empty_obj (Dict { "type": "speaking", "on": false }))
+
+  def start self -> ()
+    mut p = self.proc.raw_lock
+    Kokoro.spawn p
+    self.proc.raw_store p
+    self.proc.unlock
+
+  def send self obj:json.Json -> ()
+    mut p = self.proc.raw_lock
+    if not (Kokoro.running p)
+      if let Some(cv) = obj.get_opt "cmd"
+        if cv.as_str == Some "stop"
+          self.proc.raw_store p
+          self.proc.unlock
+          return ()
+      Kokoro.spawn p
+    mut ok = false
+    if p.is_some
+      pair = p.unwrap
+      mut stdin = pair.1
+      ok = (stdin.write_all (json.stringify obj + "\n")).is_ok
+    if not ok
+      if p.is_some
+        mut ch = p.unwrap.0
+        _ = ch.kill
+        _ = ch.wait
+      p = None
+    self.proc.raw_store p
+    self.proc.unlock
+
+static mut KOKORO: Kokoro = Kokoro { proc: Mutex.new None }
+
+def uses_kokoro cfg:Map[String, json.Json] -> bool
+  if not cfg.contains_key "ttsEngine"
+    return true
+  v = cfg["ttsEngine"]
+  match v.as_str
+    Some(s) -> s == "kokoro"
+    None -> false
+
+def prepare_speech -> ()
+  cfg = settings
+  mut speak_on = false
+  if cfg.contains_key "speak"
+    speak_on = truthy_json cfg["speak"]
+  if speak_on and (uses_kokoro cfg)
+    KOKORO.start
+
+struct Speaker
+  procs: Mutex[Array[process.Child]]
+  generation: sync.AtomicUsize
+
+impl Speaker
+  def hush self quiet:bool -> ()
+    KOKORO.send (json.empty_obj (Dict { "cmd": "stop" }))
+    if not quiet
+      emit (json.empty_obj (Dict { "type": "speaking", "on": false, "stopped": true }))
+    self.generation.fetch_add 1 0
+    ps = self.procs.with_lock (fn (x:Array[process.Child]) = x)
+    for p in ps
+      mut ch = p
+      _ = ch.kill
+
+  def speak self text:String -> ()
+    self.hush true
+    cfg = settings
+    if uses_kokoro cfg
+      emit (json.empty_obj (Dict { "type": "speaking", "on": true }))
+      mut voice_id = cfg_str cfg "kokoroVoice"
+      if voice_id.is_empty
+        voice_id = "af_heart"
+      KOKORO.send (json.empty_obj (Dict { "text": text, "voice": voice_id }))
+      return ()
+    voice = cfg_str cfg "piperVoice"
+    model = voices_dir.join "$voice.onnx"
+    if not model.exists and not (adopt_voice voice)
+      me = self
+      dl = fn ()
+        download voice
+        if model.exists
+          me.speak text
+        ()
+      spawn dl
+      return ()
+    mut rate: i64 = 22050
+    match fs.read_text (model.to_string + ".json")
+      Ok(t) ->
+        match json.try_parse t
+          Ok(v) ->
+            if let Some(av) = v.get_opt "audio"
+              if let Some(sr) = av.get_opt "sample_rate"
+                if let Some(r) = sr.as_i64
+                  rate = r
+          Err(_) -> ()
+      Err(_) -> ()
+    rate_final = rate
+    me = self
+    speak_job = fn ()
+      emit (json.empty_obj (Dict { "type": "speaking", "on": true }))
+      match me.piper model rate_final text
+        Err(e) ->
+          emit (json.empty_obj (Dict { "type": "error", "message": "Couldn't speak: $e" }))
+        Ok(_) -> ()
+      emit (json.empty_obj (Dict { "type": "speaking", "on": false }))
+      ()
+    spawn speak_job
+
+  def piper self model:Path rate:i64 text:String -> Result[(), String]
+    generation = self.generation.load 0
+    hushed = fn () = (self.generation.load 0) != generation
+    mut play = (Playback.open (trunc_u32 rate) "Assistant")?
+    mut cmd = process.Command.new "piper"
+    _ = cmd.arg "--model"
+    _ = cmd.arg model.to_string
+    _ = cmd.arg "--output-raw"
+    cmd.stdin 1
+    cmd.stdout 1
+    cmd.stderr 2
+    mut tts = match cmd.spawn
+      Ok(c) -> c
+      Err(e) -> return Err e
+    mut pcm = tts.stdout.take.unwrap
+    mut stdin_p = tts.stdin.take.unwrap
+    old = self.procs.with_lock (fn (x:Array[process.Child]) = x)
+    for p in old
+      mut c = p
+      _ = c.kill
+    mut newp: Array[process.Child] = [tts]
+    mtx = self.procs
+    mut g = mtx.raw_lock
+    mtx.raw_store newp
+    mtx.unlock
+    if hushed()
+      _ = tts.kill
+    _ = stdin_p.write_all text
+    stdin_p.close
+    mut buf = [0; 8192]
+    while true
+      if hushed()
+        break
+      r = pcm.read_exact buf
+      if r.is_err
+        break
+      if not (play.write (pw_audio.s16_from_le buf))
+        break
+    play.finish hushed
+    cur = self.procs.with_lock (fn (x:Array[process.Child]) = x)
+    for p in cur
+      mut c = p
+      _ = c.kill
+      _ = c.wait
+    Ok ()
+
+def voice_elsewhere voice:String -> Option[Path]
+  data = hearth_common.data_home
+  home = hearth_common.home
+  v = Pattern.escape voice
+  d = Pattern.escape data.to_string
+  h = Pattern.escape home.to_string
+  pats = ["$d/*/piper/$v.onnx", "$d/*/models/piper/$v.onnx", "$d/piper*/$v.onnx", "$d/piper*/**/$v.onnx", "$h/.cache/huggingface/hub/models--rhasspy--piper-voices/snapshots/*/**/$v.onnx"]
+  opts = glob.MatchOptions { case_sensitive: true, require_literal_separator: true, require_literal_leading_dot: true }
+  ours = voices_dir.to_string
+  for pat in pats
+    paths = match glob.glob_with pat opts
+      Err(_) -> continue
+      Ok(p) -> p
+    for f in paths.flatten
+      json_path = f.to_string + ".json"
+      big = match fs.metadata f.to_string
+        Ok(m) -> m.length > (1 << 20)
+        Err(_) -> false
+      if fs.path_exists json_path and big and not f.to_string.starts_with ours
+        return Some f
+  None
+
+def adopt_voice voice:String -> bool
+  src_opt = voice_elsewhere voice
+  if src_opt.is_none
+    return false
+  src = src_opt.unwrap.to_string
+  dir = voices_dir
+  if (fs.mkdir_p dir).is_err
+    return false
+  base = src[0:(src.length - 5)]
+  for ext in [".onnx", ".onnx.json"]
+    dest = dir.join "$voice$ext"
+    if not dest.exists
+      real = match fs.canonicalize "$base$ext"
+        Ok(r) -> r
+        Err(_) -> "$base$ext"
+      _ = fs.symlink real dest.to_string
+  true
+
+def voices -> ()
+  dir = voices_dir
+  _ = fs.mkdir_p dir
+  mut installed: Array[String] = []
+  match fs.read_dir dir.to_string
+    Ok(entries) ->
+      for er in entries
+        if let Ok(e) = er
+          if e.entry_name.ends_with ".onnx"
+            installed.push (e.entry_name[0:(e.entry_name.length - 5)])
+    Err(_) -> ()
+  installed.sort
+  mut avail: Array[json.Json] = []
+  for kv in CATALOG
+    avail.push (json.empty_obj (Dict { "id": kv.0, "label": kv.1 }))
+  emit (json.empty_obj (Dict { "type": "voices", "installed": json.empty_obj installed, "available": json.empty_obj avail }))
+
+def voice_url voice:String -> Option[String]
+  mut parts: Array[String] = []
+  mut cur_seg = ""
+  mut dashes = 0
+  for ch in voice
+    if ch == "-" and dashes < 2
+      parts.push cur_seg
+      cur_seg = ""
+      dashes += 1
+    else
+      cur_seg += ch
+  parts.push cur_seg
+  if parts.length < 3
+    return None
+  lang = parts[0]
+  name = parts[1]
+  quality = parts[2]
+  family = (lang.split "_").next ?? lang
+  Some "$VOICE_BASE$family/$lang/$name/$quality/$voice"
+
+def download voice:String -> ()
+  base_opt = voice_url voice
+  if base_opt.is_none
+    emit (json.empty_obj (Dict { "type": "error", "message": "Unknown voice $voice" }))
+    return ()
+  base = base_opt.unwrap
+  dir = voices_dir
+  mut res: Result[(), String] = Ok ()
+  _ = fs.mkdir_p dir
+  agent: ureq.Agent = ((ureq.Agent.config_builder.timeout_connect (Some (30 * 1000))).timeout_recv_response (Some (30 * 1000))).build
+  for ext in [".onnx.json", ".onnx"]
+    if res.is_err
+      break
+    dest = dir.join "$voice$ext"
+    tmp = dir.join "$voice$ext.part"
+    match (agent.get "$base$ext").call
+      Err(e) ->
+        res = Err "$e"
+      Ok(r) ->
+        mut total: u64 = 0
+        match r.header "content-length"
+          Some(s) -> total = (s.parse[u64]) ?? 0
+          None -> ()
+        match r.body_mut.read_to_vec
+          Err(e) -> res = Err e
+          Ok(data) ->
+            match fs.File.create tmp.to_string
+              Err(e) -> res = Err e
+              Ok(f0) ->
+                mut f = f0
+                match f.write_all data
+                  Err(e) -> res = Err e
+                  Ok(_) ->
+                    emit (json.empty_obj (Dict { "type": "download", "voice": voice, "done": (trunc_u64 data.length), "total": total, "file": ext }))
+                    match fs.rename tmp.to_string dest.to_string
+                      Err(e) -> res = Err e
+                      Ok(_) -> ()
+  match res
+    Ok(_) -> emit (json.empty_obj (Dict { "type": "download", "voice": voice, "finished": true }))
+    Err(e) -> emit (json.empty_obj (Dict { "type": "download", "voice": voice, "finished": true, "error": "$e" }))
+  voices
+
+pub def main _args:Array[String] -> Result[i32, String]
+  listener = Listener { thread: Mutex.new None, stop: sync.AtomicBool.new false, cancel: sync.AtomicBool.new false }
+  speaker = Speaker { procs: Mutex.new [], generation: sync.AtomicUsize.new 0 }
+  emit (json.empty_obj (Dict { "type": "state", "state": "idle" }))
+  while true
+    mut line = ""
+    _rline = fs.stdin.read_line line
+    if _rline.is_err
+      break
+    if (_rline.unwrap) <= 0
+      break
+    line = line.trim
+    req = match json.try_parse line
+      Ok(v) -> v
+      Err(_) -> continue
+    mut cmd = ""
+    if let Some(cv) = req.get_opt "cmd"
+      cmd = cv.as_str ?? ""
+    if cmd == "listen"
+      speaker.hush false
+      prepare_speech
+      mut follow = false
+      if let Some(fv) = req.get_opt "follow"
+        follow = truthy_json fv
+      listener.start follow
+    elif cmd == "stop"
+      listener.stop.store true 0
+    elif cmd == "cancel"
+      listener.cancel.store true 0
+      speaker.hush false
+    elif cmd == "speak"
+      mut text = ""
+      if let Some(tv) = req.get_opt "text"
+        text = tv.as_str ?? ""
+      speaker.speak text
+    elif cmd == "hush"
+      speaker.hush false
+    elif cmd == "voices"
+      spawn (fn () = voices)
+    elif cmd == "download"
+      mut v = ""
+      if let Some(vv) = req.get_opt "voice"
+        v = vv.as_str ?? ""
+      voice_name = v
+      spawn (fn () = download voice_name)
+  Ok 0

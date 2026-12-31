@@ -1,0 +1,27 @@
+## logind power management over D-Bus.
+import dbus
+import systemd
+
+const DEST: String = "org.freedesktop.login1"
+const PATH: String = "/org/freedesktop/login1"
+const MGR: String = "org.freedesktop.login1.Manager"
+
+## "poweroff" | "reboot" | "suspend" | "hibernate". Never asks for a
+## password: refused (someone else logged in, an inhibitor) is an Err.
+pub def power what:String -> Result[(), String]
+  method = match what
+    "poweroff" -> "PowerOff"
+    "reboot" -> "Reboot"
+    "suspend" -> "Suspend"
+    "hibernate" -> "Hibernate"
+    "hybrid-sleep" -> "HybridSleep"
+    _ -> return Err "unknown power action $what"
+  match dbus.call_sig_json 1 DEST PATH MGR method "b" ["false"] 3000
+    Ok(_) -> Ok ()
+    Err(e) -> Err (systemd.e e)
+
+## CanPowerOff, CanHibernate, ...: "yes", "no", "challenge", "na".
+pub def can method:String -> String
+  match dbus.call_sig_json 1 DEST PATH MGR method "" [] 3000
+    Ok(v) -> v.as_str ?? "na"
+    Err(_) -> "na"

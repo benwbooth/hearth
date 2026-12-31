@@ -1,0 +1,169 @@
+## Auto-ported from hfdl.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import util
+from models import hf_cache_dir
+from models import hf_token
+from models import http_json
+
+pub type Progress = fn (String, i64, i64, String) -> ()
+pub struct RepoFile
+  name: String
+  size: i64
+  ## The blob's name in the cache: the LFS sha256, else the git blob id.
+  etag: String
+
+## The repo's commit and files at `revision` (?blobs=true lists sizes and ids).
+pub def repo_files repo:String revision:String -> Result[(String, Array[RepoFile]), String]
+  formatted = util.quote repo "/"
+  formatted_2 = util.quote revision ""
+  url = "https://huggingface.co/api/models/$formatted/revision/$formatted_2?blobs=true"
+  d = ((http_json url 30.0).map_err (fn (e) = explain repo e))?
+  parse_repo d
+
+pub def parse_repo d:json.Json -> Result[(String, Array[RepoFile]), String]
+  ts_val = d.s "sha"
+  sha = "$ts_val"
+  if sha.is_empty
+    return (Err "Hugging Face didn't say which commit to download")
+  files = ((d.arr "siblings").filter (fn (s) = not (s.s "rfilename").is_empty)).map fn (s)
+    lfs = s.g "lfs"
+    etag = do
+      if lfs.t "sha256"
+        ts_val_2 = lfs.s "sha256"
+        "$ts_val_2"
+      else
+        ts_val_3 = s.s "blobId"
+        "$ts_val_3"
+    size = if (s.has "size") == true then (s.i "size") else (lfs.i "size")
+    RepoFile { name: s.s "rfilename", size: size, etag: etag }
+  Ok (sha, files)
+
+def explain repo:String e:String -> String
+  if e.contains "HTTP 401" or e.contains "HTTP 403"
+    return "$repo is gated: accept its terms on huggingface.co and sign in (hf auth login)"
+  if e.contains "HTTP 404"
+    return "$repo isn't on Hugging Face (or it's private)"
+  e
+
+## The cache folder of a repo.
+pub def repo_dir hub:String repo:String -> String
+  formatted = repo.replace "/" "--"
+  "$hub/models--$formatted"
+
+## The relative link from a snapshot file to its blob
+## (`../../blobs/<etag>`, one more `../` per folder in the file's name).
+pub def blob_link name:String etag:String -> String
+  depth = (name.matches "/").length
+  formatted = "../".string.repeat (depth + 2)
+  "${formatted}blobs/$etag"
+
+## Download a whole repo into the Hugging Face cache.
+pub def download_repo repo:String progress:Progress -> Result[(), String]
+  download_repo_to hf_cache_dir repo "https://huggingface.co" progress
+
+pub def download_repo_to hub:String repo:String site:String progress:Progress -> Result[(), String]
+  progress "downloading" 0 0 ""
+  branch_val = do
+    if site == "https://huggingface.co"
+      (repo_files repo "main")?
+    else
+      d = (http_json "$site/api/models/$repo/revision/main?blobs=true" 30.0)?
+      (parse_repo d)?
+  (sha, files) = branch_val
+  dir = repo_dir hub repo
+  blobs = "$dir/blobs"
+  snap = "$dir/snapshots/$sha"
+  (fs.mkdir_p blobs)?
+  (fs.mkdir_p snap)?
+  total: i64 = (files.map (fn (f:RepoFile) = f.size)).sum
+  mut done: i64 = 0
+  for f in files
+    if f.etag.is_empty or (f.name.contains "..")
+      continue
+    blob = "$blobs/${f.etag}"
+    link = "$snap/${f.name}"
+    if not (util.exists blob)
+      formatted = util.quote f.name "/"
+      url = "$site/$repo/resolve/$sha/$formatted"
+      ctx = ((fetch url blob f.size done total progress).map_err (fn (e) = explain repo e))
+      (if (ctx.is_ok) == true then Ok (ctx.unwrap) else Err "downloading ${f.name}")?
+    done += f.size
+    progress "downloading" done total ""
+    (fs.mkdir_p (util.dirname link))?
+    fs.remove_file link
+    (fs.symlink (blob_link f.name f.etag) link)?
+  (fs.mkdir_p "$dir/refs")?
+  (fs.write_text "$dir/refs/main" sha)?
+  Ok ()
+
+## Download some files of a repo as plain files into `dest`
+## (`hf download REPO FILES --local-dir DEST`).
+pub def download_files repo:String names:Array[String] dest:String progress:Progress -> Result[(), String]
+  progress "downloading" 0 0 ""
+  (sha, files) = (repo_files repo "main")?
+  want: Array[RepoFile] = files.filter (fn (f:RepoFile) = names.contains f.name)
+  if want.length != names.length
+    missing: Array[String] = names.filter fn (n:String)
+      not (files.any (fn (f:RepoFile) = f.name == n))
+    formatted = (missing.map (fn (s:String) = s)).join ", "
+    return (Err "$repo has no $formatted")
+  total: i64 = (want.map (fn (f:RepoFile) = f.size)).sum
+  mut done = 0
+  for f in want
+    if f.name.contains ".."
+      continue
+    out = "$dest/${f.name}"
+    (fs.mkdir_p (util.dirname out))?
+    if ((util.file_size out).map (fn (s) = trunc_i64 s)) != (Some f.size)
+      formatted_2 = util.quote f.name "/"
+      url = "https://huggingface.co/$repo/resolve/$sha/$formatted_2"
+      ctx = ((fetch url out f.size done total progress).map_err (fn (e) = explain repo e))
+      (if (ctx.is_ok) == true then Ok (ctx.unwrap) else Err "downloading ${f.name}")?
+    done += f.size
+    progress "downloading" done total ""
+  Ok ()
+
+## One file to `out`, through `out.incomplete` (resumed when it's there).
+def fetch url:String out:String size:i64 before:i64 total:i64 progress:Progress -> Result[(), String]
+  part = "$out.incomplete"
+  have = trunc_i64 ((util.file_size part) ?? 0)
+  auth = do
+    if url.starts_with "https://huggingface.co/"
+      hf_token.map (fn (t) = "Bearer $t")
+    else
+      None
+  range = "bytes=$have-"
+  mut headers: Array[(String, String)] = []
+  if let Some(a) = auth
+    headers.push ("Authorization", a)
+  if (have > 0) and ((size == 0) or (have < size))
+    headers.push ("Range", range)
+  mut resp = match util.send "GET" url None headers None
+    Ok(r) -> r
+    Err(e) -> return Err e.reason
+  status = trunc_u16 resp.status_code
+  if status >= 400
+    return Err "HTTP $status"
+  resumed = status == 206
+  mut f = (((((fs.OpenOptions.new.create true).write true).append resumed).truncate (not resumed)).open part)?
+  mut got = if (resumed) == true then have else 0
+  mut rd = resp.body_mut.with_config.limit 0xffffffffffffffff
+  mut buf = [0; 1 << 20]
+  mut last = util.now
+  while true
+    n = (rd.read buf)?
+    if n == 0
+      break
+    (f.write_all buf[:n])?
+    got += trunc_i64 n
+    if (util.now - last) > 0.5
+      last = util.now
+      progress "downloading" (before + got) total ""
+  f.flush?
+  if (size > 0) and (got != size)
+    return (Err "the download stopped at $got of $size bytes")
+  (fs.rename part out)?
+  Ok ()
+

@@ -1,0 +1,44 @@
+## Auto-ported from tray_pids.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import dbus
+import hearth_common.bus as bus
+from hearth_common import emit
+from hearth_common import Value
+from hearth_common import proxy
+
+pub def main _args:Array[String] -> Result[i32, String]
+  mut out = Dict {}
+  collect out
+  emit (json.empty_obj out)
+  Ok 0
+
+def collect inout out:Map[String, json.Json] -> Result[(), String]
+  conn = (bus.session_timeout (2 * 1000))?
+  watcher = (proxy conn "org.kde.StatusNotifierWatcher" "/StatusNotifierWatcher" "org.kde.StatusNotifierWatcher")?
+  _items_j = (watcher.get_property_json_val "RegisteredStatusNotifierItems")?
+  mut items: Array[String] = []
+  if let Some(arr) = _items_j.as_array
+    for it in arr
+      items.push ((it.as_str) ?? "")
+  for entry in items
+    match_val = do
+      split_src = entry
+      delim = "/"
+      split_idx = str_index_of split_src delim
+      match if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+        Some((mut s, mut p)) -> (s, "/$p")
+        None -> (entry, "/StatusNotifierItem")
+        _ -> panic "non-exhaustive match"
+    (service, path) = match_val
+    helper = fn () -> Result[(String, u32), String]
+      item = (proxy conn service path "org.kde.StatusNotifierItem")?
+      _idj = (item.get_property_json_val "Id")?
+      id: String = (_idj.as_str) ?? ""
+      _pj = (dbus.call_method_json conn.bus_type "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "GetConnectionUnixProcessID" [json.from_str service] 3000)?
+      pid: u32 = trunc_u32 _pj.to_i64
+      Ok (id, pid)
+    found = helper ()
+    if let Ok((mut id, mut pid)) = found
+      (out.entry id).or_insert (json.empty_obj pid)
+  Ok ()
+

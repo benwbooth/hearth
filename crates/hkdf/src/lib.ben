@@ -1,0 +1,46 @@
+## RFC 5869 HKDF-SHA256 using stdlib crypto's in-process HMAC-SHA256.
+import crypto
+
+pub struct Hkdf
+  prk: Array[u8]
+
+def concat_val a:Array[u8] b:Array[u8] c:Array[u8] -> Array[u8]
+  mut out: Array[u8] = []
+  for x in a
+    out.push x
+  for x in b
+    out.push x
+  for x in c
+    out.push x
+  out
+
+impl Hkdf
+  pub def new salt:Option[Array[u8]] ikm:Array[u8] -> Hkdf
+    mut s: Array[u8] = []
+    if let Some(sv) = salt
+      s = sv
+    if s.is_empty
+      mut z: Array[u8] = []
+      z.push 0
+      s = z
+    Hkdf { prk: crypto.hmac_sha256_bytes s ikm }
+
+  pub def expand self info:Array[u8] len:i64 -> Result[Array[u8], String]
+    if len < 0 or len > 255 * 32
+      return Err "hkdf output length out of range"
+    mut okm: Array[u8] = []
+    mut t: Array[u8] = []
+    mut counter: i64 = 1
+    while okm.length < len
+      mut data: Array[u8] = []
+      for b in t
+        data.push b
+      for b in info
+        data.push b
+      data.push (trunc_u8 counter)
+      t = crypto.hmac_sha256_bytes self.prk data
+      for b in t
+        if okm.length < len
+          okm.push b
+      counter += 1
+    Ok okm

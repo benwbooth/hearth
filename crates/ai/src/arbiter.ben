@@ -1,0 +1,1140 @@
+## Auto-ported from arbiter.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import sync
+import process
+import config
+import models as hm
+import providers
+import runtimes as rt
+import util
+import hearth_common.hwids
+import hearth_common
+import hearth_common.systemd
+import libc
+from models import Memory
+from lib import re
+
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+static mut GPU_NAMES: Mutex[Dict[String, String]] = Mutex.new (Dict {})
+static mut BUSY_AVG: Mutex[Dict[String, i64]] = Mutex.new (Dict {})
+def gpu_name dev:String -> String
+  if let Some(n) = GPU_NAMES.with_lock (fn (guard) = guard.get dev)
+    return n
+  mut name = ""
+  call_res = (str_lines (util.read (util.join dev "uevent"))).find_map fn (l:String)
+    text = l
+    prefix_str = "PCI_SLOT_NAME="
+    (if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None).map (fn (s) = s.trim)
+  slot = call_res ?? ""
+  if not slot.is_empty
+    arg_val = do
+      mut f: String = "vendor"
+      (util.read (util.join dev f)).trim
+    arg_val_2 = do
+      mut f: String = "device"
+      (util.read (util.join dev f)).trim
+    mut (n, _) = hearth_common.hwids.pci_names arg_val arg_val_2 "" ""
+    name = n
+    if let Some(b) = (re r"\[(.+)\]").captures name
+      name = "${b[1]}"
+  if name.is_empty
+    name = util.basename (util.dirname dev)
+  GPU_NAMES.with_lock (fn (guard_2) = guard_2.insert dev name)
+  name
+
+def read_int p:String -> Option[i64]
+  parsed = (util.read p).trim.parse[i64]
+  (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+
+pub def gpus -> Array[json.Json]
+  mut out = []
+  for card in (util.glob_names "/sys/class/drm" "card*").filter (fn (c) = (re r"/card\d[^/]*$").is_match c)
+    if (util.basename card).contains "-"
+      continue
+    dev = util.join card "device"
+    let (Some(mut total), Some(mut used)) = (read_int (util.join dev "mem_info_vram_total"), read_int (util.join dev "mem_info_vram_used")) else
+      continue
+    mut busy = json.null_val
+    if let Some(cur) = read_int (util.join dev "gpu_busy_percent")
+      lock = BUSY_AVG
+      mut avg = lock.raw_lock
+      mut lock_held = true
+      defer
+        if lock_held
+          lock.raw_store avg
+          lock.unlock
+      b = match avg.get card
+        None -> cur
+        Some(prev) -> trunc_i64 (util.py_round_half_even ((0.5 * ((trunc_i64 prev) as f64)) + (0.5 * ((trunc_i64 cur) as f64))))
+      avg.insert card b
+      busy = b
+    match_val = match (read_int (util.join dev "mem_info_gtt_used"), read_int (util.join dev "mem_info_gtt_total"))
+      (Some(mut u), Some(mut t)) -> (u, t)
+      (Some(mut u), None) -> (u, 0)
+      _ -> (0, 0)
+    (gtt_used, gtt_total) = match_val
+    pci = util.basename (util.realpath dev)
+    max_val = total - used
+    max_val_2 = 0
+    free = if (max_val > max_val_2) == true then max_val else max_val_2
+    out.push (Dict { "card": util.basename card, "pci": pci, "name": gpu_name dev, "total": total, "used": used, "totalText": util.human_bytes ((trunc_i64 total) as f64), "usedText": util.human_bytes ((trunc_i64 used) as f64), "free": free, "freeText": util.human_bytes ((trunc_i64 free) as f64), "percent": if (total != 0) == true then (trunc_i64 (util.py_round_half_even ((100.0 * ((trunc_i64 used) as f64)) / ((trunc_i64 total) as f64)))) else 0, "gttUsed": gtt_used, "gttTotal": gtt_total, "gttText": util.human_bytes ((trunc_i64 gtt_used) as f64), "busy": busy, "integrated": total < (4 << 30) })
+  out
+
+pub def main_gpu gs:Array[json.Json] -> Option[json.Json]
+  d: Array[json.Json] = do
+    x: Array[json.Json] = gs.filter (fn (g:json.Json) = not (g.t "integrated"))
+    if x.is_empty
+      gs
+    else
+      x
+  mut best: Option[json.Json] = None
+  for g in d
+    if best.is_none_or (fn (b:json.Json) = (g.i "total") > (b.i "total"))
+      best = Some g
+  best
+
+pub def unit_active unit:String -> String
+  hm.unit_state unit
+
+const HIDDEN_APPS: Array[String] = ["hearth", "arbor (compositor)", "Xwayland"]
+## model key -> {app name: last time}
+static mut USERS: Mutex[Dict[String, Array[(String, f64)]]] = Mutex.new (Dict {})
+## an app counts as using a model for this long after its last request
+const USED_WITHIN: f64 = 3600.0
+const GENERIC_EXES: Array[String] = ["python", "python3", "node", "bash", "sh", "zsh", "env", "perl", "ruby", "java", "deno", "bun", "uv", "npx", "systemd-run", "timeout", "nice", "ionice"]
+pub def note_user key:String app:String -> ()
+  if key.is_empty or app.is_empty
+    return ()
+  lock = USERS
+  mut u = lock.raw_lock
+  mut lock_held = true
+  defer
+    if lock_held
+      lock.raw_store u
+      lock.unlock
+  mut e = (u.entry key).or_default
+  t = util.now
+  if let Some(mut x) = e.find (fn (pair) = pair.0 == app)
+    x.1 = t
+  else
+    e.push (app, t)
+
+## Apps that used a model lately, most recent first.
+pub def users_of key:String since:f64 -> Array[String]
+  max_val = util.now - USED_WITHIN
+  cut = if (since > max_val) == true then since else max_val
+  lock = USERS
+  mut u = lock.raw_lock
+  mut lock_held = true
+  defer
+    if lock_held
+      lock.raw_store u
+      lock.unlock
+  call_res = (u.get key).map fn (v:Array[(String, f64)])
+    (v.filter (fn (pair) = pair.1 >= cut)).map (fn (pair) = (pair.1, pair.0))
+  mut got: Array[(f64, String)] = call_res ?? []
+  got.sort_by (fn (a, b) = (Some (if (b < a) == true then -1 else (if (b > a) == true then 1 else 0))).unwrap)
+  got.map (fn (pair) = pair.1)
+
+def is_generic name:String -> bool
+  GENERIC_EXES.contains (_ben_trim_end_matches name ".")
+
+## A process's app name: its executable ("tessera" -> "Tessera"), or for an
+## interpreter its script, walking up from helpers to their app.
+pub def app_of pid_in:i64 -> String
+  mut pid = pid_in
+  for _ in 0..6
+    let Some(mut exe) = (util.readlink "/proc/$pid/exe").map (fn (e) = util.basename e) else
+      return ""
+    extracted = fs.read_bytes "/proc/$pid/cmdline"
+    if extracted.is_err
+      return ""
+    argv_text = libc.bytes_to_string (extracted.unwrap)
+    argv: Array[String] = argv_text.split "\x00"
+    stat = util.read "/proc/$pid/stat"
+    split_src = stat
+    delim = ")"
+    split_idx = str_rfind split_src delim
+    call_res = ((if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).and_then (fn (pair) = pair.1.split_whitespace.nth 1)).and_then fn (x)
+      parsed = x.parse[i64]
+      (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+    let Some(mut ppid) = call_res else
+      return ""
+    ts_val = (re r"^\.|-wrapped$|\d+(\.\d+)*$").replace_all exe ""
+    mut name = "$ts_val"
+    if is_generic name
+      script = ((argv.skip 1).find (fn (a:String) = (not a.is_empty) and (not (a.starts_with "-")))) ?? ""
+      name = do
+        if script.is_empty
+          ""
+        else
+          ts_val_2 = (re r"\.(py|js|mjs|ts|sh)$").replace (util.basename script) ""
+          "$ts_val_2"
+    if (not name.is_empty) and (not (is_generic name))
+      mut c = _ben_utf8_chars name
+      first = c.next.unwrap.to_upper.string.join ""
+      return first + c
+    if ppid <= 1
+      return ""
+    pid = ppid
+  ""
+
+## {inode: (local port, remote port)} of established loopback TCP sockets
+## for which match(local, remote) is true.
+pub def tcp_sockets m:fn (u32, u32) -> bool -> Dict[String, (u32, u32)]
+  mut out = Dict {}
+  for f in ["/proc/net/tcp", "/proc/net/tcp6"]
+    for ln in (str_lines (util.read f)).skip 1
+      p: Array[String] = ln.split_whitespace
+      if (p.length < 10) or (p[3] != "01")
+        continue
+      helper = fn (s:String)
+        split_src = s
+        delim = ":"
+        split_idx = str_rfind split_src delim
+        ((if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).and_then (fn (pair) = (_ben_from_str_radix_u32 pair.1 (16 as i64)).ok)) ?? 0
+      arg_val = do
+        mut s: String = p[1]
+        split_src_2 = s
+        delim_2 = ":"
+        split_idx_2 = str_rfind split_src_2 delim_2
+        ((if split_idx_2 >= 0 then Some (split_src_2[0:split_idx_2], split_src_2[(split_idx_2 + delim_2.length):]) else None).and_then (fn (pair) = (_ben_from_str_radix_u32 pair.1 (16 as i64)).ok)) ?? 0
+      arg_val_2 = do
+        mut s: String = p[2]
+        split_src_3 = s
+        delim_3 = ":"
+        split_idx_3 = str_rfind split_src_3 delim_3
+        ((if split_idx_3 >= 0 then Some (split_src_3[0:split_idx_3], split_src_3[(split_idx_3 + delim_3.length):]) else None).and_then (fn (pair) = (_ben_from_str_radix_u32 pair.1 (16 as i64)).ok)) ?? 0
+      (lp, rp) = (arg_val, arg_val_2)
+      if m lp rp
+        out.insert p[9] (lp, rp)
+  out
+
+## {inode: pid} for these socket inodes (this user's processes).
+pub def socket_owners inodes:Set[String] -> Dict[String, i64]
+  mut found = Dict {}
+  if inodes.is_empty
+    return found
+  for pid in hm.pids
+    for fd in util.listdir "/proc/$pid/fd"
+      let Some(mut t) = util.readlink "/proc/$pid/fd/$fd" else
+        continue
+      text = t
+      prefix_str = "socket:["
+      call_res = (if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None).and_then fn (x)
+        lhs_val = x
+        suffix_str = "]"
+        if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None
+      if let Some(mut i) = call_res
+        if inodes.contains i
+          found.insert "$i" pid
+          if found.length == inodes.length
+            return found
+  found
+
+## The app behind a request to our server from client_port.
+pub def caller_app client_port:u32 server_port:u32 -> String
+  socks = tcp_sockets (fn (lp, rp) = (lp == client_port) and (rp == server_port))
+  pid = (socket_owners socks.keys).values.next ?? 0
+  if pid != 0
+    app_of pid
+  else
+    ""
+
+## Note the apps connected right now to a model server's port ({port: model
+## key}), other than hearth-ai and socket proxies.
+def direct_users port_keys:Dict[u32, String] -> ()
+  mut socks = tcp_sockets (fn (_, rp) = port_keys.contains_key rp)
+  if not socks.is_empty
+    for fd in util.listdir "/proc/self/fd"
+      if let Some(t) = util.readlink "/proc/self/fd/$fd"
+        if t.length > 9
+          _ = socks.remove t[8:t.length - 1]
+  if socks.is_empty
+    return ()
+  me = trunc_i64 process.id
+  entries = socket_owners socks.keys
+  for key in entries.keys
+    mut inode = key
+    mut pid = entries[key]
+    if pid == me
+      continue
+    app = app_of pid
+    if (not app.is_empty) and (not (["systemd-socket-proxyd", "hearth-ai"].contains app.to_lower))
+      note_user port_keys[socks[inode].1] app
+
+@derive(Default)
+struct Snap
+  prev_engine: Dict[i64, (i64, f64)]
+  ollama_exp: Dict[String, String]
+  present: Set[String]
+  last_evict: f64
+
+impl Snap
+  pub def default -> Snap
+    Snap
+      prev_engine: Dict {}
+      ollama_exp: Dict {}
+      present: Set {}
+      last_evict: 0.0
+  pub def default_val -> Snap = Snap.default
+
+pub struct Arbiter
+  mem: Mutex[Memory]
+  snap: Mutex[Snap]
+  unloading: Mutex[Dict[String, f64]]
+  inv: Mutex[(f64, Array[json.Json])]
+  last_state: Mutex[Option[json.Json]]
+  notices: Mutex[Array[json.Json]]
+
+pub static mut ARB: Arbiter = Arbiter { mem: Mutex.new Memory.load, snap: Mutex.new Snap.default_val, unloading: Mutex.new (Dict {}), inv: Mutex.new (0.0, []), last_state: Mutex.new None, notices: Mutex.new [] }
+def runner_key r:json.Json -> String
+  formatted = r.s "provider"
+  formatted_2 = r.s "model"
+  "$formatted:$formatted_2"
+
+impl Arbiter
+  pub def last self -> Option[json.Json]
+    self.last_state.get
+
+  ## ARB.last or ARB.snapshot(False)
+  pub def last_or_snapshot self -> json.Json
+    match self.last.get
+      Some(s) ->
+        s
+      None ->
+        self.snapshot false false
+
+  ## The cached inventory (empty when there is none).
+  pub def inv_items self -> Array[json.Json]
+    self.inv.get.1
+
+  pub def reset_inventory self -> ()
+    self.inv.set (0.0, [])
+
+  def inventory self cfg:json.Json pstates:Array[(String, json.Json)] force:bool -> Array[json.Json]
+    now = util.now
+    mut cached: Option[Array[json.Json]] = None
+    if not force
+      self.inv.with_lock fn (c)
+        if ((now - c.0) < 30.0) and (not c.1.is_empty)
+          cached = Some c.1.to_vec
+    if let Some(got) = cached
+      return got
+    h = util.home
+    mut items: Array[json.Json] = []
+    mut by_path: Dict[String, i64] = Dict {}
+    mut _dirs_l70: Array[String] = (cfg.arr "modelDirs").map util.py_str
+    helper = fn (id:String)
+      (pstates.find (fn (pair) = pair.0 == id)).map (fn (pair) = pair.1)
+    arg_val = do
+      mut id: String = "llamacpp"
+      (pstates.find (fn (pair) = pair.0 == id)).map (fn (pair) = pair.1)
+    if let Some(mut l) = arg_val
+      if l.t "modelsDir"
+        _dirs_l70.push (l.s "modelsDir")
+    for entry_2 in pstates
+      mut s = entry_2.1
+      if s.t "service"
+        for m in s.arr "installed"
+          if m.t "path"
+            _dirs_l70.push (util.dirname (util.dirname (m.s "path")))
+    mcfg = (util.read_json "$h/.magnitude/config.json") ?? json.null_val
+    _dirs_l70.extend (((mcfg.g "models").arr "paths").map util.py_str)
+    _dirs_l70.push "$h/.magnitude/models"
+    mut seen: Array[String] = []
+    for d in _dirs_l70
+      d_val = util.realpath (util.expanduser d)
+      if (((not (seen.contains d_val)) and (not (seen.any (fn (s:String) = d_val.starts_with "$s/")))) and (d_val != h)) and (d_val != "/")
+        seen.push d_val
+    for _it in hm.scan_gguf seen "Folder"
+      mut it = _it
+      if (it.s "path").contains "/.magnitude/models"
+        util.set it "source" "Magnitude"
+      by_path.insert (it.s "path") items.length
+      items.push it
+    found: Array[json.Json] = (pstates.filter (fn (pair) = pair.1.t "found")).map (fn (pair) = pair.1["found"])
+    mut extra = [("${hm.cache_home}/llama.cpp", "llama.cpp cache")]
+    extra.extend (rt.model_dirs found)
+    for (mut d, mut label) in extra
+      mut got = hm.scan_gguf ((fn (_x) = [_x]) d) label
+      got.extend (hm.scan_weight_dirs ((fn (_x) = [_x]) d) label)
+      for it in got
+        if not (by_path.contains_key (it.s "path"))
+          by_path.insert (it.s "path") items.length
+          items.push it
+    items.extend hm.scan_hf
+    items.extend hm.scan_misc
+    for (mut pid, mut s) in pstates
+      if (s.s "kind") == "cloud"
+        continue
+      for m in s.arr "installed"
+        mut runner = Dict { "provider": pid, "model": m.s "name", "label": if (s.has "label") == true then (s.s "label") else pid }
+        ts_val = m.s "path"
+        path = "$ts_val"
+        if pid == "magnitude"
+          msize = m.f "size"
+          quant = (m.s "quant").to_lower
+          mut cands: Array[i64] = (0..items.length).filter fn (i)
+            it = items[i]
+            mut cond = ((((it.s "path").ends_with ".gguf") and (it.t "size")) and (((not (m.t "arch")) or (not (it.t "arch"))) or ((it.s "arch") == (m.s "arch"))))
+            if cond
+              abs_val = (it.f "size") - msize
+              cond = ((if (abs_val < 0) == true then -abs_val else abs_val) < (0.12 * msize))
+            cond
+          q: Array[i64] = cands.filter (fn (i) = (not quant.is_empty) and ((items[i].s "name").to_lower.contains quant))
+          if not q.is_empty
+            cands = q
+          mut opt_val: Option[i64] = None
+          mut acc = opt_val
+          for i in cands
+            mut b = acc
+            acc = do
+              scrutinee = b
+              mut matched = false
+              mut match_result: Option[Option[i64]] = None
+              if not matched
+                if (scrutinee.is_some)
+                  mut j = (scrutinee.unwrap)
+                  abs_val_2 = (items[j].f "size") - msize
+                  abs_val_3 = (items[i].f "size") - msize
+                  if ((if (abs_val_2 < 0) == true then -abs_val_2 else abs_val_2) <= (if (abs_val_3 < 0) == true then -abs_val_3 else abs_val_3))
+                    matched = true
+                    match_result = Some (Some j)
+              if not matched
+                matched = true
+                match_result = Some (Some i)
+              match_result.unwrap
+          best = acc
+          util.set runner "fits" (if (m.has "fits") == true then m["fits"] else (json.from_str ""))
+          util.set runner "note" (m.s "note")
+          util.set runner "context" (if (m.has "context") == true then m["context"] else (json.from_i64 0))
+          if let Some(mut i) = best
+            items[i]["runners"].as_array_mut.unwrap.push runner
+            continue
+          formatted = m.s "name"
+          items.push (Dict { "key": "magnitude:$formatted", "name": if (m.t "label") == true then (m.s "label") else (m.s "name"), "family": "", "category": "llm", "source": "Magnitude", "size": (m.g "size").as_i64 ?? 0, "sizeText": m.s "sizeText", "quant": m.s "quant", "context": if (m.has "context") == true then m["context"] else (json.from_i64 0), "arch": m.s "arch", "deletable": true, "deleteVia": runner, "runners": [runner], "note": m.s "note" })
+          continue
+        if not path.is_empty
+          rp = util.realpath path
+          if let Some(i) = by_path.get rp
+            items[i]["runners"].as_array_mut.unwrap.push runner
+            if s.t "service"
+              util.set items[i] "serviceLabel" (s.g "label")
+            continue
+          if let Some(mut i) = by_path.get path
+            items[i]["runners"].as_array_mut.unwrap.push runner
+            continue
+        if path.is_empty and (s.t "runtime")
+          low = (m.s "name").to_lower
+          n = (low.rsplit "/").next ?? ""
+          ts_val_2 = (re r"\.(gguf|safetensors)$").replace n ""
+          n_val = "$ts_val_2"
+          same = items.position (fn (i) = (not n_val.is_empty) and ((((i.s "name").to_lower == n_val) or ((util.basename (util.stem (i.s "path"))).to_lower == n_val)) or ((i.s "repo").to_lower.ends_with "/$n_val")))
+          if let Some(i) = same
+            items[i]["runners"].as_array_mut.unwrap.push runner
+            continue
+        caps = (m.arr "capabilities").to_vec
+        formatted_2 = m.s "name"
+        items.push (Dict { "key": "$pid:$formatted_2", "name": if (m.t "label") == true then (m.s "label") else (m.s "name"), "family": m.s "family", "category": model_category (m.s "name") caps (m.s "family"), "source": if (s.has "label") == true then (s.s "label") else pid, "size": if (m.has "size") == true then m["size"] else (json.from_i64 0), "sizeText": m.s "sizeText", "params": m.s "params", "quant": m.s "quant", "path": path, "deletable": pid == "ollama", "deleteVia": if (pid == "ollama") == true then runner else json.null_val, "runners": [runner], "capabilities": caps })
+    arg_val_2 = do
+      mut id: String = "gguf"
+      (pstates.find (fn (pair) = pair.0 == id)).map (fn (pair) = pair.1)
+    if arg_val_2.is_some
+      for it in items
+        ts_val_3 = it.s "path"
+        p = "$ts_val_3"
+        if (((it.arr "runners").is_empty and (p.ends_with ".gguf")) and (["llm", "embedding", "vision"].contains (it.s "category"))) and (not ((re r"mmproj|-0000[2-9]-of-").is_match (util.basename p).to_lower))
+          it["runners"].as_array_mut.unwrap.push (Dict { "provider": "gguf", "model": p, "label": "llama.cpp" })
+    mut it_i = 0
+    while it_i < items.length
+      mut it = items[it_i]
+      label = hm.category_label (it.s "category")
+      util.set it "categoryLabel" label
+      l = not (it.arr "runners").is_empty
+      util.set it "loadable" l
+      items[it_i] = it
+      it_i += 1
+    items.sort_by fn (a, b)
+      ts_val_4 = a.s "category"
+      ka = ((a.s "category") != "llm", "$ts_val_4", (a.s "name").to_lower)
+      ts_val_5 = b.s "category"
+      kb = ((b.s "category") != "llm", "$ts_val_5", (b.s "name").to_lower)
+      if (ka < kb) == true then -1 else (if (ka > kb) == true then 1 else 0)
+    self.inv.set (now, items.to_vec)
+    items
+
+  pub def snapshot self with_procs:bool manage:bool -> json.Json
+    mut out = json.null_val
+    self.snap.with_lock fn (mut snap)
+      out = self.do_snapshot snap with_procs manage
+    out
+
+  def do_snapshot self inout snap:Snap with_procs:bool manage:bool -> json.Json
+    cfg = config.settings
+    provs = providers.providers cfg
+    gs = gpus
+    g = main_gpu gs
+    now = util.now
+    mut clients: Array[json.Json] = hm.gpu_clients.filter (fn (c) = (g.is_none or (not (c.t "pci"))) or ((c.s "pci") == (g.unwrap.s "pci")))
+    mut active_pids = Set {}
+    mut alive = Set {}
+    mut ci_i = 0
+    while ci_i < clients.length
+      mut c = clients[ci_i]
+      pid = c.i "pid"
+      alive.insert pid
+      prev = snap.prev_engine.get pid
+      util.set c "gpuPercent" 0
+      if let Some((mut ns, mut t)) = prev
+        if now > t
+          frac = (((trunc_i64 ((c.i "engineNs") - ns)) as f64) / 1.0e9) / (now - t)
+          util.set c "gpuPercent" (trunc_i64 (util.py_round_half_even ((if (frac < 0.0) == true then 0.0 else (if (frac > 1.0) == true then 1.0 else frac)) * 100.0)))
+          if frac > 0.02
+            active_pids.insert pid
+      snap.prev_engine.insert pid (c.i "engineNs", now)
+      clients[ci_i] = c
+      ci_i += 1
+    mut dead_pids: Array[i64] = []
+    for p in snap.prev_engine.keys
+      if not (alive.contains p)
+        dead_pids.push p
+    for p in dead_pids
+      _ = snap.prev_engine.remove p
+    mut pstates: Array[(String, json.Json)] = []
+    for p in provs.iter
+      mut s = match p.state
+        Ok(s) -> s
+        Err(e) -> Dict { "id": p.id, "label": p.label, "installed": [], "loaded": [], "error": "$e" }
+      if p.id == "llamacpp"
+        util.set s "unit" (unit_active LLAMA_UNIT)
+      pstates.push (p.id, s)
+    by_pid: Dict[i64, json.Json] = clients.map (fn (c:json.Json) = (c.i "pid", c))
+    mut covered: Set[i64] = Set {}
+    mut loaded: Array[json.Json] = []
+    pinned: Set[String] = (cfg.arr "pinned").map util.py_str
+    mut cx = EntryCtx { by_pid: by_pid, active: active_pids, covered: covered }
+    for (mut pid_, mut s) in pstates
+      names: Array[String] = (s.arr "loaded").map fn (x)
+        ts_val = x.s "name"
+        "$ts_val"
+      for m in s.arr "loaded"
+        ts_val_2 = m.s "name"
+        name = "$ts_val_2"
+        if pid_ == "ollama"
+          opt_val = (s.arr "installed").find (fn (i) = (i.s "name") == name)
+          inst = if (opt_val.is_some) == true then opt_val.unwrap else util.obj
+          cat = model_category name (inst.arr "capabilities") (inst.s "family")
+          mut e = entry cx "ollama:$name" name cat pid_ s [] (Some (m.i "vram")) (Dict { "size": (m.g "size").as_i64 ?? 0, "context": (m.g "context").as_i64 ?? 0 })
+          partial = (m.t "size") and (((trunc_i64 (m.i "vram")) as f64) < (0.97 * (m.f "size")))
+          ts_val_3 = m.s "expires"
+          exp = "$ts_val_3"
+          moved = (snap.ollama_exp.get name).is_some_and (fn (old:String) = old != exp)
+          util.set e "partial" partial
+          if (moved and true)
+            util.set e "active" true
+          snap.ollama_exp.insert name exp
+          loaded.push e
+        elif pid_ == "magnitude"
+          mp: Array[i64] = (clients.filter (fn (c:json.Json) = (c.s "name") == "Magnitude")).map (fn (c:json.Json) = c.i "pid")
+          label = if (m.t "label") == true then (util.py_str m["label"]) else name
+          loaded.push (entry cx "magnitude:$name" label "llm" pid_ s mp None (Dict { "context": if (m.has "context") == true then m["context"] else 0, "model": name }))
+        elif s.t "service"
+          ts_val_4 = s.s "unit"
+          unit = "$ts_val_4"
+          sp: Array[i64] = (clients.filter (fn (c:json.Json) = (c.s "unit") == unit)).map (fn (c:json.Json) = c.i "pid")
+          opt_val_2 = (s.arr "installed").first
+          inst = if (opt_val_2.is_some) == true then opt_val_2.unwrap else util.obj
+          label = do
+            if s.t "label"
+              ts_val_5 = s.s "label"
+              "$ts_val_5"
+            else
+              name
+          cat = model_category (if (inst.has "path") == true then (inst.s "path") else name) [] ""
+          e = entry cx "service:$unit" label cat pid_ s sp None (Dict { "unit": unit, "unloadLabel": "Stop", "size": (inst.g "size").as_i64 ?? 0, "path": inst.s "path", "socket": s.s "socket" })
+          info = s.g "unitInfo"
+          parsed = (info.s "InactiveExitTimestampMonotonic").parse[i64]
+          t0: i64 = (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error") ?? 0
+          parsed_2 = (info.s "ActiveEnterTimestampMonotonic").parse[i64]
+          t1: i64 = (if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error") ?? 0
+          if (t1 > t0) and (t0 > 0)
+            ts_val_6 = e.s "key"
+            k = "$ts_val_6"
+            mut mem_s = self.mem.raw_lock
+            mem_s.note k [("loadSec", util.fl (util.round1 (((trunc_i64 (t1 - t0)) as f64) / 1.0e6))), ("loadMeasured", true)]
+            self.mem.raw_store mem_s
+            self.mem.unlock
+          loaded.push e
+        elif s.t "gguf"
+          sp: Array[i64] = (clients.filter (fn (c:json.Json) = (c.s "unit") == (m.s "unit"))).map (fn (c:json.Json) = c.i "pid")
+          size = (util.file_size name) ?? 0
+          label = do
+            if m.t "label"
+              ts_val_7 = m.s "label"
+              "$ts_val_7"
+            else
+              name
+          loaded.push (entry cx "gguf:$name" label (model_category name [] "") pid_ s sp None (Dict { "unit": m.s "unit", "path": name, "size": size, "model": name, "context": if (m.has "context") == true then m["context"] else 0 }))
+        elif s.t "runtime"
+          spids: Array[i64] = (s.arr "pids").map util.num_i
+          tree: Array[json.Json] = clients.filter (fn (c:json.Json) = spids.contains (c.i "pid"))
+          helper = fn (c:json.Json, n:String) -> bool
+            ms: Array[String] = (c.arr "models").map util.py_str
+            formatted = c.s "cmd"
+            formatted_2 = ms.join " "
+            t = "$formatted $formatted_2".to_lower
+            low = n.to_lower
+            t.contains (((low.rsplit "/").next ?? "").replace ".gguf" "")
+          call_res = tree.filter fn (c:json.Json)
+            mut cond = (names.length == 1)
+            if not cond
+              cond = do
+                mut c: json.Json = c
+                mut n: String = name
+                ms: Array[String] = (c.arr "models").map util.py_str
+                formatted_3 = c.s "cmd"
+                formatted_4 = ms.join " "
+                t = "$formatted_3 $formatted_4".to_lower
+                low = n.to_lower
+                t.contains (((low.rsplit "/").next ?? "").replace ".gguf" "")
+            cond
+          mut mine: Array[i64] = call_res.map (fn (c:json.Json) = c.i "pid")
+          if mine.is_empty and (names.first == (Some name))
+            call_res_2 = tree.filter fn (c:json.Json)
+              call_res_3 = names.any fn (n:String)
+                do
+                  mut c: json.Json = c
+                  mut n: String = n
+                  ms: Array[String] = (c.arr "models").map util.py_str
+                  formatted_5 = c.s "cmd"
+                  formatted_6 = ms.join " "
+                  t = "$formatted_5 $formatted_6".to_lower
+                  low = n.to_lower
+                  t.contains (((low.rsplit "/").next ?? "").replace ".gguf" "")
+              not call_res_3
+            mine = call_res_2.map (fn (c:json.Json) = c.i "pid")
+          comfy = (s.s "runtime") == "comfyui"
+          single = (not (s.t "multi")) and (not comfy)
+          label = do
+            if m.t "label"
+              ts_val_8 = m.s "label"
+              "$ts_val_8"
+            else
+              name
+          cat = if (comfy) == true then "image" else (model_category name [] "")
+          loaded.push (entry cx "$pid_:$name" label cat pid_ s mine None (Dict { "unloadLabel": if (single) == true then "Stop" else "Unload", "pid": s.i "pid", "external": s.t "external", "unit": s.s "runtimeUnit", "auto": (not (s.t "external")) and (not (s.t "app")), "canUnload": not (s.t "app") }))
+        elif s.t "external"
+          loaded.push (entry cx "$pid_:$name" name (model_category name [] "") pid_ s [s.i "pid"] None (Dict { "unloadLabel": "Stop", "external": true, "pid": s.g "pid" }))
+        else
+          loaded.push (entry cx "$pid_:$name" name (model_category name [] "") pid_ s [] None (Dict {}))
+    mut apps: Array[json.Json] = []
+    for c in clients
+      if cx.covered.contains (c.i "pid")
+        continue
+      ts_val_9 = c.s "name"
+      cname = "$ts_val_9"
+      if (not (c.arr "models").is_empty) and (not (HIDDEN_APPS.contains cname))
+        models: Array[String] = (c.arr "models").map util.py_str
+        first = models[0]
+        mname = do
+          if first.starts_with "hf:"
+            split_src = first
+            delim = "/"
+            split_idx = str_index_of split_src delim
+            ((if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).map (fn (x) = "${x.1}")) ?? first
+          else
+            util.basename (util.stem first)
+        formatted_7 = models.join " "
+        formatted_8 = c.s "cmd"
+        cat = hm.classify "$formatted_7 $formatted_8" "" "" "other"
+        ts_val_10 = c.s "unit"
+        unit = "$ts_val_10"
+        more = models.length - 1
+        shown = if (more > 0) == true then "$mname +$more" else mname
+        formatted_9 = c.i "pid"
+        models_j: Array[json.Json] = models.map (fn (m:String) = json.from_str m)
+        loaded.push (entry cx "process:$formatted_9" shown cat "process" (Dict { "label": cname }) [c.i "pid"] None (Dict { "kind": "process", "auto": false, "canUnload": not unit.is_empty, "unit": unit, "unloadLabel": "Stop", "models": json.from_array models_j, "app": cname, "pid": c.i "pid" }))
+        continue
+      mut a_idx: i64 = match apps.position (fn (a) = (a.s "name") == cname)
+        Some(i) -> i
+        None ->
+          apps.push (Dict { "name": cname, "vram": 0, "gtt": 0, "count": 0, "gpuPercent": 0 })
+          apps.length - 1
+      mut a = apps[a_idx]
+      max_val = a.i "gpuPercent"
+      max_val_2 = c.i "gpuPercent"
+      (v, gt, n, gp) = ((a.i "vram") + (c.i "vram"), (a.i "gtt") + (c.i "gtt"), (a.i "count") + 1, if (max_val > max_val_2) == true then max_val else max_val_2)
+      util.set a "vram" v
+      util.set a "gtt" gt
+      util.set a "count" n
+      util.set a "gpuPercent" gp
+      apps[a_idx] = a
+    idle_min = do
+      v = cfg.g "idleMinutes"
+      if util.truthy v
+        util.num_f v
+      else
+        5.0
+    factor = do
+      v = cfg.g "loadTimeFactor"
+      if util.truthy v
+        util.num_f v
+      else
+        10.0
+    auto_unload = gb cfg "autoUnload" true
+    mut keys = Set {}
+    unloading = self.unloading.get
+    lock = self.mem
+    mut mem = lock.raw_lock
+    mut lock_held = true
+    defer
+      if lock_held
+        lock.raw_store mem
+        lock.unlock
+    mut le_i = 0
+    while le_i < loaded.length
+      mut e = loaded[le_i]
+      ts_val_11 = e.s "key"
+      k = "$ts_val_11"
+      keys.insert k
+      if not (snap.present.contains k)
+        h = mem.get k
+        max_val_3 = if h.has "lastActive" then h.f "lastActive" else 0.0
+        la = if (max_val_3 > now) == true then max_val_3 else now
+        mem.note k [("firstSeen", util.fl now), ("lastActive", util.fl la)]
+      if e.t "active"
+        mem.note k [("lastActive", util.fl now)]
+      if (e.i "vram") > ((mem.get k).i "peakVram")
+        mem.note k [("peakVram", e["vram"])]
+      if (e.t "path") and (((mem.get k).s "path") != (e.s "path"))
+        mem.note k [("path", e["path"])]
+      if not ((mem.get k).t "loadSec")
+        size = if (e.t "size") == true then (e.f "size") else (e.f "vram")
+        est = util.round1 (2.0 + (size / (hm.load_speed (e.s "path"))))
+        mem.note k [("loadSec", util.fl est)]
+      h = mem.get k
+      load_sec = h.f "loadSec"
+      util.set e "loadSec" h["loadSec"]
+      util.set e "loadMeasured" (h.t "loadMeasured")
+      last_active = if (h.has "lastActive") == true then (h.f "lastActive") else now
+      util.set e "lastActive" ((h.get "lastActive") ?? (util.fl now))
+      max_val_4 = trunc_i64 (now - last_active)
+      max_val_5 = 0
+      idle = if (max_val_4 > max_val_5) == true then max_val_4 else max_val_5
+      util.set e "idleSec" idle
+      util.set e "firstSeen" ((h.get "firstSeen") ?? (util.fl now))
+      pin = pinned.contains k
+      util.set e "pinned" pin
+      max_val_6 = idle_min * 60.0
+      max_val_7 = load_sec * factor
+      min_val = 3600.0
+      min_val_2 = if (max_val_6 > max_val_7) == true then max_val_6 else max_val_7
+      limit = (trunc_i32 (if (min_val < min_val_2) == true then min_val else min_val_2)) as i64
+      util.set e "idleLimit" limit
+      unload_in = do
+        if ((e.t "auto") and auto_unload) and (not pin)
+          max_val_8 = limit - idle
+          max_val_9 = 0
+          if (max_val_8 > max_val_9) == true then max_val_8 else max_val_9
+        else
+          -1
+      util.set e "unloadIn" unload_in
+      vt = if ((e.i "vram") != 0) == true then (util.human_bytes (e.f "vram")) else ""
+      util.set e "vramText" vt
+      gt = if ((e.i "gtt") >= (256 << 20)) == true then (util.human_bytes (e.f "gtt")) else ""
+      util.set e "gttText" gt
+      util.set e "unloading" ((now - ((unloading.get k) ?? 0.0)) < 30.0)
+      loaded[le_i] = e
+      le_i += 1
+    mem.save false
+    self.unloading.with_lock (fn (guard) = guard.retain (fn (k, t) = (keys.contains k) and ((now - t) <= 120.0)))
+    snap.present = keys
+    mut ports: Dict[u32, String] = Dict {}
+    for e in loaded
+      call_res_4 = (pstates.find (fn (pair) = pair.0 == (e.s "provider"))).map fn (pair)
+        mut s = pair.1
+        ts_val_12 = s.s "url"
+        "$ts_val_12"
+      u = call_res_4 ?? ""
+      if let Some(m) = (re r"^https?://(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)").captures u
+        if (e.s "kind") == "server"
+          parsed_3 = m[1].parse[i64]
+          ts_val_13 = e.s "key"
+          (ports.entry ((if (parsed_3.is_some) == true then Ok (parsed_3.unwrap) else Err "parse error") ?? 0)).or_insert "$ts_val_13"
+    direct_users ports
+    mut lu_i = 0
+    while lu_i < loaded.length
+      mut e = loaded[lu_i]
+      u = users_of (e.s "key") (e.f "firstSeen")
+      util.set e "usedBy" u
+      loaded[lu_i] = e
+      lu_i += 1
+    loaded.sort_by_key (fn (e) = -((e.i "vram") + (e.i "gtt")))
+    mut inv = self.inventory cfg pstates false
+    mut held: Set[String] = Set {}
+    for e in loaded
+      held.insert (e.s "key")
+      held.extend ((e.arr "models").map util.py_str)
+      if e.t "path"
+        formatted_10 = e.s "path"
+        held.insert "file:$formatted_10"
+    mut by_path: Dict[String, f64] = Dict {}
+    for h in mem.models.values
+      if h.t "path"
+        mut x = (by_path.entry (h.s "path")).or_insert 0.0
+        max_val_10 = h.f "lastActive"
+        x = if (x > max_val_10) == true then x else max_val_10
+    mut inv_i = 0
+    while inv_i < inv.length
+      mut it = inv[inv_i]
+      runners = (it.arr "runners").to_vec
+      is_loaded = (held.contains (it.s "key")) or (runners.any (fn (r) = (held.contains (runner_key r)) or (((r.s "provider").starts_with "service:") and (held.contains (r.s "provider")))))
+      util.set it "loaded" is_loaded
+      mut used = (by_path.get (it.s "path")) ?? 0.0
+      ts_val_14 = it.s "key"
+      mut ks = ["$ts_val_14"]
+      call_res_5 = runners.map fn (r)
+        if (r.s "provider").starts_with "service:"
+          ts_val_15 = r.s "provider"
+          "$ts_val_15"
+        else
+          runner_key r
+      ks.extend call_res_5
+      for k in ks
+        if let Some(h) = mem.models.get k
+          max_val_11 = h.f "lastActive"
+          used = if (used > max_val_11) == true then used else max_val_11
+      if (is_loaded and true)
+        used = now
+      util.set it "lastUsed" ((trunc_i32 used) as i64)
+      inv[inv_i] = it
+      inv_i += 1
+    inv.sort_by_key (fn (i) = -(i.i "lastUsed"))
+    self.inv.with_lock fn (c)
+      if c.0 != 0.0
+        c.1 = inv.to_vec
+    model_vram: i64 = (loaded.map (fn (e:json.Json) = e.i "vram")).sum
+    own: i64 = (clients.map (fn (c:json.Json) = c.i "vram")).sum + ((loaded.filter (fn (e:json.Json) = (e.s "provider") == "ollama")).map (fn (e:json.Json) = e.i "vram")).sum
+    max_val_12 = ((g.map (fn (g:json.Json) = g.i "used")) ?? 0) - own
+    max_val_13 = 0
+    other_vram = if (max_val_12 > max_val_13) == true then max_val_12 else max_val_13
+    for (_, mut ps) in pstates
+      if (ps.s "kind") == "local"
+        u = provider_unit (ps.s "id")
+        u_val = do
+          if u.is_empty
+            ts_val_16 = ps.s "runtimeUnit"
+            "$ts_val_16"
+          else
+            u
+        util.set ps "controlUnit" u_val
+    mut apps: Array[json.Json] = apps.filter (fn (a:json.Json) = (a.i "vram") >= (16 << 20))
+    apps.sort_by_key (fn (a) = -(a.i "vram"))
+    mut ap_i = 0
+    while ap_i < apps.length
+      mut a = apps[ap_i]
+      t = util.human_bytes (a.f "vram")
+      util.set a "vramText" t
+      apps[ap_i] = a
+      ap_i += 1
+    clis: Array[json.Json] = CLI.map (fn ((a, b)) = Dict { "id": a, "label": b.label, "installed": (util.which b.bin).is_some })
+    mut st = Dict { "type": "state", "time": trunc_i64 now, "providers": pstates.map (fn (pair) = pair.1), "gpus": gs, "gpu": g, "allowCloud": gb cfg "allowCloud" false, "clis": clis, "loaded": loaded, "installed": inv, "apps": apps, "modelVram": model_vram, "otherVram": other_vram, "otherVramText": util.human_bytes ((trunc_i64 other_vram) as f64), "categories": hm.CATEGORIES.map (fn (pair) = Dict { "id": pair.0, "label": pair.1 }), "policy": Dict { "autoUnload": auto_unload, "idleMinutes": util.fl idle_min, "evictOnPressure": gb cfg "evictOnPressure" true } }
+    if (with_procs and true)
+      procs: Array[json.Json] = ((clients.filter (fn (c:json.Json) = (c.i "vram") >= (32 << 20))).take 20).map fn (c:json.Json)
+        mut c = c
+        util.set c "cmd" ""
+        c
+      util.set st "processes" procs
+    self.last_state.set (Some st)
+    if (manage and true)
+      self.manage snap cfg st
+    st
+
+  ## Models that may be evicted, best first. Never the newest one (the
+  ## request that needs the room) nor one using the GPU right now.
+  pub def victims self st:json.Json exclude:Array[String] -> Array[json.Json]
+    loaded = st.arr "loaded"
+    mut cands: Array[json.Json] = loaded.filter fn (e)
+      (((((e.t "auto") and (not (e.t "pinned"))) and (not (e.t "active"))) and ((e.i "idleSec") >= 20)) and (not (e.t "unloading"))) and (not (exclude.any (fn (x:String) = x == (e.s "key"))))
+    newest = (loaded.map (fn (e) = e.f "firstSeen")).fold 0.0 f64.max
+    cands.retain (fn (e) = (e.f "firstSeen") < newest)
+    cands.sort_by fn (a, b)
+      ka = (a.f "loadSec") / ((a.f "idleSec") + 30.0)
+      kb = (b.f "loadSec") / ((b.f "idleSec") + 30.0)
+      (Some (if (ka < kb) == true then -1 else (if (ka > kb) == true then 1 else 0))) ?? 0
+    cands
+
+  def manage self inout snap:Snap cfg:json.Json st:json.Json -> ()
+    now = util.now
+    if gb cfg "autoUnload" true
+      for e in st.arr "loaded"
+        if ((((e.t "auto") and (not (e.t "pinned"))) and (not (e.t "active"))) and (not (e.t "unloading"))) and ((e.i "unloadIn") == 0)
+          idle = e.i "idleSec"
+          why = if (idle >= 60) == true then "${idle / 60} min" else "$idle s"
+          self.unload e "unused for $why" false
+    g = st.g "gpu"
+    if ((not (gb cfg "evictOnPressure" true)) or (not g.is_object)) or ((now - snap.last_evict) < 8.0)
+      return ()
+    spill = (st.arr "loaded").any (fn (e) = (e.i "gtt") >= (1 << 30))
+    partial = (st.arr "loaded").any (fn (e) = e.t "partial")
+    if ((g.i "total") != 0) and (((((g.f "used") / (g.f "total")) > 0.94) or spill) or partial)
+      vs = self.victims st []
+      if let Some(v) = vs.first
+        snap.last_evict = now
+        self.unload v "make room" false
+
+  pub def unload self e:json.Json reason:String wait:bool -> ()
+    ts_val = e.s "key"
+    key = "$ts_val"
+    self.unloading.with_lock (fn (guard) = guard.insert key util.now)
+    dry = (hearth_common.env "HEARTH_AI_MANAGE_DRYRUN").is_some or ((env.var "HEARTH_SESSION_DRYRUN") == (Ok "1"))
+    self.notices.with_lock (fn (guard_2) = guard_2.push (Dict { "type": "evicted", "key": key, "name": e.s "name", "reason": reason, "vramText": e.s "vramText", "dryRun": dry }))
+    formatted = if (dry) == true then "[dry run] " else ""
+    util.log "${formatted}unloading $key ($reason)"
+    if (dry and true)
+      return ()
+    helper = fn ()
+      if let Err(ex) = unload_entry e
+        formatted_2 = e.s "key"
+        util.log "unload $formatted_2: $ex"
+        ARB.unloading.with_lock (fn (guard_3) = (fn (_rk) = (fn (_rv) = (fn (_) = _rv) (guard_3.remove _rk)) (guard_3.get _rk)) e.s "key")
+        ()
+      else
+        ()
+    go = helper
+    if (wait and true)
+      do
+        if let Err(ex) = unload_entry e
+          formatted_3 = e.s "key"
+          util.log "unload $formatted_3: $ex"
+          ARB.unloading.with_lock (fn (guard_4) = (fn (_rk) = (fn (_rv) = (fn (_) = _rv) (guard_4.remove _rk)) (guard_4.get _rk)) e.s "key")
+          ()
+        else
+          ()
+    else
+      task = fn ()
+        go
+      spawn task
+
+  ## Evict idle models (best victims first) until `need` bytes of VRAM are
+  ## free. Returns the free bytes.
+  pub def make_room self need:i64 exclude:Array[String] timeout:f64 -> i64
+    if self.snap.get.prev_engine.is_empty
+      self.snapshot false false
+      sync.sleep_ms (1 * 1000)
+    mut st = self.snapshot false false
+    if not (st.g "gpu").is_object
+      return 0
+    need_val = need + ((desktop_reserve config.settings) << 20)
+    deadline = util.now + timeout
+    mut tried: Array[String] = exclude.to_vec
+    while ((st["gpu"].i "free") < need_val) and (util.now < deadline)
+      mut vs: Array[json.Json] = (self.victims st []).filter fn (v)
+        not (tried.any (fn (t:String) = t == (v.s "key")))
+      if vs.is_empty
+        vs = (st.arr "loaded").filter fn (v)
+          (((v.t "auto") and (not (v.t "pinned"))) and (not (v.t "active"))) and (not (tried.any (fn (t:String) = t == (v.s "key"))))
+      let Some(mut v) = vs.next else
+        break
+      tried.push (v.s "key")
+      self.unload v "make room for a new model" true
+      for _ in 0..30
+        sync.sleep_ms 500
+        st = self.snapshot false false
+        if not (st.g "gpu").is_object
+          return 0
+        if ((st["gpu"].i "free") >= need_val) or (not ((st.arr "loaded").any (fn (e) = (e.s "key") == (v.s "key"))))
+          break
+    st["gpu"].i "free"
+
+  ## VRAM a model is expected to take: its peak last time, else its size
+  ## plus some room for context.
+  pub def need_for self key:String size:i64 -> i64
+    mut mem_s = self.mem.raw_lock
+    h = mem_s.peek key
+    self.mem.raw_store mem_s
+    self.mem.unlock
+    est = if (size != 0) == true then (((trunc_i32 (((trunc_i64 size) as f64) * 1.1)) as i64) + (768 << 20)) else 0
+    max_val = h.i "peakVram"
+    n = if (max_val > est) == true then max_val else est
+    if n != 0
+      n
+    else
+      1 << 30
+
+  pub def note self key:String kv:Array[(String, json.Json)] -> ()
+    mut mem_s = self.mem.raw_lock
+    mem_s.note key kv
+    self.mem.raw_store mem_s
+    self.mem.unlock
+
+  pub def save self force:bool -> ()
+    mut mem_s = self.mem.raw_lock
+    mem_s.save force
+    self.mem.raw_store mem_s
+    self.mem.unlock
+
+
+pub def desktop_reserve cfg:json.Json -> i64
+  opt = cfg.get_opt "desktopReserveMB"
+  if opt.is_none
+    return 2048
+  v = opt.unwrap
+  if let Some(n) = v.as_i64
+    return if n > 0 then n else 0
+  if let Some(f) = v.as_f64
+    n = trunc_i64 f
+    return if n > 0 then n else 0
+  if let Some(t) = v.as_str
+    if let Some(n) = t.trim.parse[i64]
+      return if n > 0 then n else 0
+    return 2048
+  if let Some(b) = v.as_bool
+    return if b then 1 else 0
+  2048
+
+struct EntryCtx
+  by_pid: Dict[i64, json.Json]
+  active: Set[i64]
+  covered: Set[i64]
+
+## One loaded model's entry: its processes' memory and GPU use.
+def entry inout cx:EntryCtx key:String name:String cat:String pid_:String s:json.Json pids:Array[i64] vram:Option[i64] extra:json.Json -> json.Json
+  cs: Array[json.Json] = pids.filter_map (fn (x) = cx.by_pid.get x)
+  cx.covered.extend (cs.map (fn (c:json.Json) = c.i "pid"))
+  helper = fn ()
+    (cs.map (fn (c:json.Json) = c.i "vram")).sum
+  mut e = Dict { "key": key, "name": name, "category": cat, "categoryLabel": hm.category_label cat, "provider": pid_, "providerLabel": if (s.has "label") == true then s["label"] else pid_, "kind": "server", "vram": vram ?? (cs.map (fn (c:json.Json) = c.i "vram")).sum, "gtt": (cs.map (fn (c:json.Json) = c.i "gtt")).sum, "pids": cs.map (fn (c:json.Json) = c.i "pid"), "active": cs.any (fn (c:json.Json) = cx.active.contains (c.i "pid")), "gpuPercent": (cs.map (fn (c:json.Json) = c.i "gpuPercent")).max ?? 0, "auto": true, "canUnload": true, "unloadLabel": "Unload", "unit": "", "model": name, "partial": false }
+  if let json.Json.Object(mut x) = extra
+    for (mut k, mut v) in x
+      util.set e k v
+  e
+
+pub def unload_entry e:json.Json -> Result[(), String]
+  if (e.s "kind") == "process"
+    if not (e.t "unit")
+      formatted = if (e.has "app") == true then (e.s "app") else "That app"
+      return (Err "$formatted isn't a service hearth can stop")
+    return stop_unit (e.s "unit")
+  cfg = config.settings
+  provs = providers.providers cfg
+  let Some(mut p) = provs.get (e.s "provider") else
+    formatted_2 = e.s "provider"
+    return (Err "$formatted_2 is turned off")
+  p.unload (e.s "model")
+
+## The key a (provider, model) runs under: a model unit is the unit.
+pub def key_of pid:String model:String -> String
+  if pid.starts_with "service:"
+    pid
+  else
+    "$pid:$model"
+
+## A new request evicts idle models when its model needs the room. Returns
+## true when the model was already loaded.
+pub def make_room_for pid:String model:String -> bool
+  key = key_of pid model
+  st = ARB.last_or_snapshot
+  text = pid
+  prefix_str = "service:"
+  if let Some(mut unit) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+    if ["active", "reloading"].contains (unit_active unit)
+      return true
+  elif (st.arr "loaded").any (fn (e) = (e.s "key") == key)
+    return true
+  call_res = (st.arr "installed").find fn (i)
+    (i.arr "runners").any (fn (r) = ((r.s "provider") == pid) and ((r.s "model") == model))
+  size = (call_res.map (fn (i) = i.i "size")) ?? 0
+  need = ARB.need_for key size
+  if (st.g "gpu").is_object and ((st["gpu"].i "free") < need)
+    ARB.make_room need [key] 45.0
+  false
+
+static mut MAGNITUDE_UNIT: Mutex[(String, f64)] = Mutex.new ("", 0.0)
+## The systemd user unit behind a local server, or "" (Ollama runs as a
+## system service; a llama-server started by hand has no unit).
+pub def provider_unit pid:String -> String
+  if pid == "llamacpp"
+    return LLAMA_UNIT
+  text = pid
+  prefix_str = "service:"
+  if let Some(mut u) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+    return u
+  if pid == "magnitude"
+    now = util.now
+    lock = MAGNITUDE_UNIT
+    mut m = lock.raw_lock
+    mut lock_held = true
+    defer
+      if lock_held
+        lock.raw_store m
+        lock.unlock
+    if (now - m.1) > 60.0
+      ok = hearth_common.systemd.Systemd.user.is_ok_and (fn (s) = s.has_unit_file "magnitude.service")
+      m = (if (ok) == true then "magnitude.service" else "", now)
+    return m.0
+  ""
+
+pub def map_of v:json.Json -> Map[String, json.Json]
+  v.as_object ?? Dict {}
+

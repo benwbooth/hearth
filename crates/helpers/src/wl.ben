@@ -1,0 +1,283 @@
+## Wayland helpers: screenshot, record, gamma and idle via real native tools.
+import json
+import fs
+import env
+import path
+import libc
+import sync
+import process
+import dbus
+import hearth_common
+import hearth_common.bus as bus
+import hearth_common.arbor as arbor
+
+def _find_tool names:Array[String] store_pat:String rel:String -> String
+  for n in names
+    if fs.path_exists "/run/current-system/sw/bin/$n"
+      return "/run/current-system/sw/bin/$n"
+  for n in names
+    p = env.get "PATH" ?? ""
+    for d in p.split ":"
+      cand = "$d/$n"
+      if fs.path_exists cand
+        return cand
+  if fs.path_exists "/nix/store"
+    if let Ok(ents) = fs.read_dir "/nix/store"
+      for ent in ents
+        if let Ok(e) = ent
+          nm = e.entry_name
+          if nm.contains store_pat
+            cand = "/nix/store/$nm/$rel"
+            if fs.path_exists cand
+              return cand
+  ""
+
+def _run_tool prog:String args:Array[String] -> Result[(), String]
+  mut cmd = process.Command.new prog
+  cmd.args args
+  cmd.env "LC_ALL" "C"
+  match cmd.output
+    Ok(o) ->
+      if o.status.success
+        return Ok ()
+      mut err = o.stderr.trim
+      if err.is_empty
+        err = o.stdout.trim
+      Err err
+    Err(e) -> Err e
+
+def _quote s:String -> String
+  "'" + (s.replace "'" "'\\''") + "'"
+
+def _helper_prefix -> String
+  exe = match env.current_exe
+    Ok(p) -> p.to_string
+    Err(_) -> "hearth-helpers"
+  base = (exe.rsplit "/").next ?? exe
+  if base == "hearth-helpers" or base == "hearth_ben"
+    # our out/hearth_ben dispatcher takes a "hearth-helpers" pseudo-name;
+    # the installed multicall binary takes the helper name directly.
+    if base == "hearth-helpers" then "" else "hearth-helpers "
+  else
+    "hearth-helpers "
+
+def _helper_cmd helper:String args:Array[String] -> String
+  exe = match env.current_exe
+    Ok(p) -> p.to_string
+    Err(_) -> "hearth-helpers"
+  base = (exe.rsplit "/").next ?? exe
+  mut out = _quote exe
+  if base != "hearth-helpers"
+    out += " hearth-helpers"
+  out += " " + helper
+  for a in args
+    out += " " + _quote a
+  out
+
+def _spawn_helper helper:String args:Array[String] wait:bool -> ()
+  exe = match env.current_exe
+    Ok(p) -> p.to_string
+    Err(_) -> "hearth-helpers"
+  base = (exe.rsplit "/").next ?? exe
+  mut cmd = process.Command.new exe
+  if base != "hearth-helpers"
+    _ = cmd.arg "hearth-helpers"
+  _ = cmd.arg helper
+  for a in args
+    _ = cmd.arg a
+  cmd.stdin 2
+  cmd.stdout 2
+  cmd.stderr 2
+  match cmd.spawn
+    Ok(c0) ->
+      mut c = c0
+      if wait
+        _ = c.wait
+    Err(_) -> ()
+
+## Parse -g "X,Y WxH" into the geometry string as grim/wf-recorder want it.
+def _geom_arg g:String -> Result[String, String]
+  pos = str_index_of g " "
+  if pos < 0
+    return Err "-g \"X,Y WxH\""
+  p = g[0:pos]
+  sz = g[(pos + 1):].trim
+  comma = str_index_of p ","
+  if comma < 0
+    return Err "-g \"X,Y WxH\""
+  x_s = p[0:comma]
+  y_s = p[(comma + 1):]
+  xi = str_index_of sz "x"
+  if xi < 0
+    return Err "-g \"X,Y WxH\""
+  w_s = sz[0:xi]
+  h_s = sz[(xi + 1):]
+  if x_s.parse[i64].is_none or y_s.parse[i64].is_none or w_s.parse[i64].is_none or h_s.parse[i64].is_none
+    return Err "-g \"X,Y WxH\""
+  Ok "$x_s,$y_s ${w_s}x${h_s}"
+
+pub def screenshot_main args:Array[String] -> Result[i32, String]
+  mut cursor = false
+  mut output: Option[String] = None
+  mut geom: Option[String] = None
+  mut file: Option[String] = None
+  mut i = 1
+  while i < args.length
+    a = args[i]
+    if a == "-c"
+      cursor = true
+    elif a == "-o"
+      i += 1
+      if i >= args.length
+        return Err "-o needs an output"
+      output = Some args[i]
+    elif a == "-g"
+      i += 1
+      if i >= args.length
+        return Err "-g \"X,Y WxH\""
+      g = _geom_arg args[i]?
+      geom = Some g
+    else
+      file = Some a
+    i += 1
+  if file.is_none
+    return Err "usage: hearth-screenshot [-c] [-o OUTPUT | -g \"X,Y WxH\"] FILE.png"
+  grim = _find_tool ["grim"] "-grim" "bin/grim"
+  if grim.is_empty
+    return Err "grim isn't installed"
+  mut targs: Array[String] = []
+  if cursor
+    targs.push "-c"
+  if let Some(o) = output
+    targs.push "-o"
+    targs.push o
+  elif let Some(g) = geom
+    targs.push "-g"
+    targs.push g
+  targs.push file.unwrap
+  _run_tool grim targs?
+  Ok 0
+
+pub def gamma_main args:Array[String] -> Result[i32, String]
+  if args.length < 2
+    return Err "usage: hearth-gamma TEMP"
+  t_opt = args[1].parse[f64]
+  if t_opt.is_none
+    return Err "usage: hearth-gamma TEMP"
+  temp = trunc_i64 t_opt.unwrap
+  gs = _find_tool ["gammastep"] "-gammastep" "bin/gammastep"
+  if gs.is_empty
+    return Err "gammastep isn't installed"
+  _run_tool gs ["-O", "$temp", "-r"]?
+  Ok 0
+
+def _monitors on:bool -> ()
+  _ = arbor.action (if on then "PowerOnMonitors" else "PowerOffMonitors") (json.empty_obj (Dict {}))
+
+def _logind_loop lock_on_sleep:bool -> ()
+  _ = lock_on_sleep
+  match bus.system
+    Err(_) -> return ()
+    Ok conn -> ()
+  _ = dbus.add_match 1 "type='signal',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'"
+  _ = dbus.add_match 1 "type='signal',interface='org.freedesktop.login1.Session',member='Lock'"
+  while true
+    match dbus.poll_signal 1 1000
+      Some(sig) ->
+        if sig.member == "Lock"
+          _spawn_helper "hearth-session" ["lock"] false
+        elif sig.member == "PrepareForSleep" and sig.json_args.length >= 1
+          going = sig.json_args[0].as_bool ?? false
+          if going
+            _spawn_helper "hearth-session" ["lock", "sleep", "--wait"] true
+          else
+            _monitors true
+      None -> ()
+
+pub def idle_main args:Array[String] -> Result[i32, String]
+  if args.length >= 3 and args[1] == "--monitors"
+    _monitors (args[2] == "on")
+    return Ok 0
+  text = if args.length >= 2 then args[1] else "{}"
+  parsed = match json.try_parse text
+    Ok(v) -> v
+    Err(_) -> json.empty_obj (Dict {})
+  lock_s = parsed["lock"].as_i64 ?? 0
+  off_s = parsed["displayOff"].as_i64 ?? 0
+  sleep_s = parsed["sleep"].as_i64 ?? 0
+  lock_on_sleep = parsed["lockOnSleep"].as_bool ?? false
+  if not hearth_common.env_flag "HEARTH_SESSION_DRYRUN"
+    _sp_log = fn ()
+      _logind_loop lock_on_sleep
+      ()
+    spawn _sp_log
+  if lock_s <= 0 and off_s <= 0 and sleep_s <= 0
+    while true
+      sync.sleep_ms 60000
+  si = _find_tool ["swayidle"] "-swayidle" "bin/swayidle"
+  if si.is_empty
+    return Err "swayidle isn't installed"
+  mut targs: Array[String] = []
+  if lock_s > 0
+    targs.push "timeout"
+    targs.push "$lock_s"
+    targs.push (_helper_cmd "hearth-session" ["lock", "idle"])
+  if off_s > 0
+    targs.push "timeout"
+    targs.push "$off_s"
+    targs.push (_helper_cmd "hearth-idle" ["--monitors", "off"])
+    targs.push "resume"
+    targs.push (_helper_cmd "hearth-idle" ["--monitors", "on"])
+  if sleep_s > 0
+    targs.push "timeout"
+    targs.push "$sleep_s"
+    targs.push (_helper_cmd "hearth-session" ["suspend"])
+  _run_tool si targs?
+  Ok 0
+
+pub def record_main args:Array[String] -> Result[i32, String]
+  mut output: Option[String] = None
+  mut geom: Option[String] = None
+  mut file: Option[String] = None
+  mut audio = 0
+  mut audio_source = ""
+  mut i = 1
+  while i < args.length
+    a = args[i]
+    if a == "-o"
+      i += 1
+      if i >= args.length
+        return Err "-o needs an output"
+      output = Some args[i]
+    elif a == "-g"
+      i += 1
+      if i >= args.length
+        return Err "-g \"X,Y WxH\""
+      geom = Some (_geom_arg args[i]?)
+    elif a == "--audio"
+      audio = 1
+    elif a.starts_with "--audio="
+      audio = 1
+      audio_source = a[8:]
+    else
+      file = Some a
+    i += 1
+  if file.is_none
+    return Err "usage: hearth-record [-o OUTPUT | -g \"X,Y WxH\"] [--audio[=SOURCE]] FILE.mp4|FILE.webm"
+  wf = _find_tool ["wf-recorder"] "-wf-recorder" "bin/wf-recorder"
+  if wf.is_empty
+    return Err "wf-recorder isn't installed"
+  mut targs: Array[String] = ["-f", file.unwrap]
+  if let Some(o) = output
+    targs.push "-o"
+    targs.push o
+  elif let Some(g) = geom
+    targs.push "-g"
+    targs.push g
+  if audio > 0
+    if audio_source.is_empty
+      targs.push "--audio"
+    else
+      targs.push "--audio=$audio_source"
+  _run_tool wf targs?
+  Ok 0

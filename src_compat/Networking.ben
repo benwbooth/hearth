@@ -1,0 +1,126 @@
+## Hearth service API:Networking compatibility module.
+## Network state comes from the BenUI services layer (sysfs /proc/net/wireless);
+## device/network objects follow Hearth's shape so the Network indicator
+## and Settings pane can render live status.
+import json
+import ui_services
+
+static mut _wifi_override: i64 = -1
+static mut _wifi_hw_override: i64 = -1
+
+def _st -> ui_services.QsNetworkState
+  ui_services.network_state
+
+def _net_obj d:ui_services.QsNetworkState -> json.Json
+  sig = (d.signal_pct as f64) / 100.0
+  # WifiSecurityType: Open=1, Wpa2Psk=5
+  sec = if d.kind == "wifi" then 5 else 1
+  json.from_entries [
+    ("name", json.from_str d.ssid),
+    ("ssid", json.from_str d.ssid),
+    ("connected", json.from_bool d.connected),
+    ("known", json.from_bool true),
+    ("signalStrength", json.from_f64 sig),
+    ("security", json.from_i64 sec),
+    ("state", json.from_i64 3),
+    ("stateChanging", json.from_bool false),
+    ("psk", json.from_str ""),
+    ("bssid", json.from_str ""),
+    ("frequency", json.from_i64 5180),
+    ("rate", json.from_i64 866),
+  ]
+
+def _devices -> Array[json.Json]
+  st = _st
+  mut out: Array[json.Json] = []
+  if st.connected
+    if st.kind == "wifi"
+      net = _net_obj st
+      nets = json.from_entries [("values", json.from_array [net])]
+      out.push (json.from_entries [
+        ("name", json.from_str "wlan0"),
+        ("type", json.from_i64 1),
+        ("connected", json.from_bool true),
+        ("nmManaged", json.from_bool true),
+        ("hasLink", json.from_bool true),
+        ("state", json.from_i64 3),
+        ("address", json.from_str "wlan0"),
+        ("linkSpeed", json.from_i64 0),
+        ("networks", nets),
+        ("wirelessEnabled", json.from_bool true),
+        ("discovering", json.from_bool false),
+        ("connections", json.from_entries [("values", json.from_array [])]),
+      ])
+    else
+      out.push (json.from_entries [
+        ("name", json.from_str st.ssid),
+        ("type", json.from_i64 2),
+        ("connected", json.from_bool true),
+        ("nmManaged", json.from_bool true),
+        ("hasLink", json.from_bool true),
+        ("state", json.from_i64 3),
+        ("address", json.from_str st.ssid),
+        ("linkSpeed", json.from_i64 1000),
+        ("networks", json.from_entries [("values", json.from_array [])]),
+        ("wirelessEnabled", json.from_bool false),
+        ("discovering", json.from_bool false),
+        ("connections", json.from_entries [("values", json.from_array [])]),
+      ])
+  # Always expose a Wi-Fi device (even when disconnected) so the Wi-Fi toggle is reachable.
+  mut has_wifi = false
+  for d in out
+    if (d.get "type").to_i64 == 1
+      has_wifi = true
+  if not has_wifi
+    out.push (json.from_entries [
+      ("name", json.from_str "wlan0"),
+      ("type", json.from_i64 1),
+      ("connected", json.from_bool false),
+      ("nmManaged", json.from_bool true),
+      ("hasLink", json.from_bool false),
+      ("state", json.from_i64 0),
+      ("address", json.from_str "wlan0"),
+      ("linkSpeed", json.from_i64 0),
+      ("networks", json.from_entries [("values", json.from_array [])]),
+      ("wirelessEnabled", json.from_bool (_wifi_enabled_internal)),
+      ("discovering", json.from_bool false),
+      ("connections", json.from_entries [("values", json.from_array [])]),
+    ])
+  out
+
+def _wifi_enabled_internal -> bool
+  if _wifi_override >= 0
+    return _wifi_override != 0
+  st = _st
+  if st.kind == "wifi"
+    return true
+  true
+
+pub def devices -> json.Json
+  json.from_entries [("values", json.from_array (_devices))]
+
+pub def wifiEnabled -> bool
+  _wifi_enabled_internal
+
+pub def set_wifiEnabled on:bool -> ()
+  _wifi_override = if on then 1 else 0
+  _ = on
+
+pub def wifiHardwareEnabled -> bool
+  if _wifi_hw_override >= 0
+    return _wifi_hw_override != 0
+  true
+
+pub def set_wifiHardwareEnabled on:bool -> ()
+  _wifi_hw_override = if on then 1 else 0
+  _ = on
+
+pub def backend -> i64
+  # NetworkBackendType.NetworkManager = 2 when a device exists
+  2
+
+pub def connectivity -> i64
+  st = _st
+  if st.connected
+    return 4
+  1

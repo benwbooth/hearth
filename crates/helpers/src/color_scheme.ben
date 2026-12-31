@@ -1,0 +1,688 @@
+## Auto-ported from color_scheme.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import path
+import sync
+import datetime
+import process
+import hearth_common.py as py
+import regex
+import hearth_common
+import dconf
+import zvariant
+import hearth_common.bus
+import dbus
+from hearth_common.py import read_text
+from hearth_common.py import splitlines
+from hearth_common import Value
+from hearth_common import json
+from regex import Regex
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def walk p:Path depth:u32 -> Path
+  if depth > 40
+    return p
+  mut raw = p.as_str
+  if not raw.starts_with "/"
+    raw = (env.current_dir ?? "") + "/" + raw
+  mut out = ""
+  for seg in raw.split "/"
+    if seg.is_empty or seg == "."
+      continue
+    if seg == ".."
+      idx = str_rfind out "/"
+      out = if idx > 0 then out[0:idx] else ""
+      continue
+    cand = "$out/$seg"
+    match fs.read_link cand
+      Ok(t) ->
+        tgt = if t.starts_with "/" then t else "$out/$t"
+        resolved = walk (Path tgt) (depth + 1)
+        out = resolved.as_str
+      Err(_) ->
+        out = cand
+  if out.is_empty
+    out = "/"
+  Path out
+
+
+const BREEZE_LIGHT: String = @embed_str("../color-schemes/BreezeLight.colors")
+const BREEZE_DARK: String = @embed_str("../color-schemes/BreezeDark.colors")
+const MENUS_GTK3: String = @embed_str("../data/menus-gtk3.css.in")
+const MENUS_GTK4: String = @embed_str("../data/menus-gtk4.css.in")
+const MENU_BEGIN: String = "/* hearth menus: begin (written by hearth-color-scheme; edits here are replaced) */"
+const MENU_END: String = "/* hearth menus: end */"
+const GTKRC_BEGIN: String = "# hearth: begin (written by hearth-color-scheme; edits here are replaced)"
+const GTKRC_END: String = "# hearth: end"
+const CHROMIUM_APPS: String = r"(?i)^(com\.anthropic\.claude|claude|brave-browser.*|chromium.*|google-chrome.*|code|code-url-handler|electron.*|bluebubbles|spotify|discord|slack|signal|obsidian|vesktop)$"
+struct Ctx
+  mode: String
+  ## --accent as given (appearance.json keeps it so).
+  accent_arg: String
+  dark: bool
+  config: Path
+  scheme: String
+  icons: String
+  look: String
+  ## The accent hearth's theme is built with (Theme.qml: macOS's system
+  ## blue, a shade lighter in dark mode). Any other accent gets a small
+  ## theme of its own (accent_theme).
+  default_accent: String
+  ## The accent in use, lower case (#007aff becomes dark mode's #0a84ff).
+  accent: String
+  hearth_base: String
+  hearth_dir: Option[String]
+  gtk_theme: String
+  changed: Array[String]
+
+def data_home -> Path
+  hearth_common.data_home
+
+def data_dirs -> Array[String]
+  rest = (hearth_common.env "XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"
+  mut v = [data_home]
+  v.extend (((rest.split ":").filter (fn (d) = not d.is_empty)).map (fn (_s) = "$_s"))
+  v.push "/run/current-system/sw/share"
+  v
+
+def join base:String parts:Array[String] -> String
+  mut p = Path base
+  for x in parts
+    p = p.join x
+  p
+
+## The installed Hearth GTK theme (hearth-gtk-theme, in the system's
+## share/themes), or None.
+def hearth_theme_dir name:String -> Option[String]
+  mut _dirs_l1 = ["/run/current-system/sw/share"]
+  _dirs_l1.extend (data_dirs.skip 1)
+  (_dirs_l1.map (fn (d) = join d ["themes", name])).find (fn (p) = (((Path p).join "gtk-3.0").join "gtk.css").is_file)
+
+## os.path.realpath: symlinks resolved as far as the path exists.
+def realpath p:Path -> Path
+  walk p 0
+
+static mut TMP_COUNTER: sync.AtomicUsize = sync.AtomicUsize.new 0
+## The file replaced whole (a temp file renamed over it), keeping its
+## permissions; a new file is private (0600), as Python's mkstemp made it.
+def write_atomic path:Path text:String -> Result[(), String]
+  dir = (Some (path.parent)) ?? (Path ".")
+  (fs.mkdir_p dir)?
+  mut match_result = None
+  while true
+    n = TMP_COUNTER.fetch_add 1 0
+    nanos = ((Ok (datetime.now_utc.timestamp_millis - 0)).map (fn (d) = (d % 1000) * 1000000)) ?? 0
+    tmp = dir.join ".hearth-${_ben_fmt_hex (process.id as i64) 0 false}${_ben_fmt_hex (nanos as i64) 0 false}$n"
+    match (((fs.OpenOptions.new.write true).create_new true).mode 0o600).open tmp
+      Ok(mut f) ->
+        match_result = Some ((tmp, f))
+        break
+      Err(e) if e.kind == "AlreadyExists" -> continue
+      Err(e) -> return Err e
+  mut (tmp, f) = match_result.unwrap
+  (f.write_all text.bytes)?
+  if let Ok(m) = fs.metadata path
+    (fs.set_permissions tmp (fs.from_mode (m.permissions.mode & 0o777)))?
+  fs.rename tmp path
+
+## The text of a file, or None when it isn't there (any other error is one).
+def read_if_there path:Path -> Result[Option[String], String]
+  if not (fs.path_exists path.as_str)
+    return Ok None
+  t = (read_text path)?
+  Ok (Some t)
+
+type Sections = Array[(Option[String], Array[String])]
+## [(header line or None, [lines])], in file order.
+def parse_sections text:String -> Sections
+  mut sections: Sections = [(None, [])]
+  for line in splitlines text
+    if line.starts_with "["
+      sections.push (Some line.trim, [])
+    else
+      sections.last_mut.unwrap.1.push "$line"
+  sections
+
+def read_sections path:Path -> Result[Sections, String]
+  Ok (parse_sections (((read_if_there path)?) ?? ""))
+
+def render sections:Sections -> String
+  mut out: Array[String] = []
+  for (mut r_header, mut lines) in sections
+    if let Some(h) = r_header
+      if out.last.is_some_and (fn (l:String) = not l.is_empty)
+        out.push ""
+      out.push h
+    out.extend (lines.map (fn (_x) = _x))
+  while out.last == (Some "")
+    out.pop_opt
+  (out.join "\n") + "\n"
+
+def key_of line:String -> String
+  ((line.split "=").next ?? "").trim
+
+def set_key inout sections:Sections r_header:String key:String value:String -> ()
+  line = "$key=$value"
+  for (mut h, mut lines) in sections
+    if h == (Some r_header)
+      if lines.any (fn (l) = (key_of l) == key)
+        mut i: i64 = 0
+        while i < lines.length
+          if (key_of lines[i]) == key
+            lines[i] = line
+            return ()
+          i += 1
+      mut at = lines.length
+      while (at > 0) and lines[at - 1].trim.is_empty
+        at -= 1
+      lines.insert at line
+      return ()
+  sections.push (Some r_header, [line])
+
+def drop_key inout sections:Sections r_header:String key:String -> ()
+  for (mut h, mut lines) in sections
+    if h == (Some r_header)
+      lines.retain (fn (l) = (key_of l) != key)
+
+impl Ctx
+  def new args:Array[String] -> Option[Ctx]
+    mode = (args.get 1) ?? ""
+    if (mode != "light") and (mode != "dark")
+      return None
+    accent_arg = match args[:args.length - 1].position (fn (a) = a == "--accent")
+      Some(i) -> args[i + 1]
+      None -> ""
+    dark = mode == "dark"
+    default_accent = if (dark) == true then "#0a84ff" else "#007aff"
+    mut accent = if (accent_arg.is_empty) == true then default_accent else accent_arg.to_lower
+    if (accent == "#007aff") and dark
+      accent = "#0a84ff"
+    hearth_base = if (dark) == true then "Hearth-dark" else "Hearth"
+    Some (Ctx { dark: dark, accent_arg: accent_arg, default_accent: default_accent, accent: accent, hearth_base: hearth_base, config: hearth_common.config_home, scheme: if (dark) == true then "BreezeDark" else "BreezeLight", icons: if (dark) == true then "breeze-dark" else "breeze", look: if (dark) == true then "org.kde.breezedark.desktop" else "org.kde.breeze.desktop", hearth_dir: hearth_theme_dir hearth_base, gtk_theme: "", changed: [], mode: mode })
+
+  ## ~/.themes/Hearth-<accent>[-dark]: Hearth's files with the accent
+  ## redefined (a later @define-color wins; the theme draws every accent
+  ## from @accent_bg_color). A new name per accent, so running GTK apps
+  ## reload it live, as they do on any theme change. Older accent themes
+  ## are removed. Returns the theme's name.
+  ##
+  ## ~/.themes, not ~/.local/share/themes, so Flatpak apps can see it too
+  ## (Flatpaks read ~/.themes when allowed to; their XDG data dir is their
+  ## own). GTK 3's files import Hearth from the host's path and from where
+  ## the org.gtk.Gtk3theme.Hearth[-dark] Flatpak extension puts it in a
+  ## sandbox (hearth-gtk-theme's flatpak/build.sh); the one that isn't
+  ## there is skipped with a warning.
+  def accent_theme self -> Result[String, String]
+    hexa = _ben_trim_start_matches self.accent "#"
+    formatted = if (self.dark) == true then "-dark" else ""
+    name = "Hearth-$hexa$formatted"
+    root: Path = hearth_common.home.join ".themes"
+    old_root: Path = data_home.join "themes"
+    base = self.hearth_dir ?? ""
+    mut files: Array[(String, String)] = [("index.theme", "[Desktop Entry]\nType=X-GNOME-Metatheme\nName=$name\nComment=Hearth with the accent ${self.accent} (written by hearth-color-scheme)\n\n[X-GNOME-Metatheme]\nGtkTheme=$name\n")]
+    for ver in ["gtk-3.0", "gtk-4.0"]
+      for css in ["gtk.css", "gtk-dark.css"]
+        mut imports = "@import url(\"file://$base/$ver/$css\");\n"
+        if ver == "gtk-3.0"
+          imports += "@import url(\"file:///usr/share/runtime/share/themes/${self.hearth_base}/gtk-3.0/$css\");\n"
+        files.push ("$ver/$css", imports + "@define-color accent_bg_color ${self.accent};\n")
+    d: Path = root.join name
+    for (mut rel, mut text) in files
+      path: Path = d.join rel
+      if ((read_if_there path)?) == (Some text)
+        continue
+      (write_atomic path text)?
+    gtk2: Path = d.join "gtk-2.0"
+    target: Path = (Path base).join "gtk-2.0"
+    if (realpath gtk2) != (realpath target)
+      if gtk2.symlink_metadata.is_ok
+        (fs.remove_file gtk2)?
+      (fs.symlink target gtk2)?
+    ours = (Regex.new r"^Hearth-[0-9a-f]{6}(-dark)?$").unwrap
+    for dir_path in [root, old_root]
+      dir = dir_path
+      match fs.read_dir dir
+        Ok(entries) ->
+          for ent_res in entries
+            if let Ok(ent) = ent_res
+              old = ent.entry_name
+              if (ours.is_match old) and ((dir == old_root) or ((old != name) and ((old.ends_with "-dark") == self.dark)))
+                p: Path = dir.join old
+                if (p.symlink_metadata.map (fn (m) = not m.file_type.is_symlink)) ?? false
+                  fs.remove_dir_all p
+        Err(_) ->
+          continue
+    Ok name
+
+  ## Hearth (hearth-gtk-theme: hearth's palette, Mac menus) when it is
+  ## installed, in hearth's accent; else Breeze if installed, else GTK's
+  ## own Adwaita (built into GTK, always there). A theme that isn't
+  ## installed left GTK on light Adwaita whatever the mode (2026-11-25:
+  ## Breeze went with Plasma).
+  def gtk_theme self -> String
+    if self.hearth_dir.is_some
+      if self.accent == self.default_accent
+        return self.hearth_base
+      return do
+        match self.accent_theme
+          Ok(n) -> n
+          Err(e) ->
+            eprint "hearth-color-scheme: accent theme: $e"
+            self.hearth_base
+    name = if (self.dark) == true then "Breeze-Dark" else "Breeze"
+    mut _dirs_l27 = data_dirs
+    _dirs_l27.push (hearth_common.home.join ".themes")
+    if _dirs_l27.any (fn (d:String) = (Path (join d ["themes", name, "gtk-3.0"])).is_dir or (Path (join d [name, "gtk-3.0"])).is_dir)
+      return name
+    if (self.dark) == true then "Adwaita-dark" else "Adwaita"
+
+  def rgb self -> Result[String, String]
+    a = self.accent
+    helper = fn (i:i64) -> Result[String, String]
+      let Some(s) = a.get i..(i + 2) else
+        return Err "invalid accent $a"
+      ts_val = ((_ben_from_str_radix_u8 s (16 as i64)).map_err (fn (_) = "invalid accent $a"))?
+      Ok "$ts_val"
+    part = helper
+    Ok ([(part 1)?, (part 3)?, (part 5)?].join ",")
+
+  def apply_kdeglobals inout self -> Result[bool, String]
+    path = self.config.join "kdeglobals"
+    before = if (path.exists) == true then (render ((read_sections path)?)) else ""
+    mut sections = (read_sections path)?
+    scheme = parse_sections (if (self.dark) == true then BREEZE_DARK else BREEZE_LIGHT)
+    helper = fn (h:Option[String])
+      h.is_some_and (fn (h:String) = ((h.starts_with "[Colors:") or (h.starts_with "[ColorEffects:")) or (h == "[WM]"))
+    sections.retain fn (s)
+      arg_val = do
+        mut h: Option[String] = s.0
+        h.is_some_and (fn (h:String) = ((h.starts_with "[Colors:") or (h.starts_with "[ColorEffects:")) or (h == "[WM]"))
+      not arg_val
+    mut first_idx = sections.length
+    mut si: i64 = 0
+    while si < sections.length
+      if sections[si].0.is_some
+        first_idx = si
+        break
+      si += 1
+    call_res = scheme.filter fn (s)
+      do
+        mut h: Option[String] = s.0
+        h.is_some_and (fn (h:String) = ((h.starts_with "[Colors:") or (h.starts_with "[ColorEffects:")) or (h == "[WM]"))
+    theirs: Sections = call_res.map fn ((mut h, mut l))
+      (h, l.filter (fn (l) = not l.trim.is_empty))
+    mut merged: Sections = []
+    mut mi: i64 = 0
+    while mi < sections.length
+      if mi == first_idx
+        merged.extend theirs
+      merged.push sections[mi]
+      mi += 1
+    if first_idx == sections.length
+      merged.extend theirs
+    sections = merged
+    rgb = self.rgb?
+    groups: Array[String] = (sections.filter_map (fn (s) = s.0)).filter (fn (h) = h.starts_with "[Colors:")
+    for h in groups
+      set_key sections h "DecorationFocus" rgb
+      set_key sections h "DecorationHover" rgb
+      set_key sections h "ForegroundLink" rgb
+    for key in ["BackgroundNormal", "BackgroundAlternate"]
+      set_key sections "[Colors:Selection]" key rgb
+    set_key sections "[Colors:Selection]" "ForegroundNormal" "255,255,255"
+    set_key sections "[Colors:Selection]" "ForegroundActive" "255,255,255"
+    set_key sections "[General]" "AccentColor" rgb
+    set_key sections "[General]" "font" "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+    set_key sections "[General]" "menuFont" "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+    set_key sections "[General]" "toolBarFont" "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+    set_key sections "[General]" "smallestReadableFont" "Inter,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+    set_key sections "[WM]" "activeFont" "Inter,10,-1,5,600,0,0,0,0,0,0,0,0,0,0,1"
+    set_key sections "[General]" "ColorScheme" self.scheme
+    drop_key sections "[General]" "ColorSchemeHash"
+    set_key sections "[Icons]" "Theme" self.icons
+    set_key sections "[KDE]" "LookAndFeelPackage" self.look
+    after = render sections
+    if after == before
+      return Ok false
+    (write_atomic path after)?
+    self.changed.push "kdeglobals"
+    Ok true
+
+  def notify_kde self -> ()
+    if let Err(e) = notify_kde_bus
+      eprint "hearth-color-scheme: no D-Bus notify: $e"
+
+  def apply_settings_ini inout self -> Result[(), String]
+    for ver in ["gtk-3.0", "gtk-4.0"]
+      path = (self.config.join ver).join "settings.ini"
+      if not path.exists
+        continue
+      mut sections = (read_sections path)?
+      before = render sections
+      set_key sections "[Settings]" "gtk-application-prefer-dark-theme" (if (self.dark) == true then "true" else "false")
+      set_key sections "[Settings]" "gtk-icon-theme-name" self.icons
+      if (ver == "gtk-3.0") or self.hearth_dir.is_some
+        set_key sections "[Settings]" "gtk-theme-name" self.gtk_theme
+      if self.hearth_dir.is_some
+        set_key sections "[Settings]" "gtk-font-name" "Inter 10"
+      if ver == "gtk-4.0"
+        set_key sections "[Settings]" "gtk-interface-color-scheme" (if (self.dark) == true then "dark" else "light")
+      after = render sections
+      if after != before
+        (write_atomic path after)?
+        self.changed.push "$ver/settings.ini"
+    Ok ()
+
+  ## Menus as hearth's apps draw theirs (MacMenuStyle.qml), in GTK CSS.
+  ## GTK can't blur what's behind a menu; arbor does (its window rule
+  ## `popups { background-effect { blur true } }`), so menus in GTK's own
+  ## popup windows get MacMenuStyle's translucent glassTint over that blur
+  ## (and its top highlight). Plain `menu` is solid: Chromium/Electron read
+  ## their menu colour from `window.background menu` (not a popup) and
+  ## flatten a translucent one onto the window colour. It is the tint's own
+  ## colour instead, and arbor draws that colour see-through at the tint's
+  ## 0.74 opacity (apply_arbor_popups), which gives the same glass.
+  def menu_css self gtk4:bool -> String
+    c: Array[(String, String)] = (if (self.dark) == true then [("bg", "#2b2d30"), ("glass", "rgba(38, 40, 43, 0.74)"), ("chromium", "#26282b"), ("highlight", "rgba(255, 255, 255, 0.06)"), ("hover", "rgba(255, 255, 255, 0.06)"), ("press", "rgba(255, 255, 255, 0.12)"), ("fg", "#f5f5f7"), ("accent", "#0a84ff"), ("dim", "rgba(255, 255, 255, 0.55)"), ("dimHover", "rgba(255, 255, 255, 0.85)"), ("disabled", "rgba(255, 255, 255, 0.28)"), ("sep", "rgba(255, 255, 255, 0.13)"), ("edge", "rgba(0, 0, 0, 0.28)"), ("rim", "rgba(255, 255, 255, 0.05)"), ("shadow", "rgba(0, 0, 0, 0.32)")] else [("bg", "#f9f9fa"), ("glass", "rgba(249, 249, 250, 0.74)"), ("chromium", "#f9f9fa"), ("highlight", "rgba(255, 255, 255, 0.20)"), ("hover", "rgba(0, 0, 0, 0.05)"), ("press", "rgba(0, 0, 0, 0.10)"), ("fg", "#1d1d1f"), ("accent", "#007aff"), ("dim", "rgba(0, 0, 0, 0.5)"), ("dimHover", "rgba(255, 255, 255, 0.85)"), ("disabled", "rgba(0, 0, 0, 0.26)"), ("sep", "rgba(0, 0, 0, 0.11)"), ("edge", "rgba(0, 0, 0, 0.09)"), ("rim", "rgba(255, 255, 255, 0.40)"), ("shadow", "rgba(0, 0, 0, 0.2)")])
+    font = "font-family: Inter, \"Inter Variable\", \"SF Pro\", \"Noto Sans\", sans-serif; font-size: 14.1px; letter-spacing: -0.09px;"
+    mut t = (if (gtk4) == true then MENUS_GTK4 else MENUS_GTK3).replace "@font@" font
+    for (mut k, mut v) in c
+      t = t.replace "@$k@" v
+    t
+
+  ## What goes between hearth's markers in gtk.css. With the Hearth theme
+  ## installed, GTK 3 needs nothing (the theme draws the menus), and GTK 4
+  ## gets the theme's libadwaita-user.css: hearth's palette for both modes
+  ## (by media query, so running apps follow light/dark live) and its look,
+  ## the only way into libadwaita apps, which never load a GTK theme; plus
+  ## the accent when it isn't the theme's own. Without the theme: menus
+  ## only (menu_css).
+  def hearth_user_css self gtk4:bool -> String
+    let Some(mut dir) = self.hearth_dir else
+      return self.menu_css gtk4
+    if not gtk4
+      return "/* (the Hearth GTK theme draws menus and the rest) */\n"
+    let Ok(mut css) = read_text (((Path dir).join "gtk-4.0").join "libadwaita-user.css") else
+      return self.menu_css gtk4
+    if self.accent != self.default_accent
+      css += "@define-color accent_bg_color ${self.accent};\n"
+    css
+
+  ## hearth's block in gtk.css: replaced in place, everything else kept.
+  def apply_menu_css inout self -> Result[(), String]
+    for ver in ["gtk-3.0", "gtk-4.0"]
+      path = (self.config.join ver).join "gtk.css"
+      before = ((read_if_there path)?) ?? ""
+      formatted = self.hearth_user_css (ver == "gtk-4.0")
+      block = "$MENU_BEGIN\n$formatted$MENU_END\n"
+      after = do
+        split_src = before
+        delim = MENU_BEGIN
+        split_idx = str_index_of split_src delim
+        match if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+          Some((mut head, mut rest)) if before.contains MENU_END ->
+            split_src_2 = rest
+            delim_2 = MENU_END
+            split_idx_2 = str_index_of split_src_2 delim_2
+            opt_val = if split_idx_2 >= 0 then Some (split_src_2[0:split_idx_2], split_src_2[(split_idx_2 + delim_2.length):]) else None
+            tail = ((if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err "${path.display}: hearth's end marker comes before its begin marker")?).1
+            formatted_2 = _ben_trim_start_matches tail "\n"
+            "$head$block$formatted_2"
+          _ ->
+            formatted_3 = if ((before.ends_with "\n") or before.is_empty) == true then "" else "\n"
+            "$before$formatted_3$block"
+      if after != before
+        (write_atomic path after)?
+        self.changed.push "$ver/gtk.css"
+    Ok ()
+
+  ## ~/.config/hearth/arbor-popups.kdl (included by hearth's arbor config):
+  ## the see-through colour follows light/dark, and so do arbor's title
+  ## bars (macOS-style: the window's own background, a semibold title).
+  def apply_arbor_popups inout self -> Result[(), String]
+    key = if (self.dark) == true then "#26282b" else "#f9f9fa"
+    mode = if (self.dark) == true then "dark" else "light"
+    text = "// Written by hearth-color-scheme (light/dark); edits here are replaced.\n// Chromium/Electron menus: their background colour see-through over arbor's\n// popup blur, text and highlights solid (hearth's menu glass).\nwindow-rule {\n    match app-id=r#\"$CHROMIUM_APPS\"#\n    popups {\n        see-through-color \"$key\"\n        see-through-opacity 0.74\n    }\n}\n// Title bars arbor draws (server-side decorations) in hearth's mode.\nlayout {\n    title-bars {\n        $mode\n    }\n}\n"
+    path = (self.config.join "hearth").join "arbor-popups.kdl"
+    if ((read_if_there path)?) == (Some text)
+      return Ok ()
+    (write_atomic path text)?
+    self.changed.push "arbor-popups.kdl"
+    Ok ()
+
+  ## The QPalette roles (WindowText, Button, Light, Midlight, Dark, Mid,
+  ## Text, BrightText, ButtonText, Base, Window, Shadow, Highlight,
+  ## HighlightedText, Link, LinkVisited, AlternateBase, NoRole, ToolTipBase,
+  ## ToolTipText, PlaceholderText, Accent) for active, inactive and
+  ## disabled, from hearth's Theme.qml colours.
+  def qt_palette self -> (Array[String], Array[String], Array[String])
+    accent = self.accent
+    (fg, dim, window, base, alt, button, light, midlight, dark_, mid, shadow, tip, off) = if (self.dark) == true then ("#fcfcfc", "#a1a9b1", "#202326", "#1a1c1f", "#26292d", "#31363b", "#4a5058", "#3f444a", "#141618", "#2a2e32", "#000000", "#31363b", "#6e747a") else ("#232629", "#6e7882", "#eff0f1", "#ffffff", "#f7f7f8", "#fcfcfc", "#ffffff", "#f3f3f4", "#a0a5aa", "#c9ced3", "#474a4c", "#fcfcfc", "#a0a5aa")
+    visited = "#a550a7"
+    active: Array[String] = ([fg, button, light, midlight, dark_, mid, fg, "#ffffff", fg, base, window, shadow, accent, "#ffffff", accent, visited, alt, "#000000", tip, fg, dim, accent].map (fn (s) = "$s"))
+    mut disabled = active
+    for i in [0, 6, 8, 19]
+      disabled[i] = off
+    disabled[12] = mid
+    disabled[20] = off
+    (active, active, disabled)
+
+  ## qt5ct/qt6ct: the look, and the "hearth" colour scheme.
+  def apply_qtct inout self -> Result[(), String]
+    (active, inactive, disabled) = self.qt_palette
+    formatted = active.join ", "
+    formatted_2 = disabled.join ", "
+    formatted_3 = inactive.join ", "
+    scheme = "[ColorScheme]\nactive_colors=$formatted\ndisabled_colors=$formatted_2\ninactive_colors=$formatted_3\n"
+    for (mut ct, mut font, mut mono) in [("qt5ct", "Inter,10,-1,5,50,0,0,0,0,0", "Monospace,10,-1,5,50,0,0,0,0,0"), ("qt6ct", "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1", "Monospace,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1")]
+      base = self.config.join ct
+      colors = (base.join "colors").join "hearth.conf"
+      conf = "[Appearance]\ncolor_scheme_path=${colors.display}\ncustom_palette=true\nicon_theme=${self.icons}\nstandard_dialogs=xdgdesktopportal\nstyle=Hearth\n\n[Fonts]\nfixed=\"$mono\"\ngeneral=\"$font\"\n\n[Interface]\nactivate_item_on_single_click=1\nbuttonbox_layout=0\ndialog_buttons_have_icons=0\nmenus_have_icons=true\nshow_shortcuts_in_context_menus=true\ntoolbutton_style=4\nunderline_shortcut=0\nwheel_scroll_lines=3\n"
+      for (mut path, mut rel, mut text) in [(colors, "$ct/colors/hearth.conf", scheme), (base.join "$ct.conf", "$ct/$ct.conf", conf)]
+        if (read_text path).ok == (Some text)
+          continue
+        (write_atomic path text)?
+        self.changed.push rel
+    self.apply_kde_widget_style
+
+  ## kdeglobals [KDE] widgetStyle=Hearth: KDE apps outside Plasma
+  ## (KStyleManager::initStyle, KXmlGui apps, Haruna...) set the style
+  ## named there, and Breeze when none is, over the qt5ct/qt6ct one.
+  def apply_kde_widget_style inout self -> Result[(), String]
+    path = self.config.join "kdeglobals"
+    mut sections = (read_sections path)?
+    before = if (path.exists) == true then (render sections) else ""
+    set_key sections "[KDE]" "widgetStyle" "Hearth"
+    after = render sections
+    if after == before
+      return Ok ()
+    (write_atomic path after)?
+    if not (self.changed.any (fn (c:String) = c == "kdeglobals"))
+      self.changed.push "kdeglobals"
+    Ok ()
+
+  ## ~/.gtkrc-2.0: GTK 2's theme, colours, icons and font.
+  def apply_gtkrc2 inout self -> Result[(), String]
+    path = hearth_common.home.join ".gtkrc-2.0"
+    name = do
+      if self.hearth_dir.is_some
+        self.gtk_theme
+      elif self.dark
+        "Adwaita-dark"
+      else
+        "Adwaita"
+    accent = self.accent
+    mut c: Array[(String, String)] = (if (self.dark) == true then [("fg_color", "#fcfcfc"), ("bg_color", "#202326"), ("base_color", "#1a1c1f"), ("text_color", "#fcfcfc"), ("insensitive_fg_color", "#6e747a"), ("insensitive_bg_color", "#202326"), ("menu_color", "#2b2d30"), ("window_color", "#202326"), ("tooltip_fg_color", "#fcfcfc"), ("tooltip_bg_color", "#31363b")] else [("fg_color", "#232629"), ("bg_color", "#eff0f1"), ("base_color", "#ffffff"), ("text_color", "#232629"), ("insensitive_fg_color", "#a0a5aa"), ("insensitive_bg_color", "#eff0f1"), ("menu_color", "#f9f9fa"), ("window_color", "#eff0f1"), ("tooltip_fg_color", "#232629"), ("tooltip_bg_color", "#fcfcfc")])
+    c.extend [("selected_fg_color", "#ffffff"), ("selected_bg_color", accent), ("link_color", accent), ("visited_link_color", "#a550a7")]
+    scheme = (c.map (fn ((a, b)) = "${a}:${b}")).join "\\n"
+    mut cursor = ""
+    if let Ok(t) = read_text ((self.config.join "gtk-3.0").join "settings.ini")
+      for line in t.split "\n"
+        text = line
+        prefix_str = "gtk-cursor-theme-name="
+        if let Some(mut rest) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+          cursor = rest.trim
+    mut want: Array[(String, String)] = [("gtk-theme-name", "\"$name\""), ("gtk-icon-theme-name", "\"${self.icons}\""), ("gtk-font-name", "\"Inter 10\""), ("gtk-color-scheme", "\"$scheme\"")]
+    if not cursor.is_empty
+      want.push ("gtk-cursor-theme-name", "\"$cursor\"")
+    block = "$GTKRC_BEGIN\nstyle \"hearth-menu-item\" {\n\x20 bg[PRELIGHT] = @selected_bg_color\n\x20 bg[SELECTED] = @selected_bg_color\n\x20 fg[PRELIGHT] = @selected_fg_color\n\x20 text[PRELIGHT] = @selected_fg_color\n\x20 engine \"pixmap\" {}\n}\nwidget_class \"*<GtkMenu>*<GtkMenuItem>*\" style \"hearth-menu-item\"\n$GTKRC_END"
+    before = (read_text path) ?? ""
+    mut rest = before
+    if (rest.contains GTKRC_BEGIN) and (rest.contains GTKRC_END)
+      split_src = rest
+      delim = GTKRC_BEGIN
+      split_idx = str_index_of split_src delim
+      (head, tail) = (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).unwrap
+      split_src_2 = tail
+      delim_2 = GTKRC_END
+      split_idx_2 = str_index_of split_src_2 delim_2
+      opt_val = if split_idx_2 >= 0 then Some (split_src_2[0:split_idx_2], split_src_2[(split_idx_2 + delim_2.length):]) else None
+      after_end = ((if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err "~/.gtkrc-2.0: hearth's end marker comes before its begin marker")?).1
+      rest = "$head$after_end"
+    call_res = (splitlines rest).filter fn (l)
+      not (want.any (fn (pair) = pair.0 == (key_of l)))
+    mut kept: Array[String] = call_res.map (fn (_s) = "$_s")
+    while kept.last.is_some_and (fn (l:String) = l.trim.is_empty)
+      kept.pop_opt
+    kept.extend (want.map (fn ((a, b)) = "${a}=${b}"))
+    kept.push block
+    after = (kept.join "\n") + "\n"
+    if after != before
+      (write_atomic path after)?
+      self.changed.push "~/.gtkrc-2.0"
+    Ok ()
+
+  ## GSettings keys GTK and the GTK portal read, written straight to dconf
+  ## (as services/Mouse.qml does): no schemas needed, which hearth's
+  ## environment doesn't carry.
+  def apply_gsettings inout self -> ()
+    want = [("color-scheme", if (self.dark) == true then "prefer-dark" else "prefer-light"), ("gtk-theme", self.gtk_theme), ("icon-theme", self.icons)]
+    for (mut k, mut v) in want
+      key = "/org/gnome/desktop/interface/$k"
+      call_res = (dconf.read key).is_some_and fn (cur)
+        mut match_result: Option[bool] = Some false
+        mut matched = false
+        if not matched
+          match cur
+            zvariant.Value.Str(s) ->
+              if (s == v)
+                matched = true
+                match_result = Some (true)
+            _ -> ()
+        match_result ?? false
+      if (call_res and true)
+        continue
+      match dconf.write key (Some (zvariant.Value.r_from v))
+        Ok(()) -> self.changed.push "gsettings $k"
+        Err(e) -> eprint "hearth-color-scheme: dconf $k: $e"
+        _ -> ()
+  ## What hearth-portal's Settings serve (org.freedesktop.appearance).
+  def apply_portal_state inout self -> Result[(), String]
+    path = (hearth_common.state_home.join "hearth").join "appearance.json"
+    mut want: Dict[String, String] = Dict {}
+    want.insert "mode" self.mode
+    if not self.accent_arg.is_empty
+      want.insert "accent" self.accent_arg
+    mut have: json.Json = (((fs.read_bytes path).ok.and_then (fn (b:Array[u8]) = (String.from_utf8 b).ok)).and_then (fn (s) = (json.try_parse s).ok)) ?? (Dict {})
+    let json.Json.Object(mut have) = have else
+      return (Err "${path.display}: not a JSON object")
+    if want.all (fn ((a, b)) = (have.get a) == (Some b))
+      return Ok ()
+    entries = want
+    for key in entries.keys
+      mut k = key
+      mut v = entries[key]
+      have.insert k v
+    (write_atomic path ((py.dumps (json.empty_obj have)) + "\n"))?
+    self.changed.push "portal"
+    Ok ()
+
+
+## KConfigWatcher (KDE apps, the KDE portal backend: color-scheme), and
+## KGlobalSettings for older Qt apps: palette (0) and icons (4) changed.
+def notify_kde_bus -> Result[(), String]
+  if (dbus.connect dbus.BUS_SESSION) == 0
+    return Err "session D-Bus unavailable"
+  groups: Dict[String, Array[Array[u8]]] = [("General", [[67, 111, 108, 111, 114, 83, 99, 104, 101, 109, 101].to_vec]), ("Icons", [[84, 104, 101, 109, 101].to_vec]), ("KDE", [[76, 111, 111, 107, 65, 110, 100, 70, 101, 101, 108, 80, 97, 99, 107, 97, 103, 101].to_vec])]
+  if not (dbus.emit_signal_dict_bytes dbus.BUS_SESSION "/kdeglobals" "org.kde.kconfig.notify" "ConfigChanged" groups)
+    return Err "ConfigChanged signal failed"
+  for kind in [0, 4]
+    if not (dbus.emit_signal_two_i32 dbus.BUS_SESSION "/KGlobalSettings" "org.kde.KGlobalSettings" "notifyChange" kind 0)
+      return Err "notifyChange signal failed"
+  Ok ()
+
+pub def main args:Array[String] -> Result[i32, String]
+  let Some(mut ctx) = Ctx.new args else
+    eprint "usage: hearth-color-scheme light|dark [--accent #RRGGBB]"
+    return Ok 1
+  ctx.gtk_theme = ctx.gtk_theme
+  ctx.apply_portal_state?
+  if ctx.apply_kdeglobals?
+    ctx.notify_kde
+  ctx.apply_settings_ini?
+  ctx.apply_menu_css?
+  ctx.apply_arbor_popups?
+  ctx.apply_qtct?
+  ctx.apply_gtkrc2?
+  ctx.apply_gsettings
+  formatted = py.dumps (Dict { "mode": ctx.mode, "changed": ctx.changed })
+  print "$formatted"
+  Ok 0
+

@@ -1,0 +1,198 @@
+## Native calculator expression evaluator compatible with Hearth's calc helper.
+import string
+
+pub struct EvalResult
+  get_main_result: String
+  get_spans: String = ""
+
+pub struct Context
+  rate_handler: i64 = 0
+
+impl Context
+  pub def new -> Context
+    Context { rate_handler: 0 }
+
+  pub def set_exchange_rate_handler_v1 self cb:fn (String) -> Result[f64, String] -> ()
+    # Handler kept in a module-level slot for the evaluator's currency suffix.
+    set_rate_handler cb
+    ()
+
+static mut _rate_cb: Option[fn (String) -> Result[f64, String]] = None
+def set_rate_handler cb:fn (String) -> Result[f64, String] -> ()
+  _rate_cb = Some cb
+
+struct Parser
+  src: String
+  pos: i64
+
+def _skip_ws inout p:Parser -> ()
+  while p.pos < p.src.length
+    c = str_byte_at p.src p.pos
+    if c == 32 or c == 9 or c == 10 or c == 13
+      p.pos += 1
+    else
+      break
+
+def _peek inout p:Parser -> i64
+  _skip_ws p
+  if p.pos >= p.src.length
+    return -1
+  str_byte_at p.src p.pos
+
+def _expr inout p:Parser -> Result[f64, String]
+  mut lhs = (_term p)?
+  while true
+    c = _peek p
+    if c == 43
+      p.pos += 1
+      rhs = (_term p)?
+      lhs += rhs
+    elif c == 45
+      p.pos += 1
+      rhs = (_term p)?
+      lhs -= rhs
+    else
+      break
+  Ok lhs
+
+def _term inout p:Parser -> Result[f64, String]
+  mut lhs = (_power p)?
+  while true
+    c = _peek p
+    if c == 42
+      p.pos += 1
+      rhs = (_power p)?
+      lhs *= rhs
+    elif c == 47
+      p.pos += 1
+      rhs = (_power p)?
+      if rhs == 0.0
+        return Err "division by zero"
+      lhs /= rhs
+    elif c == 37
+      p.pos += 1
+      rhs = (_power p)?
+      if rhs == 0.0
+        return Err "modulo by zero"
+      lhs = lhs - (math_floor (lhs / rhs)) * rhs
+    else
+      break
+  Ok lhs
+
+def _power inout p:Parser -> Result[f64, String]
+  base = (_unary p)?
+  if _peek p == 94
+    p.pos += 1
+    ex = (_power p)?
+    return Ok (math_pow base ex)
+  Ok base
+
+def _unary inout p:Parser -> Result[f64, String]
+  c = _peek p
+  if c == 45
+    p.pos += 1
+    v = (_unary p)?
+    return Ok (0.0 - v)
+  if c == 43
+    p.pos += 1
+    return _unary p
+  _primary p
+
+def _number inout p:Parser -> Result[f64, String]
+  start = p.pos
+  while p.pos < p.src.length
+    c = str_byte_at p.src p.pos
+    if (c >= 48 and c <= 57) or c == 46 or c == 101 or c == 69
+      p.pos += 1
+    elif (c == 43 or c == 45) and p.pos > start and (str_byte_at p.src (p.pos - 1) == 101 or str_byte_at p.src (p.pos - 1) == 69)
+      p.pos += 1
+    else
+      break
+  if p.pos == start
+    return Err "expected number"
+  tok = p.src[start:p.pos]
+  if let Some(v) = tok.parse[f64]
+    Ok v
+  else
+    Err "bad number: $tok"
+
+def _primary inout p:Parser -> Result[f64, String]
+  c = _peek p
+  if c == 40
+    p.pos += 1
+    v = (_expr p)?
+    if _peek p != 41
+      return Err "missing )"
+    p.pos += 1
+    return Ok v
+  if c == 46
+    # .5 shorthand
+    return _number p
+  if c >= 48 and c <= 57
+    return _number p
+  # constants and functions
+  start = p.pos
+  while p.pos < p.src.length
+    b = str_byte_at p.src p.pos
+    if (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+      p.pos += 1
+    else
+      break
+  if p.pos == start
+    return Err "unexpected input"
+  name = p.src[start:p.pos].to_lower
+  if name == "pi"
+    return Ok 3.141592653589793
+  if name == "e"
+    return Ok 2.718281828459045
+  if _peek p == 40
+    p.pos += 1
+    arg = (_expr p)?
+    if _peek p != 41
+      return Err "missing ) after function"
+    p.pos += 1
+    if name == "sqrt"
+      if arg < 0.0
+        return Err "sqrt of negative"
+      return Ok (math_sqrt arg)
+    if name == "abs"
+      return Ok (if arg < 0.0 then -arg else arg)
+    if name == "sin"
+      return Ok (math_sin arg)
+    if name == "cos"
+      return Ok (math_cos arg)
+    if name == "tan"
+      return Ok (math_tan arg)
+    if name == "ln" or name == "log"
+      return Ok (math_log arg)
+    if name == "floor"
+      return Ok (math_floor arg)
+    if name == "ceil"
+      return Ok (math_ceil arg)
+    if name == "round"
+      return Ok (math_round arg)
+    return Err "unknown function: $name"
+  # optional currency suffix handled by caller; plain unit words ignored for now
+  if name == "km"
+    return Ok 1000.0
+  if name == "cm"
+    return Ok 0.01
+  if name == "mm"
+    return Ok 0.001
+  if name == "m"
+    return Ok 1.0
+  Err "unknown identifier: $name"
+
+pub def evaluate expr:String ctx:Context -> Result[EvalResult, String]
+  mut p = Parser { src: expr.trim, pos: 0 }
+  if p.src.is_empty
+    return Err "empty expression"
+  v = (_expr p)?
+  _skip_ws p
+  if p.pos < p.src.length
+    return Err "unexpected trailing input"
+  # format cleanly, trim long floating tails
+  mut txt = "${v}"
+  if txt.ends_with ".0"
+    txt = txt[0:(txt.length - 2)]
+  Ok (EvalResult { get_main_result: txt })

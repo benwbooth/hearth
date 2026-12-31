@@ -1,0 +1,114 @@
+## Auto-ported from llama_server.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import process
+import hearth_common
+
+## A JSON value as `jq -r` prints it.
+def jq_raw v:json.Json -> String
+  if v.is_null
+    return "null"
+  if v.is_bool
+    return if ((v.as_bool) ?? false) then "true" else "false"
+  if v.is_string
+    return (v.as_str) ?? ""
+  if v.is_number
+    raw = (json.stringify v).trim
+    if raw.contains "."
+      f = (raw.parse[f64]) ?? 0.0
+      if (f == (trunc_i64 f as f64)) and ((math_fabs f) < 1.0e17)
+        return "${trunc_i64 f}"
+      return raw
+    return raw
+  json.stringify v
+
+## `jq -r '.a.b.c // empty'`: "" for a missing, null or false value.
+def get settings:Option[json.Json] path:String -> String
+  let Some(mut v) = settings else
+    return ""
+  for k in (path.split ".").filter (fn (k) = not k.is_empty)
+    match v.get_opt k
+      Some(x) ->
+        v = x
+      None ->
+        return ""
+  match v
+    json.Json.Null | json.Json.Bool(false) -> ""
+    mut v -> jq_raw v
+
+## The command line the settings make.
+def command settings:Option[json.Json] home:String -> Result[Array[String], String]
+  url = get settings ".ai.providers.llamacpp.url"
+  url_val = if (url.is_empty) == true then "http://127.0.0.1:8181" else url
+  split_src = url_val
+  delim = ":"
+  split_idx = str_rfind split_src delim
+  port = ((if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).map (fn (pair) = pair.1)) ?? url_val
+  port_val = (port.split "/").next ?? ""
+  dir = get settings ".ai.providers.llamacpp.modelsDir"
+  dir_val = if (dir.is_empty) == true then "~/models" else dir
+  dir_val_2 = do
+    text = dir_val
+    prefix_str = "~"
+    match if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+      Some(rest) -> "$home$rest"
+      None -> dir_val
+  max = get settings ".ai.providers.llamacpp.modelsMax"
+  max_val = if (max.is_empty) == true then "1" else max
+  mut idle = "60"
+  auto = (settings.and_then (fn (s:json.Json) = s.get_opt "ai")).and_then (fn (a:json.Json) = a.get_opt "autoUnload")
+  if auto == (Some (json.from_bool false))
+    idle = get settings ".ai.idleMinutes"
+    if idle.is_empty
+      idle = "5"
+  parsed = idle.trim.parse[i64]
+  mut idle: i64 = ((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").map_err (fn (_) = "$idle: not a number of minutes"))?
+  ctx = match settings
+    Some(s) ->
+      scrutinee = (s.get_opt "ai").and_then (fn (a:json.Json) = a.get_opt "contextSize")
+      mut matched = false
+      mut match_result: Option[String] = None
+      if not matched
+        if (scrutinee.is_none)
+          matched = true
+          match_result = Some ("0")
+      if not matched
+        if ((scrutinee.is_some) and ((scrutinee.unwrap).is_null))
+          matched = true
+          match_result = Some ("0")
+      if not matched
+        if ((scrutinee.is_some) and (((scrutinee.unwrap).as_bool.is_some) and (((scrutinee.unwrap).as_bool.unwrap) == false)))
+          matched = true
+          match_result = Some ("0")
+      if not matched
+        if (scrutinee.is_some)
+          mut v = (scrutinee.unwrap)
+          matched = true
+          match_result = Some (jq_raw v)
+      match_result.unwrap
+    None -> "0"
+  sizing: Array[String] = do
+    parsed_2 = ctx.parse[i64]
+    match if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error"
+      Ok(mut c) if c > 0 -> ["-c", ctx]
+      _ ->
+        (["--fit", "on", "--fit-target", "1536", "--fit-ctx", "4096"].map (fn (_s) = "$_s")).to_vec
+  mut cmd: Array[String] = (["llama-server", "--host", "127.0.0.1", "--port", port_val, "--models-dir", dir_val_2, "--models-max", max_val, "--sleep-idle-seconds", "${idle * 60}", "--jinja"].map (fn (_s) = "$_s")).to_vec
+  cmd.extend sizing
+  Ok cmd
+
+pub def main _args:Array[String] -> Result[i32, String]
+  path = hearth_common.config_home.join "hearth/settings.json"
+  settings: Option[json.Json] = (fs.read_bytes path).ok.and_then (fn (b:Array[u8]) = (json.try_parse b).ok)
+  home = hearth_common.home
+  cmd = match command settings home
+    Ok(c) -> c
+    Err(e) ->
+      eprint "hearth-llama-server: $e"
+      return Ok 1
+      ()
+  (fs.mkdir_p cmd[6])?
+  e = ((process.Command.new cmd[0]).args cmd[1:]).exec
+  eprint "hearth-llama-server: llama-server: $e"
+  Ok (if (e.kind == "NotFound") == true then 127 else 126)
+

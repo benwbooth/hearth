@@ -1,0 +1,314 @@
+## Auto-ported from util.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import sync
+import process
+import hearth_common
+
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+## One JSON line on stdout (a closed stdout ends the helper).
+pub def out v:json.Json -> ()
+  hearth_common.emit v
+
+pub def err e:Display -> ()
+  out (Dict { "type": "error", "message": "$e" })
+
+## A menu item as the shell reads it (AppMenu.qml):
+## {id, label, enabled, visible, type, toggleType, toggleState, icon,
+## shortcut, submenu, children}.
+pub def item id:i64 label:String -> json.Json
+  Dict { "id": id, "label": label, "enabled": true, "visible": true, "type": "standard", "toggleType": "", "toggleState": -1, "icon": "", "shortcut": "", "submenu": false, "children": [] }
+
+## A separator item.
+pub def separator id:i64 -> json.Json
+  mut it = item id ""
+  set it "type" "separator"
+  it
+
+## A submenu item with these children.
+pub def submenu id:i64 label:String children:Array[json.Json] -> json.Json
+  mut it = item id label
+  set it "submenu" true
+  set it "children" children
+  it
+
+## Set (or add, at the end) one key of an item.
+pub def set inout it:json.Json k:String v:json.Json -> ()
+  if let Some(mut m) = it.as_object_mut
+    m.insert k v
+
+pub def obj it:json.Json -> Map[String, json.Json]
+  ((it.as_object ?? (Dict {})))
+
+## Python's truthiness of a JSON value.
+pub def truthy v:Option[json.Json] -> bool
+  if v.is_none
+    return false
+  x = v.unwrap
+  if x.is_null
+    return false
+  if let Some(b) = x.as_bool
+    return b
+  if let Some(f) = x.as_f64
+    return f != 0.0
+  if let Some(t) = x.as_str
+    return not t.is_empty
+  if let Some(a) = x.as_array
+    return not a.is_empty
+  if let Some(o) = x.as_object
+    return not o.is_empty
+  true
+
+## Labels lose their mnemonic underscores ("_File" -> "File", "__" -> "_").
+pub def strip_mnemonic s:String -> String
+  c: Array[String] = _ben_utf8_chars s
+  mut res = String.with_capacity s.length
+  mut i = 0
+  while i < c.length
+    if c[i] == "_"
+      if ((i + 1) < c.length) and (c[i + 1] == "_")
+        res += "_"
+        i += 2
+        continue
+      i += 1
+      continue
+    res += c[i]
+    i += 1
+  res
+
+## Python's str.upper() of a one-character key name, else the name.
+pub def upper_if_one k:String -> String
+  if (_ben_utf8_chars k).length == 1
+    k.to_upper
+  else
+    k
+
+## The first character upper-cased (Python's `s[:1].upper() + s[1:]`).
+pub def cap_first s:String -> String
+  mut c = _ben_utf8_chars s
+  match c.next
+    Some(f) ->
+      (f.to_upper.string.join "") + c
+    None ->
+      ""
+
+pub def gtk_key k:String -> Option[String]
+  match_val = match k
+    "plus" -> "+"
+    "minus" -> "-"
+    "equal" -> "="
+    "comma" -> ","
+    "period" -> "."
+    "slash" -> "/"
+    "backslash" -> "\\"
+    "question" -> "?"
+    "semicolon" -> ";"
+    "apostrophe" -> "'"
+    "grave" -> "`"
+    "bracketleft" -> "["
+    "bracketright" -> "]"
+    "Return" -> "Return"
+    "KP_Enter" -> "Enter"
+    "Delete" -> "Del"
+    "Insert" -> "Ins"
+    "Escape" -> "Esc"
+    "Page_Up" -> "PgUp"
+    "Page_Down" -> "PgDown"
+    "BackSpace" -> "Backspace"
+    "space" -> "Space"
+    "KP_Add" -> "+"
+    "KP_Subtract" -> "-"
+    "asterisk" -> "*"
+    "exclam" -> "!"
+    _ -> return None
+  Some match_val
+
+def gtk_mod m:String -> String
+  match m.to_lower
+    "primary" ->
+      "Ctrl"
+    "control" ->
+      "Ctrl"
+    "ctrl" ->
+      "Ctrl"
+    "shift" ->
+      "Shift"
+    "alt" ->
+      "Alt"
+    "mod1" ->
+      "Alt"
+    "super" ->
+      "Meta"
+    "meta" ->
+      "Meta"
+    "hyper" ->
+      "Hyper"
+    _ ->
+      m
+
+## '<Primary><Shift>z' -> 'Ctrl+Shift+Z' (the dbusmenu style).
+pub def gtk_accel_text accel:String -> String
+  mut mods: Array[String] = []
+  mut rest = accel
+  while (rest.starts_with "<") and (rest.contains ">")
+    split_src = rest[1:]
+    delim = ">"
+    split_idx = str_index_of split_src delim
+    (m, r) = (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).unwrap
+    mods.push (gtk_mod m)
+    rest = r
+  if rest.is_empty
+    return ""
+  key = ((gtk_key rest).map (fn (_x) = "$_x")) ?? (upper_if_one rest)
+  mods.push key
+  mods.join "+"
+
+## The pid and its parents (at most 32, not init).
+pub def ancestors pid:i64 -> Array[i64]
+  mut seen: Array[i64] = []
+  mut pid = pid
+  while (pid > 1) and (seen.length < 32)
+    seen.push pid
+    let Ok(mut s) = fs.read_text "/proc/$pid/stat" else
+      break
+    split_src = s
+    delim = ")"
+    split_idx = str_rfind split_src delim
+    extracted = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+    if extracted.is_none
+      break
+    mut after = ((extracted.unwrap)).1
+    call_res = (after.split_whitespace.nth 1).and_then fn (p)
+      parsed = p.parse[i64]
+      (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+    match call_res
+      Some(p) ->
+        pid = p
+      None ->
+        break
+  seen
+
+def basename p:String -> String
+  (p.rsplit "/").next ?? p
+
+## Pids of the xdg-dbus-proxy serving the Flatpak sandbox that process
+## `pid` runs in. A sandboxed app reaches the session and accessibility
+## buses through that proxy, so the buses report the proxy's pid for its
+## connections (not the app's, and the two share no ancestor). The proxy
+## listens on $XDG_RUNTIME_DIR/.dbus-proxy/*-bus-proxy-XXXXXX, and the
+## sandbox bind-mounts exactly those sockets: match the window's mounts
+## against each proxy's listening sockets. Empty outside Flatpak.
+pub def flatpak_proxies pid:i64 -> Set[i64]
+  mut found = Set {}
+  let Ok(mut mi) = fs.read_text "/proc/$pid/mountinfo" else
+    return found
+  names: Set[String] = (str_lines mi).filter_map fn (l:String)
+    f: Array[String] = l.split_whitespace
+    if (((f.length > 4) and (f[3].contains "/.dbus-proxy/"))) == true then Some (basename f[3]) else None
+  if names.is_empty
+    return found
+  let Ok(mut unix) = fs.read_text "/proc/net/unix" else
+    return found
+  inodes: Set[String] = ((str_lines unix).skip 1).filter_map fn (l)
+    p: Array[String] = l.split_whitespace
+    if ((((p.length >= 8) and (p[7].contains "/.dbus-proxy/")) and (names.contains (basename p[7])))) == true then Some p[6] else None
+  let Ok(mut dir) = fs.read_dir "/proc" else
+    return found
+  for e in dir.flatten
+    name = e.file_name
+    if name.is_empty or (not (name.bytes.all (fn (b) = (b >= 48) and (b <= 57))))
+      continue
+    match fs.read_text "/proc/$name/comm"
+      Ok(mut c) if c.trim == "xdg-dbus-proxy" -> ()
+      _ -> continue
+    let Ok(mut fds) = fs.read_dir "/proc/$name/fd" else
+      continue
+    for fd in fds.flatten
+      if let Ok(link) = fs.read_link fd.path
+        l_val = link
+        text = l_val
+        prefix_str = "socket:["
+        target = (if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None).and_then fn (s)
+          lhs_val = s
+          suffix_str = "]"
+          if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None
+        if (target.is_some)
+          mut ino = (target.unwrap)
+          if inodes.contains ino
+            parsed = name.parse[i64]
+            found.insert ((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error") ?? 0)
+            break
+  found
+
+## Run a tool, its stdout as text, or None when it couldn't start or took
+## longer than `limit` (then it is killed). stderr is dropped.
+pub def run_out inout cmd:Command limit:i64 -> Option[(bool, String)]
+  mut child = (((cmd.stdin 2).stdout 1).stderr 2).spawn.ok?
+  stdout = child.stdout.take?
+  task = fn ()
+    mut buf: Array[u8] = []
+    stdout.read_to_end buf
+    buf
+  reader = spawn task
+  until = os_monotonic_ms + limit
+  mut match_result = None
+  while true
+    match child.try_wait
+      Ok(Some(mut s)) ->
+        match_result = Some (Some s)
+        break
+      Ok(None) if os_monotonic_ms < until -> sync.sleep_ms 5
+      _ ->
+        child.kill
+        child.wait
+        match_result = Some (None)
+        break
+  status = match_result.unwrap
+  buf = reader.join ?? ""
+  status_val = status?
+  Some (status_val.success, buf)
+
+## Start a tool and forget it (xdg-open, arbor send-keys): its output
+## goes nowhere, it is reaped in the background.
+pub def spawn_quiet args:Array[String] -> ()
+  mut c = process.Command.new args[0]
+  (((c.args args[1:]).stdin 2).stdout 2).stderr 2
+  if let Ok(child0) = c.spawn
+    task = fn ()
+      mut ch = child0
+      ch.wait
+      ()
+    spawn task
+
+## A JSON number or numeric string as an integer (Python's int()).
+pub def as_int v:Option[json.Json] -> Option[i64]
+  if v.is_none
+    return None
+  x = v.unwrap
+  if let Some(f) = x.as_f64
+    return Some (trunc_i64 f)
+  if let Some(t) = x.as_str
+    if let Some(n) = t.trim.parse[i64]
+      return Some n
+  if let Some(b) = x.as_bool
+    return Some (if b then 1 else 0)
+  None

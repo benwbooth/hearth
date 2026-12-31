@@ -1,0 +1,279 @@
+## PipeWire audio capture/playback through the native `pw-cat` and `wpctl` tools.
+import json
+import fs
+import libc
+import process
+import sync
+import ffi
+
+struct Quit
+
+pub def s16_from_le bytes:Array[u8] -> Array[i16]
+  mut out: Array[i16] = []
+  mut i = 0
+  while i + 1 < bytes.length
+    out.push (i16.from_le_bytes [bytes[i], bytes[i + 1]])
+    i += 2
+  out
+
+pub struct Capture
+  rx: Channel[Array[f32]]
+  child: Option[process.Child]
+
+impl Capture
+  pub def open rate:u32 role:String -> Result[Capture, String]
+    Capture.open_with rate 1 role None
+
+  pub def open_with rate:u32 channels:u32 role:String source:Option[String] -> Result[Capture, String]
+    mut args: Array[String] = ["--record", "--raw", "--format", "f32", "--rate", "$rate", "--channels", "$channels", "--media-type", "Audio", "--media-category", "Capture", "--media-role", role]
+    if let Some(src) = source
+      if src.ends_with ".monitor"
+        sink = src[0:(src.length - 8)]
+        args.push "--target"
+        args.push sink
+        args.push "--properties"
+        args.push "stream.capture.sink=true"
+      else
+        args.push "--target"
+        args.push src
+    args.push "-"
+    mut cmd = process.Command.new "pw-cat"
+    cmd.args args
+    cmd.stdin 2
+    cmd.stdout 1
+    cmd.stderr 2
+    mut child = match cmd.spawn
+      Ok(c) -> c
+      Err(e) -> return Err e
+    mut pipe_opt = child.stdout.take
+    if pipe_opt.is_none
+      let _ = child.kill
+      return Err "pw-cat has no output"
+    fd = pipe_opt.unwrap.fd
+    _ch = make_chan[Array[f32]] 0
+    (tx, rx) = (_ch, _ch)
+    _reader = fn ()
+      mut pending: Array[u8] = []
+      while true
+        chunk = libc.read_bytes fd 4096
+        if chunk.is_empty
+          break
+        for b in chunk
+          pending.push b
+        n = pending.length / 4
+        if n > 0
+          mut samples: Array[f32] = []
+          mut i = 0
+          while i < n
+            samples.push (f32.from_le_bytes [pending[i * 4], pending[i * 4 + 1], pending[i * 4 + 2], pending[i * 4 + 3]])
+            i += 1
+          tx.send samples
+          mut rest: Array[u8] = []
+          i = n * 4
+          while i < pending.length
+            rest.push pending[i]
+            i += 1
+          pending = rest
+      tx.send []
+      ()
+    spawn _reader
+    Ok (Capture { rx: rx, child: Some child })
+
+  pub def read self timeout:i64 -> Option[Array[f32]]
+    r = self.rx.recv_timeout timeout
+    if r.is_none
+      return None
+    arr = r.unwrap
+    if arr.is_empty
+      return None
+    Some arr
+
+  pub def close inout self -> ()
+    if let Some(c) = self.child.take
+      mut ch = c
+      _ = ch.kill
+      _ = ch.wait
+
+  def drop inout self -> ()
+    self.close
+
+pub struct Playback
+  child: Option[process.Child]
+  stdin_fd: i64
+
+impl Playback
+  pub def open rate:u32 role:String -> Result[Playback, String]
+    mut args: Array[String] = ["--playback", "--raw", "--format", "s16", "--rate", "$rate", "--channels", "1", "--media-type", "Audio", "--media-category", "Playback", "--media-role", role, "-"]
+    mut cmd = process.Command.new "pw-cat"
+    cmd.args args
+    cmd.stdin 1
+    cmd.stdout 2
+    cmd.stderr 2
+    mut child = match cmd.spawn
+      Ok(c) -> c
+      Err(e) -> return Err e
+    mut pipe_opt = child.stdin.take
+    if pipe_opt.is_none
+      let _ = child.kill
+      return Err "pw-cat has no input"
+    Ok (Playback { child: Some child, stdin_fd: pipe_opt.unwrap.fd })
+
+  pub def write self samples:Array[i16] -> bool
+    if self.stdin_fd < 0
+      return false
+    mut bytes: Array[u8] = []
+    for s in samples
+      v = s as i64
+      bytes.push (trunc_u8 (v & 255))
+      bytes.push (trunc_u8 ((v >> 8) & 255))
+    if bytes.is_empty
+      return true
+    mut ok = true
+    unsafe
+      buf = ffi.alloc bytes.length
+      if buf == 0
+        return false
+      mut bi = 0
+      while bi < bytes.length
+        ffi.write_u8 buf bi (bytes[bi] as i64)
+        bi += 1
+      mut off = 0
+      while off < bytes.length
+        w = libc.write self.stdin_fd (buf + off) (bytes.length - off)
+        if w <= 0
+          ok = false
+          break
+        off += w
+      ffi.free buf
+    ok
+
+  pub def finish inout self stopped:fn () -> bool -> ()
+    if self.stdin_fd >= 0
+      libc.close self.stdin_fd
+      self.stdin_fd = -1
+    if let Some(c) = self.child.take
+      mut ch = c
+      while true
+        match ch.try_wait
+          Ok(Some(_)) -> break
+          _ ->
+            if stopped()
+              _ = ch.kill
+              _ = ch.wait
+              break
+            sync.sleep_ms 20
+    ()
+
+  pub def stop inout self -> ()
+    if self.stdin_fd >= 0
+      libc.close self.stdin_fd
+      self.stdin_fd = -1
+    if let Some(c) = self.child.take
+      mut ch = c
+      _ = ch.kill
+      _ = ch.wait
+
+  def drop inout self -> ()
+    self.stop
+
+## One sink or source as `wpctl status` lists it.
+@derive(Debug)
+pub struct Device
+  name: String
+  default: bool
+  volume: Option[f64]
+  muted: bool
+
+def run_out prog:String args:Array[String] -> Option[String]
+  mut cmd = process.Command.new prog
+  cmd.args args
+  cmd.env "LC_ALL" "C"
+  cmd.stdin 2
+  cmd.stdout 1
+  cmd.stderr 2
+  mut child = match cmd.spawn
+    Ok(c) -> c
+    Err(_) -> return None
+  mut out = ""
+  if let Some(p) = child.stdout.take
+    mut pipe = p
+    _ = pipe.read_to_string out
+  _ = child.wait
+  Some out
+
+def parse_volume text:String -> (Option[f64], bool)
+  mut vol: Option[f64] = None
+  mut muted = false
+  for line in text.split "\n"
+    if line.contains "Volume:"
+      rest = line[(line.find "Volume:").unwrap + 7:]
+      toks = rest.trim.split_whitespace
+      if not toks.is_empty
+        if let Some(v) = toks[0].parse[f64]
+          vol = Some v
+      if line.contains "[MUTED]"
+        muted = true
+  (vol, muted)
+
+## Audio outputs and inputs (sinks and sources): description, default, volume and mute.
+pub def devices -> Result[(Array[Device], Array[Device]), String]
+  status = match run_out "wpctl" ["status"]
+    Some(s) -> s
+    None -> return Err "wpctl status failed"
+  mut section = 0
+  mut sinks: Array[Device] = []
+  mut sources: Array[Device] = []
+  for raw_line in status.split "\n"
+    line = raw_line.trim
+    if line.contains "Sinks:"
+      section = 1
+      continue
+    if line.contains "Sources:"
+      section = 2
+      continue
+    if line.contains "Streams:" or line.contains "Filters:" or line.contains "Devices:" or line.contains "Clients:"
+      section = 0
+      continue
+    if section == 0
+      continue
+    # entries look like: "│  *   65. USB Audio Front Headphones [vol: 0.50]"
+    mut star = false
+    star_pos = str_index_of line "*"
+    if star_pos >= 0 and star_pos < 20
+      star = true
+    mut id_start = -1
+    mut i = 0
+    while i < line.length
+      b = str_byte_at line i
+      if b >= 48 and b <= 57
+        id_start = i
+        break
+      i += 1
+    if id_start < 0
+      continue
+    mut j = id_start
+    while j < line.length
+      b = str_byte_at line j
+      if b < 48 or b > 57
+        break
+      j += 1
+    if j >= line.length or str_byte_at line j != 46
+      continue
+    id = line[id_start:j]
+    mut name = line[(j + 1):].trim
+    br = str_index_of name "[vol:"
+    if br >= 0
+      name = name[0:br].trim
+    name = name.trim
+    if name.is_empty
+      continue
+    (vol, muted) = (None, false)
+    match run_out "wpctl" ["get-volume", id]
+      Some(vt) -> (vol, muted) = parse_volume vt
+      None -> ()
+    dev = Device { name: name, default: star, volume: vol, muted: muted }
+    if section == 1
+      sinks.push dev
+    else
+      sources.push dev
+  Ok (sinks, sources)

@@ -1,0 +1,203 @@
+## Native systemd manager over D-Bus (libdbus JSON bridge).
+import json
+import dbus
+import bus
+import lib
+
+type Row = (String, String, String, String, String, String, String, u32, String, String)
+type OwnedObjectPath = String
+const DEST: String = "org.freedesktop.systemd1"
+const PATH: String = "/org/freedesktop/systemd1"
+const MGR: String = "org.freedesktop.systemd1.Manager"
+
+pub def e err:String -> String
+  sep = str_index_of err ": "
+  if sep > 0
+    name = err[:sep]
+    rest = err[(sep + 2):]
+    if name.contains "." and not (name.contains " ")
+      return rest
+  err
+
+def mgr_call conn:dbus.ZbusConn method:String sig:String words:Array[String] timeout_ms:i64 -> Result[json.Json, String]
+  r = dbus.call_sig_json conn.bus_type DEST PATH MGR method sig words timeout_ms
+  match r
+    Ok(v) -> Ok v
+    Err(er) -> Err (e er)
+
+## The user (`--user`) or system manager.
+pub struct Systemd
+  conn: dbus.ZbusConn
+
+impl Systemd
+  pub def user -> Result[Systemd, String]
+    Ok (Systemd { conn: (bus.session?) })
+
+  pub def system -> Result[Systemd, String]
+    Ok (Systemd { conn: (bus.system?) })
+
+  pub def new user:bool -> Result[Systemd, String]
+    if user
+      Systemd.user
+    else
+      Systemd.system
+
+  ## start / stop / restart / try-restart / reload / reload-or-restart:
+  ## queues the job and waits (up to `wait` ms) for it to end.
+  pub def job self verb:String unit:String wait:i64 -> Result[(), String]
+    method = match verb
+      "start" -> "StartUnit"
+      "stop" -> "StopUnit"
+      "restart" -> "RestartUnit"
+      "try-restart" -> "TryRestartUnit"
+      "reload" -> "ReloadUnit"
+      "reload-or-restart" -> "ReloadOrRestartUnit"
+      _ -> return Err "unknown unit action $verb"
+    raw = dbus.raw_connect self.conn.bus_type
+    if raw == 0
+      return Err "D-Bus unavailable"
+    _ = dbus.raw_add_match raw "type='signal',interface='org.freedesktop.systemd1.Manager',member='JobRemoved',path='/org/freedesktop/systemd1'"
+    _ = dbus.raw_call_json raw DEST PATH MGR "Subscribe" [] 3000
+    jr = dbus.raw_call_json raw DEST PATH MGR method [json.from_str unit, json.from_str "replace"] 5000
+    if jr.is_err
+      dbus.raw_close raw
+      return Err (e jr.unwrap_err)
+    job_path = match jr.unwrap.as_str
+      Some(s) -> s
+      None -> ""
+    deadline = os_monotonic_ms + wait
+    mut result_s = ""
+    mut got = false
+    while os_monotonic_ms < deadline
+      mut rem = deadline - os_monotonic_ms
+      if rem < 0
+        rem = 0
+      if rem > 500
+        rem = 500
+      if let Some(mp) = dbus.raw_next_message raw (rem as i64)
+        if dbus.raw_msg_type mp == dbus.MSG_SIGNAL and dbus.raw_msg_member mp == "JobRemoved"
+          args = dbus.raw_msg_args mp
+          if args.length >= 4
+            path_v = args[1].as_str ?? ""
+            if path_v == job_path
+              result_s = args[3].as_str ?? ""
+              got = true
+        dbus.raw_msg_unref mp
+      if got
+        break
+    dbus.raw_close raw
+    if not got
+      return Err "$unit is taking long; it carries on in the background"
+    match result_s
+      "done" -> Ok ()
+      "skipped" -> Ok ()
+      "canceled" -> Err "${verb} of ${unit} was cancelled"
+      "timeout" -> Err "${unit} timed out"
+      "dependency" -> Err "${unit} couldn't ${verb}: something it needs failed"
+      _ -> Err "${unit} couldn't ${verb} (${result_s})"
+
+  ## enable / disable unit files (then reload, as systemctl does).
+  pub def enable self unit:String on:bool -> Result[(), String]
+    mut r: Result[json.Json, String] = Ok json.null_val
+    if on
+      r = mgr_call self.conn "EnableUnitFiles" "asbb" ["1", unit, "false", "true"] 10000
+    else
+      r = mgr_call self.conn "DisableUnitFiles" "asb" ["1", unit, "false"] 10000
+    r?
+    _ = (mgr_call self.conn "Reload" "" [] 10000)?
+    Ok ()
+
+  ## freeze / thaw (cgroup freezer).
+  pub def freeze self unit:String on:bool -> Result[(), String]
+    m = if on then "FreezeUnit" else "ThawUnit"
+    _ = (mgr_call self.conn m "s" [unit] 10000)?
+    Ok ()
+
+  ## `systemctl is-active`: active, inactive, activating, failed, ...
+  pub def active_state self unit:String -> String
+    p = self.props unit ["ActiveState"]
+    match p.get "ActiveState"
+      Some(v) -> v.as_str ?? "unknown"
+      None -> "unknown"
+
+  ## Does a unit file by this name exist (`systemctl cat` succeeds)?
+  pub def has_unit_file self unit:String -> bool
+    r = mgr_call self.conn "GetUnitFileState" "s" [unit] 5000
+    r.is_ok
+
+  ## Unit (and Service, ...) properties as JSON, `props` empty = all.
+  pub def props self unit:String props:Array[String] -> Map[String, json.Json]
+    mut out: Dict[String, json.Json] = Dict {}
+    lr = mgr_call self.conn "LoadUnit" "s" [unit] 5000
+    if lr.is_err
+      return out
+    path = match lr.unwrap.as_str
+      Some(s) -> s
+      None -> return out
+    ty = (unit.rsplit ".").next ?? "service"
+    typed = "org.freedesktop.systemd1.${ty[:1].to_upper}${ty[1:]}"
+    for iface in ["org.freedesktop.systemd1.Unit", typed]
+      ar = dbus.properties_get_all self.conn.bus_type DEST path iface 5000
+      if ar.is_err
+        continue
+      all = ar.unwrap
+      for k in all.keys
+        if props.is_empty or props.contains k
+          out[k] = all[k]
+    out
+
+  ## Like `systemctl show -p ...`: each property as text.
+  pub def props_text self unit:String props:Array[String] -> Map[String, json.Json]
+    all = self.props unit props
+    mut out: Dict[String, json.Json] = Dict {}
+    for k in all.keys
+      v = all[k]
+      mut t = ""
+      if let Some(s) = v.as_str
+        t = s
+      elif let Some(b) = v.as_bool
+        t = if b then "yes" else "no"
+      elif v.is_number
+        t = (json.stringify v).trim
+      elif let Some(a) = v.as_array
+        if k.starts_with "Exec" and not a.is_empty
+          struct0 = a[0]
+          argv_opt = (struct0.at 1).as_array
+          if argv_opt.is_some
+            mut parts: Array[String] = []
+            for ar in argv_opt.unwrap
+              if let Some(s) = ar.as_str
+                parts.push s
+            t = parts.join " "
+        else
+          mut parts: Array[String] = []
+          for ar in a
+            if let Some(s) = ar.as_str
+              parts.push s
+          t = parts.join " "
+      else
+        t = json.stringify v
+      out[k] = json.from_str t
+    out
+
+  ## Loaded units matching glob `patterns` (any state): (name, active state).
+  pub def list_units self patterns:Array[String] -> Array[(String, String)]
+    mut words: Array[String] = ["0", "$(patterns.length)"]
+    for p in patterns
+      words.push p
+    r = mgr_call self.conn "ListUnitsByPatterns" "asas" words 5000
+    if r.is_err
+      return []
+    rows = r.unwrap.as_array ?? []
+    mut out: Array[(String, String)] = []
+    for row in rows
+      if let Some(ar) = row.as_array
+        if ar.length >= 4
+          nm = ar[0].as_str ?? ""
+          st = ar[3].as_str ?? ""
+          out.push (nm, st)
+    out
+
+  ## `systemd-run --user --unit NAME --collect -p Description=... -- argv`
+  pub def run_transient self unit:String argv:Array[String] props:Array[(String, json.Json)] -> Result[(), String]
+    Err "StartTransientUnit needs variant marshaling"

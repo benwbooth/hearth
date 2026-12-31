@@ -1,0 +1,53 @@
+## Native /etc/passwd account lookup for Hearth helpers.
+import fs
+import env
+import libc
+
+@derive(Debug)
+pub struct Entry
+  name: String
+  uid: u32
+  gecos: String
+  dir: String
+  shell: String
+
+def _parse_line line:String -> Option[Entry]
+  if line.is_empty or line.starts_with "#"
+    return None
+  parts = line.split ":"
+  if parts.length < 7
+    return None
+  mut uid_v: u32 = 0
+  if let Some(n) = parts[2].parse[i64]
+    if n >= 0
+      uid_v = trunc_u32 n
+  Some Entry { name: parts[0], uid: uid_v, gecos: parts[4], dir: parts[5], shell: parts[6] }
+
+pub def all -> Array[Entry]
+  mut out: Array[Entry] = []
+  mut txt = ""
+  if let Ok(t) = fs.read_to_string "/etc/passwd"
+    txt = t
+  if txt.is_empty
+    p = env.get_env_or "PASSWD_FILE" "/etc/passwd"
+    if let Ok(t2) = fs.read_to_string p
+      txt = t2
+  for ln in txt.split "\n"
+    if let Some(e) = _parse_line ln.trim
+      out.push e
+  out
+
+pub def by_uid uid:u32 -> Option[Entry]
+  for e in all
+    if e.uid == uid
+      return Some e
+  None
+
+pub def by_name name:String -> Option[Entry]
+  for e in all
+    if e.name == name
+      return Some e
+  None
+
+pub def uid -> u32
+  trunc_u32 (libc.getuid)

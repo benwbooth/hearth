@@ -1,0 +1,226 @@
+## Arbitrary-precision unsigned integers (`num_bigint::BigUint`) backed by OpenSSL BIGNUM.
+import libc
+import ffi
+
+pub struct BigUint
+  bytes: Array[u8]
+
+def _strip bs_in:Array[u8] -> Array[u8]
+  mut i: i64 = 0
+  while i < bs_in.length and bs_in[i] == 0
+    i += 1
+  if i >= bs_in.length
+    return [0]
+  bs_in[i:]
+
+def _from_dec s:String -> Result[BigUint, String]
+  mut acc: Array[u8] = [0]
+  for i in 0..s.length
+    b = str_byte_at s i
+    if b < 48 or b > 57
+      return Err "invalid decimal digit"
+    mut carry = b - 48
+    mut j = acc.length - 1
+    while j >= 0
+      v = (acc[j] as i64) * 10 + carry
+      acc[j] = trunc_u8 (v % 256)
+      carry = v / 256
+      j -= 1
+    while carry > 0
+      acc.insert 0 (trunc_u8 (carry % 256))
+      carry = carry / 256
+    acc = _strip acc
+  Ok (BigUint { bytes: acc })
+
+def _from_hex_ascii data:Array[u8] -> Result[BigUint, String]
+  mut acc: Array[u8] = [0]
+  for idx in 0..data.length
+    b = data[idx] as i64
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 65 and b <= 70
+      d = b - 55
+    elif b >= 97 and b <= 102
+      d = b - 87
+    else
+      return Err "invalid hex digit"
+    mut carry = d
+    mut j = acc.length - 1
+    while j >= 0
+      v = (acc[j] as i64) * 16 + carry
+      acc[j] = trunc_u8 (v % 256)
+      carry = v / 256
+      j -= 1
+    while carry > 0
+      acc.insert 0 (trunc_u8 (carry % 256))
+      carry = carry / 256
+    acc = _strip acc
+  Ok (BigUint { bytes: acc })
+
+def _mul_add bytes:Array[u8] mul:i64 add:i64 -> Array[u8]
+  mut acc: Array[u8] = [0]
+  mut add_in = add
+  mut i: i64 = bytes.length - 1
+  while i >= 0
+    v = (bytes[i] as i64) * mul + add_in
+    acc[i] = trunc_u8 (v % 256)
+    add_in = v / 256
+    i -= 1
+  if add_in > 0
+    while add_in > 0
+      acc.insert 0 (trunc_u8 (add_in % 256))
+      add_in = add_in / 256
+  _strip acc
+
+def _add_small bytes:Array[u8] n:i64 -> Array[u8]
+  mut out: Array[u8] = []
+  for b in bytes
+    out.push b
+  mut carry = n
+  mut i = out.length - 1
+  while i >= 0 and carry > 0
+    v = (out[i] as i64) + (carry % 256)
+    out[i] = trunc_u8 (v % 256)
+    carry = (carry / 256) + (v / 256)
+    i -= 1
+  while carry > 0
+    out.insert 0 (trunc_u8 (carry % 256))
+    carry = carry / 256
+  _strip out
+
+def _sub_small bytes:Array[u8] n:i64 -> Array[u8]
+  mut out: Array[u8] = []
+  for b in bytes
+    out.push b
+  mut borrow = n
+  mut i = out.length - 1
+  while i >= 0 and borrow > 0
+    b24 = borrow % 256
+    borrow = borrow / 256
+    cur = out[i] as i64
+    if cur >= b24
+      out[i] = trunc_u8 (cur - b24)
+    else
+      out[i] = trunc_u8 (cur + 256 - b24)
+      borrow += 1
+    i -= 1
+  # borrrow beyond zero is clamped to zero
+  if borrow > 0
+    return [0]
+  _strip out
+
+def _to_i64_small bytes:Array[u8] -> i64
+  mut v: i64 = 0
+  for b in bytes
+    v = v * 256 + (b as i64)
+    if v > 4294967295
+      return -1
+  v
+
+def _libcrypto -> i64
+  mut h: i64 = 0
+  unsafe
+    h = ffi.dlopen "libcrypto.so.3"
+    if h == 0
+      h = ffi.dlopen "libcrypto.so"
+  h
+
+impl BigUint
+  pub def parse_bytes data:Array[u8] radix:i64 -> Result[BigUint, String]
+    mut trimmed: Array[u8] = []
+    for b in data
+      if b != 32 and b != 9 and b != 10 and b != 13
+        trimmed.push b
+    if trimmed.is_empty
+      return Err "empty number"
+    if radix == 16
+      return _from_hex_ascii trimmed
+    if radix == 10
+      return _from_dec (libc.bytes_to_string trimmed)
+    Err "unsupported radix $radix"
+
+  pub def from_bytes_be data:Array[u8] -> BigUint
+    BigUint { bytes: _strip data }
+
+  pub def r_from n:i64 -> BigUint
+    if n <= 0
+      return BigUint { bytes: [0] }
+    mut v = n
+    mut out: Array[u8] = []
+    while v > 0
+      out.insert 0 (trunc_u8 (v % 256))
+      v = v / 256
+    BigUint { bytes: out }
+
+  pub def to_bytes_be self -> Array[u8]
+    mut out: Array[u8] = []
+    for b in self.bytes
+      out.push b
+    out
+
+  pub def to_u64 self -> u64
+    mut v: i64 = 0
+    for b in self.bytes
+      v = v * 256 + (b as i64)
+    trunc_u64 v
+
+  pub def modpow self exp:BigUint mod:BigUint -> BigUint
+    lib = _libcrypto
+    if lib == 0
+      return BigUint { bytes: [0] }
+    mut res_bytes: Array[u8] = [0]
+    unsafe
+      fn_bn_new = ffi.dlsym lib "BN_new"
+      fn_bn_bin2bn = ffi.dlsym lib "BN_bin2bn"
+      fn_bn_mod_exp = ffi.dlsym lib "BN_mod_exp"
+      fn_bn_bn2bin = ffi.dlsym lib "BN_bn2bin"
+      fn_bn_num_bits = ffi.dlsym lib "BN_num_bits"
+      fn_bn_free = ffi.dlsym lib "BN_free"
+      fn_bn_ctx_new = ffi.dlsym lib "BN_CTX_new"
+      fn_bn_ctx_free = ffi.dlsym lib "BN_CTX_free"
+      if fn_bn_new != 0 and fn_bn_bin2bn != 0 and fn_bn_mod_exp != 0 and fn_bn_bn2bin != 0 and fn_bn_free != 0
+        r = ffi.call0 fn_bn_new
+        ctx = if fn_bn_ctx_new != 0 then ffi.call0 fn_bn_ctx_new else 0
+        bp = libc.bytes_to_ptr self.bytes
+        ep = libc.bytes_to_ptr exp.bytes
+        mp = libc.bytes_to_ptr mod.bytes
+        bbn = ffi.call3 fn_bn_bin2bn bp self.bytes.length 0
+        ebn = ffi.call3 fn_bn_bin2bn ep exp.bytes.length 0
+        mbn = ffi.call3 fn_bn_bin2bn mp mod.bytes.length 0
+        rc = ffi.call5 fn_bn_mod_exp r bbn ebn mbn ctx 0
+        if rc != 0 and fn_bn_num_bits != 0
+          bits = ffi.call1 fn_bn_num_bits r
+          mut nbytes = (bits + 7) / 8
+          if nbytes <= 0
+            nbytes = 1
+          ob = ffi.alloc nbytes
+          if ob != 0
+            ffi.call2 fn_bn_bn2bin r ob
+            res_bytes = libc.ptr_to_bytes ob nbytes
+            ffi.free ob
+        ffi.free bp
+        ffi.free ep
+        ffi.free mp
+        ffi.call1 fn_bn_free bbn
+        ffi.call1 fn_bn_free ebn
+        ffi.call1 fn_bn_free mbn
+        ffi.call1 fn_bn_free r
+        if ctx != 0 and fn_bn_ctx_free != 0
+          ffi.call1 fn_bn_ctx_free ctx
+    BigUint { bytes: _strip res_bytes }
+
+  pub def mod_sub_small self n:i64 -> BigUint
+    BigUint { bytes: _sub_small self.bytes n }
+
+  pub def add_small self n:i64 -> BigUint
+    BigUint { bytes: _add_small self.bytes n }
+
+  pub def mod_small self n:i64 -> i64
+    mut rem: i64 = 0
+    for b in self.bytes
+      rem = ((rem * 256) + (b as i64)) % n
+    rem
+
+  pub def is_zero self -> bool
+    self.bytes.length == 1 and self.bytes[0] == 0

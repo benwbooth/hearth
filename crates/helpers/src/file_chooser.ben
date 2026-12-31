@@ -1,0 +1,339 @@
+## hearth-file-chooser: ask the desktop's file chooser through the XDG portal.
+import string
+import json
+import fs
+import path
+import libc
+import crypto
+import dbus
+import hearth_common.bus as bus
+from hearth_common import emit
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper then "0123456789ABCDEF" else "0123456789abcdef"
+  mut out = ""
+  mut u = val
+  if u == 0
+    out = "0"
+  while u != 0
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = u >> 4
+  while out.length < width
+    out = "0$out"
+  out
+
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+const USAGE: String = "usage: hearth-file-chooser [-h] [--title TITLE] [--name NAME] [--folder FOLDER] [--filter FILTER] {save,open}"
+
+@derive(Debug, Default, Eq)
+struct Args
+  mode: String
+  title: String
+  name: String
+  folder: String
+  filters: Array[String]
+
+impl Args
+  pub def default -> Args
+    Args
+      mode: ""
+      title: ""
+      name: ""
+      folder: ""
+      filters: []
+  pub def default_val -> Args = Args.default
+
+def parse_args argv:Array[String] -> Result[Args, String]
+  mut a = Args.default_val
+  mut mode: Option[String] = None
+  names = ["--title", "--name", "--folder", "--filter"]
+  mut i = 0
+  while i < argv.length
+    arg = argv[i]
+    if arg.starts_with "--" and arg.length > 2
+      eq = str_index_of arg "="
+      mut key = arg
+      mut inline: Option[String] = None
+      if eq >= 0
+        key = arg[0:eq]
+        inline = Some arg[(eq + 1):]
+      mut hits: Array[String] = []
+      for n in names
+        if n == key or n.starts_with key
+          hits.push n
+      mut opt = ""
+      if hits.length == 1
+        opt = hits[0]
+      elif names.contains key
+        opt = key
+      elif hits.is_empty
+        return Err "unrecognized arguments: $arg"
+      else
+        return Err "ambiguous option: $key could match ${hits.join ", "}"
+      mut val = ""
+      if inline.is_some
+        val = inline.unwrap
+      else
+        i += 1
+        if i >= argv.length
+          return Err "argument $opt: expected one argument"
+        cand = argv[i]
+        if cand.starts_with "-" and cand.length > 1
+          return Err "argument $opt: expected one argument"
+        val = cand
+      if opt == "--title"
+        a.title = val
+      elif opt == "--name"
+        a.name = val
+      elif opt == "--folder"
+        a.folder = val
+      else
+        a.filters.push val
+    elif mode.is_none and arg != "--"
+      if arg != "save" and arg != "open"
+        return Err "argument mode: invalid choice: '$arg' (choose from 'save', 'open')"
+      mode = Some arg
+    elif arg != "--"
+      return Err "unrecognized arguments: $arg"
+    i += 1
+  if mode.is_none
+    return Err "the following arguments are required: mode"
+  a.mode = mode.unwrap
+  Ok a
+
+## "Label:*.ext;*.ext2" -> (label, ["*.ext", "*.ext2"]); None without patterns.
+def parse_filter f:String -> Option[(String, Array[String])]
+  idx = str_index_of f ":"
+  mut label = f
+  mut pats = ""
+  if idx >= 0
+    label = f[0:idx]
+    pats = f[(idx + 1):]
+  mut globs: Array[String] = []
+  for p in pats.split ";"
+    t = p.trim
+    if not t.is_empty
+      globs.push t
+  if globs.is_empty
+    return None
+  Some (label, globs)
+
+def result code:i64 results:Dict[String, json.Json] -> json.Json
+  mut uris: Array[String] = []
+  if let Some(u) = results.get "uris"
+    if let Some(arr) = u.as_array
+      for item in arr
+        if let Some(s) = item.as_str
+          uris.push s
+  if code != 0 or uris.is_empty
+    return json.empty_obj (Dict { "cancelled": true })
+  mut out: Dict[String, json.Json] = Dict { "path": json.empty_obj (uri_path uris[0]) }
+  if let Some(cf) = results.get "current_filter"
+    if let Some(arr) = cf.as_array
+      if arr.length >= 1
+        if let Some(label) = arr[0].as_str
+          out["filter"] = json.empty_obj label
+  json.empty_obj out
+
+## Python's `unquote(urlparse(uri).path)`.
+def uri_path uri:String -> String
+  mut rest = uri
+  colon = str_index_of uri ":"
+  if colon > 0
+    mut scheme_ok = true
+    mut i = 0
+    while i < colon
+      b = str_byte_at uri i
+      if not ((b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 43 or b == 45 or b == 46)
+        scheme_ok = false
+        break
+      i += 1
+    if scheme_ok
+      rest = uri[(colon + 1):]
+  if rest.starts_with "//"
+    r = rest[2:]
+    slash = str_index_of r "/"
+    if slash >= 0
+      rest = r[slash:]
+    else
+      rest = ""
+  mut end = rest.length
+  for ch in ["?", "#"]
+    p = str_index_of rest ch
+    if p >= 0 and p < end
+      end = p
+  percent_decode rest[0:end]
+
+def percent_decode s:String -> String
+  mut out: Array[u8] = []
+  mut i = 0
+  while i < s.length
+    b = str_byte_at s i
+    if b == 37 and i + 2 < s.length
+      hex = s[(i + 1):(i + 3)]
+      match _ben_from_str_radix_u8 hex 16
+        Ok(n) ->
+          out.push n
+          i += 3
+          continue
+        Err(_) -> ()
+    out.push (trunc_u8 b)
+    i += 1
+  libc.bytes_to_string out
+
+def token -> String
+  bytes = (crypto.random_bytes 6) ?? [0, 0, 0, 0, 0, 0]
+  mut hex = ""
+  for b in bytes
+    hex += _ben_fmt_hex (b as i64) 2 false
+  "hearth$hex"
+
+pub def main args:Array[String] -> Result[i32, String]
+  a = match parse_args args[1:]
+    Ok(v) -> v
+    Err(e) ->
+      eprint "$USAGE\nhearth-file-chooser: error: $e"
+      return Ok 2
+  conn = bus.session?
+  tok = token
+  sender = ((conn.unique_name.map (fn (n:String) = n[1:].replace "." "_")) ?? "")
+  handle = "/org/freedesktop/portal/desktop/request/$sender/$tok"
+  rule = "type='signal',interface='org.freedesktop.portal.Request',member='Response',path='$handle'"
+  if not (dbus.add_match conn.bus_type rule)
+    emit (json.empty_obj (Dict { "error": "cannot subscribe to portal response" }))
+    return Ok 1
+  method = if a.mode == "save" then "SaveFile" else "OpenFile"
+  mut msg = dbus.new_method_call "org.freedesktop.portal.Desktop" "/org/freedesktop/portal/desktop" "org.freedesktop.portal.FileChooser" method
+  mut it = dbus.iter_init_append msg
+  _ = it.append_string ""
+  _ = it.append_string a.title
+  mut opts = it.open_container dbus.TYPE_ARRAY "{sv}" true
+  # handle_token
+  mut e1 = opts.open_container dbus.TYPE_DICT_ENTRY "" false
+  _ = e1.append_string "handle_token"
+  mut v1 = e1.open_container dbus.TYPE_VARIANT "s" true
+  _ = v1.append_string tok
+  _ = e1.close_container v1
+  _ = opts.close_container e1
+  # modal
+  mut e2 = opts.open_container dbus.TYPE_DICT_ENTRY "" false
+  _ = e2.append_string "modal"
+  mut v2 = e2.open_container dbus.TYPE_VARIANT "b" true
+  _ = v2.append_bool true
+  _ = e2.close_container v2
+  _ = opts.close_container e2
+  mut parsed: Array[(String, Array[String])] = []
+  for f in a.filters
+    if let Some(pf) = parse_filter f
+      parsed.push pf
+  if not parsed.is_empty
+    first_label = parsed[0].0
+    first_globs = parsed[0].1
+    # current_filter: variant (s a(us))
+    mut e3 = opts.open_container dbus.TYPE_DICT_ENTRY "" false
+    _ = e3.append_string "current_filter"
+    mut v3 = e3.open_container dbus.TYPE_VARIANT "(sa(us))" true
+    mut s3 = v3.open_container dbus.TYPE_STRUCT "" false
+    _ = s3.append_string first_label
+    mut inner3 = s3.open_container dbus.TYPE_ARRAY "(us)" true
+    for g in first_globs
+      mut pair3 = inner3.open_container dbus.TYPE_STRUCT "" false
+      _ = pair3.append_u32 0
+      _ = pair3.append_string g
+      _ = inner3.close_container pair3
+    _ = s3.close_container inner3
+    _ = v3.close_container s3
+    _ = e3.close_container v3
+    _ = opts.close_container e3
+    # filters: variant a(sa(us))
+    mut e4 = opts.open_container dbus.TYPE_DICT_ENTRY "" false
+    _ = e4.append_string "filters"
+    mut v4 = e4.open_container dbus.TYPE_VARIANT "a(sa(us))" true
+    mut arr4 = v4.open_container dbus.TYPE_ARRAY "(sa(us))" true
+    for pf in parsed
+      mut item4 = arr4.open_container dbus.TYPE_STRUCT "" false
+      _ = item4.append_string pf.0
+      mut inner4 = item4.open_container dbus.TYPE_ARRAY "(us)" true
+      for g in pf.1
+        mut pair4 = inner4.open_container dbus.TYPE_STRUCT "" false
+        _ = pair4.append_u32 0
+        _ = pair4.append_string g
+        _ = inner4.close_container pair4
+      _ = item4.close_container inner4
+      _ = arr4.close_container item4
+    _ = v4.close_container arr4
+    _ = e4.close_container v4
+    _ = opts.close_container e4
+  if not a.folder.is_empty and (Path a.folder).is_dir
+    mut e5 = opts.open_container dbus.TYPE_DICT_ENTRY "" false
+    _ = e5.append_string "current_folder"
+    mut v5 = e5.open_container dbus.TYPE_VARIANT "ay" true
+    mut arr5 = v5.open_container dbus.TYPE_ARRAY "y" true
+    for b in a.folder.bytes
+      _ = arr5.append_u8 (b as i64)
+    _ = arr5.append_u8 0
+    _ = v5.close_container arr5
+    _ = e5.close_container v5
+    _ = opts.close_container e5
+  if a.mode == "save" and not a.name.is_empty
+    mut e6 = opts.open_container dbus.TYPE_DICT_ENTRY "" false
+    _ = e6.append_string "current_name"
+    mut v6 = e6.open_container dbus.TYPE_VARIANT "s" true
+    _ = v6.append_string a.name
+    _ = e6.close_container v6
+    _ = opts.close_container e6
+  _ = it.close_container opts
+  it.free
+  call_res = dbus.call_constructed_json 0 msg 30000
+  if call_res.is_err
+    emit (json.empty_obj (Dict { "error": error_text call_res.unwrap_err }))
+    return Ok 1
+  mut out = json.empty_obj (Dict { "cancelled": true })
+  mut done = false
+  while not done
+    match dbus.poll_signal conn.bus_type 1000
+      Some(sig) ->
+        if sig.member == "Response" and sig.path == handle and sig.json_args.length >= 2
+          code = sig.json_args[0].as_i64 ?? 0
+          mut results: Dict[String, json.Json] = Dict {}
+          if let Some(d) = sig.json_args[1].as_object
+            results = d
+          out = result code results
+          done = true
+      None -> ()
+  emit out
+  Ok 0
+
+def error_text e:String -> String
+  if e.contains ": "
+    parts = e.split ": "
+    return "${parts[0]}: ${parts[1]}"
+  if e.contains "dbus reply error: "
+    return e[(18):]
+  e

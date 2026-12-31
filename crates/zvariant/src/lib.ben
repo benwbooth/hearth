@@ -1,0 +1,220 @@
+## D-Bus value compatibility layer (`zvariant` API subset) with real conversions to JSON.
+import json
+import libc
+
+pub const LE: i64 = 0
+pub const BE: i64 = 1
+
+pub enum Value
+  Bool(bool)
+  U8(u8)
+  I16(i16)
+  U16(u16)
+  I32(i32)
+  U32(u32)
+  I64(i64)
+  U64(u64)
+  F64(f64)
+  Str(String)
+  ObjectPath(String)
+  Signature(String)
+  Structure(Array[Value])
+  Array(Array)
+  Dict(DictVal)
+  Value(Value)
+  Other(String)
+
+impl Value
+  pub def r_from v:String -> Value
+    Value.Str v
+  pub def from_bool v:bool -> Value
+    Value.Bool v
+  pub def from_i32 v:i64 -> Value
+    Value.I32 (trunc_i32 v)
+  pub def from_i64 v:i64 -> Value
+    Value.I64 v
+  pub def from_u32 v:i64 -> Value
+    Value.U32 (trunc_u32 v)
+  pub def from_f64 v:f64 -> Value
+    Value.F64 v
+
+  pub def try_from v:Value -> Result[Value, String]
+    Ok v
+
+  pub def from_string s:String -> Value = Value.Str s
+
+  pub def try_to_owned self -> Result[Value, String]
+    Ok self
+
+  pub def try_clone self -> Result[Value, String]
+    Ok self
+
+  pub def to_json self -> json.Json
+    match self
+      Value.Bool(b) -> json.from_bool b
+      Value.U8(n) -> json.from_i64 (n as i64)
+      Value.I16(n) -> json.from_i64 (n as i64)
+      Value.U16(n) -> json.from_i64 (n as i64)
+      Value.I32(n) -> json.from_i64 (n as i64)
+      Value.U32(n) -> json.from_i64 (n as i64)
+      Value.I64(n) -> json.from_i64 (n as i64)
+      Value.U64(n) -> json.from_i64 (trunc_i64 n)
+      Value.F64(n) -> json.from_f64 n
+      Value.Str(s) -> json.from_str s
+      Value.ObjectPath(s) -> json.from_str s
+      Value.Signature(s) -> json.from_str s
+      Value.Structure(items) ->
+        mut arr: Array[json.Json] = []
+        for it in items
+          arr.push (it.to_json)
+        json.from_array arr
+      Value.Array(items) ->
+        mut arr: Array[json.Json] = []
+        for it in items.inner
+          arr.push (it.to_json)
+        json.from_array arr
+      Value.Dict(d) ->
+        json.from_str d.sig
+      Value.Value(inner) -> inner.to_json
+      Value.Other(s) -> json.from_str s
+
+  pub def as_str self -> Option[String]
+    match self
+      Value.Str(s) -> Some s
+      Value.ObjectPath(s) -> Some s
+      Value.Signature(s) -> Some s
+      _ -> None
+
+  pub def as_bool self -> Option[bool]
+    match self
+      Value.Bool(b) -> Some b
+      _ -> None
+
+  pub def signature self -> String
+    match self
+      Value.Bool(_) -> "b"
+      Value.U8(_) -> "y"
+      Value.I16(_) -> "n"
+      Value.U16(_) -> "q"
+      Value.I32(_) -> "i"
+      Value.U32(_) -> "u"
+      Value.I64(_) -> "x"
+      Value.U64(_) -> "t"
+      Value.F64(_) -> "d"
+      Value.Str(_) -> "s"
+      Value.ObjectPath(_) -> "o"
+      Value.Signature(_) -> "g"
+      Value.Structure(items) ->
+        mut sigs = ""
+        for it in items
+          sigs += it.signature
+        "($sigs)"
+      Value.Array(a) -> "a${a.sig}"
+      Value.Dict(d) -> d.sig
+      Value.Value(_) -> "v"
+      Value.Other(_) -> "s"
+
+  pub def to_string self -> String
+    match self
+      Value.Str(s) -> s
+      Value.ObjectPath(s) -> s
+      Value.Signature(s) -> s
+      Value.Bool(b) -> if b then "true" else "false"
+      Value.I32(n) -> "$n"
+      Value.U32(n) -> "$n"
+      Value.I64(n) -> "$n"
+      Value.U64(n) -> "$n"
+      Value.F64(n) -> "$n"
+      Value.Value(inner) -> inner.to_string
+      Value.Other(s) -> s
+      _ -> (json.stringify (self.to_json))
+
+pub struct ObjectPath
+  raw: String
+
+impl ObjectPath
+  pub def try_from path:String -> Result[ObjectPath, String]
+    if path.is_empty or not path.starts_with "/"
+      return Err "invalid object path: $path"
+    Ok (ObjectPath { raw: path })
+  pub def signature self -> String = "o"
+
+  pub def to_string self -> String = self.raw
+  pub def as_str self -> String = self.raw
+
+pub struct OwnedObjectPath
+  raw: String
+
+impl OwnedObjectPath
+  pub def try_from path:String -> Result[OwnedObjectPath, String]
+    if path.is_empty or not path.starts_with "/"
+      return Err "invalid object path: $path"
+    Ok (OwnedObjectPath { raw: path })
+  pub def signature self -> String = "o"
+
+  pub def to_string self -> String = self.raw
+  pub def as_str self -> String = self.raw
+
+pub struct Signature
+  raw: String
+
+impl Signature
+  pub def try_from sig:String -> Result[Signature, String]
+    if sig.is_empty
+      return Err "empty signature"
+    Ok (Signature { raw: sig })
+  pub def signature self -> String = "g"
+
+  pub def to_string self -> String = self.raw
+
+pub struct Structure
+  fields: Array[Value] = []
+
+impl Structure
+  pub def try_from v:Value -> Result[Structure, String]
+    match v
+      Value.Structure(fs) -> Ok (Structure { fields: fs })
+      _ -> Err "not a structure"
+
+pub type OwnedValue = Value
+pub type Dict = DictVal
+
+pub struct Array
+  sig: String
+  items: Array[Value] = []
+
+impl Array
+  pub def new sig:Signature -> Result[Array, String]
+    Ok (Array { sig: sig.raw, items: [] })
+  pub def append inout self v:Value -> Result[(), String]
+    self.items.push v
+    Ok ()
+  pub def inner self -> Array[Value] = self.items
+  pub def is_empty self -> bool = self.items.is_empty
+  pub def signature self -> String = self.sig
+
+pub struct DictVal
+  sig: String
+  pairs: Array[(Value, Value)] = []
+
+impl DictVal
+  pub def new key_sig:Signature val_sig:Signature -> Result[DictVal, String]
+    Ok (DictVal { sig: "a{${key_sig.raw}${val_sig.raw}}", pairs: [] })
+  pub def append inout self k:Value v:Value -> Result[(), String]
+    self.pairs.push (k, v)
+    Ok ()
+  pub def inner self -> Array[(Value, Value)] = self.pairs
+  pub def signature self -> String = self.sig
+  pub def entries self -> Array[(Value, Value)] = self.pairs
+
+
+pub def new_array sig:Signature -> Array
+  Array { sig: sig.raw, items: [] }
+
+pub def new_dict key_sig:Signature val_sig:Signature -> DictVal
+  DictVal { sig: "a{${key_sig.raw}${val_sig.raw}}", pairs: [] }
+
+
+pub def make_array items:Array[Value] -> Value
+  sig = if items.is_empty then "s" else items[0].signature
+  Value.Array (Array { sig: sig, items: items })

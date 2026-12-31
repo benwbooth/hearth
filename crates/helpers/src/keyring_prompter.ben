@@ -1,0 +1,627 @@
+## Auto-ported from keyring_prompter.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import path
+import libc
+import sync
+import process
+import encoding
+import dbus
+import hearth_common.bus as bus
+import hkdf
+import cbc
+import zbus.names
+import zbus.blocking
+import zbus
+import zbus.fdo
+from hearth_common import json
+from hearth_common import Value
+from num_bigint import BigUint
+from dbus import ZbusConn as Connection
+from dbus import serve_at, build, request_name_with_flags, RequestNameFlags, RequestNameReply
+
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_getrandom_fill inout buf:Array[u8] -> Result[(), String]
+  fd = libc.open "/dev/urandom" libc.O_RDONLY 0
+  if fd < 0
+    return Err "urandom open failed"
+  got = libc.read_bytes fd buf.length
+  _ = libc.close fd
+  mut i: i64 = 0
+  while i < buf.length and i < got.length
+    buf[i] = got[i]
+    i += 1
+  Ok ()
+type Args[P] = (P, String, Dict[String, json.Json], String)
+
+type OwnedObjectPath = String
+const BUS_NAME: String = "org.gnome.keyring.SystemPrompter"
+const PROMPTER_PATH: String = "/org/gnome/keyring/Prompter"
+const PROMPTER_IFACE: String = "org.gnome.keyring.internal.Prompter"
+const CALLBACK_IFACE: String = "org.gnome.keyring.internal.Prompter.Callback"
+const DH_PRIME_HEX: String = "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74" + "020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437" + "4FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED" + "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF05" + "98DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB" + "9ED529077096966D670C354E4ABC9804F1746C08CA237327FFFFFFFFFFFFFFFF"
+const DH_BYTES: i64 = 192
+const PROTOCOL: String = "[sx-aes-1]\n"
+const INTROSPECT: String = "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n\"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n<node>\n  <interface name=\"org.gnome.keyring.internal.Prompter\">\n    <method name=\"BeginPrompting\"><arg name=\"callback\" type=\"o\" direction=\"in\"/></method>\n    <method name=\"PerformPrompt\">\n      <arg name=\"callback\" type=\"o\" direction=\"in\"/><arg name=\"type\" type=\"s\" direction=\"in\"/>\n      <arg name=\"properties\" type=\"a{sv}\" direction=\"in\"/><arg name=\"exchange\" type=\"s\" direction=\"in\"/>\n    </method>\n    <method name=\"StopPrompting\"><arg name=\"callback\" type=\"o\" direction=\"in\"/></method>\n  </interface>\n  <interface name=\"org.freedesktop.DBus.Introspectable\">\n    <method name=\"Introspect\"><arg name=\"data\" type=\"s\" direction=\"out\"/></method>\n  </interface>\n</node>\n"
+def log msg:String -> ()
+  eprint "hearth-keyring-prompter: $msg"
+
+def dh_prime -> BigUint
+  (BigUint.parse_bytes DH_PRIME_HEX.bytes 16).expect "prime"
+
+## Python's `n.to_bytes(max(1, len), "big")`: no leading zeros, at least one byte.
+def to_bytes n:BigUint -> Array[u8]
+  n.to_bytes_be
+
+def b64 -> encoding.Base64Engine
+  encoding.STANDARD
+
+## Python's `base64.b64decode`: characters outside the alphabet are skipped.
+def b64decode s:String -> Option[Array[u8]]
+  call_res = (_ben_utf8_chars s).filter fn (c:String)
+    ch = c
+    ((((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 48) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 57)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 65) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 90)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 97) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 122))) or ((c == "+") or (c == "/") or (c == "="))
+  clean: String = call_res.string.join ""
+  (b64.decode clean).ok
+
+def parse_exchange text:String -> Dict[String, Array[u8]]
+  mut out = Dict {}
+  text_2 = text
+  prefix_str = PROTOCOL
+  let Some(mut rest) = if (text_2.starts_with prefix_str) == true then Some text_2[prefix_str.length:] else None else
+    return out
+  for line in rest.split "\n"
+    split_src = line
+    delim = "="
+    split_idx = str_index_of split_src delim
+    if let Some((mut key, mut value)) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+      if value.is_empty
+        continue
+      if let Some(v) = b64decode value.trim
+        out.insert key.trim v
+  out
+
+def build_exchange fields:Array[(String, Array[u8])] -> String
+  lines: Array[String] = fields.map (fn ((a, b)) = "${a}=${b64.encode b}")
+  formatted = lines.join "\n"
+  "$PROTOCOL$formatted"
+
+## The AES key both sides derive: HKDF-SHA256 (no salt, no info) of the shared
+## secret padded to the group's size.
+def derive_key private:BigUint peer_public:Array[u8] -> Array[u8]
+  shared = (BigUint.from_bytes_be peer_public).modpow private dh_prime
+  mut bytes = shared.to_bytes_be
+  if bytes.length < DH_BYTES
+    mut padded = [0; DH_BYTES - bytes.length]
+    padded.extend bytes
+    bytes = padded
+  mut key = [0; 16]
+  ((hkdf.Hkdf.new None bytes).expand [] key).expect "16 bytes"
+  key
+
+def encrypt key:Array[u8] iv:Array[u8] data:Array[u8] -> Array[u8]
+  (cbc.Encryptor.new key iv).encrypt_padded_vec_mut data
+
+def random_bytes n:i64 -> Array[u8]
+  mut b = [0; n]
+  (_ben_getrandom_fill b).expect "random bytes"
+  b
+
+struct Prompt
+  id: u64
+  sender: String
+  callback: String
+  private: BigUint
+  public: BigUint
+  aes_key: Option[Array[u8]]
+  kind: String
+  choice: bool
+
+impl Prompt
+  def new id:u64 sender:String callback:String -> Prompt
+    prime = dh_prime
+    private = (((BigUint.from_bytes_be (random_bytes 192)).mod_sub_small 2).add_small 1)
+    public = (BigUint.r_from 2).modpow private prime
+    Prompt { id: id, sender: sender, callback: callback, private: private, public: public, aes_key: None, kind: "password", choice: false }
+
+  def our_exchange self secret:Option[Array[u8]] -> String
+    self.our_exchange_iv secret (random_bytes 16)
+
+  def our_exchange_iv self secret:Option[Array[u8]] iv:Array[u8] -> String
+    mut fields = [("public", to_bytes self.public)]
+    if let (Some(mut secret), Some(mut key)) = (secret, self.aes_key)
+      fields.push ("secret", encrypt key iv secret)
+      fields.push ("iv", iv.to_vec)
+    build_exchange fields
+
+  def take_exchange inout self text:String -> ()
+    match (parse_exchange text).get "public"
+      Some(mut peer) if not peer.is_empty -> self.aes_key = Some (derive_key self.private peer)
+      _ -> ()
+  ## What PromptReady carries for an answer: (reply, properties, exchange).
+  def answer self accept:bool password:Option[String] choice:bool -> (String, bool, String)
+    if not accept
+      ("no", choice, self.our_exchange None)
+    elif self.kind == "password"
+      ("yes", choice, self.our_exchange (Some (password ?? "").bytes))
+    else
+      ("yes", choice, self.our_exchange None)
+
+
+@derive(Default)
+struct State
+  next_id: u64
+  prompts: Dict[(String, String), Prompt]
+  by_id: Dict[u64, (String, String)]
+  watched: Set[String]
+
+impl State
+  pub def default -> State
+    State
+      next_id: 0
+      prompts: Dict {}
+      by_id: Dict {}
+      watched: Set {}
+  pub def default_val -> State = State.default
+
+struct Prompter
+  raw: i64
+  state: Mutex[State]
+  out: Mutex[()]
+
+type Shared = Prompter
+## One JSON line to the shell; false when stdout is gone.
+def emit_line p:Prompter v:json.Json -> bool
+  mtx = p.out
+  mut g = mtx.raw_lock
+  mut out = fs.stdout
+  ok = ((out.write_str ("$v" + "\n")).and_then (fn (_) = out.flush)).is_ok
+  mtx.raw_store g
+  mtx.unlock
+  ok
+
+def emit p:Prompter v:json.Json -> ()
+  if not (emit_line p v)
+    shutdown p
+
+def send_ready raw:i64 sender:String callback:String reply:String choice:Option[bool] exchange:String -> Result[(), String]
+  mut msg = dbus.new_method_call sender callback CALLBACK_IFACE "PromptReady"
+  mut it = dbus.iter_init_append msg
+  _ = it.append_string reply
+  mut arr = it.open_container dbus.TYPE_ARRAY "{sv}" true
+  if let Some(c) = choice
+    mut entry = arr.open_container dbus.TYPE_DICT_ENTRY "" false
+    _ = entry.append_string "choice-chosen"
+    mut outer = entry.open_container dbus.TYPE_VARIANT "v" true
+    mut inner = outer.open_container dbus.TYPE_VARIANT "b" true
+    _ = inner.append_bool c
+    _ = outer.close_container inner
+    _ = entry.close_container outer
+    _ = arr.close_container entry
+  _ = it.close_container arr
+  _ = it.append_string exchange
+  it.free
+  ok = dbus.raw_send_and_unref raw msg
+  if not ok
+    return Err "send failed"
+  Ok ()
+
+## The keyring's callback, without waiting for it in the caller's thread.
+def ready p:Prompter sender:String callback:String reply:String choice:Option[bool] exchange:String -> ()
+  raw = p.raw
+  task = fn ()
+    match send_ready raw sender callback reply choice exchange
+      Ok(_) -> ()
+      Err(e) -> log "PromptReady failed: $e"
+    ()
+  spawn task
+
+## The keyring is done with a prompt (or it was replaced).
+def done p:Prompter key:(String, String) -> ()
+  mut removed: Option[Prompt] = None
+  mtx = p.state
+  mut st = mtx.raw_lock
+  if let Some(pr) = st.prompts.get key
+    removed = Some pr
+    _ = st.prompts.remove key
+    _ = st.by_id.remove pr.id
+  mtx.raw_store st
+  mtx.unlock
+  if let Some(pr) = removed
+    emit p (json.empty_obj (Dict { "id": pr.id, "type": "close" }))
+    _ = dbus.raw_send_call p.raw pr.sender pr.callback CALLBACK_IFACE "PromptDone" []
+
+def answer p:Prompter key:(String, String) accept:bool password:Option[String] choice:bool -> ()
+  mut sender = ""
+  mut callback = ""
+  mut reply = ""
+  mut exchange = ""
+  mut choice_opt: Option[bool] = None
+  mut found = false
+  mtx = p.state
+  mut st = mtx.raw_lock
+  if let Some(pr) = st.prompts.get key
+    found = true
+    sender = pr.sender
+    callback = pr.callback
+    (r, c, e) = pr.answer accept password choice
+    reply = r
+    exchange = e
+    if pr.choice
+      choice_opt = Some c
+  mtx.raw_store st
+  mtx.unlock
+  if found
+    ready p sender callback reply choice_opt exchange
+
+## Python truthiness of a JSON value.
+def truthy v:json.Json -> bool
+  if v.is_null
+    return false
+  if let Some(b) = v.as_bool
+    return b
+  if let Some(s) = v.as_str
+    return not s.is_empty
+  if let Some(i) = v.as_i64
+    return i != 0
+  if let Some(f) = v.as_f64
+    return f != 0.0
+  if let Some(arr) = v.as_array
+    return not arr.is_empty
+  if let Some(obj) = v.as_object
+    return not obj.keys.is_empty
+  true
+
+## The JSON line for a prompt.
+def prompt_json id:u64 kind:String props:Dict[String, json.Json] sudo_pid:i64 -> json.Json
+  mut title = ""
+  if let Some(v) = props.get "title"
+    title = v.as_str ?? "$v"
+  mut message = ""
+  if let Some(v) = props.get "message"
+    message = v.as_str ?? "$v"
+  mut description = ""
+  if let Some(v) = props.get "description"
+    description = v.as_str ?? "$v"
+  mut warning = ""
+  if let Some(v) = props.get "warning"
+    warning = v.as_str ?? "$v"
+  mut password_new = false
+  if let Some(v) = props.get "password-new"
+    password_new = truthy v
+  mut choice_label = ""
+  if let Some(v) = props.get "choice-label"
+    choice_label = v.as_str ?? "$v"
+  mut choice_chosen = false
+  if let Some(v) = props.get "choice-chosen"
+    choice_chosen = truthy v
+  mut kind_s = ""
+  if let Some(v) = props.get "x-hearth-kind"
+    kind_s = v.as_str ?? "$v"
+  mut continue_label = ""
+  if let Some(v) = props.get "continue-label"
+    continue_label = v.as_str ?? "$v"
+  mut cancel_label = ""
+  if let Some(v) = props.get "cancel-label"
+    cancel_label = v.as_str ?? "$v"
+  json.empty_obj (Dict { "id": id, "type": kind, "title": title, "message": message, "description": description, "warning": warning, "passwordNew": password_new, "choiceLabel": choice_label, "choiceChosen": choice_chosen, "kind": kind_s, "sudoPid": sudo_pid, "continueLabel": continue_label, "cancelLabel": cancel_label })
+
+## Python's int() of a JSON value.
+def py_int v:json.Json -> Option[i64]
+  if let Some(b) = v.as_bool
+    return Some (if b then 1 else 0)
+  if let Some(i) = v.as_i64
+    return Some i
+  if let Some(f) = v.as_f64
+    return Some (trunc_i64 f)
+  if let Some(s) = v.as_str
+    return s.trim.replace "_" "" .parse[i64]
+  None
+
+## The parent pid in /proc/PID/stat's text.
+def stat_ppid stat:String -> Option[i64]
+  rp = str_rfind stat ")"
+  if rp < 0
+    return None
+  parts = stat[(rp + 1):].split_whitespace
+  if parts.length < 2
+    return None
+  parts[1].parse[i64]
+
+## The sudo pid hearth-askpass names, only when it is true.
+def sudo_parent p:Prompter sender:String claimed:json.Json -> i64
+  pid_opt = py_int claimed
+  if pid_opt.is_none
+    return 0
+  pid = pid_opt.unwrap
+  mut dbus_pid: i64 = 0
+  match dbus.raw_call_json p.raw "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "GetConnectionUnixProcessID" [json.empty_obj sender] 3000
+    Ok(v) ->
+      if let Some(n) = v.as_i64
+        dbus_pid = n
+      elif let Some(f) = v.as_f64
+        dbus_pid = trunc_i64 f
+    Err(_) -> return 0
+  if dbus_pid <= 0
+    return 0
+  stat = match fs.read_text "/proc/$dbus_pid/stat"
+    Ok(s) -> s
+    Err(_) -> return 0
+  ppid_opt = stat_ppid stat
+  if ppid_opt.is_none or ppid_opt.unwrap != pid
+    return 0
+  comm = match fs.read_text "/proc/$pid/comm"
+    Ok(s) -> s.trim
+    Err(_) -> return 0
+  if comm == "sudo"
+    return pid
+  0
+
+## A shell answer, one JSON line.
+def handle_reply p:Prompter line:String -> ()
+  msg = match json.try_parse line
+    Ok(v) -> v
+    Err(_) ->
+      log "bad reply"
+      return ()
+  id_opt = match msg.get_opt "id"
+    Some(v) -> py_int v
+    None -> None
+  if id_opt.is_none
+    log "bad reply"
+    return ()
+  rid = id_opt.unwrap
+  if rid < 0
+    return ()
+  mut key_opt: Option[(String, String)] = None
+  mtx = p.state
+  mut st = mtx.raw_lock
+  key_opt = st.by_id.get (trunc_u64 rid)
+  mtx.raw_store st
+  mtx.unlock
+  if key_opt.is_none
+    return ()
+  key = key_opt.unwrap
+  mut password: Option[String] = None
+  match msg.get_opt "password"
+    Some(v) ->
+      if let Some(s) = v.as_str
+        password = Some s
+    None -> ()
+  mut accept = false
+  match msg.get_opt "accept"
+    Some(v) -> accept = truthy v
+    None -> ()
+  mut choice = false
+  match msg.get_opt "choice"
+    Some(v) -> choice = truthy v
+    None -> ()
+  answer p key accept password choice
+
+def begin_prompting p:Prompter sender:String callback:String -> ()
+  key = (sender, callback)
+  done p key
+  mut watch_needed = false
+  mtx = p.state
+  mut st = mtx.raw_lock
+  st.next_id += 1
+  pr = Prompt.new st.next_id sender callback
+  st.by_id.insert pr.id key
+  st.prompts.insert key pr
+  if not st.watched.contains sender
+    st.watched.insert sender
+    watch_needed = true
+  mtx.raw_store st
+  mtx.unlock
+  if watch_needed
+    watch p sender
+
+## Ends prompts whose asker left the bus.
+def watch p:Prompter sender:String -> ()
+  mut has = true
+  match dbus.raw_call_json p.raw "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "NameHasOwner" [json.empty_obj sender] 3000
+    Ok(v) ->
+      if let Some(b) = v.as_bool
+        has = b
+    Err(_) -> has = true
+  if not has
+    sender_gone p sender
+
+def sender_gone p:Prompter sender:String -> ()
+  mut ids: Array[u64] = []
+  mtx = p.state
+  mut st = mtx.raw_lock
+  mut keys: Array[(String, String)] = []
+  for k in st.prompts.keys
+    if k.0 == sender
+      keys.push k
+  for k in keys
+    if let Some(pr) = st.prompts.get k
+      _ = st.prompts.remove k
+      _ = st.by_id.remove pr.id
+      ids.push pr.id
+  _ = st.watched.remove sender
+  mtx.raw_store st
+  mtx.unlock
+  for id in ids
+    emit p (json.empty_obj (Dict { "id": id, "type": "close" }))
+
+def handle_call p:Prompter ptr:i64 -> ()
+  path = dbus.raw_msg_path ptr
+  iface = dbus.raw_msg_interface ptr
+  member = dbus.raw_msg_member ptr
+  sender = dbus.raw_msg_sender ptr
+  args = dbus.raw_msg_args ptr
+  if ((iface == "org.freedesktop.DBus.Introspectable") or iface.is_empty) and member == "Introspect"
+    xml = if path == PROMPTER_PATH then INTROSPECT else "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n\"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n<node><node name=\"org\"/></node>\n"
+    _ = dbus.raw_send_reply p.raw ptr [json.empty_obj xml]
+    return ()
+  if ((iface == "org.freedesktop.DBus.Peer") or iface.is_empty) and member == "Ping"
+    _ = dbus.raw_send_reply p.raw ptr []
+    return ()
+  if (iface == PROMPTER_IFACE or iface.is_empty) and member == "BeginPrompting" and path == PROMPTER_PATH
+    if args.is_empty
+      _ = dbus.raw_send_error p.raw ptr "org.freedesktop.DBus.Error.InvalidArgs" "expected o"
+      return ()
+    callback = args[0].as_str ?? ""
+    begin_prompting p sender callback
+    _ = dbus.raw_send_reply p.raw ptr []
+    key = (sender, callback)
+    mut ex = ""
+    mut found = false
+    mtx = p.state
+    mut st = mtx.raw_lock
+    if let Some(pr) = st.prompts.get key
+      ex = pr.our_exchange None
+      found = true
+    mtx.raw_store st
+    mtx.unlock
+    if found
+      ready p sender callback "" None ex
+    return ()
+  if (iface == PROMPTER_IFACE or iface.is_empty) and member == "PerformPrompt" and path == PROMPTER_PATH
+    if args.length < 4
+      _ = dbus.raw_send_error p.raw ptr "org.freedesktop.DBus.Error.InvalidArgs" "expected osa{sv}s"
+      return ()
+    callback = args[0].as_str ?? ""
+    kind = args[1].as_str ?? ""
+    mut props: Dict[String, json.Json] = Dict {}
+    if let Some(o) = args[2].as_object
+      props = o
+    exchange = args[3].as_str ?? ""
+    key = (sender, callback)
+    mut found = false
+    mut usable = true
+    mut id: u64 = 0
+    mut pr_kind = ""
+    mut choice = false
+    mtx = p.state
+    mut st = mtx.raw_lock
+    if let Some(prm) = st.prompts.get_mut key
+      mut pr = prm
+      pr.kind = if kind == "confirm" then "confirm" else "password"
+      pr.take_exchange exchange
+      if let Some(cv) = props.get "choice-label"
+        pr.choice = truthy cv
+      else
+        pr.choice = false
+      id = pr.id
+      pr_kind = pr.kind
+      choice = pr.choice
+      usable = not (pr.kind == "password" and pr.aes_key.is_none)
+      found = true
+    mtx.raw_store st
+    mtx.unlock
+    if not found
+      _ = dbus.raw_send_error p.raw ptr "org.freedesktop.DBus.Error.InvalidArgs" "No such prompt; call BeginPrompting first"
+      return ()
+    _ = dbus.raw_send_reply p.raw ptr []
+    if not usable
+      log "no usable secret exchange; refusing"
+      answer p key false None false
+      return ()
+    mut claimed = json.empty_obj ""
+    if let Some(cp) = props.get "x-hearth-sudo-pid"
+      claimed = cp
+    sudo = sudo_parent p sender claimed
+    emit p (prompt_json id pr_kind props sudo)
+    return ()
+  if (iface == PROMPTER_IFACE or iface.is_empty) and member == "StopPrompting" and path == PROMPTER_PATH
+    if args.is_empty
+      _ = dbus.raw_send_error p.raw ptr "org.freedesktop.DBus.Error.InvalidArgs" "expected o"
+      return ()
+    callback = args[0].as_str ?? ""
+    done p (sender, callback)
+    _ = dbus.raw_send_reply p.raw ptr []
+    return ()
+  _ = dbus.raw_send_error p.raw ptr "org.freedesktop.DBus.Error.UnknownMethod" "Unknown method $member on $iface at $path"
+
+## Every message the bus sends us: method calls and NameOwnerChanged.
+def serve p:Prompter -> ()
+  while true
+    match dbus.raw_next_message p.raw 500
+      None -> continue
+      Some(ptr) ->
+        mtype = dbus.raw_msg_type ptr
+        if mtype == dbus.MSG_METHOD_CALL
+          handle_call p ptr
+        elif mtype == dbus.MSG_SIGNAL
+          if dbus.raw_msg_member ptr == "NameOwnerChanged"
+            args = dbus.raw_msg_args ptr
+            if args.length >= 3
+              name = args[0].as_str ?? ""
+              new_owner = args[2].as_str ?? ""
+              mut watched = false
+              mtx = p.state
+              mut st = mtx.raw_lock
+              watched = st.watched.contains name
+              mtx.raw_store st
+              mtx.unlock
+              if watched and new_owner.is_empty
+                sender_gone p name
+        dbus.raw_msg_unref ptr
+
+## The shell went away (or we're told to stop): every open prompt is a "no".
+def shutdown p:Prompter -> ()
+  mut pending: Array[(String, String, String, Option[bool], String)] = []
+  mtx = p.state
+  mut st = mtx.raw_lock
+  for pr in st.prompts.values
+    (r, c, e) = pr.answer false None false
+    pending.push (pr.sender, pr.callback, r, (if pr.choice then Some c else None), e)
+  mtx.raw_store st
+  mtx.unlock
+  for item in pending
+    _ = send_ready p.raw item.0 item.1 item.2 item.3 item.4
+  process.exit 0
+
+pub def main args:Array[String] -> Result[i32, String]
+  mut name = BUS_NAME
+  mut ai = 0
+  while ai < args.length
+    if args[ai] == "--name" and ai + 1 < args.length
+      name = args[ai + 1]
+    ai += 1
+  raw = dbus.raw_connect 0
+  if raw == 0
+    return Err "session D-Bus unavailable"
+  _ = dbus.raw_add_match raw "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged'"
+  rc = dbus.raw_request_name raw name 1
+  if rc != 1 and rc != 4
+    return Err "cannot own $name ($rc)"
+  log "serving $name as ${dbus.raw_unique_name raw}"
+  p = Prompter { raw: raw, state: Mutex.new (State.default), out: Mutex.new () }
+  _sp_srv = fn ()
+    serve p
+    ()
+  spawn _sp_srv
+  while true
+    mut line = ""
+    _rline = fs.stdin.read_line line
+    if _rline.is_err
+      break
+    if (_rline.unwrap) <= 0
+      break
+    if not line.trim.is_empty
+      handle_reply p line
+  shutdown p
+  Ok 0

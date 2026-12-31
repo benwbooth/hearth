@@ -1,0 +1,74 @@
+## Auto-ported from config.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import util
+import models
+
+pub const LLAMA_UNIT: String = "hearth-llama-server.service"
+pub def settings_file -> String
+  "${models.config_home}/hearth/settings.json"
+
+pub static mut DEFAULTS: json.Json = Dict { "allowCloud": false, "autoUnload": true, "idleMinutes": 5, "loadTimeFactor": 10, "evictOnPressure": true, "computerUse": "ask", "computerUseHud": true, "turbine": "ask", "assistantReasoning": "low", "fastAssistant": Dict { "enabled": false, "provider": "ollama", "model": "qwen3.5:4b" }, "runCommands": "ask", "desktopReserveMB": 2048, "pinned": [], "modelDirs": [], "contextSize": 0, "modelContext": Dict {}, "providers": Dict { "ollama": Dict { "enabled": true, "url": "http://127.0.0.1:11434" }, "llamacpp": Dict { "enabled": true, "url": "http://127.0.0.1:8181", "modelsDir": "~/models" }, "magnitude": Dict { "enabled": true }, "services": Dict { "enabled": true }, "claude": Dict { "enabled": false }, "codex": Dict { "enabled": false }, "gemini": Dict { "enabled": false }, "opencode": Dict { "enabled": false } }, "assistant": Dict { "provider": "ollama", "model": "qwen3.5:4b" } }
+## b over a, nested objects merged.
+pub def merge a:json.Json b:json.Json -> json.Json
+  mut out = a
+  if let (json.Json.Object(mut o), json.Json.Object(mut bm)) = (out, b)
+    for (mut k, mut v) in bm
+      merged = do
+        scrutinee = (v, a.get_opt k)
+        mut matched = false
+        mut match_result: Option[json.Json] = None
+        if not matched
+          if ((scrutinee.0.as_object.is_some) and ((scrutinee.1.is_some) and ((scrutinee.1.unwrap).as_object.is_some)))
+            mut av = (scrutinee.1.unwrap)
+            matched = true
+            match_result = Some (merge av v)
+        if not matched
+          matched = true
+          match_result = Some (v)
+        match_result.unwrap
+      o.insert k merged
+  out
+
+## settings.json's `ai` over the defaults.
+pub def settings -> json.Json
+  data = (util.read_json settings_file) ?? json.null_val
+  ai = ((data.get_opt "ai").filter (fn (v:json.Json) = util.truthy v)) ?? json.null_val
+  merge DEFAULTS ai
+
+## cfg.get(k, default): the value when the key exists (even null).
+pub def get cfg:json.Json k:String default:json.Json -> json.Json
+  (cfg.get_opt k) ?? default
+
+## A cfg string with a default (cfg.get(k, default)).
+pub def gs cfg:json.Json k:String default:String -> String
+  match cfg.get_opt k
+    Some(json.Json.String(mut s)) -> s
+    Some(json.Json.Null) -> ""
+    Some(mut v) -> util.py_str v
+    None -> default
+
+## cfg.get(k, True) truthiness.
+pub def gb cfg:json.Json k:String default:bool -> bool
+  match cfg.get_opt k
+    Some(v) ->
+      util.truthy v
+    None ->
+      default
+
+## Whether the live Skydive HUD overlay is enabled for computer use.
+pub def computer_use_hud cfg:json.Json -> bool
+  gb cfg "computerUseHud" true
+
+## How long a server keeps a model hearth loaded (Ollama's keep_alive).
+## With "Unload unused models" on, the memory manager decides (it may keep a
+## slow-loading model longer than idleMinutes), so the server's own timer
+## only backs it up at its one-hour ceiling; off, the server unloads after
+## idleMinutes itself. (Replaces the separate keepAlive setting.)
+pub def keep_minutes cfg:json.Json -> i64
+  if gb cfg "autoUnload" true
+    return 60
+  v_val = (((cfg.get_opt "idleMinutes").filter (fn (v:json.Json) = util.truthy v)).map util.num_f) ?? 5.0
+  max_val = (trunc_i32 v_val) as i64
+  max_val_2 = 1
+  if (max_val > max_val_2) == true then max_val else max_val_2
+

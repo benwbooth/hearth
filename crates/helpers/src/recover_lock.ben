@@ -1,0 +1,62 @@
+## Auto-ported from recover_lock.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import fs
+import env
+import path
+import libc
+import sync
+import process
+import regex
+import hearth_common.passwd
+import hearth_common
+import hearth_common.procs
+from regex import Regex
+
+## The newest arbor.wayland-*.sock in the runtime dir.
+def newest_session rt:Path -> Option[Path]
+  call_res = ((fs.read_dir rt).ok?).flatten.filter fn (e)
+    n = e.file_name
+    (n.starts_with "arbor.wayland-") and (n.ends_with ".sock")
+  mut socks: Array[(i64, Path)] = call_res.filter_map (fn (e) = Some (((fs.metadata e.path).ok?).modified.ok?, e.path))
+  socks.sort_by (fn (a, b) = if (b.0 < a.0) == true then -1 else (if (b.0 > a.0) == true then 1 else 0))
+  socks.next.map (fn (pair) = pair.1)
+
+## arbor.wayland-1.123.sock -> wayland-1 (`sed -E 's/^arbor\.(wayland-[0-9]+)\..*/\1/'`).
+def display_of sock:Path -> String
+  n = (sock.file_name.map (fn (n) = n)) ?? ""
+  RE: regex.Regex = (Regex.new r"^arbor\.(wayland-[0-9]+)\..*").unwrap
+  RE.replace n "\$1"
+
+## Starts `cmd` in its own session, detached (`setsid CMD >/dev/null 2>&1 </dev/null &`).
+def detach cmd:Path -> Result[(), String]
+  mut c = process.Command.new cmd
+  ((c.stdin 2).stdout 2).stderr 2
+  c.spawn.map (fn (_) = ())
+
+pub def main args:Array[String] -> Result[i32, String]
+  uid = hearth_common.passwd.uid
+  rt = hearth_common.runtime_dir
+  let Some(mut sock) = newest_session rt else
+    eprint "hearth-recover-lock: no arbor session found in ${rt.display}"
+    return Ok 1
+  wd = display_of sock
+  env.set_var "XDG_RUNTIME_DIR" rt
+  env.set_var "WAYLAND_DISPLAY" wd
+  env.set_var "ARBOR_SOCKET" sock
+  print "arbor session: WAYLAND_DISPLAY=$wd"
+  if ((args.get 1).map (fn (_x) = _x)) == (Some "--hyprlock")
+    if let Some(h) = hearth_common.which "hyprlock"
+      detach h
+    print "hyprlock started; switch back to the graphical console and unlock."
+    return Ok 0
+  hearth = ((hearth_common.helpers_dir.map (fn (d) = d.join "../../../bin/hearth")).filter (fn (p) = hearth_common.access p 1)).or_else (fn () = hearth_common.which "hearth")
+  let Some(mut hearth) = hearth else
+    return Ok 1
+  uid
+  re = (Regex.new "quickshell -p /nix/store/[^ ]*-hearth-[^ ]*/share/hearth/shell").unwrap
+  hearth_common.procs.signal (hearth_common.procs.matching re) 15
+  sync.sleep_ms (1 * 1000)
+  (((((fs.OpenOptions.new.write true).create true).truncate true).mode 0o600).open (rt.join "hearth-locked-$wd"))?
+  (detach hearth)?
+  print "hearth restarted; switch back to the graphical console (Ctrl+Alt+F1 or arbor's VT) and unlock."
+  Ok 0
+

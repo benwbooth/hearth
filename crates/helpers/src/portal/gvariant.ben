@@ -1,0 +1,846 @@
+## Auto-ported from gvariant.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import pty
+import dbus
+import zvariant
+from zvariant import Dict
+from zvariant import Array
+
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+## A typed GVariant value.
+@derive(Debug, Eq)
+pub enum GV
+  B(bool)
+  Y(u8)
+  N(i16)
+  Q(u16)
+  I(i32)
+  U(u32)
+  X(i64)
+  T(u64)
+  D(f64)
+  S(String)
+  O(String)
+  G(String)
+  V(GV)
+  ## element type, elements
+  A(Ty, Array[GV])
+  Tuple(Array[GV])
+  ## dict entry {k, v} (inside a{..} arrays)
+  Entry(GV, GV)
+  M(Ty, Option[GV])
+
+## A complete GVariant type.
+@derive(Debug, Eq)
+pub enum Ty
+  Basic(String)
+  V
+  A(Ty)
+  Tuple(Array[Ty])
+  Entry(Ty, Ty)
+  M(Ty)
+
+impl Ty
+  pub def string self -> String
+    match self
+      Ty.Basic(c) ->
+        "$c"
+      Ty.V ->
+        "v"
+      Ty.A(t) ->
+        "a${t.string}"
+      Ty.Tuple(ts) ->
+        formatted = (ts.map (fn (_x) = _x.string)).string.join ""
+        "($formatted)"
+      Ty.Entry(k, v) ->
+        "{${k.string}${v.string}}"
+      Ty.M(t) ->
+        "m${t.string}"
+
+  ## Parses one complete type from the front of `s`.
+  def parse_one s:Array[u8] inout i:i64 -> Option[Ty]
+    c = ((s.get i)?) as String
+    i += 1
+    match_val = match c
+      "b" -> Ty.Basic c
+      "y" -> Ty.Basic c
+      "n" -> Ty.Basic c
+      "q" -> Ty.Basic c
+      "i" -> Ty.Basic c
+      "u" -> Ty.Basic c
+      "x" -> Ty.Basic c
+      "t" -> Ty.Basic c
+      "h" -> Ty.Basic c
+      "d" -> Ty.Basic c
+      "s" -> Ty.Basic c
+      "o" -> Ty.Basic c
+      "g" -> Ty.Basic c
+      "v" -> Ty.V
+      "a" -> Ty.A ((Ty.parse_one s i)?)
+      "m" -> Ty.M ((Ty.parse_one s i)?)
+      "(" ->
+        mut ts: Array[Ty] = []
+        while ((s.get i)?) != 41
+          ts.push ((Ty.parse_one s i)?)
+        i += 1
+        Ty.Tuple ts
+      "{" ->
+        k = (Ty.parse_one s i)?
+        mut match_result: Option[bool] = Some false
+        mut matched = false
+        if not matched
+          match k
+            Ty.Basic(_) ->
+              matched = true
+              match_result = Some (true)
+            _ -> ()
+        if not (match_result ?? false)
+          return None
+        v = (Ty.parse_one s i)?
+        if ((s.get i)?) != 125
+          return None
+        i += 1
+        Ty.Entry k v
+      _ -> return None
+    Some match_val
+
+  ## One complete type from its signature text ("as", "a{sv}", "ms").
+  pub def parse sig:String -> Option[Ty]
+    mut i = 0
+    t = (Ty.parse_one sig.bytes i)?
+    if ((i == sig.length)) == true then Some t else None
+
+
+impl GV
+  ## A zvariant value (dconf's database, read in process) as a GV.
+  pub def from_zvariant v:zvariant.Value -> Option[GV]
+    match v
+      zvariant.Value.Bool(b) -> Some (GV.B b)
+      zvariant.Value.U8(n) -> Some (GV.Y n)
+      zvariant.Value.I16(n) -> Some (GV.N n)
+      zvariant.Value.U16(n) -> Some (GV.Q n)
+      zvariant.Value.I32(n) -> Some (GV.I n)
+      zvariant.Value.U32(n) -> Some (GV.U n)
+      zvariant.Value.I64(n) -> Some (GV.X n)
+      zvariant.Value.U64(n) -> Some (GV.T n)
+      zvariant.Value.F64(n) -> Some (GV.D n)
+      zvariant.Value.Str(sv) -> Some (GV.S sv)
+      zvariant.Value.ObjectPath(p) -> Some (GV.O p)
+      zvariant.Value.Signature(g) -> Some (GV.G g)
+      zvariant.Value.Value(inner) ->
+        match GV.from_zvariant inner
+          Some(gv) -> Some (GV.V gv)
+          None -> None
+      zvariant.Value.Array(items) ->
+        mut elems: Array[GV] = []
+        for it in items.inner
+          match GV.from_zvariant it
+            Some(gv) -> elems.push gv
+            None -> return None
+        ty_opt = Ty.parse "a${items.sig}"
+        if ty_opt.is_some
+          match ty_opt.unwrap
+            Ty.A(et) -> return Some (GV.A et elems)
+            _ -> ()
+        mut ety = Ty.Basic "s"
+        if not elems.is_empty
+          ety = elems[0].get_ty
+        Some (GV.A ety elems)
+      zvariant.Value.Structure(items) ->
+        mut elems: Array[GV] = []
+        for it in items
+          match GV.from_zvariant it
+            Some(gv) -> elems.push gv
+            None -> return None
+        Some (GV.Tuple elems)
+      zvariant.Value.Dict(d) ->
+        mut elems: Array[GV] = []
+        mut kt: Option[Ty] = None
+        mut vt: Option[Ty] = None
+        for pair in d.entries
+          match GV.from_zvariant pair.0
+            Some(gk) ->
+              match GV.from_zvariant pair.1
+                Some(gv) ->
+                  if kt.is_none
+                    kt = Some gk.get_ty
+                  if vt.is_none
+                    vt = Some gv.get_ty
+                  elems.push (GV.Entry gk gv)
+                None -> return None
+            None -> return None
+        kty = kt ?? (Ty.Basic "s")
+        vty = vt ?? (Ty.Basic "s")
+        Some (GV.A (Ty.Entry kty vty) elems)
+      _ -> None
+
+  def get_ty self -> Ty
+    match self
+      GV.B(_) -> Ty.Basic "b"
+      GV.Y(_) -> Ty.Basic "y"
+      GV.N(_) -> Ty.Basic "n"
+      GV.Q(_) -> Ty.Basic "q"
+      GV.I(_) -> Ty.Basic "i"
+      GV.U(_) -> Ty.Basic "u"
+      GV.X(_) -> Ty.Basic "x"
+      GV.T(_) -> Ty.Basic "t"
+      GV.D(_) -> Ty.Basic "d"
+      GV.S(_) -> Ty.Basic "s"
+      GV.O(_) -> Ty.Basic "o"
+      GV.G(_) -> Ty.Basic "g"
+      GV.V(_) -> Ty.V
+      GV.A(t, _) -> Ty.A t
+      GV.Tuple(xs) ->
+        mut ts: Array[Ty] = []
+        for x in xs
+          ts.push x.get_ty
+        Ty.Tuple ts
+      GV.Entry(k, v) -> Ty.Entry k.get_ty v.get_ty
+      GV.M(t, _) -> Ty.M t
+
+
+impl GV
+  ## Python's truth of the unpacked value (`bool(v.unpack())`).
+  pub def truthy self -> bool
+    match self
+      GV.B(b) ->
+        b
+      GV.Y(n) ->
+        n != 0
+      GV.N(n) ->
+        n != 0
+      GV.Q(n) ->
+        n != 0
+      GV.I(n) ->
+        n != 0
+      GV.U(n) ->
+        n != 0
+      GV.X(n) ->
+        n != 0
+      GV.T(n) ->
+        n != 0
+      GV.D(f) ->
+        f != 0.0
+      GV.S(s) ->
+        not s.is_empty
+      GV.O(s) ->
+        not s.is_empty
+      GV.G(s) ->
+        not s.is_empty
+      GV.V(_) ->
+        true
+      GV.Entry ->
+        true
+      GV.A(_, xs) ->
+        not xs.is_empty
+      GV.Tuple(xs) ->
+        not xs.is_empty
+      GV.M(_, x) ->
+        x.is_some_and (fn (x) = x.truthy)
+
+  pub def as_str self -> Option[String]
+    match self
+      GV.S(s) ->
+        Some s
+      GV.O(s) ->
+        Some s
+      GV.G(s) ->
+        Some s
+      _ ->
+        None
+
+  ## The value for a `v` slot (a{sv}, a signal's v): dbus-python sent a
+  ## GVariant of type v as its content there, one variant level, not two.
+  pub def to_dbus_slot self -> Option[zvariant.Value]
+    match self
+      GV.V(inner) -> inner.to_dbus()
+      _ -> self.to_dbus()
+
+  pub def to_dbus self -> Option[zvariant.Value]
+    match self
+      GV.B(b) -> Some (zvariant.Value.Bool b)
+      GV.Y(n) -> Some (zvariant.Value.U8 n)
+      GV.N(n) -> Some (zvariant.Value.I16 n)
+      GV.Q(n) -> Some (zvariant.Value.U16 n)
+      GV.I(n) -> Some (zvariant.Value.I32 n)
+      GV.U(n) -> Some (zvariant.Value.U32 n)
+      GV.X(n) -> Some (zvariant.Value.I64 n)
+      GV.T(n) -> Some (zvariant.Value.U64 n)
+      GV.D(f) -> Some (zvariant.Value.F64 f)
+      GV.S(sv) -> Some (zvariant.Value.Str sv)
+      GV.O(sv) ->
+        match zvariant.ObjectPath.try_from sv
+          Ok(p) -> Some (zvariant.Value.ObjectPath p.to_string)
+          Err(_) -> None
+      GV.G(sv) ->
+        match Signature.try_from sv
+          Ok(g) -> Some (zvariant.Value.Signature g)
+          Err(_) -> None
+      GV.V(inner) ->
+        match inner.to_dbus()
+          Some(v) -> Some (zvariant.Value.Value v)
+          None -> None
+      GV.A(Ty.Entry(kt, vt), entries) ->
+        ks = Signature.try_from (dbus_ty kt)
+        vs = Signature.try_from (dbus_ty vt)
+        if ks.is_err or vs.is_err
+          return None
+        mut d = zvariant.new_dict ks.unwrap vs.unwrap
+        for e in entries
+          match e
+            GV.Entry(k, v) ->
+              match k.to_dbus()
+                Some(kv) ->
+                  match v.to_dbus()
+                    Some(vv) ->
+                      if (d.append kv vv).is_err
+                        return None
+                    None -> return None
+                None -> return None
+            _ -> return None
+        Some (zvariant.Value.Dict d)
+      GV.A(t, xs) ->
+        sig_res = Signature.try_from (dbus_ty t)
+        if sig_res.is_err
+          return None
+        mut items: Array[zvariant.Value] = []
+        for x in xs
+          match x.to_dbus()
+            Some(xv) -> items.push xv
+            None -> return None
+        Some (zvariant.Value.Array (zvariant.Array { sig: sig_res.unwrap.raw, items: items }))
+      GV.Tuple(xs) ->
+        if xs.is_empty
+          return None
+        mut fields: Array[zvariant.Value] = []
+        for x in xs
+          match x.to_dbus()
+            Some(xv) -> fields.push xv
+            None -> return None
+        Some (zvariant.Value.Structure fields)
+      GV.Entry(_, _) -> None
+      GV.M(_, Some(x)) -> x.to_dbus()
+      GV.M(_, None) -> Some (zvariant.Value.Str "")
+
+  ## JSON form (for callers that only need JSON-safe values).
+  pub def to_json self -> Option[json.Json]
+    match self.to_dbus()
+      Some(v) -> Some (v.to_json)
+      None -> None
+
+
+def sig s:String -> Option[Signature]
+  (Signature.try_from s).ok
+
+## The D-Bus signature a value of GVariant type `t` is sent as (maybes as
+## their value's type).
+def dbus_ty t:Ty -> String
+  match t
+    Ty.M(inner) ->
+      dbus_ty inner
+    Ty.A(inner) ->
+      "a${dbus_ty inner}"
+    Ty.Tuple(ts) ->
+      formatted = (ts.map dbus_ty).string.join ""
+      "($formatted)"
+    Ty.Entry(k, v) ->
+      "{${dbus_ty k}${dbus_ty v}}"
+    _ ->
+      other = t
+      other.string
+
+## What the text says before types are settled.
+@derive(Debug)
+enum Ast
+  Bool(bool)
+  ## a number literal: its text, whether it looks like a float
+  Num(String, bool)
+  Str(String)
+  Bytes(Array[u8])
+  Array(Array[Ast])
+  Tuple(Array[Ast])
+  Dict(Array[(Ast, Ast)])
+  Entry(Ast, Ast)
+  Variant(Ast)
+  Typed(Ty, Ast)
+  Nothing
+  Just(Ast)
+
+struct P
+  s: Array[u8]
+  i: i64
+
+const KEYWORDS: Array[(String, String)] = [("boolean", "b"), ("byte", "y"), ("int16", "n"), ("uint16", "q"), ("int32", "i"), ("uint32", "u"), ("int64", "x"), ("uint64", "t"), ("handle", "h"), ("double", "d"), ("string", "s"), ("objectpath", "o"), ("signature", "g")]
+impl P
+  def ws inout self -> ()
+    while true
+      mut cond = (self.i < self.s.length)
+      if cond
+        ch = self.s[self.i]
+        cond = ((ch == 32) or (ch == 9) or (ch == 10) or (ch == 13) or (ch == 12))
+      if not (cond)
+        break
+      self.i += 1
+
+  def peek inout self -> Option[u8]
+    self.ws
+    self.s.get self.i
+
+  def eat inout self c:u8 -> bool
+    if self.peek == (Some c)
+      self.i += 1
+      true
+    else
+      false
+
+  def word inout self -> String
+    self.ws
+    st = self.i
+    while true
+      mut cond = (self.i < self.s.length)
+      if cond
+        ch = self.s[self.i]
+        cond = ((((ch >= 48) and (ch <= 57)) or ((ch >= 65) and (ch <= 90)) or ((ch >= 97) and (ch <= 122))) or (self.s[self.i] == 95))
+      if not (cond)
+        break
+      self.i += 1
+    (Ok self.s[st:self.i]) ?? ""
+
+  def value inout self -> Option[Ast]
+    c = self.peek?
+    scrutinee = c
+    mut matched = false
+    mut match_result: Option[Option[Ast]] = None
+    if not matched
+      if (scrutinee == 91)
+        matched = true
+        self.i += 1
+        mut xs = []
+        if self.eat 93
+          return Some (Ast.Array xs)
+        while true
+          xs.push (self.value?)
+          if self.eat 93
+            break
+          if not (self.eat 44)
+            return None
+        match_result = Some (Some (Ast.Array xs))
+    if not matched
+      if (scrutinee == 40)
+        matched = true
+        self.i += 1
+        mut xs = []
+        if self.eat 41
+          return Some (Ast.Tuple xs)
+        while true
+          xs.push (self.value?)
+          if self.eat 41
+            break
+          if not (self.eat 44)
+            return None
+          if self.eat 41
+            break
+        match_result = Some (Some (Ast.Tuple xs))
+    if not matched
+      if (scrutinee == 123)
+        matched = true
+        self.i += 1
+        if self.eat 125
+          return Some (Ast.Dict [])
+        k = self.value?
+        if self.eat 44
+          v = self.value?
+          if not (self.eat 125)
+            return None
+          return Some (Ast.Entry k v)
+        if not (self.eat 58)
+          return None
+        mut es = [(k, self.value?)]
+        while true
+          if self.eat 125
+            break
+          if not (self.eat 44)
+            return None
+          k_val = self.value?
+          if not (self.eat 58)
+            return None
+          es.push (k_val, self.value?)
+        match_result = Some (Some (Ast.Dict es))
+    if not matched
+      if (scrutinee == 60)
+        matched = true
+        self.i += 1
+        v = self.value?
+        if not (self.eat 62)
+          return None
+        match_result = Some (Some (Ast.Variant v))
+    if not matched
+      if (scrutinee == 39)
+        matched = true
+        match_result = Some (Some (Ast.Str (self.string?)))
+    if not matched
+      if (scrutinee == 34)
+        matched = true
+        match_result = Some (Some (Ast.Str (self.string?)))
+    if not matched
+      if (scrutinee == 64)
+        matched = true
+        self.i += 1
+        st_val = self.i
+        t_val = (Ty.parse_one self.s self.i)?
+        st_val
+        match_result = Some (Some (Ast.Typed t_val (self.value?)))
+    if not matched
+      if (scrutinee == 98)
+        scrutinee_2 = self.s.get (self.i + 1)
+        if ((scrutinee_2.is_some) and (((scrutinee_2.unwrap) == 39) or ((scrutinee_2.unwrap) == 34)))
+          matched = true
+          self.i += 1
+          s = self.string_bytes?
+          match_result = Some (Some (Ast.Bytes s))
+    if not matched
+      if (scrutinee == 45)
+        matched = true
+        match_result = Some (self.number)
+    if not matched
+      if (scrutinee == 43)
+        matched = true
+        match_result = Some (self.number)
+    if not matched
+      if (scrutinee == 46)
+        matched = true
+        match_result = Some (self.number)
+    if not matched
+      if ((scrutinee >= 48) and (scrutinee <= 57))
+        matched = true
+        match_result = Some (self.number)
+    if not matched
+      mut c = scrutinee
+      if (((c >= 65) and (c <= 90)) or ((c >= 97) and (c <= 122)))
+        matched = true
+        save_val = self.i
+        w = self.word
+        match_val = match w
+          "true" -> Some (Ast.Bool true)
+          "false" -> Some (Ast.Bool false)
+          "nothing" -> Some Ast.Nothing
+          "just" -> Some (Ast.Just (self.value?))
+          "inf" ->
+            self.i = save_val
+            self.number
+          "nan" ->
+            self.i = save_val
+            self.number
+          _ ->
+            mut (_, t) = (KEYWORDS.find (fn (pair) = pair.0 == w))?
+            Some (Ast.Typed (Ty.Basic t) (self.value?))
+        match_result = Some (match_val)
+    if not matched
+      matched = true
+      match_result = Some (None)
+    match_result.unwrap
+
+  def number inout self -> Option[Ast]
+    self.ws
+    st = self.i
+    while true
+      mut cond = (self.i < self.s.length)
+      if cond
+        ch = self.s[self.i]
+        mut cond_2 = (((ch >= 48) and (ch <= 57)) or ((ch >= 65) and (ch <= 90)) or ((ch >= 97) and (ch <= 122)))
+        if not cond_2
+          cond_2 = self.s[self.i] is 45 | 43 | 46
+        cond = cond_2
+      if not (cond)
+        break
+      self.i += 1
+    t = (Ok self.s[st:self.i]).ok?
+    body = (_ben_trim_start_matches t ["-", "+"])
+    hex = (body.starts_with "0x") or (body.starts_with "0X")
+    float = (not hex) and (((body.contains [".", "e", "E"]) or (body == "inf")) or (body == "nan"))
+    Some (Ast.Num t float)
+
+  def string_bytes inout self -> Option[Array[u8]]
+    Some (self.string?).into_bytes
+
+  def string inout self -> Option[String]
+    q = self.s[self.i]
+    self.i += 1
+    mut out = ""
+    mut j = self.i
+    while j < self.s.length
+      b = self.s[j]
+      if b == q
+        self.i = j + 1
+        return Some out
+      if b != 92
+        out += str_from_byte (b as i64)
+        j += 1
+        continue
+      j += 1
+      if j >= self.s.length
+        return None
+      eb = self.s[j]
+      j += 1
+      e = str_from_byte (eb as i64)
+      if e == "a"
+        out += "\x07"
+      elif e == "b"
+        out += "\x08"
+      elif e == "f"
+        out += "\x0c"
+      elif e == "n"
+        out += "\n"
+      elif e == "r"
+        out += "\r"
+      elif e == "t"
+        out += "\t"
+      elif e == "v"
+        out += "\x0b"
+      elif e == "u" or e == "U"
+        n = if e == "u" then 4 else 8
+        mut h = ""
+        mut hi: i64 = 0
+        while hi < n and j < self.s.length
+          h += str_from_byte (self.s[j] as i64)
+          j += 1
+          hi += 1
+        mut cp = 0
+        mut valid = true
+        mut ci: i64 = 0
+        while ci < h.length
+          hc = str_byte_at h ci
+          mut nib: i64 = -1
+          if hc >= 48 and hc <= 57
+            nib = hc - 48
+          elif hc >= 97 and hc <= 102
+            nib = (hc - 97) + 10
+          elif hc >= 65 and hc <= 70
+            nib = (hc - 65) + 10
+          if nib < 0
+            valid = false
+            break
+          cp = (cp * 16) + nib
+          ci += 1
+        if valid
+          if let Some(ch) = char.from_u32 cp
+            out += ch
+      else
+        out += e
+    None
+
+## A type pattern while inferring: number literals fit any number type.
+@derive(Debug, Eq)
+enum Pat
+  Any
+  Int
+  Float
+  Str
+  T(Ty)
+  A(Pat)
+  Tuple(Array[Pat])
+  Entry(Pat, Pat)
+  M(Pat)
+
+def pat_of_ty t:Ty -> Pat
+  match t
+    Ty.A(x) ->
+      Pat.A (pat_of_ty x)
+    Ty.Tuple(xs) ->
+      Pat.Tuple (xs.map pat_of_ty)
+    Ty.Entry(k, v) ->
+      Pat.Entry (pat_of_ty k) (pat_of_ty v)
+    Ty.M(x) ->
+      Pat.M (pat_of_ty x)
+    _ ->
+      other = t
+      Pat.T other
+
+def is_int c:String -> bool
+  (c == "y") or (c == "n") or (c == "q") or (c == "i") or (c == "u") or (c == "x") or (c == "t") or (c == "h")
+
+def unify a:Pat b:Pat -> Option[Pat]
+  match_val = match (a, b)
+    (Pat.Any, mut x) -> x
+    (mut x, Pat.Any) -> x
+    (Pat.Int, Pat.Int) -> Pat.Int
+    (Pat.Int, Pat.Float) | (Pat.Float, Pat.Int) | (Pat.Float, Pat.Float) -> Pat.Float
+    (Pat.Str, Pat.Str) -> Pat.Str
+    (Pat.Int, Pat.T(Ty.Basic(c))) if (is_int c) or (c == "d") -> Pat.T (Ty.Basic c)
+    (Pat.T(Ty.Basic(c)), Pat.Int) if (is_int c) or (c == "d") -> Pat.T (Ty.Basic c)
+    (Pat.Float, Pat.T(Ty.Basic("d"))) | (Pat.T(Ty.Basic("d")), Pat.Float) -> Pat.T (Ty.Basic "d")
+    (Pat.Str, Pat.T(Ty.Basic(c))) if (c == "s") or (c == "o") or (c == "g") -> Pat.T (Ty.Basic c)
+    (Pat.T(Ty.Basic(c)), Pat.Str) if (c == "s") or (c == "o") or (c == "g") -> Pat.T (Ty.Basic c)
+    (Pat.T(x), Pat.T(y)) if x == y -> Pat.T x
+    (Pat.T(Ty.A(x)), Pat.A(y)) -> Pat.A ((unify (pat_of_ty x) y)?)
+    (Pat.A(y), Pat.T(Ty.A(x))) -> Pat.A ((unify (pat_of_ty x) y)?)
+    (Pat.A(x), Pat.A(y)) -> Pat.A ((unify x y)?)
+    (Pat.M(x), Pat.M(y)) -> Pat.M ((unify x y)?)
+    (Pat.T(Ty.M(x)), Pat.M(y)) -> Pat.M ((unify (pat_of_ty x) y)?)
+    (Pat.M(y), Pat.T(Ty.M(x))) -> Pat.M ((unify (pat_of_ty x) y)?)
+    (Pat.Tuple(x), Pat.Tuple(y)) if x.length == y.length -> Pat.Tuple (((x.zip y).map (fn ((a, b)) = unify a b))?)
+    (Pat.T(Ty.Tuple(x)), Pat.Tuple(y)) if x.length == y.length -> Pat.Tuple ((((x.map pat_of_ty).zip y).map (fn ((a, b)) = unify a b))?)
+    (Pat.Tuple(y), Pat.T(Ty.Tuple(x))) if x.length == y.length -> Pat.Tuple ((((x.map pat_of_ty).zip y).map (fn ((a, b)) = unify a b))?)
+    (Pat.Entry(k1, v1), Pat.Entry(k2, v2)) -> Pat.Entry ((unify k1 k2)?) ((unify v1 v2)?)
+    (Pat.T(Ty.Entry(k1, v1)), Pat.Entry(k2, v2)) -> Pat.Entry ((unify (pat_of_ty k1) k2)?) ((unify (pat_of_ty v1) v2)?)
+    (Pat.Entry(k2, v2), Pat.T(Ty.Entry(k1, v1))) -> Pat.Entry ((unify (pat_of_ty k1) k2)?) ((unify (pat_of_ty v1) v2)?)
+    _ -> return None
+  Some match_val
+
+def infer a:Ast -> Option[Pat]
+  match_val = match a
+    Ast.Bool(_) -> Pat.T (Ty.Basic "b")
+    Ast.Num(_, f) -> if (f) == true then Pat.Float else Pat.Int
+    Ast.Str(_) -> Pat.Str
+    Ast.Bytes(_) -> Pat.T (Ty.A (Ty.Basic "y"))
+    Ast.Array(xs) ->
+      mut p = Pat.Any
+      for x in xs
+        p = (unify p ((infer x)?))?
+      Pat.A p
+    Ast.Tuple(xs) -> Pat.Tuple ((xs.map infer)?)
+    Ast.Dict(es) ->
+      mut (k, v) = (Pat.Any, Pat.Any)
+      for (mut a, mut b) in es
+        k = (unify k ((infer a)?))?
+        v = (unify v ((infer b)?))?
+      Pat.A (Pat.Entry k v)
+    Ast.Entry(k, v) -> Pat.Entry ((infer k)?) ((infer v)?)
+    Ast.Variant(_) -> Pat.T Ty.V
+    Ast.Typed(t, inner) ->
+      (unify (pat_of_ty t) ((infer inner)?))?
+      pat_of_ty t
+    Ast.Nothing -> Pat.M Pat.Any
+    Ast.Just(x) -> Pat.M ((infer x)?)
+  Some match_val
+
+## The concrete type a fully inferred pattern defaults to.
+def settle p:Pat -> Option[Ty]
+  match_val = match p
+    Pat.Any -> return None
+    Pat.Int -> Ty.Basic "i"
+    Pat.Float -> Ty.Basic "d"
+    Pat.Str -> Ty.Basic "s"
+    Pat.T(t) -> t
+    Pat.A(x) -> Ty.A ((settle x)?)
+    Pat.Tuple(xs) -> Ty.Tuple ((xs.map settle)?)
+    Pat.Entry(k, v) -> Ty.Entry ((settle k)?) ((settle v)?)
+    Pat.M(x) -> Ty.M ((settle x)?)
+  Some match_val
+
+def parse_int t:String -> Option[i64]
+  match_val = match t.bytes.first
+    Some(45) -> (true, t[1:])
+    Some(43) -> (false, t[1:])
+    _ -> (false, t)
+  (neg, body) = match_val
+  n = do
+    text = body
+    prefix_str = "0x"
+    call_res = (if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None).or_else fn ()
+      text_2 = body
+      prefix_str_2 = "0X"
+      if (text_2.starts_with prefix_str_2) == true then Some text_2[prefix_str_2.length:] else None
+    if let Some(mut h) = call_res
+      (_ben_from_str_radix_i64 h (16 as i64)).ok?
+    elif (body.length > 1) and (body.starts_with "0")
+      (_ben_from_str_radix_i64 body[1:] (8 as i64)).ok?
+    else
+      parsed = body.parse[i64]
+      (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok?
+  Some (if (neg) == true then (-n) else n)
+
+def build a:Ast t:Ty -> Option[GV]
+  match_val = match (a, t)
+    (Ast.Typed(_, inner), mut t) -> (build inner t)?
+    (Ast.Bool(b), Ty.Basic("b")) -> GV.B b
+    (Ast.Num(s, false), Ty.Basic(c)) if is_int c ->
+      n = (parse_int s)?
+      match c
+        "y" -> GV.Y ((u8.try_from n).ok?)
+        "n" -> GV.N ((i16.try_from n).ok?)
+        "q" -> GV.Q ((u16.try_from n).ok?)
+        "i" -> GV.I ((i32.try_from n).ok?)
+        "h" -> GV.I ((i32.try_from n).ok?)
+        "u" -> GV.U ((u32.try_from n).ok?)
+        "x" -> GV.X ((i64.try_from n).ok?)
+        "t" -> GV.T ((u64.try_from n).ok?)
+        _ -> return None
+    (Ast.Num(s, isf), Ty.Basic("d")) ->
+      if (isf and true)
+        parsed = s.parse[f64]
+        GV.D ((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok?)
+      else
+        GV.D ((trunc_i64 ((parse_int s)?)) as f64)
+    (Ast.Str(s), Ty.Basic("s")) -> GV.S s
+    (Ast.Str(s), Ty.Basic("o")) -> GV.O s
+    (Ast.Str(s), Ty.Basic("g")) -> GV.G s
+    (Ast.Bytes(b), Ty.A(e)) if e == (Ty.Basic "y") ->
+      mut v: Array[GV] = b.map (fn (x) = GV.Y x)
+      v.push (GV.Y 0)
+      GV.A (Ty.Basic "y") v
+    (Ast.Array(xs), Ty.A(e)) -> GV.A e ((xs.map (fn (x) = build x e))?)
+    (Ast.Dict(es), Ty.A(e)) ->
+      let Ty.Entry(mut kt, mut vt) = e else
+        return None
+      GV.A e ((es.map (fn ((a, b)) = Some (GV.Entry ((build a kt)?) ((build b vt)?))))?)
+    (Ast.Entry(k, v), Ty.Entry(kt, vt)) -> GV.Entry ((build k kt)?) ((build v vt)?)
+    (Ast.Tuple(xs), Ty.Tuple(ts)) if xs.length == ts.length -> GV.Tuple (((xs.zip ts).map (fn ((a, b)) = build a b))?)
+    (Ast.Variant(inner), Ty.V) -> GV.V ((parse_ast inner)?)
+    (Ast.Nothing, Ty.M(e)) -> GV.M e None
+    (Ast.Just(x), Ty.M(e)) -> GV.M e (Some ((build x e)?))
+    (mut x, Ty.M(e)) -> GV.M e (Some ((build x e)?))
+    _ -> return None
+  Some match_val
+
+def parse_ast a:Ast -> Option[GV]
+  t = (settle ((infer a)?))?
+  build a t
+
+## GLib.Variant.parse(None, text): None when it isn't valid GVariant text.
+pub def parse text:String -> Option[GV]
+  mut p = P { s: text.bytes, i: 0 }
+  a = p.value?
+  p.ws
+  if p.i != p.s.length
+    return None
+  parse_ast a
+

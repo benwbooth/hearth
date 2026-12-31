@@ -1,0 +1,78 @@
+## Auto-ported from mpris.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import dbus
+import desktop
+import lib
+import bus
+from dbus import ZbusConn as Connection
+from desktop import e
+
+const PREFIX: String = "org.mpris.MediaPlayer2."
+const PATH: String = "/org/mpris/MediaPlayer2"
+pub struct Player
+  ## The bus name.
+  bus: String
+  ## "spotify", "firefox.instance123": the bus name after the prefix.
+  name: String
+
+pub def players conn:dbus.ZbusConn -> Array[Player]
+  mut v: Array[Player] = []
+  match dbus.call_method_json conn.bus_type "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "ListNames" [] 3000
+    Ok(names_j) ->
+      for item in names_j.as_array ?? []
+        n = item.as_str ?? ""
+        if n.starts_with PREFIX
+          v.push (Player { bus: n, name: n[PREFIX.length:] })
+    Err(_) -> ()
+  v.sort_by (fn (a:Player, b:Player) = if a.name < b.name then -1 else (if a.name > b.name then 1 else 0))
+  v
+
+## The player called `name` ("spotify" matches "spotify" and
+## "spotify.instance1"), or with no name the one playing, else the first.
+pub def find conn:dbus.ZbusConn name:String -> Option[Player]
+  all = players conn
+  if not name.is_empty
+    n = name.to_lower
+    return all.find (fn (p:Player) = ((p.name.split ".").next ?? "").to_lower == n)
+  playing = all.position (fn (p:Player) = (status conn p) == "Playing")
+  match playing
+    Some(i) -> Some (all[i])
+    None -> all.next
+
+def proxy conn:dbus.ZbusConn p:Player iface:String -> Result[dbus.ZbusProxy, String]
+  lib.proxy conn p.bus PATH iface
+
+## Play, Pause, PlayPause, Next, Previous, Stop.
+pub def command conn:dbus.ZbusConn p:Player method:String -> Result[(), String]
+  pr = (proxy conn p "org.mpris.MediaPlayer2.Player")?
+  _ = (pr.call_json method []).map_err e?
+  Ok ()
+
+## "Playing", "Paused", "Stopped" ("" if it won't say).
+pub def status conn:dbus.ZbusConn p:Player -> String
+  match proxy conn p "org.mpris.MediaPlayer2.Player"
+    Ok(pr) ->
+      match pr.get_property_json_val "PlaybackStatus"
+        Ok(v) -> v.as_str ?? ""
+        Err(_) -> ""
+    Err(_) -> ""
+
+def meta_text meta:json.Json k:String -> String
+  v = meta.g k
+  if let Some(s) = v.as_str
+    return s
+  if let Some(a) = v.as_array
+    mut parts: Array[String] = []
+    for x in a
+      if let Some(s) = x.as_str
+        parts.push s
+    return parts.join ", "
+  ""
+
+## (artist, title) of what it has loaded.
+pub def now conn:dbus.ZbusConn p:Player -> (String, String)
+  match proxy conn p "org.mpris.MediaPlayer2.Player"
+    Ok(pr) ->
+      match pr.get_property_json_val "Metadata"
+        Ok(meta) -> (meta_text meta "xesam:artist", meta_text meta "xesam:title")
+        Err(_) -> ("", "")
+    Err(_) -> ("", "")

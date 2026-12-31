@@ -1,0 +1,29 @@
+## timedated: the system time zone over D-Bus.
+import dbus
+import systemd
+
+const DEST: String = "org.freedesktop.timedate1"
+const PATH: String = "/org/freedesktop/timedate1"
+const IFACE: String = "org.freedesktop.timedate1"
+
+pub def zone -> String
+  match dbus.get_property_json 1 DEST PATH IFACE "Timezone" 3000
+    Ok(v) -> v.as_str ?? ""
+    Err(_) -> ""
+
+pub def zones -> Array[String]
+  match dbus.call_sig_json 1 DEST PATH IFACE "ListTimezones" "" [] 3000
+    Ok(v) ->
+      mut out: Array[String] = []
+      for x in (v.as_array ?? [])
+        if let Some(s) = x.as_str
+          out.push s
+      out
+    Err(_) -> []
+
+## Asks polkit (hearth is the agent) like `timedatectl set-timezone`.
+pub def set_zone zone:String -> Result[(), String]
+  r = dbus.call_sig_json_flags 1 DEST PATH IFACE "SetTimezone" "sb" [zone, "true"] (600 * 1000) 4
+  match r
+    Ok(_) -> Ok ()
+    Err(e) -> Err (systemd.e e)

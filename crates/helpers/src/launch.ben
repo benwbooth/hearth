@@ -1,0 +1,1231 @@
+## Auto-ported from launch.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import path
+import libc
+import process
+import serde_yaml
+import regex
+import crypto
+import hearth_common.py as py
+import hearth_common
+import serde_json
+import regex.bytes
+import backhand
+import open
+from regex import Regex
+from fs import SeekFrom
+from serde_yaml import YamlValue as Y
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+def go dir:Path rel:String depth:u32 inout out:Array[String] -> ()
+  if depth > 40
+    return ()
+  let Ok(mut rd) = fs.read_dir dir else
+    return ()
+  mut subs = []
+  for e in rd.flatten
+    n = e.file_name
+    if n.starts_with "."
+      continue
+    r = if (rel.is_empty) == true then n else "$rel/$n"
+    if e.path.is_dir
+      subs.push (e.path, r)
+    if (n.ends_with ".desktop") and e.path.exists
+      out.push r
+  for (mut p, mut r) in subs
+    go p r (depth + 1) out
+
+
+const DOC: String = @embed_str("launch_doc.txt")
+const MARK: String = "X-Hearth-Launch-Source"
+const HASH: String = "X-Hearth-Launch-Hash"
+const STABLE_BIN: String = "/run/current-system/sw/bin/hearth-launch"
+const IN_PLACE: String = "in-place"
+## Rules a system configuration adds (between hearth's and the user's).
+const SYSTEM_RULES: String = "/etc/xdg/hearth/launch"
+## Bumped whenever detection changes: older results are dropped.
+const DETECT_VERSION: i64 = 3
+def log msg:String -> ()
+  eprint "hearth-launch: $msg"
+
+struct Paths
+  rule_dirs: Array[Path]
+  data_home: Path
+  out_dir: Path
+  cache: Path
+  ## The user's own entries (~/.local/share/applications: their own, Brave's
+  ## web apps, AppImage integrators') are rewritten in place, their originals
+  ## kept here, put back when no rule applies any more.
+  originals: Path
+  ## Commands for terminal launches (`code .`, `brave`): one per covered app,
+  ## starting the real program through `hearth-launch run`; the session puts
+  ## this folder first on PATH (nix/session.nix). Ours entirely: sync rewrites it.
+  shim_dir: Path
+
+impl Paths
+  def new -> Paths
+    here = (hearth_common.helpers_dir) ?? (Path ".")
+    data_home = hearth_common.data_home
+    state = hearth_common.state_home
+    Paths { rule_dirs: [normpath (here.join "../launch"), Path SYSTEM_RULES, hearth_common.config_home.join "hearth/launch"], out_dir: data_home.join "applications", data_home: data_home, cache: hearth_common.cache_home.join "hearth/launch-detect.json", originals: state.join "hearth/launch/originals", shim_dir: state.join "hearth/launch/bin" }
+
+
+## os.path.normpath for an absolute path (no links resolved).
+def normpath p:Path -> Path
+  raw = p.as_str
+  abs = raw.starts_with "/"
+  mut parts: Array[String] = []
+  for seg in raw.split "/"
+    if seg.is_empty or seg == "."
+      continue
+    if seg == ".."
+      if (not parts.is_empty) and (parts[parts.length - 1] != "..")
+        parts.pop
+      elif not abs
+        parts.push ".."
+    else
+      parts.push seg
+  mut out = parts.join "/"
+  if abs
+    out = "/$out"
+  elif out.is_empty
+    out = "."
+  Path out
+
+
+## os.path.realpath: links resolved as far as the path exists.
+pub def realpath p:Path -> Path
+  if let Ok(c) = p.canonicalize
+    return c
+  abs = if (p.is_absolute) == true then p.to_path_buf else ((env.current_dir ?? "").join p)
+  match (Some (abs.parent), abs.file_name)
+    (Some(mut d), Some(mut n)) if d != abs -> (realpath d).join n
+    _ -> normpath abs
+
+def basename s:String -> String
+  (s.rsplit "/").next ?? s
+
+def dirname s:String -> String
+  found_idx = str_rfind s "/"
+  match if found_idx >= 0 then Some found_idx else None
+    Some(0) -> "/"
+    Some(mut i) -> s[:i]
+    None -> ""
+
+def is_exec_file p:Path -> bool
+  p.is_file and (hearth_common.access p libc.X_OK)
+
+def user -> String
+  helper = fn ()
+    (hearth_common.home.file_name.map (fn (n) = n)) ?? ""
+  (hearth_common.env "USER") ?? ((hearth_common.home.file_name.map (fn (n) = n)) ?? "")
+
+## The session's program folders, after whatever PATH says: a user
+## service (the sync) runs with a minimal PATH, and entries name programs
+## by bare name (Exec=code).
+def std_path paths:Paths -> Array[String]
+  home = hearth_common.home
+  arg_val = do
+    mut s: String = ".local/bin"
+    home.join s
+  arg_val_2 = do
+    mut s: String = ".nix-profile/bin"
+    home.join s
+  extra = [arg_val, arg_val_2, "/etc/profiles/per-user/$user/bin", "/run/current-system/sw/bin", paths.data_home.join "flatpak/exports/bin", "/var/lib/flatpak/exports/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+  shim = realpath paths.shim_dir
+  mut have: Array[String] = ((((env.var "PATH") ?? "").split ":").filter (fn (p) = (not p.is_empty) and ((realpath (Path p)) != shim))).map (fn (_s) = "$_s")
+  add: Array[String] = extra.filter (fn (p) = not (have.contains p))
+  have.extend add
+  have
+
+def which paths:Paths name:String -> Option[String]
+  if name.contains "/"
+    return if ((is_exec_file (Path name))) == true then Some name else None
+  call_res = (std_path paths).map fn (d:String)
+    formatted = _ben_trim_end_matches d "/"
+    "$formatted/$name"
+  call_res.find (fn (p:String) = is_exec_file (Path p))
+
+## A YAML value as the JSON value the rest works with (keys as Python's
+## str() of them).
+def yaml_to_json v:Y -> json.Json
+  v.to_json
+
+def load_rules paths:Paths -> Array[json.Json]
+  mut by_id: Map[String, json.Json] = Dict {}
+  for d in paths.rule_dirs
+    mut files: Array[Path] = ((fs.read_dir d).flatten.flatten.map (fn (e) = e.path)).filter fn (p)
+      n = (p.file_name.map (fn (n) = n)) ?? ""
+      (n.ends_with ".yaml") and (not (n.starts_with "."))
+    files.sort
+    for f in files
+      doc = do
+        call_res = ((fs.read_text f).map_err (fn (e) = e)).and_then fn (t)
+          (serde_yaml.from_str t).map_err (fn (e) = e)
+        match call_res
+          Ok(d) -> d
+          Err(e) ->
+            log "${f.display}: $e"
+            continue
+            ()
+      doc_val = yaml_to_json doc
+      if ((doc_val.get_opt "schema").and_then (fn (_jv:json.Json) = _jv.as_str)) != (Some "hearth-launch/1")
+        log "${f.display}: not a hearth-launch/1 file"
+        continue
+      for r in ((doc_val.get_opt "rules").and_then (fn (_jv:json.Json) = _jv.as_array)) ?? []
+        let Some(mut id) = (r.get_opt "id").filter (fn (i:json.Json) = py.truthy i) else
+          continue
+        if not r.is_object
+          continue
+        by_id.insert (py.str id) r
+  by_id.map (fn (pair) = pair.1)
+
+## Python's iteration of a value: a list's items, a string's characters.
+def items v:Option[json.Json] -> Array[String]
+  match v
+    Some(json.Json.Array(mut a)) -> a.map py.str
+    Some(json.Json.String(mut s)) -> (_ben_utf8_chars s).map (fn (_s) = "$_s")
+    _ -> []
+
+## A rule's VAR: value map, in its order.
+def pairs r:json.Json key:String -> Array[(String, String)]
+  match r.get_opt key
+    Some(json.Json.Object(mut m)) -> m.map (fn ((a, b)) = (a, placeholders (py.str b)))
+    _ -> []
+
+def norm s:String -> String
+  mut s = basename s
+  lhs_val = s
+  suffix_str = ".desktop"
+  s = (if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None) ?? s
+  if ((s.starts_with ".") and (s.ends_with "-wrapped")) and (s.length >= 9)
+    s = s[1:s.length - "-wrapped".length]
+  s.to_lower
+
+def matching rules:Array[json.Json] app_ids:Array[Option[String]] exe:Option[String] toolkit:Option[String] -> Array[json.Json]
+  ids: Array[String] = (app_ids.flatten.filter (fn (a:String) = not a.is_empty)).map (fn (a:String) = norm a)
+  mut out = []
+  for r in rules
+    scrutinee = ((r.get_opt "match").filter (fn (m:json.Json) = py.truthy m)) ?? (json.from_map (Dict {}))
+    tk_hit = do
+      scrutinee_2 = (toolkit, scrutinee.get_opt "toolkit")
+      mut matched = false
+      mut match_result: Option[bool] = None
+      if not matched
+        if ((scrutinee_2.0.is_some) and ((scrutinee_2.1.is_some) and ((scrutinee_2.1.unwrap).as_str.is_some)))
+          mut t = (scrutinee_2.0.unwrap)
+          mut s = ((scrutinee_2.1.unwrap).as_str.unwrap)
+          if (not t.is_empty)
+            matched = true
+            match_result = Some (s.contains t)
+      if not matched
+        if ((scrutinee_2.0.is_some))
+          mut t = (scrutinee_2.0.unwrap)
+          mut v = scrutinee_2.1
+          if (not t.is_empty)
+            matched = true
+            match_result = Some ((items v).any (fn (x:String) = x == t))
+      if not matched
+        matched = true
+        match_result = Some (false)
+      match_result.unwrap
+    app_hit = (items (scrutinee.get_opt "app")).any (fn (a:String) = ids.contains (norm a))
+    exe_hit = (exe.filter (fn (e:String) = not e.is_empty)).is_some_and fn (e:String)
+      (items (scrutinee.get_opt "exe")).any (fn (x:String) = (norm x) == (norm e))
+    if (tk_hit or app_hit) or exe_hit
+      out.push r
+  if out.any (fn (r) = (r.get_opt "off").is_some_and py.truthy)
+    return []
+  out
+
+def placeholders v:String -> String
+  v.replace "{libdbusmenu}" ((env.var "HEARTH_LIBDBUSMENU") ?? "")
+
+## The rules' flags in order; a later --switch=value replaces an earlier
+## one of the same switch.
+def merge_args rules:Array[json.Json] -> Array[String]
+  mut args: Array[String] = []
+  mut pos: Array[(String, i64)] = []
+  for r in rules
+    for a in items (r.get_opt "args")
+      a_val = placeholders a
+      key = if (a_val.starts_with "--") == true then ((a_val.split "=").next ?? "") else a_val
+      if let Some(entry) = pos.find (fn (pair) = pair.0 == key)
+        mut i = entry.1
+        args[i] = a_val
+      else
+        pos.push (key, args.length)
+        args.push a_val
+  args
+
+def cache_load paths:Paths -> Map[String, json.Json]
+  if let Ok(b) = fs.read_bytes paths.cache
+    if let Ok(json.Json.Object(mut c)) = json.try_parse b
+      if ((c.get "_version").and_then (fn (_jv:json.Json) = _jv.as_f64)) == (Some ((trunc_i64 DETECT_VERSION) as f64))
+        return c
+  mut c = Dict {}
+  c.insert "_version" DETECT_VERSION
+  c
+
+def cache_save paths:Paths c:Map[String, json.Json] -> ()
+  let Some(mut dir) = Some (paths.cache.parent) else
+    return ()
+  fs.mkdir_p dir
+  tmp = Path "${paths.cache.display}.${process.id}"
+  if (fs.write_text tmp (py.dumps (json.from_map c))).is_ok
+    fs.rename tmp paths.cache
+
+def stamp path:Path -> String
+  match fs.metadata path
+    Ok(m) ->
+      "${((trunc_i64 m.mtime) * 1000000000) + (trunc_i64 m.mtime_nsec)}:${m.size}"
+    Err(_) ->
+      ""
+
+## Electron / Chromium by the files an app ships beside its binary.
+def toolkit_of_dir d:Path -> Option[String]
+  names: Array[String] = ((fs.read_dir d).ok?).flatten.map (fn (e) = e.file_name)
+  res = d.join "resources"
+  if ((res.join "app.asar").is_file or (res.join "default_app.asar").is_file) or (res.join "app.asar.unpacked").is_dir
+    return Some "electron"
+  helper = fn (n:String)
+    names.any (fn (x:String) = x == n)
+  mut cond = do
+    mut n: String = "chrome_100_percent.pak"
+    names.any (fn (x:String) = x == n)
+  if not cond
+    mut cond_2 = do
+      mut n: String = "resources.pak"
+      names.any (fn (x:String) = x == n)
+    if cond_2
+      cond_2 = do
+        mut n: String = "icudtl.dat"
+        names.any (fn (x:String) = x == n)
+    cond = cond_2
+  if (cond and true)
+    return Some "chromium"
+  None
+
+## os.walk (top-down, links to folders listed but not followed): `f` sees
+## each folder, may empty its subfolders, and stops the walk with Some.
+pub def walk[T] top:Path inout f:fn (Path, Array[String], Array[String]) -> Option[T] -> Option[T]
+  let Ok(mut rd) = fs.read_dir top else
+    return None
+  mut (dirs, files) = ([], [])
+  for e in rd.flatten
+    n = e.file_name
+    is_dir = (e.file_type.map (fn (t) = t.is_dir or (t.is_symlink and e.path.is_dir))) ?? false
+    if (is_dir and true)
+      dirs.push n
+    else
+      files.push n
+  if let Some(r) = f top dirs files
+    return Some r
+  for d in dirs
+    p = top.join d
+    if ((fs.symlink_metadata p).map (fn (m) = m.file_type.is_symlink)) ?? true
+      continue
+    if let Some(mut r) = walk p f
+      return Some r
+  None
+
+def read_head path:Path n:i64 -> Option[Array[u8]]
+  _f = (fs.File.open path.as_str).ok?
+  mut f = _f
+  _end = (f.seek (SeekFrom.End 0)).ok?
+  _ = f.seek (SeekFrom.Start 0)
+  k = if _end < n then _end else n
+  if k < 0
+    f.close
+    return None
+  mut out: Array[u8] = [0; k]
+  _r = f.read_exact out
+  f.close
+  if _r.is_err
+    return None
+  Some out
+
+static mut EXEC_WORD: Regex = (Regex.new r"\bexec\b").unwrap
+static mut ABS_PATH: Regex = (Regex.new "(/[^\\s'\"]+)").unwrap
+static mut REL_TARGET: Regex = (Regex.new "[)}\"\\w]/([A-Za-z0-9._+-]+)\"?\\s+\"?\\\$[@*]").unwrap
+static mut STORE_ROOT: Regex = (Regex.new "/nix/store/[a-z0-9]{32}-[^/\\s'\"]+").unwrap
+static mut STORE_PATH: Regex = (Regex.new "/nix/store/[a-z0-9]{32}-[^\\s'\"]+").unwrap
+static mut NON_WORD: Regex = (Regex.new r"[^a-z0-9]+").unwrap
+static mut ELECTRON_PKG: Regex = (Regex.new r"-electron(-unwrapped)?(-bin)?-\d").unwrap
+static mut FIELD_CODE: Regex = (Regex.new r"^%[a-zA-Z]$").unwrap
+## Programs a wrapper script runs: absolute paths after exec (makeWrapper's
+## `exec -a "$0" "/nix/store/..."`, nixpkgs' Electron app wrappers).
+def script_targets text:String -> Array[String]
+  mut found: Array[String] = []
+  for line in py.splitlines text
+    if not (EXEC_WORD.is_match line)
+      continue
+    for m in ABS_PATH.find_iter line
+      if is_exec_file (Path m.as_str)
+        found.push m.as_str
+  found
+
+## Programs a script runs by a name relative to its own folder
+## (`"$HERE/brave"`, `"$(dirname "$(readlink -f "$0")")/ChatGPT"`).
+def relative_targets path:String text:String -> Array[String]
+  here = dirname path
+  (REL_TARGET.captures_iter text).filter_map fn (c)
+    p = "$here/${c[1]}"
+    if (((is_exec_file (Path p)) and (p != path))) == true then Some p else None
+
+def words_of s:String -> Array[String]
+  (NON_WORD.split s.to_lower).map (fn (_s) = "$_s")
+
+def shares_word a:Array[String] b:Array[String] -> bool
+  for x in a
+    if b.contains x
+      return true
+  false
+
+## Last resort for a launcher whose binary can't be followed (an FHS or
+## bubblewrap script, a shell launcher computing its path): the Nix
+## packages it names, those sharing a word with the program first, searched
+## a few levels deep for Electron's or Chromium's files.
+def toolkit_of_packages path:String text:String name:String -> Option[String]
+  mut found: Array[String] = []
+  if let Some(m) = (STORE_ROOT.find path).filter (fn (m) = m.start == 0)
+    found.push m.as_str
+  found.extend ((STORE_ROOT.find_iter text).map (fn (m) = m.as_str))
+  for m in (STORE_PATH.find_iter text).take 200
+    p = Path m.as_str
+    small = ((fs.metadata p).map (fn (md) = md.is_file and (md.length < (512 * 1024)))) ?? false
+    if not small
+      continue
+    if let Ok(b) = fs.read_bytes p
+      if b.starts_with [35, 33]
+        rest = b[2:]
+        found.extend ((STORE_ROOT.find_iter rest).map (fn (m) = m.as_str))
+  mut roots: Array[String] = []
+  for r in found
+    if (not (roots.contains r)) and (Path r).is_dir
+      roots.push r
+  words: Array[String] = (words_of name).filter (fn (w) = (_ben_utf8_chars w).length > 2)
+  roots.sort_by_key fn (r)
+    arg_val = do
+      mut s: String = (r.get 44..9223372036854775807) ?? ""
+      shares_word words (words_of s)
+    not arg_val
+  for r in _ben_arr_take_str roots (40 as i64)
+    rlen = r.length
+    hit = walk (Path r) fn (dir, dirs_in, files)
+      mut dirs = dirs_in
+      ds = dir.as_str
+      sub = (ds.get rlen..9223372036854775807) ?? ""
+      if (sub.split "/").length >= 6
+        dirs.clear
+        return None
+      helper = fn (n:String)
+        files.any (fn (f) = f == n)
+      mut cond = do
+        mut n: String = "chrome_100_percent.pak"
+        files.any (fn (f) = f == n)
+      if not cond
+        cond = do
+          mut n: String = "resources.pak"
+          files.any (fn (f) = f == n)
+      if cond or (dirs.any (fn (d) = d == "resources"))
+        tk = (toolkit_of_dir dir)?
+        mut cond_2 = (tk == "electron")
+        if cond_2
+          cond_2 = do
+            mut s: String = sub
+            shares_word words (words_of s)
+        if (cond_2 and true)
+          return Some tk
+        call_res = files.any fn (f)
+          arg_val_2 = do
+            mut s: String = f
+            shares_word words (words_of s)
+          arg_val_2 and (is_exec_file (dir.join f))
+        if (call_res and true)
+          return Some tk
+      None
+    if hit.is_some
+      return hit
+  None
+
+## /nix/store/<32 lowercase alnum>-<printable>+ matches in bytes, like
+## regex::bytes (a binary need not be valid UTF-8).
+def nix_store_paths_bytes b:Array[u8] -> Array[String]
+  mut out: Array[String] = []
+  prefix = "/nix/store/"
+  n = b.length
+  mut i: i64 = 0
+  while i + 45 <= n
+    if b[i] == 47
+      mut ok = true
+      mut j: i64 = 0
+      while j < 11 and ok
+        if (b[i + j] as i64) != (str_byte_at prefix j)
+          ok = false
+        j += 1
+      if ok
+        mut k: i64 = 0
+        while k < 32 and ok
+          c = b[i + 11 + k] as i64
+          if not (((c >= 97) and (c <= 122)) or ((c >= 48) and (c <= 57)))
+            ok = false
+          k += 1
+      if ok and (b[i + 43] as i64) == 45
+        mut e = i + 44
+        while e < n and ((b[e] as i64) >= 33) and ((b[e] as i64) <= 126)
+          e += 1
+        if e > i + 44
+          out.push (String.from_utf8_lossy b[i:e])
+    i += 1
+  out
+
+## Follow a program through wrapper scripts to its binary.
+def toolkit_of_program path:String depth:u32 name:Option[String] -> Option[String]
+  if path.is_empty or (depth > 6)
+    return None
+  real = realpath (Path path)
+  path_val = real
+  name_val = (name.map (fn (_s) = "$_s")) ?? (basename path_val)
+  head = (read_head (Path path_val) 4)?
+  if (head == [127, 69, 76, 70])
+    if path_val.to_lower.ends_with ".appimage"
+      return toolkit_of_appimage path_val
+    if basename path_val is "electron" | ".electron-wrapped"
+      return Some "electron"
+    if let Some(tk) = toolkit_of_dir (Path (dirname path_val))
+      return Some tk
+    if ((fs.metadata path_val).map (fn (m) = m.length < ((2 * 1024) * 1024))) ?? false
+      if let Ok(blob) = fs.read_bytes path_val
+        for t in nix_store_paths_bytes blob
+          if (t != path_val) and (is_exec_file (Path t))
+            if let Some(mut tk) = toolkit_of_program t (depth + 1) (Some name_val)
+              return Some tk
+    return None
+  if head.starts_with [35, 33]
+    text = ((read_head (Path path_val) (256 * 1024)).map (fn (b:Array[u8]) = String.from_utf8_lossy b)) ?? ""
+    mut targets = script_targets text
+    targets.extend (relative_targets path_val text)
+    for t in targets
+      pkg = basename (dirname (dirname t))
+      scrutinee = basename t
+      if ((scrutinee == "electron") or (scrutinee == ".electron-wrapped")) or (ELECTRON_PKG.is_match pkg)
+        return Some "electron"
+    for t in targets
+      if let Some(tk) = toolkit_of_program t (depth + 1) (Some name_val)
+        return Some tk
+    if depth == 0
+      return toolkit_of_packages path_val text name_val
+  None
+
+## Where an AppImage's squashfs starts: the end of its ELF part.
+def elf_end path:String -> Option[u64]
+  h = (read_head (Path path) 64)?
+  if ((h.length < 64) or (h[:4] != [127, 69, 76, 70])) or (h[4] != 2)
+    return None
+  le = h[5] == 1
+  helper = fn (o:i64)
+    b: Array[u8] = h[o:o + 8].try_into.unwrap
+    if (le and true)
+      u64.from_le_bytes b
+    else
+      u64.from_be_bytes b
+  helper_2 = fn (o:i64)
+    b: Array[u8] = h[o:o + 2].try_into.unwrap
+    if (le and true)
+      u16.from_le_bytes b
+    else
+      u16.from_be_bytes b
+  arg_val = do
+    mut o: i64 = 0x28
+    b: Array[u8] = h[o:o + 8].try_into.unwrap
+    if (le and true)
+      u64.from_le_bytes b
+    else
+      u64.from_be_bytes b
+  arg_val_2 = do
+    mut o: i64 = 0x3A
+    b: Array[u8] = h[o:o + 2].try_into.unwrap
+    if (le and true)
+      u16.from_le_bytes b
+    else
+      u16.from_be_bytes b
+  arg_val_3 = do
+    mut o: i64 = 0x3C
+    b: Array[u8] = h[o:o + 2].try_into.unwrap
+    if (le and true)
+      u16.from_le_bytes b
+    else
+      u16.from_be_bytes b
+  Some (arg_val + ((trunc_u64 arg_val_2) * (trunc_u64 arg_val_3)))
+
+## An AppImage's toolkit from its squashfs listing (never by running it:
+## binfmt would launch it).
+def toolkit_of_appimage path:String -> Option[String]
+  off = (elf_end path)?
+  f = (fs.File.open path).ok?
+  _fs_l84 = (backhand.FilesystemReader.from_reader_with_offset f off).ok?
+  names: String = _fs_l84.files.map (fn (n) = "${n.fullpath.display}\n")
+  ASAR: Regex = (Regex.new r"(?m)/resources/(app|default_app)\.asar$").unwrap
+  PAK: Regex = (Regex.new r"(?m)/chrome_100_percent\.pak$").unwrap
+  if ASAR.is_match names
+    return Some "electron"
+  if PAK.is_match names
+    return Some "chromium"
+  None
+
+def flatpak_files paths:Paths app_id:String -> Option[Path]
+  ([paths.data_home.join "flatpak/app", Path "/var/lib/flatpak/app"].map (fn (root) = (root.join app_id).join "current/active/files")).find (fn (d) = d.is_dir)
+
+## A Flatpak allowed only X11 (sockets=x11, neither wayland nor
+## fallback-x11): told Wayland (our rules, or Electron's ozone "auto"
+## reading XDG_SESSION_TYPE) it finds no socket in its sandbox and quits
+## (Inky, GitFiend, Apifox in the menu survey, 2026-12-01).
+def flatpak_x11_only paths:Paths app_id:String -> bool
+  let Some(mut d) = flatpak_files paths app_id else
+    return false
+  let Ok(mut meta) = fs.read_text (((Some (d.parent)).map (fn (p) = p.join "metadata")) ?? "") else
+    return false
+  SOCK: Regex = (Regex.new r"(?m)^sockets=(.*)$").unwrap
+  let Some(mut c) = SOCK.captures meta else
+    return false
+  s: Array[String] = (c[1].split ";").map (fn (_x) = _x.trim)
+  ((s.contains "x11") and (not (s.contains "wayland"))) and (not (s.contains "fallback-x11"))
+
+def toolkit_of_flatpak paths:Paths app_id:String -> Option[String]
+  d = (flatpak_files paths app_id)?
+  if let Ok(meta) = fs.read_text (((Some (d.parent))?).join "metadata")
+    EL: Regex = (Regex.new r"(?m)^base=org\.electronjs\.Electron2\.BaseApp").unwrap
+    CR: Regex = (Regex.new r"(?m)^base=org\.chromium\.Chromium\.BaseApp").unwrap
+    if EL.is_match meta
+      return Some "electron"
+    if CR.is_match meta
+      return Some "chromium"
+  dlen = d.length
+  walk d fn (dir, dirs_in, files)
+    mut dirs = dirs_in
+    if (((dir.get dlen..9223372036854775807) ?? "").split "/").length > 5
+      dirs.clear
+      return None
+    helper = fn (n:String)
+      files.any (fn (f) = f == n)
+    mut cond = do
+      mut n: String = "resources.pak"
+      files.any (fn (f) = f == n)
+    if not cond
+      cond = do
+        mut n: String = "chrome_100_percent.pak"
+        files.any (fn (f) = f == n)
+    if cond or (dirs.any (fn (x) = x == "resources"))
+      return toolkit_of_dir dir
+    None
+
+## (kind, app id or program path, index where the app's own arguments
+## start). kind: flatpak | appimage | native.
+def parse_command paths:Paths argv:Array[String] -> (String, Option[String], i64)
+  if argv.is_empty
+    return ("native", None, 1)
+  prog = basename argv[0]
+  if prog == "flatpak"
+    if let Some(r) = argv.position (fn (a) = a == "run")
+      mut i = r + 1
+      while (i < argv.length) and (argv[i].starts_with "-")
+        if argv[i] is "--branch" | "--arch" | "--command" | "--runtime" | "--runtime-version" | "--cwd"
+          i += 1
+        i += 1
+      return ("flatpak", argv.get i, i + 1)
+  if (prog == "appimage-run") and (argv.length > 1)
+    return ("appimage", Some argv[1], 2)
+  path = if (argv[0].contains "/") == true then (Some argv[0]) else (which paths argv[0])
+  if let Some(p) = path
+    if p.to_lower.ends_with ".appimage"
+      return ("appimage", path, 1)
+  ("native", path, 1)
+
+type Detected = (String, Option[String], Option[String])
+def tk_name v:json.Json -> Option[String]
+  match v.as_str
+    Some("electron") -> Some "electron"
+    Some("chromium") -> Some "chromium"
+    _ -> None
+
+## (kind, target, toolkit) for a command, cached by target and its mtime.
+def detect paths:Paths argv:Array[String] inout cache:Map[String, json.Json] -> Detected
+  (kind, target, _) = parse_command paths argv
+  let Some(mut t) = target else
+    return (kind, target, None)
+  branch_val = do
+    if kind == "flatpak"
+      d = flatpak_files paths t
+      ("flatpak:$t", (d.and_then (fn (d:Path) = (Some (d.parent)).map stamp)) ?? "")
+    else
+      ("$kind:$t", stamp (Path t))
+  (key, st) = branch_val
+  if let Some(hit) = (cache.get key).filter (fn (h) = py.truthy h)
+    if ((hit.get "stamp").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some st)
+      return (kind, target, (hit.get "toolkit").and_then tk_name)
+  tk = match kind
+    "flatpak" -> toolkit_of_flatpak paths t
+    "appimage" -> toolkit_of_appimage t
+    _ -> toolkit_of_program t 0 None
+  mut e: Dict[String, json.Json] = Dict {}
+  e.insert "stamp" (json.empty_obj st)
+  e.insert "toolkit" ((tk.map (fn (s:String) = json.empty_obj s)) ?? json.null_val)
+  cache.insert key (json.from_map e)
+  (kind, target, tk)
+
+## The environment, in its order, as Python's dict(os.environ) keeps it.
+struct Env
+  _0: Array[(String, String)]
+
+def Env _0:Array[(String, String)] -> Env
+  Env { _0 }
+
+impl Env
+  def current -> Env
+    mut pairs: Array[(String, String)] = []
+    raw = (fs.read_bytes "/proc/self/environ") ?? []
+    mut cur: Array[u8] = []
+    mut i: i64 = 0
+    while i <= raw.length
+      if i == raw.length or raw[i] == 0
+        if not cur.is_empty
+          s = (String.from_utf8 cur) ?? ""
+          eq = s.index_of "="
+          if eq > 0
+            pairs.push (s[0:eq], s[(eq + 1):])
+        cur = []
+      else
+        cur.push raw[i]
+      i += 1
+    Env pairs
+
+  def get self k:String -> Option[String]
+    (self._0.find (fn (pair) = pair.0 == k)).map (fn (pair) = pair.1)
+
+  def set inout self k:String v:String -> ()
+    mut found = false
+    mut i: i64 = 0
+    while i < self._0.length
+      if self._0[i].0 == k
+        self._0[i] = (k, v)
+        found = true
+        break
+      i += 1
+    if not found
+      self._0.push (k, v)
+
+  def remove inout self k:String -> ()
+    self._0.retain (fn (pair) = pair.0 != k)
+
+
+struct Plan
+  cmd: Array[String]
+  env: Env
+  hit: Array[json.Json]
+  detected: Detected
+
+## The command and environment the rules make of `argv`.
+def plan paths:Paths argv:Array[String] app:Option[String] rules:Array[json.Json] inout cache:Map[String, json.Json] -> Plan
+  detected = detect paths argv cache
+  (kind, target, toolkit) = detected
+  exe = (target.filter (fn (_) = kind != "flatpak")).map basename
+  ids = [app.map (fn (_s) = "$_s"), if (kind == "flatpak") == true then target else None]
+  hit = matching rules ids exe toolkit
+  mut _env_l105 = Env.current
+  mut cmd = argv.to_vec
+  if hit.is_empty
+    return Plan { cmd: cmd, env: _env_l105, hit: hit, detected: detected }
+  args = merge_args hit
+  (_, _, start) = parse_command paths argv
+  min_val = cmd.length
+  start_val = if (start < min_val) == true then start else min_val
+  if kind == "flatpak"
+    mut opts: Array[String] = []
+    for r in hit
+      for (mut k, mut v) in pairs r "env"
+        opts.push "--env=$k=$v"
+      for (mut k, mut v) in pairs r "force"
+        opts.push "--env=$k=$v"
+      for k in items (r.get_opt "unset")
+        opts.push "--unset-env=$k"
+    mut args = args
+    if target.is_some_and (fn (t) = flatpak_x11_only paths t)
+      for found_idx in 0..args.length
+        if args[found_idx].starts_with "--ozone-platform="
+          args[found_idx] = "--ozone-platform=x11"
+      opts.push "--env=ELECTRON_OZONE_PLATFORM_HINT=x11"
+      opts.push "--env=XDG_SESSION_TYPE=x11"
+    run_at = ((cmd.position (fn (a) = a == "run")).map (fn (i) = i + 1)) ?? 0
+    mut out = cmd[:run_at].to_vec
+    out.extend opts
+    out.extend_from_slice cmd[run_at:if (start_val > run_at) == true then start_val else run_at]
+    out.extend args
+    out.extend_from_slice cmd[if (start_val > run_at) == true then start_val else run_at:]
+    return Plan { cmd: out, env: _env_l105, hit: hit, detected: detected }
+  for r in hit
+    for (mut k, mut v) in pairs r "env"
+      if (_env_l105.get k).is_none
+        _env_l105.set k v
+    for (mut k, mut v) in pairs r "force"
+      _env_l105.set k v
+    for k in items (r.get_opt "unset")
+      _env_l105.remove k
+    for (mut k, mut v) in pairs r "prefix"
+      if v.is_empty
+        continue
+      mut nv = v
+      if let Some(old) = (_env_l105.get k).filter (fn (o) = not o.is_empty)
+        nv += ":"
+        nv += old
+      _env_l105.set k nv
+  mut out = cmd[:start_val].to_vec
+  out.extend args
+  out.extend_from_slice cmd[start_val:]
+  cmd = out
+  Plan { cmd: cmd, env: _env_l105, hit: hit, detected: detected }
+
+def cmd_run paths:Paths argv_in:Array[String] -> i32
+  mut argv = argv_in
+  mut app = None
+  if ((argv.first.map (fn (_x) = _x)) == (Some "--app")) and (argv.length > 1)
+    app = Some argv[1]
+    argv.drain 0..2
+  if (argv.first.map (fn (_x) = _x)) == (Some "--")
+    argv.remove 0
+  if argv.is_empty
+    log "run: no command"
+    return 2
+  if not (argv[0].contains "/")
+    if let Some(real) = which paths argv[0]
+      argv[0] = real
+  rules = load_rules paths
+  mut cache = cache_load paths
+  p = plan paths argv app rules cache
+  cache_save paths cache
+  mut cmd = p.cmd
+  mut env = p.env
+  env.remove "HEARTH_LAUNCH_HANDED_OVER"
+  e = (((process.Command.new cmd[0]).args cmd[1:]).env_clear.envs (env._0.map (fn ((a, b)) = (a, b)))).exec
+  if cmd != argv
+    ((process.Command.new argv[0]).args argv[1:]).exec
+  log "${argv[0]}: $e"
+  127
+
+## The application folders after the user's, in precedence order: the
+## session's XDG_DATA_DIRS, then NixOS's and Flatpak's standard ones (a
+## user service may not have the session's whole list).
+def app_dirs paths:Paths -> Array[Path]
+  home = hearth_common.home
+  mut list: Array[String] = (((env.var "XDG_DATA_DIRS") ?? "").split ":").map (fn (_s) = "$_s")
+  list.extend [paths.data_home.join "flatpak/exports/share", "/var/lib/flatpak/exports/share", home.join ".nix-profile/share", "/etc/profiles/per-user/$user/share", "/run/current-system/sw/share", "/usr/local/share", "/usr/share"]
+  ours = realpath paths.out_dir
+  mut out: Array[Path] = []
+  for d in list
+    if d.is_empty
+      continue
+    p = (Path d).join "applications"
+    if (p.is_dir and ((realpath p) != ours)) and (not (out.contains p))
+      out.push p
+  out
+
+## glob(DIR/**/*.desktop, recursive=True): relative paths, folders before
+## their subfolders, each in directory order; hidden names skipped.
+def glob_desktop dir:Path -> Array[String]
+  mut out = []
+  go dir "" 0 out
+  out
+
+## desktop id -> file, the first folder's winning (the spec's order).
+def desktop_files paths:Paths -> Array[(String, Path)]
+  mut found: Array[(String, Path)] = []
+  mut seen = Set {}
+  for d in app_dirs paths
+    for rel in glob_desktop d
+      if seen.insert rel
+        f = d.join rel
+        found.push (rel, f)
+  found
+
+def exec_lines text:String -> Array[String]
+  EXEC: Regex = (Regex.new r"(?m)^Exec=(.*)$").unwrap
+  (EXEC.captures_iter text).map (fn (c) = "${c[1]}")
+
+## Python's shlex.split (POSIX mode, no comments).
+def shlex_split s:String -> Result[Array[String], String]
+  mut out = []
+  mut tok = ""
+  mut in_tok = false
+  mut chars = (_ben_utf8_chars s).peekable
+  while let Some(c) = chars.next
+    match c
+      " " ->
+        if (in_tok and true)
+          out.push tok
+          in_tok = false
+          tok = ""
+      "\t" ->
+        if (in_tok and true)
+          out.push tok
+          in_tok = false
+          tok = ""
+      "\r" ->
+        if (in_tok and true)
+          out.push tok
+          in_tok = false
+          tok = ""
+      "\n" ->
+        if (in_tok and true)
+          out.push tok
+          in_tok = false
+          tok = ""
+      "\\" ->
+        let Some(n) = chars.next else
+          return Err "No escaped character"
+        tok += n
+        in_tok = true
+      "'" ->
+        in_tok = true
+        while true
+          match chars.next
+            Some("'") -> break
+            Some(mut x) -> tok += x
+            None -> return Err "No closing quotation"
+      "\"" ->
+        in_tok = true
+        while true
+          match chars.next
+            Some("\"") -> break
+            Some("\\") ->
+              let Some(n) = chars.next else
+                return Err "No escaped character"
+              if (n != "\"") and (n != "\\")
+                tok += "\\"
+              tok += n
+            Some(mut x) -> tok += x
+            None -> return Err "No closing quotation"
+      _ ->
+        tok += c
+        in_tok = true
+  if (in_tok and true)
+    out.push tok
+  Ok out
+
+## Python's shlex.quote.
+def shlex_quote s:String -> String
+  if s.is_empty
+    return "''"
+  call_res = (_ben_utf8_chars s).all fn (c:String)
+    ch = c
+    ((((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 48) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 57)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 65) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 90)) or (((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 97) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 122))) or ("_@%+=:,./-".contains c)
+  if (call_res and true)
+    return s
+  formatted = s.replace "'" "'\"'\"'"
+  "'$formatted'"
+
+## An Exec value as words (the spec's quoting is shell-like; field codes
+## like %U are left as they are).
+def unescape_exec value:String -> Array[String]
+  helper = fn (_)
+    value.split_whitespace.map (fn (_s) = "$_s")
+  (shlex_split (value.replace "\\\\" "\\")) ?? (value.split_whitespace.map (fn (_s) = "$_s"))
+
+## A word for an Exec= value: as is, or in double quotes with the
+## spec's escapes (it allows no single quotes).
+def exec_quote word:String -> String
+  PLAIN: Regex = (Regex.new r"^[A-Za-z0-9_./:@+=,-]+$").unwrap
+  SPECIAL: Regex = (Regex.new "([\"`\$\\\\])").unwrap
+  if PLAIN.is_match word
+    return word
+  formatted = SPECIAL.replace_all word "\\\$1"
+  quoted = "\"$formatted\""
+  quoted.replace "\\" "\\\\"
+
+## The entry with each Exec= started through hearth-launch.
+def rewrite text:String app:String source:String launcher:String -> String
+  EXEC_LINE: Regex = (Regex.new r"(?m)^Exec=(.*)$").unwrap
+  HEADER: Regex = (Regex.new r"(?m)^\[Desktop Entry\]\s*$").unwrap
+  out = EXEC_LINE.replace_all_fn text fn (c:regex.Captures)
+    "Exec=${exec_quote launcher} run --app ${exec_quote app} -- ${c[1]}"
+  digest = "${(hex (crypto.sha256_bytes text.bytes))[:16]}"
+  marks = "$MARK=$source\n$HASH=$digest"
+  HEADER.replacen_fn out 1 (fn (c:regex.Captures) = "${c[0]}\n$marks")
+
+def hex b:Array[u8] -> String
+  (b.map (fn (x:u8) = "${_ben_fmt_hex (x as i64) 2 false}")).string.join ""
+
+## X-Hearth-Launch-Source of an entry in our folder, or None.
+def entry_mark path:Path -> Option[String]
+  text = (py.read_text path).ok?
+  MARK_LINE: Regex = (Regex.new r"(?m)^X-Hearth-Launch-Source=(.*)$").unwrap
+  (MARK_LINE.captures text).map (fn (c) = "${c[1]}")
+
+## shutil.copy2: the content, mode and times.
+def copy2 src:Path dst:Path -> Result[(), String]
+  (fs.copy src dst)?
+  m = (fs.metadata src)?
+  fs.set_permissions dst (fs.from_mode (m.permissions.mode & 0o777))
+
+## The path that starts hearth-launch, for entries and commands.
+def launcher -> String
+  if (Path STABLE_BIN).exists
+    return STABLE_BIN
+  (((hearth_common.helpers_dir.map (fn (d) = d.join "hearth-launch")).or_else (fn () = env.current_exe.ok)).map (fn (p) = p)) ?? "hearth-launch"
+
+struct Wanted
+  src: Path
+  text: String
+  app: String
+  ids: Array[String]
+  in_place: bool
+
+def cmd_sync paths:Paths argv:Array[String] -> i32
+  dry = argv.any (fn (a:String) = a == "--dry-run")
+  rules = load_rules paths
+  mut cache = cache_load paths
+  launcher = launcher
+  mut wanted: Array[(String, Wanted)] = []
+  mut candidates: Dict[String, (Path, bool)] = Dict {}
+  for rel in glob_desktop paths.out_dir
+    f = paths.out_dir.join rel
+    match entry_mark f
+      None -> candidates.insert rel (f, true)
+      Some(mut m) if m == IN_PLACE and (paths.originals.join rel).exists -> candidates.insert rel (paths.originals.join rel, true)
+      _ -> ()
+  for (mut rel, mut f) in desktop_files paths
+    (candidates.entry rel).or_insert (f, false)
+  entries = candidates
+  for key in entries.keys
+    mut rel = key
+    mut f = entries[key].0
+    mut in_place = entries[key].1
+    let Ok(mut text) = py.read_text f else
+      continue
+    if (text.contains MARK) or (not (text.contains "[Desktop Entry]"))
+      continue
+    execs = exec_lines text
+    if execs.is_empty
+      continue
+    app = rel[:rel.length - ".desktop".length].replace "/" "-"
+    words: Array[String] = (unescape_exec execs[0]).filter (fn (a:String) = not (FIELD_CODE.is_match a))
+    hit = (plan paths words (Some app) rules cache).hit
+    if not hit.is_empty
+      ids = hit.map (fn (r) = ((r.get_opt "id").map py.str) ?? "")
+      wanted.push (rel, Wanted { src: f, text: text, app: app, ids: ids, in_place: in_place })
+  cache_save paths cache
+  mut (changed, removed) = (0, 0)
+  for (mut rel, mut w) in wanted
+    dst = paths.out_dir.join rel
+    source = if (w.in_place) == true then "$IN_PLACE" else w.src
+    new = rewrite w.text w.app source launcher
+    if ((py.read_text dst).map (fn (t) = t == new)) ?? false
+      continue
+    changed += 1
+    formatted = if (dry) == true then "would write" else "write"
+    formatted_2 = w.ids.join ", "
+    formatted_3 = if (w.in_place) == true then ", in place" else ""
+    print "$formatted $rel ($formatted_2$formatted_3)"
+    if (dry and true)
+      continue
+    if let Some(d) = Some (dst.parent)
+      fs.mkdir_p d
+    if w.in_place and (entry_mark dst).is_none
+      keep = paths.originals.join rel
+      if let Some(mut d) = Some (keep.parent)
+        fs.mkdir_p d
+      copy2 dst keep
+    tmp = Path "${dst.display}.hearth-tmp"
+    if (fs.write_text tmp new).is_err
+      continue
+    if let Ok(m) = fs.metadata dst
+      fs.set_permissions tmp m.permissions
+    fs.rename tmp dst
+  mut shims: Array[(String, (String, String))] = []
+  mut order: Array[(String, Wanted)] = wanted
+  order.sort_by (fn (a, b) = if (((_ben_utf8_chars a.1.app).length, a.0) < ((_ben_utf8_chars b.1.app).length, b.0)) == true then -1 else (if (((_ben_utf8_chars a.1.app).length, a.0) > ((_ben_utf8_chars b.1.app).length, b.0)) == true then 1 else 0))
+  for (_, mut w) in order
+    words = unescape_exec (exec_lines w.text)[0]
+    let Some(mut first) = words.first else
+      continue
+    if basename first is "flatpak" | "appimage-run" | "env"
+      continue
+    name = basename first
+    real = if (first.contains "/") == true then (Some first) else (which paths first)
+    if let Some(mut real) = real
+      if not (shims.any (fn (pair) = pair.0 == name))
+        shims.push (name, (real, w.app))
+  if not dry
+    fs.mkdir_p paths.shim_dir
+  for entry_2 in shims
+    mut name = entry_2.0
+    mut real = (entry_2.1).0
+    mut app = (entry_2.1).1
+    body = "#!/bin/sh\n# hearth-launch sync: $name with its launch rules (desktop entry $app).\nexec ${shlex_quote launcher} run --app ${shlex_quote app} -- ${shlex_quote real} \"\$@\"\n"
+    path = paths.shim_dir.join name
+    if ((fs.read_text path).map (fn (t) = t == body)) ?? false
+      continue
+    if not dry
+      tmp = Path "${path.display}.tmp"
+      if (fs.write_text tmp body).is_ok
+        fs.set_permissions tmp (fs.from_mode 0o755)
+        fs.rename tmp path
+  if let Ok(rd) = fs.read_dir paths.shim_dir
+    for e in rd.flatten
+      n = e.file_name
+      if ((n.starts_with ".") or (shims.any (fn (pair) = pair.0 == n))) or dry
+        continue
+      fs.remove_file e.path
+  print "${shims.length} commands in ${paths.shim_dir.display}"
+  for rel in glob_desktop paths.out_dir
+    f = paths.out_dir.join rel
+    let Some(mut mark) = entry_mark f else
+      continue
+    if wanted.any (fn (pair) = pair.0 == rel)
+      continue
+    removed += 1
+    keep = paths.originals.join rel
+    if (mark == IN_PLACE) and keep.exists
+      formatted_4 = if (dry) == true then "would restore" else "restore"
+      print "$formatted_4 $rel"
+      if not dry
+        copy2 keep f
+        fs.remove_file keep
+    else
+      formatted_5 = if (dry) == true then "would remove" else "remove"
+      print "$formatted_5 $rel"
+      if not dry
+        fs.remove_file f
+  print "${wanted.length} apps through hearth-launch; $changed written, $removed removed"
+  0
+
+def cmd_detect paths:Paths argv:Array[String] -> Result[i32, String]
+  rules = load_rules paths
+  before = Env.current
+  for a in argv
+    files = desktop_files paths
+    rel = if (a.ends_with ".desktop") == true then a else "$a.desktop"
+    match_val = do
+      scrutinee = files.find (fn (pair) = pair.0 == rel)
+      mut matched = false
+      mut match_result: Option[(Array[String], Option[String])] = None
+      if not matched
+        if (scrutinee.is_some)
+          mut f = ((scrutinee.unwrap)).1
+          matched = true
+          ex_val = exec_lines ((py.read_text f) ?? "")
+          call_res = ex_val.first.map fn (e:String)
+            (unescape_exec e).filter (fn (w:String) = not (FIELD_CODE.is_match w))
+          words_val = call_res ?? []
+          match_result = Some ((words_val, Some "${rel[:rel.length - 8]}"))
+      if not matched
+        if (scrutinee.is_none)
+          matched = true
+          match_result = Some ((((shlex_split a).map_err (fn (e) = e))?, None))
+      match_result.unwrap
+    mut (words, app) = match_val
+    mut cache = cache_load paths
+    p = plan paths words app rules cache
+    cache_save paths cache
+    mut changed = Dict {}
+    for (mut k, mut v) in p.env._0
+      arg_val = do
+        mut o: String = k
+        o
+      if (before.get arg_val) != (Some v)
+        arg_val_2 = do
+          mut o: String = k
+          o
+        changed.insert arg_val_2 (json.empty_obj v)
+    call_res_2 = before._0.filter fn (pair)
+      mut k = pair.0
+      arg_val_3 = do
+        mut o: String = k
+        o
+      (p.env.get arg_val_3).is_none
+    gone: Array[json.Json] = call_res_2.map fn (pair)
+      mut k = pair.0
+      do
+        mut o: String = k
+        o
+    (kind, target, tk) = p.detected
+    mut o: Dict[String, json.Json] = Dict {}
+    o.insert "app" ((app.map (fn (s:String) = json.empty_obj s)) ?? json.null_val)
+    o.insert "kind" kind
+    o.insert "target" ((target.map (fn (s:String) = json.empty_obj s)) ?? json.null_val)
+    o.insert "toolkit" ((tk.map (fn (s:String) = json.empty_obj s)) ?? json.null_val)
+    o.insert "rules" (p.hit.map (fn (r:json.Json) = (r.get_opt "id") ?? json.null_val))
+    o.insert "command" (p.cmd.map (fn (c:String) = json.empty_obj c))
+    o.insert "env" (json.from_map changed)
+    o.insert "unset" (json.from_array gone)
+    print "${py.dumps_indent (json.from_map o) 1}"
+  Ok 0
+
+pub def main args:Array[String] -> Result[i32, String]
+  open.hand_over "hearth-launch" "HEARTH_LAUNCH_HANDED_OVER" args
+  paths = Paths.new
+  rest = ((args.get 2..9223372036854775807).map (fn (r:String) = r.to_vec)) ?? ""
+  match (args.get 1).map (fn (_x) = _x)
+    Some("run") -> Ok (cmd_run paths rest)
+    Some("sync") -> Ok (cmd_sync paths rest)
+    Some("detect") -> cmd_detect paths rest
+    _ ->
+      print "$DOC"
+      Ok 2
+
+## os.path.normpath of a path given as text.
+pub def normpath_str s:String -> String
+  normpath (Path s)
+

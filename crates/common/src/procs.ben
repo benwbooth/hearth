@@ -1,0 +1,46 @@
+## Auto-ported from procs.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import fs
+import libc
+import process
+import regex
+import passwd
+
+## This user's processes from /proc (CLAUDE.md: no pgrep/pkill/pidof).
+## (pid, command line with arguments joined by spaces) of this user's
+## processes, ours left out.
+pub def list -> Array[(i32, String)]
+  uid = passwd.uid
+  me = trunc_i32 process.id
+  mut out = []
+  for ent in (fs.read_dir "/proc").flatten.flatten
+    call_res = ent.file_name.to_str.and_then fn (s:String)
+      parsed = s.parse[i32]
+      (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+    let Some(mut pid) = call_res else
+      continue
+    if (pid == me) or ((ent.metadata.map (fn (m) = m.uid)).ok != (Some uid))
+      continue
+    let Ok(cmd) = fs.read_bytes "/proc/$pid/cmdline" else
+      continue
+    text = libc.bytes_to_string cmd
+    cmd_val = ((text.split "\x00").filter (fn (s:String) = not s.is_empty)).join " "
+    if not cmd_val.is_empty
+      out.push (pid, cmd_val)
+  out
+
+## Processes whose executable name (comm, as `pgrep -x`) is `name`.
+pub def by_name name:String -> Array[i32]
+  call_res = list.filter fn (pair)
+    mut pid = pair.0
+    (fs.read_text "/proc/$pid/comm").is_ok_and (fn (c) = c.trim_end == name)
+  call_res.map (fn (pair) = pair.0)
+
+## Processes whose command line matches `re` (`pgrep -f`).
+pub def matching re:regex.Regex -> Array[i32]
+  (list.filter (fn (pair) = re.is_match pair.1)).map (fn (pair) = pair.0)
+
+## Sends `signal` to each pid.
+pub def signal pids:Array[i32] signal:i32 -> ()
+  for p in pids
+    libc.kill p signal
+

@@ -1,0 +1,83 @@
+## Hearth service API:Pipewire compatibility module.
+## Uses the in-process Pipewire audio state from the BenUI services layer and synthesises
+## the default sink/source nodes Hearth exposes (the real libpipewire graph is
+## not required for volume control; state changes are kept in-process).
+import json
+import ui_services
+
+static mut _pref_sink: String = ""
+static mut _pref_source: String = ""
+
+def _pct -> i64
+  ui_services.pipewire_audio_state.volume_pct
+
+def _muted -> bool
+  ui_services.pipewire_audio_state.muted
+
+def _node id:i64 name:String desc:String ty:i64 vol:f64 muted:bool is_sink:bool is_source:bool -> json.Json
+  json.from_entries [
+    ("id", json.from_i64 id),
+    ("name", json.from_str name),
+    ("nickname", json.from_str desc),
+    ("description", json.from_str desc),
+    ("type", json.from_i64 ty),
+    ("isSink", json.from_bool is_sink),
+    ("isSource", json.from_bool is_source),
+    ("isStream", json.from_bool false),
+    ("isDefault", json.from_bool true),
+    ("ready", json.from_bool true),
+    ("audio", json.from_entries [
+      ("volume", json.from_f64 vol),
+      ("muted", json.from_bool muted),
+      ("channels", json.from_i64 2),
+    ]),
+    ("properties", json.from_entries [
+      ("device.description", json.from_str desc),
+      ("node.name", json.from_str name),
+    ]),
+    ("volumes", json.from_array []),
+  ]
+
+def _sink_node -> json.Json
+  vol = (_pct as f64) / 100.0
+  mut nm = _pref_sink
+  if nm.is_empty
+    nm = "default_sink"
+  _node 1 nm "Built-in Audio Analog Stereo" 1 vol _muted true false
+
+def _source_node -> json.Json
+  mut nm = _pref_source
+  if nm.is_empty
+    nm = "default_source"
+  _node 2 nm "Built-in Audio Analog Stereo" 0 0.5 false false true
+
+pub def nodes -> json.Json
+  json.from_entries [("values", json.from_array [_sink_node, _source_node])]
+
+pub def links -> json.Json
+  json.from_entries [("values", json.from_array [])]
+
+pub def defaultAudioSink -> json.Json
+  _sink_node
+
+pub def defaultAudioSource -> json.Json
+  _source_node
+
+pub def preferredDefaultAudioSink -> json.Json
+  _sink_node
+
+pub def preferredDefaultAudioSource -> json.Json
+  _source_node
+
+pub def set_preferredDefaultAudioSink node:json.Json -> ()
+  nm = (node.get "name").to_str
+  if not nm.is_empty
+    _pref_sink = nm
+
+pub def set_preferredDefaultAudioSource node:json.Json -> ()
+  nm = (node.get "name").to_str
+  if not nm.is_empty
+    _pref_source = nm
+
+pub def ready -> bool
+  true
