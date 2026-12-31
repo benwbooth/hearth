@@ -87,9 +87,9 @@ def _should_skip_proc cmd:Array[String] -> bool
     return true
   if not G_HEADLESS
     return false
-  ## In headless screenshot/probe mode, only allow fast one-shot telemetry/info commands.
+  ## In headless screenshot/probe mode, only allow fast one-shot telemetry/info commands and mkdir for settings persistence.
   if exe == "hearth-sys"
-    if cmd.length >= 2 and (cmd[1] == "hw" or cmd[1] == "info")
+    if cmd.length >= 2 and (cmd[1] == "hw" or cmd[1] == "info" or cmd[1] == "mkdir")
       return false
     return true
   if exe == "hearth-sysinfo"
@@ -438,7 +438,14 @@ def fv_set_text r:ui_js.HostReq -> ui_js.Val
   p = ui_core.peek_str r.h "path"
   if not p.is_empty
     _ = fs.mkdir_p (fs.parent_dir p)
-    _ = fs.write_text p s
+    if ui_core.peek_bool r.h "atomicWrites"
+      tmp = "$p.new"
+      if (fs.write_text tmp s).is_ok
+        _ = fs.rename tmp p
+      else
+        _ = fs.write_text p s
+    else
+      _ = fs.write_text p s
   U
 
 def fv_reload r:ui_js.HostReq -> ui_js.Val

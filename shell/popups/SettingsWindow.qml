@@ -158,162 +158,377 @@ Scope {
             implicitHeight: 640
             minimumSize: Qt.size(760, 480)
             color: Theme.bg
-            onVisibleChanged: if (!visible) root.open = false
+            onVisibleChanged: if (!visible) { Settings.flush(); root.open = false; }
+
+            function clampSidebarWidth(w) {
+                const winW = win.width > 0 ? win.width : win.implicitWidth;
+                const maxW = Math.max(160, Math.min(360, Math.round(winW * 0.45)));
+                return Math.max(160, Math.min(maxW, Math.round(w)));
+            }
+
+            property bool _sidebarReady: false
+            property bool sidebarShown: true
+            property int sidebarWidth: 220
+            property real sidebarReveal: win.sidebarShown ? 1.0 : 0.0
+            Behavior on sidebarReveal {
+                enabled: win._sidebarReady
+                NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+            }
+
+            function persistSidebarState() {
+                Settings.set("settingsWindow.sidebarShown", win.sidebarShown);
+                Settings.set("settingsWindow.sidebarWidth", Math.round(win.sidebarWidth));
+            }
+            function toggleSidebar() {
+                win.sidebarShown = !win.sidebarShown;
+                win.persistSidebarState();
+            }
+
+            onWidthChanged: {
+                if (win.width <= 0) return;
+                const clamped = win.clampSidebarWidth(win.sidebarWidth);
+                if (win.sidebarWidth !== clamped) win.sidebarWidth = clamped;
+            }
+
+            Component.onCompleted: {
+                const savedShown = Settings.get("settingsWindow.sidebarShown");
+                if (savedShown === false) win.sidebarShown = false;
+                const savedW = Number(Settings.get("settingsWindow.sidebarWidth"));
+                if (savedW >= 160) win.sidebarWidth = win.clampSidebarWidth(savedW);
+                win._sidebarReady = true;
+            }
+
+            Shortcut {
+                sequence: "Ctrl+Alt+S"
+                enabled: root.open && win.visible
+                onActivated: win.toggleSidebar()
+            }
 
             Item {
                 anchors.fill: parent
                 transform: Translate { x: 0.001; y: 0.001 }
 
-                // Sidebar.
-                Rectangle {
-                    id: side
-                    width: 220
-                    height: parent.height
-                    color: Theme.bgAlt
-                    Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.border }
+                // Left sidebar column (animated reveal width + fixed-width sliding inner panel, zero text squish).
+                Item {
+                    id: sidebarClip
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: Math.round(win.sidebarWidth * win.sidebarReveal)
+                    visible: win.sidebarReveal > 0.005
+                    clip: true
 
-                    ScrollAssist { flickable: sideFlick }
-                    Flickable {
-                        id: sideFlick
-                        anchors.fill: parent
-                        contentHeight: navCol.implicitHeight + 28
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
-                    Column {
-                        id: navCol
-                        x: 10
-                        y: 14
-                        width: parent.width - 20
-                        spacing: 2
-                        TextBox {
-                            id: searchBox
-                            width: parent.width
-                            placeholder: "Search"
-                            text: root.searchText
-                            onTextChanged: root.searchText = text
-                            onAccepted: if (root.searchResults.length) root.openResult(root.searchResults[0])
-                            Keys.onEscapePressed: root.searchText = ""
-                        }
-                        Item { width: 1; height: 8 }
-                        Label {
-                            visible: root.searchText.trim() !== "" && root.searchResults.length === 0
-                            width: parent.width
-                            text: "No settings match."
-                            color: Theme.fgDim
-                            wrapMode: Text.Wrap
-                        }
-                        // Search results: a row's name and where it is.
-                        Repeater {
-                            model: root.searchResults
-                            MouseArea {
-                                id: hit
-                                required property var modelData
-                                width: parent.width
-                                height: hitCol.implicitHeight + 12
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.openResult(modelData)
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: Theme.radius
-                                    color: hit.containsMouse ? Theme.hover : "transparent"
-                                    Behavior on color { ColorAnimation { duration: 90 } }
+                    Rectangle {
+                        id: side
+                        width: win.sidebarWidth
+                        height: parent.height
+                        x: parent.width - width
+                        color: Theme.bgAlt
+
+                        ScrollAssist { flickable: sideFlick }
+                        Flickable {
+                            id: sideFlick
+                            anchors.fill: parent
+                            contentHeight: navCol.implicitHeight + 28
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            Column {
+                                id: navCol
+                                x: 10
+                                y: 14
+                                width: parent.width - 20
+                                spacing: 2
+                                TextBox {
+                                    id: searchBox
+                                    width: parent.width
+                                    placeholder: "Search"
+                                    text: root.searchText
+                                    onTextChanged: root.searchText = text
+                                    onAccepted: if (root.searchResults.length) root.openResult(root.searchResults[0])
+                                    Keys.onEscapePressed: root.searchText = ""
                                 }
-                                Column {
-                                    id: hitCol
-                                    x: 10
-                                    width: parent.width - 20
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    Label { width: parent.width; text: hit.modelData.title }
-                                    Label {
+                                Item { width: 1; height: 8 }
+                                Label {
+                                    visible: root.searchText.trim() !== "" && root.searchResults.length === 0
+                                    width: parent.width
+                                    text: "No settings match."
+                                    color: Theme.fgDim
+                                    wrapMode: Text.Wrap
+                                }
+                                // Search results: a row's name and where it is.
+                                Repeater {
+                                    model: root.searchResults
+                                    MouseArea {
+                                        id: hit
+                                        required property var modelData
                                         width: parent.width
-                                        text: hit.modelData.sub
-                                        color: Theme.fgDim
-                                        font.pointSize: Theme.smallFontSize
+                                        height: hitCol.implicitHeight + 12
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.openResult(modelData)
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: Theme.radius
+                                            color: hit.containsMouse ? Theme.hover : "transparent"
+                                            Behavior on color { ColorAnimation { duration: 90 } }
+                                        }
+                                        Column {
+                                            id: hitCol
+                                            x: 10
+                                            width: parent.width - 20
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            Label { width: parent.width; text: hit.modelData.title }
+                                            Label {
+                                                width: parent.width
+                                                text: hit.modelData.sub
+                                                color: Theme.fgDim
+                                                font.pointSize: Theme.smallFontSize
+                                            }
+                                        }
+                                    }
+                                }
+                                Repeater {
+                                    model: root.searchText.trim() === "" ? root.navItems : []
+                                    MouseArea {
+                                        id: navItem
+                                        required property var modelData
+                                        width: parent.width
+                                        height: 34
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.pane = modelData.id
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: Theme.radius
+                                            color: root.pane === navItem.modelData.id ? Theme.accent
+                                                 : navItem.containsMouse ? Theme.hover : "transparent"
+                                            Behavior on color { ColorAnimation { duration: 90 } }
+                                        }
+                                        Row {
+                                            x: 10
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 10
+                                            Icon { implicitSize: 20; name: navItem.modelData.icon; anchors.verticalCenter: parent.verticalCenter }
+                                            Label {
+                                                id: navLbl
+                                                width: Math.max(0, navItem.width - 48)
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: navItem.modelData.label
+                                                color: root.pane === navItem.modelData.id ? Theme.accentText : Theme.fg
+                                            }
+                                        }
+                                        Tooltip {
+                                            anchorItem: navItem
+                                            text: navItem.modelData.label
+                                            hovered: navItem.containsMouse && navLbl.truncated
+                                        }
                                     }
                                 }
                             }
                         }
-                        Repeater {
-                            model: root.searchText.trim() === "" ? root.navItems : []
-                            MouseArea {
-                                id: navItem
-                                required property var modelData
-                                width: parent.width
-                                height: 34
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.pane = modelData.id
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: Theme.radius
-                                    color: root.pane === navItem.modelData.id ? Theme.accent
-                                         : navItem.containsMouse ? Theme.hover : "transparent"
-                                    Behavior on color { ColorAnimation { duration: 90 } }
-                                }
-                                Row {
-                                    x: 10
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 10
-                                    Icon { implicitSize: 20; name: navItem.modelData.icon; anchors.verticalCenter: parent.verticalCenter }
-                                    Label {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: navItem.modelData.label
-                                        color: root.pane === navItem.modelData.id ? Theme.accentText : Theme.fg
-                                    }
-                                }
-                            }
-                        }
-                    }
                     }
                 }
 
-                ScrollAssist { flickable: flick }
-                Flickable {
-                    id: flick
-                    anchors.left: side.right
+                // Right content pane (sticky header with sidebar toggle + scrollable pane body).
+                Item {
+                    id: mainPane
+                    anchors.left: sidebarClip.right
                     anchors.right: parent.right
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
-                    contentHeight: paneCol.implicitHeight + 48
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
 
-                    ColumnLayout {
-                        id: paneCol
-                        x: 28
-                        y: 22
-                        width: flick.width - 56
-                        spacing: 14
+                    Item {
+                        id: contentHeader
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        height: 48
 
-                        Label {
-                            // (The sidebar's names: one list, so a new pane has its title.)
-                            text: root.paneLabel(root.pane)
-                            font.pointSize: Theme.fontSize + 6
-                            font.weight: Font.Bold
+                        Row {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 16
+                            anchors.right: parent.right
+                            anchors.rightMargin: 28
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 12
+
+                            MouseArea {
+                                id: sidebarToggleBtn
+                                width: 28
+                                height: 28
+                                anchors.verticalCenter: parent.verticalCenter
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: win.toggleSidebar()
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: Theme.radius
+                                    color: sidebarToggleBtn.pressed ? Theme.buttonPressed
+                                         : sidebarToggleBtn.containsMouse ? Theme.buttonHover
+                                         : win.sidebarShown ? Theme.buttonBg : "transparent"
+                                    border.width: (sidebarToggleBtn.containsMouse || win.sidebarShown) ? 1 : 0
+                                    border.color: sidebarToggleBtn.containsMouse ? Theme.buttonHoverBorder : Theme.border
+                                    Behavior on color { ColorAnimation { duration: 90 } }
+                                    Behavior on border.color { ColorAnimation { duration: 90 } }
+                                }
+                                Icon {
+                                    anchors.centerIn: parent
+                                    implicitSize: 16
+                                    name: "sidebar-show-symbolic"
+                                    fallback: "view-sidetree"
+                                }
+                                Tooltip {
+                                    anchorItem: sidebarToggleBtn
+                                    text: win.sidebarShown ? "Hide sidebar" : "Show sidebar"
+                                    subtext: "Ctrl+Alt+S"
+                                    hovered: sidebarToggleBtn.containsMouse && !sidebarToggleBtn.pressed
+                                }
+                            }
+
+                            Label {
+                                // (The sidebar's names: one list, so a new pane has its title.)
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.paneLabel(root.pane)
+                                font.pointSize: Theme.fontSize + 6
+                                font.weight: Font.Bold
+                            }
                         }
 
-                        // Larger panes live in popups/settings/.
-                        Loader {
-                            Layout.fillWidth: true
-                            visible: !!root.paneFiles[root.pane]
-                            active: visible
-                            source: root.paneFiles[root.pane] || ""
-                            // "accounts:add" and the like: where in the pane to start.
-                            id: paneLoader
-                            onLoaded: if (item && item.hasOwnProperty("arg")) item.arg = root.paneArg
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 1
+                            color: Theme.border
+                            opacity: flick.contentY > 2 ? 0.85 : 0.0
+                            Behavior on opacity { NumberAnimation { duration: 120 } }
                         }
-                        Connections {
-                            target: root
-                            function onPaneArgChanged() { if (paneLoader.item && paneLoader.item.hasOwnProperty("arg")) paneLoader.item.arg = root.paneArg }
+                    }
+
+                    ScrollAssist { flickable: flick }
+                    Flickable {
+                        id: flick
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: contentHeader.bottom
+                        anchors.bottom: parent.bottom
+                        contentHeight: paneCol.implicitHeight + 36
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+
+                        ColumnLayout {
+                            id: paneCol
+                            x: 28
+                            y: 14
+                            width: flick.width - 56
+                            spacing: 14
+
+                            // Larger panes live in popups/settings/.
+                            Loader {
+                                Layout.fillWidth: true
+                                visible: !!root.paneFiles[root.pane]
+                                active: visible
+                                source: root.paneFiles[root.pane] || ""
+                                // "accounts:add" and the like: where in the pane to start.
+                                id: paneLoader
+                                onLoaded: if (item && item.hasOwnProperty("arg")) item.arg = root.paneArg
+                            }
+                            Connections {
+                                target: root
+                                function onPaneArgChanged() { if (paneLoader.item && paneLoader.item.hasOwnProperty("arg")) paneLoader.item.arg = root.paneArg }
+                            }
+                            Loader {
+                                Layout.fillWidth: true
+                                visible: !root.paneFiles[root.pane]
+                                active: visible
+                                sourceComponent: ({ appearance: appearancePane, dock: dockPane, layout: layoutPane,
+                                                    mouse: mousePane, night: nightPane, notifications: notificationsPane })[root.pane]
+                            }
                         }
-                        Loader {
-                            Layout.fillWidth: true
-                            visible: !root.paneFiles[root.pane]
-                            active: visible
-                            sourceComponent: ({ appearance: appearancePane, dock: dockPane, layout: layoutPane,
-                                                mouse: mousePane, night: nightPane, notifications: notificationsPane })[root.pane]
+                    }
+                }
+
+                // Crisp 1px sidebar divider (widens to 2px accent on hover or active drag).
+                Rectangle {
+                    id: sidebarDivider
+                    visible: win.sidebarReveal > 0.005
+                    x: Math.max(0, sidebarClip.width - 1)
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: (sidebarResizeHandle.dragging || sidebarResizeHandle.containsMouse) ? 2 : 1
+                    color: sidebarResizeHandle.dragging ? Theme.accent
+                         : sidebarResizeHandle.containsMouse ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.55)
+                         : Theme.border
+                    z: 999
+                    Behavior on color { ColorAnimation { duration: 100 } }
+                }
+
+                // Drag-to-resize handle along the right edge of the sidebar (double-click resets to 220px).
+                MouseArea {
+                    id: sidebarResizeHandle
+                    visible: win.sidebarShown && win.sidebarReveal > 0.95
+                    x: sidebarClip.width - 4
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: 9
+                    z: 1000
+                    hoverEnabled: true
+                    preventStealing: true
+                    acceptedButtons: Qt.LeftButton
+                    cursorShape: Qt.SplitHCursor
+
+                    property bool dragging: false
+                    property real startX: 0
+                    property int startWidth: 220
+
+                    onPressed: mouse => {
+                        if (mouse.button !== Qt.LeftButton) return;
+                        const p = mapToItem(null, mouse.x, mouse.y);
+                        if (p.x < 0 || p.y < 0) return;
+                        dragging = true;
+                        startX = p.x;
+                        startWidth = win.sidebarWidth;
+                    }
+                    onPositionChanged: mouse => {
+                        if (!dragging) return;
+                        if (!(mouse.buttons & Qt.LeftButton)) {
+                            dragging = false;
+                            return;
                         }
+                        const p = mapToItem(null, mouse.x, mouse.y);
+                        if (p.x < 0 || p.y < 0) return;
+                        win.sidebarWidth = win.clampSidebarWidth(startWidth + (p.x - startX));
+                    }
+                    onReleased: mouse => {
+                        if (!dragging) return;
+                        dragging = false;
+                        win.persistSidebarState();
+                    }
+                    onPressedChanged: {
+                        if (!pressed && dragging) {
+                            dragging = false;
+                            win.persistSidebarState();
+                        }
+                    }
+                    onDoubleClicked: mouse => {
+                        if (mouse.button !== Qt.LeftButton) return;
+                        dragging = false;
+                        win.sidebarWidth = 220;
+                        win.persistSidebarState();
+                    }
+
+                    Item {
+                        id: resizeTipAnchor
+                        x: 0
+                        y: Math.max(24, Math.min(sidebarResizeHandle.height - 24, sidebarResizeHandle.mouseY))
+                        width: parent.width
+                        height: 1
+                    }
+                    Tooltip {
+                        anchorItem: resizeTipAnchor
+                        text: "Drag to resize · double-click to reset"
+                        hovered: sidebarResizeHandle.containsMouse && !sidebarResizeHandle.dragging
                     }
                 }
             }
@@ -341,7 +556,7 @@ Scope {
         property real step: 1
         property string suffix: ""
         property int decimals: 0
-        property real scale: 1
+        property real valueScale: 1
         ValueSlider {
             implicitWidth: 300
             from: slr.from
@@ -349,8 +564,8 @@ Scope {
             step: slr.step
             suffix: slr.suffix
             decimals: slr.decimals
-            value: { void Settings.data; return Settings.get(slr.key) * slr.scale; }
-            onMoved: v => Settings.set(slr.key, v / slr.scale)
+            value: { void Settings.data; return Settings.get(slr.key) * slr.valueScale; }
+            onMoved: v => Settings.set(slr.key, v / slr.valueScale)
         }
     }
     component ChoiceRow: Row_ {
@@ -410,7 +625,7 @@ Scope {
                     label: "Glass transparency"
                     note: "How much of the blurred background shows through the dock and menus (the menu bar has its own under Menu Bar)."
                     key: "appearance.glass"
-                    from: 0; to: 100; step: 5; scale: 100; suffix: "%"
+                    from: 0; to: 100; step: 5; valueScale: 100; suffix: "%"
                     enabled: !Settings.appearance.reduceTransparency
                 }
                 Divider {}
@@ -433,7 +648,7 @@ Scope {
                     label: "Glass strength"
                     note: "How strongly real glass bends, blurs and lights what's behind it."
                     key: "appearance.realGlassStrength"
-                    from: 0; to: 100; step: 5; scale: 100; suffix: "%"
+                    from: 0; to: 100; step: 5; valueScale: 100; suffix: "%"
                     enabled: RealGlass.supported && Settings.appearance.realGlass !== false && !Settings.appearance.reduceTransparency
                 }
             }
