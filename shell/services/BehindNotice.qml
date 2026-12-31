@@ -93,19 +93,53 @@ Singleton {
             id: p
             property var wid
             property int nid: 0
+            property bool dismissed: false
+            property bool _dismissPending: false
+            property int _dismissTries: 0
             running: true
             stdout: SplitParser {
                 onRead: line => {
                     const t = line.trim();
-                    if (!p.nid && /^\d+$/.test(t)) { p.nid = Number(t); return; }
-                    if (t === "default" || t === "show") Compositor.focusWindow(p.wid);
+                    if (!p.nid && /^\d+$/.test(t)) {
+                        p.nid = Number(t);
+                        if (p.dismissed) p.tryDismiss();
+                        return;
+                    }
+                    if (!p.dismissed && (t === "default" || t === "show")) Compositor.focusWindow(p.wid);
                 }
             }
-            function close() {
+            property Connections _notifWatch: Connections {
+                target: Notifications
+                enabled: p._dismissPending
+                function onAllChanged() {
+                    Qt.callLater(() => { if (p && p._dismissPending) p.tryDismiss(); });
+                }
+            }
+            property Timer _dismissRetry: Timer {
+                interval: 50
+                repeat: true
+                running: p._dismissPending
+                onTriggered: {
+                    p._dismissTries++;
+                    if (p.tryDismiss() || p._dismissTries >= 20) p._dismissPending = false;
+                }
+            }
+            function tryDismiss() {
                 const n = p.nid ? Notifications.byId(p.nid) : null;
-                if (n) Notifications.dismiss(n);
+                if (n) {
+                    p._dismissPending = false;
+                    Notifications.dismiss(n);
+                    return true;
+                }
+                if (p.dismissed && p.nid > 0 && p._dismissTries < 20) p._dismissPending = true;
+                return false;
+            }
+            function close() {
+                p.dismissed = true;
+                p.tryDismiss();
             }
             onExited: {
+                p._dismissPending = false;
                 if (root.open[String(p.wid)] === p) delete root.open[String(p.wid)];
                 Qt.callLater(() => p.destroy());
             }
