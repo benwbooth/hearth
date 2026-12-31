@@ -3,6 +3,10 @@
 // Keys follow the Hyprland/Plasma ones wherever arbor has an equivalent.
 // Super+Shift+/ shows every shortcut.
 
+// Keep MPRIS player activity order tracked across apps (Kog, Earshot, Brave)
+// so headset/media keys resume the most recently active player.
+spawn-at-startup "playerctld"
+
 input {
     // Tap Super on its own to show the overview (arbor 929425f9+).
     mod-tap-overview
@@ -145,6 +149,8 @@ window-rule {
     match app-id=r#"^org\.kde\.kdialog$"#
     match app-id=r#"^org\.pulseaudio\.pavucontrol$"#
     match app-id=r#"^com\.gabm\.satty$"#
+    match title=r#"^Opensky$"#
+    match title=r#"^Opensky Overlay$"#
     open-floating true
 }
 
@@ -252,6 +258,8 @@ binds {
     XF86Tools hotkey-overlay-title="Speak selected text (F13)" { spawn "hearth-ipc" "call" "voice" "speakSelection"; }
     Mod+F4 hotkey-overlay-title="Launchpad (all apps)" { spawn "hearth-ipc" "call" "launchpad" "toggle"; }
     Mod+Alt+Space hotkey-overlay-title="Voice assistant" { spawn "hearth-ipc" "call" "voice" "toggle"; }
+    Mod+Alt+O hotkey-overlay-title="Opensky" { spawn "opensky"; }
+    Mod+Alt+Escape hotkey-overlay-title="Stop Opensky" { spawn "opensky" "--stop"; }
     // Clipboard history: hearth's popover (like Klipper), or the same
     // history searched in Search ("clip ") with previews on Super+Shift+V.
     Mod+V hotkey-overlay-title="Clipboard history" { spawn "hearth-ipc" "call" "clipboard" "toggle"; }
@@ -401,11 +409,11 @@ binds {
     XF86AudioLowerVolume allow-when-locked=true { spawn-sh "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"; }
     XF86AudioMute        allow-when-locked=true { spawn-sh "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"; }
     XF86AudioMicMute     allow-when-locked=true { spawn-sh "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"; }
-    XF86AudioPlay        allow-when-locked=true { spawn "playerctl" "play-pause"; }
-    XF86AudioPause       allow-when-locked=true { spawn "playerctl" "play-pause"; }
-    XF86AudioNext        allow-when-locked=true { spawn "playerctl" "next"; }
-    XF86AudioPrev        allow-when-locked=true { spawn "playerctl" "previous"; }
-    XF86AudioStop        allow-when-locked=true { spawn "playerctl" "stop"; }
+    XF86AudioPlay        allow-when-locked=true { spawn-sh "p=$(playerctl -a -f '{{status}} {{playerInstance}}' status 2>/dev/null | awk '$1==\"Playing\"{print $2; exit}'); if [ -n \"$p\" ]; then playerctl -p \"$p\" play-pause; else p=$(playerctl -p playerctld -f '{{status}} {{playerInstance}}' status 2>/dev/null | awk '$1!=\"Stopped\"{print $2; exit}'); [ -z \"$p\" ] && p=$(playerctl -a -f '{{status}} {{playerInstance}}' status 2>/dev/null | awk '$1==\"Paused\"{print $2; exit}'); playerctl -p \"${p:-playerctld}\" play-pause; fi"; }
+    XF86AudioPause       allow-when-locked=true { spawn-sh "p=$(playerctl -a -f '{{status}} {{playerInstance}}' status 2>/dev/null | awk '$1==\"Playing\"{print $2; exit}'); if [ -n \"$p\" ]; then playerctl -p \"$p\" play-pause; else p=$(playerctl -p playerctld -f '{{status}} {{playerInstance}}' status 2>/dev/null | awk '$1!=\"Stopped\"{print $2; exit}'); [ -z \"$p\" ] && p=$(playerctl -a -f '{{status}} {{playerInstance}}' status 2>/dev/null | awk '$1==\"Paused\"{print $2; exit}'); playerctl -p \"${p:-playerctld}\" play-pause; fi"; }
+    XF86AudioNext        allow-when-locked=true { spawn-sh "p=$(playerctl -a -f '{{status}} {{playerInstance}}' status 2>/dev/null | awk '$1==\"Playing\"{print $2; exit}'); playerctl -p \"${p:-playerctld}\" next"; }
+    XF86AudioPrev        allow-when-locked=true { spawn-sh "p=$(playerctl -a -f '{{status}} {{playerInstance}}' status 2>/dev/null | awk '$1==\"Playing\"{print $2; exit}'); playerctl -p \"${p:-playerctld}\" previous"; }
+    XF86AudioStop        allow-when-locked=true { spawn-sh "p=$(playerctl -a -f '{{status}} {{playerInstance}}' status 2>/dev/null | awk '$1==\"Playing\"{print $2; exit}'); playerctl -p \"${p:-playerctld}\" stop"; }
     XF86MonBrightnessUp   allow-when-locked=true { spawn "hearth-ipc" "call" "brightness" "up"; }
     XF86MonBrightnessDown allow-when-locked=true { spawn "hearth-ipc" "call" "brightness" "down"; }
 
