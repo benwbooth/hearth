@@ -97,53 +97,41 @@ def sleep s:f64 -> ()
 ## the name kept for the lookup.
 def named_item nid:i64 name:String -> json.Json
   PLUS: Regex = (Regex.new r"\s*\+\s*").unwrap
-  _mv6 = do
-    _so0 = name
-    _dlm1 = "\n"
-    _soi2 = str_index_of _so0 _dlm1
-    _ms3 = if _soi2 >= 0 then Some (_so0[0:_soi2], _so0[(_soi2 + _dlm1.length):]) else None
-    mut _mf4 = false
-    mut _mres5: Option[(String, String)] = None
-    if not _mf4
-      if (_ms3.is_some)
-        mut l = ((_ms3.unwrap)).0
-        mut s = ((_ms3.unwrap)).1
-        _mf4 = true
-        _mres5 = Some ((l, s))
-    if not _mf4
-      if (_ms3.is_none)
-        _mf4 = true
-        _mres5 = Some ((name, ""))
-    _mres5.unwrap
-  mut (label, sc) = _mv6
+  match_val = do
+    split_src = name
+    delim = "\n"
+    split_idx = str_index_of split_src delim
+    match if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+      Some((mut l, mut s)) -> (l, s)
+      None -> (name, "")
+      _ -> panic "non-exhaustive match"
+  mut (label, sc) = match_val
   if sc.is_empty
     (label, sc) = split_shortcut name
   first = ((sc.split ",").next ?? "").trim
-  _sc7 = PLUS.replace_all first "+"
+  cond = PLUS.replace_all first "+"
   mut it = item nid label.trim
-  set it "shortcut" _sc7
+  set it "shortcut" cond
   set it "name" name
   it
 
 ## '<Primary><Shift>z' -> 'Ctrl+Shift+Z'; GTK 4's 'Control+?' -> 'Ctrl+?'.
 pub def gtk_accel_text accel:String -> String
-  _ss8 = accel.length
-  _ss9 = ((_ben_utf8_chars accel).last.map char.len_utf8) ?? 0
-  body: String = (accel.get 0..(if (_ss8 > _ss9) == true then (_ss8 - _ss9) else 0)) ?? ""
+  lhs_val = accel.length
+  lhs_val_2 = ((_ben_utf8_chars accel).last.map char.len_utf8) ?? 0
+  body: String = (accel.get 0..(if (lhs_val > lhs_val_2) == true then (lhs_val - lhs_val_2) else 0)) ?? ""
   if (not (accel.contains "<")) and (body.contains "+")
-    _ifv17 = do
+    branch_val = do
       if accel.ends_with "++"
         (accel[:accel.length - 2], "+")
       else
-        _rso13 = accel
-        _dlm14 = "+"
-        _rsoi15 = str_rfind _rso13 _dlm14
-        _tv16 = (if _rsoi15 >= 0 then Some (_rso13[0:_rsoi15], _rso13[(_rsoi15 + _dlm14.length):]) else None).unwrap
-        _tv16
-    (mods, key) = _ifv17
-    _call19 = ((mods.split "+").filter (fn (m) = not m.is_empty)).map fn (m)
-      _m18 = m.to_lower
-      match _m18
+        split_src = accel
+        delim = "+"
+        split_idx = str_rfind split_src delim
+        (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).unwrap
+    (mods, key) = branch_val
+    mut parts: Array[String] = ((mods.split "+").filter (fn (m) = not m.is_empty)).map fn (m)
+      match m.to_lower
         "control" ->
           "Ctrl"
         "ctrl" ->
@@ -160,9 +148,7 @@ pub def gtk_accel_text accel:String -> String
           "Alt"
         _ ->
           m
-    mut parts: Array[String] = _call19
-    _opt20 = (util.gtk_key key).map (fn (_x) = "$_x")
-    parts.push (_opt20 ?? (upper_if_one key))
+    parts.push (((util.gtk_key key).map (fn (_x) = "$_x")) ?? (upper_if_one key))
     return parts.join "+"
   util.gtk_accel_text accel
 
@@ -171,10 +157,8 @@ static mut SHORTCUT_RE: Regex = (Regex.new r"^(.*?\\S)\\s+(\\[[^\\]]+\\]|(?:(?:C
 ## 'Open Folder... [Ctrl+K Ctrl+O]'.
 pub def split_shortcut label:String -> (String, String)
   ARROW: Regex = (Regex.new r"(Left|Right|Up|Down) Arrow").unwrap
-  _le22 = SHORTCUT_RE.captures label
-  if _le22.is_none
+  let Some(mut m) = SHORTCUT_RE.captures label else
     return (label, "")
-  mut m = (_le22.unwrap)
   mut sc = ((ARROW.replace_all m[2] "\$1").replace "Page Up" "PgUp").replace "Page Down" "PgDn"
   if sc.starts_with "["
     sc = sc[1:sc.length - 1].replace " " ", "
@@ -219,26 +203,15 @@ def menu_title button:Option[Acc] -> String
 def button_menu_name name:String -> String
   PAREN: Regex = (Regex.new r"(?i)\s*\((?:F\d{1,2}|(?:Ctrl|Alt|Shift|Super)\s*\+[^)]*)\)$").unwrap
   n = ((name.trim.split "\n").next ?? "").trim
-  _n23 = PAREN.replace n ""
-  (split_shortcut _n23).0.trim.to_lower
+  n_val = PAREN.replace n ""
+  (split_shortcut n_val).0.trim.to_lower
 
 def load_cache -> Map[String, json.Json]
-  _call28 = ((fs.read_bytes cache_file).ok.and_then (fn (b:Array[u8]) = (json.try_parse b).ok)).and_then fn (v)
-    _mv27 = do
-      _ms24 = v
-      mut _mf25 = false
-      mut _mres26: Option[Result[Map[String, json.Json], String]] = None
-      if not _mf25
-        if (_ms24.as_object.is_some)
-          mut m = (_ms24.as_object.unwrap)
-          _mf25 = true
-          _mres26 = Some (Some m)
-      if not _mf25
-        _mf25 = true
-        _mres26 = Some (None)
-      _mres26.unwrap
-    _mv27
-  _call28 ?? Dict {}
+  call_res = ((fs.read_bytes cache_file).ok.and_then (fn (b:Array[u8]) = (json.try_parse b).ok)).and_then fn (v)
+    match v
+      json.Json.Object(mut m) -> Some m
+      _ -> None
+  call_res ?? Dict {}
 
 def save_cache c:Map[String, json.Json] -> ()
   f: path.Path = cache_file
@@ -289,49 +262,28 @@ type Test = fn (Acc, u32) -> Result[bool, String]
 ## into web pages. Bounded in nodes and time: each call to a busy app
 ## can take a while.
 def search root:Acc inout test:Test web:bool skip:Option[Array[u32]] -> Option[Acc]
-  _skip30 = skip ?? SKIP_ROLES
+  skip_val = skip ?? SKIP_ROLES
   mut todo = [(root, 0)]
   mut seen = 0
   until = (os_monotonic_ms ()) + (trunc_i64 (1.5 * 1000.0))
-  while true
-    _wl31 = pop_front todo
-    if not ((_wl31.is_some))
-      break
-    mut o = ((_wl31.unwrap)).0
-    mut d = ((_wl31.unwrap)).1
+  while let Some((mut o, mut d)) = pop_front todo
     if (seen >= 5000) or ((os_monotonic_ms ()) >= until)
       break
     seen += 1
-    _mv33 = do
-      _m32 = o.role
-      match _m32
-        Ok(r) -> r
-        Err(_) -> continue
-    r = _mv33
-    _m34 = test o r
-    mut _mf35 = false
-    if not _mf35
-      if ((_m34.is_ok) and ((_m34.unwrap) == true))
-        _mf35 = true
-        return Some o
-    if not _mf35
-      if ((_m34.is_ok) and ((_m34.unwrap) == false))
-        _mf35 = true
-        ()
-    if not _mf35
-      match _m34
-        Err(_) ->
-          _mf35 = true
-          continue
-        _ -> ()
+    r = match o.role
+      Ok(r) -> r
+      Err(_) -> continue
+    match test o r
+      Ok(found) ->
+        if found
+          return Some o
+      Err(_) -> continue
     if d >= (if (web) == true then 30 else 14)
       continue
-    if (_skip30.contains r) and (not (web and ((r == R.DOCUMENT_WEB) or (r == R.DOCUMENT_FRAME) or (r == R.EMBEDDED) or (r == R.SCROLL_PANE))))
+    if (skip_val.contains r) and (not (web and ((r == R.DOCUMENT_WEB) or (r == R.DOCUMENT_FRAME) or (r == R.EMBEDDED) or (r == R.SCROLL_PANE))))
       continue
-    _le36 = o.children 200
-    if _le36.is_err
+    let Ok(mut kids) = o.children 200 else
       continue
-    mut kids = (_le36.unwrap)
     for c in kids.flatten
       todo.push (c, d + 1)
   None
@@ -345,10 +297,10 @@ def showing o:Acc -> bool
 ## Showing, with a size: Kirigami keeps a hidden "Open drawer"
 ## button (0x0 at 0,0) beside the ☰ it really shows (Kalk).
 def on_screen o:Acc -> bool
-  _tmp37 = fn () -> Result[bool, String]
+  helper = fn () -> Result[bool, String]
     e = o.extents?
     Ok (((e.width > 0) and (e.height > 0)) and ((o.states?).contains S.SHOWING))
-  _tmp37 ?? false
+  helper ?? false
 
 ## A real menu title: GTK 3 parks its widgets' popup menus in an
 ## invisible menu bar, named "Popup menu", "Menu Popup HeaderBar"...
@@ -359,48 +311,42 @@ def is_title name:String -> bool
 ## A Qt Widgets menu bar title: a menu item whose popup menu keeps
 ## its items while closed (DoomRunner's Menu), read as it is.
 def holds_closed_popup o:Acc -> bool
-  _tmp41 = fn () -> Result[bool, String]
+  helper = fn () -> Result[bool, String]
     if (o.role?) != R.MENU_ITEM
       return Ok false
     n = o.child_count?
-    _mn38 = 3
-    for i in 0..(if (n < _mn38) == true then n else _mn38)
-      if let Some(_ifb39) = (o.child i)?
-        c = _ifb39
-        _ms40 = c.role?
-        if ((_ms40 == R.POPUP_MENU) or (_ms40 == R.MENU)) and ((c.child_count?) > 0)
+    min_val = 3
+    for i in 0..(if (n < min_val) == true then n else min_val)
+      if let Some(c) = (o.child i)?
+        scrutinee = c.role?
+        if ((scrutinee == R.POPUP_MENU) or (scrutinee == R.MENU)) and ((c.child_count?) > 0)
           return Ok true
     Ok false
-  _tmp41 ?? false
+  helper ?? false
 
 ## A GTK 3 menu button keeps its menu's items as its own children,
 ## built while closed (Remmina's "Actions").
 def holds_items o:Acc -> bool
-  _tmp45 = fn () -> Result[bool, String]
+  helper = fn () -> Result[bool, String]
     n = o.child_count?
     if n < 2
       return Ok false
     mut k = 0
-    _mn42 = 40
-    for i in 0..(if (n < _mn42) == true then n else _mn42)
-      _opt43 = (o.child i)?
-      c = (if (_opt43.is_some) == true then Ok (_opt43.unwrap) else Err "no child")?
-      _ms44 = c.role?
-      if (_ms44 == R.MENU_ITEM) or (_ms44 == R.CHECK_MENU_ITEM) or (_ms44 == R.RADIO_MENU_ITEM)
+    min_val = 40
+    for i in 0..(if (n < min_val) == true then n else min_val)
+      let Some(c) = (o.child i)? else
+        return Err "no child"
+      if c.role? is R.MENU_ITEM | R.CHECK_MENU_ITEM | R.RADIO_MENU_ITEM
         k += 1
     Ok (k >= 2)
-  _tmp45 ?? false
+  helper ?? false
 
 ## The text of the label an item names as its own (GTK 4 menu items
 ## have no name, only a labelled-by relation).
 def labelled_by o:Acc -> String
-  _le46 = o.relations
-  if _le46.is_err
+  let Ok(mut rels) = o.relations else
     return ""
-  mut rels = (_le46.unwrap)
-  for _for47 in rels
-    mut t = _for47.0
-    mut targets = _for47.1
+  for (mut t, mut targets) in rels
     if t != atspi.RELATION_LABELLED_BY
       continue
     for tg in targets
@@ -414,22 +360,20 @@ def labelled_by o:Acc -> String
 ## The ARIA-style keyshortcuts attribute (GTK 4: "Control+? Alt+k"):
 ## the first one that isn't the Alt+letter mnemonic.
 def key_shortcut o:Acc -> String
-  _le48 = o.attributes
-  if _le48.is_err
+  let Ok(mut attrs) = o.attributes else
     return ""
-  mut attrs = (_le48.unwrap)
   ks = (attrs.get "keyshortcuts") ?? ""
   for k in ks.split_whitespace
     parts: Array[String] = k.split "+"
     if ((parts.length == 2) and (parts[0] == "Alt")) and ((_ben_utf8_chars parts[1]).length == 1)
       continue
-    _call49 = parts.map fn (x:String)
+    call_res = parts.map fn (x:String)
       match x
         "Control" -> "Ctrl"
         "Super" -> "Meta"
         "Meta" -> "Meta"
         _ -> upper_if_one x
-    return _call49.join "+"
+    return call_res.join "+"
   ""
 
 ## An item's own text, from its labels when it has no name (GTK 4:
@@ -437,27 +381,21 @@ def key_shortcut o:Acc -> String
 def label_texts o:Acc -> Array[String]
   mut texts = []
   mut todo = [(o, 0)]
-  while true
-    _wl50 = pop_front todo
-    if not ((_wl50.is_some))
-      break
-    mut x = ((_wl50.unwrap)).0
-    mut d = ((_wl50.unwrap)).1
+  while let Some((mut x, mut d)) = pop_front todo
     if texts.length >= 4
       break
-    _tmp53 = fn () -> Result[(), String]
+    helper = fn () -> Result[(), String]
       n = if (x != o) == true then (x.name?) else ""
-      mut _sc52 = (not n.is_empty)
-      if _sc52
-        _ms51 = x.role?
-        _sc52 = ((_ms51 == R.LABEL) or (_ms51 == R.STATIC) or (_ms51 == R.TEXT) or (_ms51 == R.ACCELERATOR_LABEL))
-      if (_sc52 and true)
+      mut cond = (not n.is_empty)
+      if cond
+        cond = x.role? is R.LABEL | R.STATIC | R.TEXT | R.ACCELERATOR_LABEL
+      if (cond and true)
         texts.push n
       if d < 4
         for c in ((x.children 10)?).flatten
           todo.push (c, d + 1)
       Ok ()
-    r = _tmp53
+    r = helper
     r
   texts
 
@@ -465,16 +403,9 @@ def label_texts o:Acc -> Array[String]
 ## popover rows: list item > filler > label "Preferences").
 def inner_label o:Acc -> String
   mut todo = [(o, 0)]
-  while true
-    _wl54 = pop_front todo
-    if not ((_wl54.is_some))
-      break
-    mut x = ((_wl54.unwrap)).0
-    mut d = ((_wl54.unwrap)).1
-    _le55 = x.children 8
-    if _le55.is_err
+  while let Some((mut x, mut d)) = pop_front todo
+    let Ok(mut kids) = x.children 8 else
       continue
-    mut kids = (_le55.unwrap)
     for c in kids.flatten
       if c.role.ok == (Some R.LABEL)
         n = name_of c
@@ -564,8 +495,7 @@ impl AtspiMenu
       return ()
     mut found = false
     if atspi.available
-      _m56 = self.locate
-      match _m56
+      match self.locate
         Ok(f) ->
           found = f
         Err(e) ->
@@ -603,49 +533,35 @@ impl AtspiMenu
     if (not self.alive) or (self.kind.is_some and (not (upgrade and (self.kind == (Some Kind.Burger)))))
       return ()
     last = attempt >= OCR_RETRY.length
-    _m57 = self.ocr_detect last
-    mut _mf58 = false
-    if not _mf58
-      if ((_m57.is_ok) and ((_m57.unwrap).is_some))
-        mut bar = ((_m57.unwrap).unwrap)
-        if ((not upgrade) or (bar.titles.length >= 3))
-          _mf58 = true
-          self.ocrbar = Some bar
-          self.kind = Some Kind.OcrBar
-          self.emit
-          return ()
-    if not _mf58
-      if (_m57.is_ok)
-        _mf58 = true
-        ()
-    if not _mf58
-      match _m57
-        Err(e) ->
-          _mf58 = true
-          err "ocr menu bar: $e"
-        _ -> ()
+    match self.ocr_detect last
+      Ok(Some(mut bar)) if (not upgrade) or (bar.titles.length >= 3) ->
+        self.ocrbar = Some bar
+        self.kind = Some Kind.OcrBar
+        self.emit
+        return ()
+      Ok(_) -> ()
+      Err(e) -> err "ocr menu bar: $e"
     if not last
       prev = if (attempt > 0) == true then OCR_RETRY[attempt - 1] else 0.8
       timers.add (OCR_RETRY[attempt] - prev) self.serial (Timer.TryOcr (attempt + 1) upgrade)
 
   def ocr_detect self remember:bool -> Result[Option[OcrBar], String]
     exe = "${self.exe}\0${self.window}"
-    _wcb59 = (fn (n) = n.contains exe)
-    if _wcb59 OCR_NONE
+    callback = (fn (n) = n.contains exe)
+    if callback OCR_NONE
       return Ok None
     mut ses = (Session.new self.window)?
     (bar, k) = ses.bar
     title_enabled = ses.last_enabled
-    _call60 = bar.map fn (_cp0)
-      mut t = _cp0.0
-      mut x = (_cp0.1).0
-      mut y = (_cp0.1).1
+    titles: Array[(String, (f64, f64))] = bar.map fn (pair)
+      mut t = pair.0
+      mut x = (pair.1).0
+      mut y = (pair.1).1
       (t, (x / k, y / k))
-    titles: Array[(String, (f64, f64))] = _call60
     if titles.is_empty
       if (remember and true)
-        _wcb61 = (fn (n) = n.insert exe)
-        _wcb61 OCR_NONE
+        callback_2 = (fn (n) = n.insert exe)
+        callback_2 OCR_NONE
       return Ok None
     Ok (Some OcrBar)
 
@@ -656,47 +572,44 @@ impl AtspiMenu
     kids = (desk.children 9223372036854775807)?
     mut apps: Array[Acc] = []
     for a in kids.flatten
-      _le62 = a.process_id
-      if _le62.is_err
+      let Ok(mut p) = a.process_id else
         continue
-      mut p = (_le62.unwrap)
-      _p63 = trunc_i64 p
-      if _p63 == self.pid
+      p_val = trunc_i64 p
+      if p_val == self.pid
         apps.insert 0 a
-      elif chain.contains _p63
+      elif chain.contains p_val
         apps.push a
     if apps.is_empty and (not self.title.is_empty)
       mut byname = []
       for a in kids.flatten
-        _tmp64 = fn () -> Result[bool, String]
+        helper = fn () -> Result[bool, String]
           for f in ((a.children 20)?).flatten
             if (f.name?) == self.title
               return Ok true
           Ok false
-        hit = _tmp64
+        hit = helper
         if hit ?? false
           byname.push a
       if byname.length == 1
         apps = byname
       elif byname.is_empty
-        _tmp65 = fn (t:String) -> String
+        helper_2 = fn (t:String) -> String
           (((t.replace ["–", "—"] "-").split " - ").next ?? "").trim.to_lower
-        _ca66 = do
+        want = do
           mut t: String = self.title
           (((t.replace ["–", "—"] "-").split " - ").next ?? "").trim.to_lower
-        want = _ca66
         if want.length >= 4
           mut byhead = []
           for a in kids.flatten
-            _call69 = (a.children 20).map fn (fs)
+            call_res = (a.children 20).map fn (fs)
               fs.flatten.any fn (f)
-                _call68 = f.name.map fn (n)
-                  _ca67 = do
+                call_res_2 = f.name.map fn (n)
+                  arg_val = do
                     mut t: String = n
                     (((t.replace ["–", "—"] "-").split " - ").next ?? "").trim.to_lower
-                  _ca67 == want
-                _call68 ?? false
-            hit = _call69 ?? false
+                  arg_val == want
+                call_res_2 ?? false
+            hit = call_res ?? false
             if (hit and true)
               byhead.push a
           if byhead.length == 1
@@ -705,39 +618,38 @@ impl AtspiMenu
 
   def frames self app:Acc -> Result[Array[Acc], String]
     frames: Array[Acc] = ((app.children 9223372036854775807)?).flatten
-    _call72 = frames.map fn (f:Acc)
-      _tmp71 = fn () -> Result[u8, String]
+    mut ranked: Array[(u8, Acc)] = frames.map fn (f:Acc)
+      helper = fn () -> Result[u8, String]
         n = f.name?
         active = (f.states?).contains S.ACTIVE
-        _ifv70 = do
+        branch_val = do
           if n == self.title
             0
           elif (active and true)
             1
           else
             2
-        Ok _ifv70
-      rank = _tmp71 ?? 9
+        Ok branch_val
+      rank = helper ?? 9
       (rank, f)
-    mut ranked: Array[(u8, Acc)] = _call72
-    ranked.sort_by_key (fn (_cp0) = _cp0.0)
-    Ok (ranked.map (fn (_cp0) = _cp0.1))
+    ranked.sort_by_key (fn (pair) = pair.0)
+    Ok (ranked.map (fn (pair) = pair.1))
 
   def locate inout self -> Result[bool, String]
     apps = self.apps?
-    _call74 = apps.any fn (a)
-      _ca73 = do
+    call_res = apps.any fn (a)
+      arg_val = do
         mut a: Acc = a
         a.toolkit_name ?? ""
-      _ca73 == "Chromium"
-    self.lazy = _call74
+      arg_val == "Chromium"
+    self.lazy = call_res
     for app in apps
       for f in (self.frames app)?
         mut mb = search f (fn (_, r) = Ok (r == R.MENU_BAR)) false None
         mut kind = None
         if mb.is_some_and has_titles
-          _opt75 = (mb.unwrap.child 0)?
-          first = (if (_opt75.is_some) == true then Ok (_opt75.unwrap) else Err "no first menu")?
+          let Some(first) = (mb.unwrap.child 0)? else
+            return Err "no first menu"
           kind = Some (if (((first.role?) == R.MENU) or (holds_closed_popup first)) == true then Kind.Kept else Kind.Live)
         else
           mb = search f (fn (o, r) = Ok ((r == R.MENU_BAR) and (has_titles o))) true None
@@ -772,10 +684,10 @@ impl AtspiMenu
         self.mb = mb
         self.trigger = trigger
         self.kind = kind
-        _ca76 = do
+        arg_val_2 = do
           mut a: Acc = app
           a.toolkit_name ?? ""
-        self.toolkit = _ca76
+        self.toolkit = arg_val_2
         self.gtk4 = (self.toolkit == "GTK") and ((app.toolkit_version ?? "").starts_with "4")
         if toolbar.is_some
           self.read_toolbar
@@ -787,29 +699,12 @@ impl AtspiMenu
           self.read t [-1]
           self.tree_read = true
         elif kind == (Some Kind.Burger)
-          _mv80 = do
-            _ms77 = load_cache.get self.burger_key
-            mut _mf78 = false
-            mut _mres79: Option[Option[Map[String, json.Json]]] = None
-            if not _mf78
-              if ((_ms77.is_some) and ((_ms77.unwrap).as_object.is_some))
-                mut m = ((_ms77.unwrap).as_object.unwrap)
-                _mf78 = true
-                _mres79 = Some (Some m)
-            if not _mf78
-              if ((_ms77.is_some) and ((_ms77.unwrap).is_null))
-                _mf78 = true
-                _mres79 = Some (None)
-            if not _mf78
-              if (_ms77.is_none)
-                _mf78 = true
-                _mres79 = Some (None)
-            if not _mf78
-              if (_ms77.is_some)
-                _mf78 = true
-                _mres79 = Some (Some (Dict {}))
-            _mres79.unwrap
-          self.burger = _mv80
+          match_val = match load_cache.get self.burger_key
+            Some(json.Json.Object(mut m)) -> Some m
+            Some(json.Json.Null) | None -> None
+            Some(_) -> Some (Dict {})
+            _ -> panic "non-exhaustive match"
+          self.burger = match_val
           self.load_tree
         return Ok true
     Ok false
@@ -819,8 +714,8 @@ impl AtspiMenu
   ## named buttons in the window's top 120 px (its page header).
   def page_actions self frame:Acc -> Dict[String, Acc]
     mut found: Dict[String, Acc] = Dict {}
-    _tmp84 = fn (o:Acc, r:u32) -> Result[bool, String]
-      _tmp83 = fn () -> Result[(), String]
+    helper = fn (o:Acc, r:u32) -> Result[bool, String]
+      helper_2 = fn () -> Result[(), String]
         if (not (BUTTON_ROLES.contains r)) and (r != R.MENU_ITEM)
           return Ok ()
         name = (o.name?).trim
@@ -844,9 +739,9 @@ impl AtspiMenu
         if (self.to_surface o ((trunc_i64 e.x) as f64) ((trunc_i64 e.y) as f64)).1 < 120.0
           found.insert name o
         Ok ()
-      _tmp83
+      helper_2
       Ok false
-    mut test = _tmp84
+    mut test = helper
     search frame test false None
     found
 
@@ -856,32 +751,27 @@ impl AtspiMenu
     if ((Some tb) == self.frame) or (tb.role.ok == (Some R.FRAME))
       return self.page_actions tb
     mut found = Dict {}
-    _tmp86 = fn () -> Result[(), String]
+    helper = fn () -> Result[(), String]
       for c in (tb.children 60)?
-        _le85 = c
-        if _le85.is_none
+        let Some(mut c) = c else
           continue
-        mut c = (_le85.unwrap)
         if not (BUTTON_ROLES.contains (c.role?))
           continue
         name = (c.name?).trim
         if ((not name.is_empty) and (not (found.contains_key name))) and ((c.states?).contains S.SHOWING)
           found.insert name c
       Ok ()
-    _tmp86
+    helper
     found
 
   ## The toolbar's buttons as one flat menu, pressed by name like a
   ## drawer's entries (click_drawer); read again each time it opens.
   def read_toolbar inout self -> ()
     self.cache = Dict {}
-    _mv88 = do
-      _m87 = self.trigger
-      match _m87
-        Some(t) -> (self.toolbar_buttons t).keys.take 40
-        None -> []
-    labels: Array[String] = _mv88
-    items: Array[json.Json] = labels.enumerate.map (fn (_cp0) = named_item (self.nid [-1, trunc_i64 _cp0.0]) _cp0.1)
+    labels: Array[String] = match self.trigger
+      Some(t) -> (self.toolbar_buttons t).keys.take 40
+      None -> []
+    items: Array[json.Json] = labels.enumerate.map (fn ((idx, item)) = named_item (self.nid [-1, trunc_i64 idx]) item)
     self.cache.insert [-1] items
     self.tree_read = true
     self.burger = Some (json_map (Dict { "flat": true, "drawer": true, "toolbar": true, "labels": ["Actions"] }))
@@ -890,9 +780,9 @@ impl AtspiMenu
     if (not (BUTTON_ROLES.contains r)) or (not (on_screen o))
       return false
     name = (name_of o).trim.to_lower
-    _tmp89 = fn () -> Option[bool]
+    helper = fn () -> Option[bool]
       Some (((o.states.ok?).contains S.HAS_POPUP) or ((o.role_name.ok?) == "push button menu"))
-    pops = _tmp89
+    pops = helper
     if (not (BURGER_NAMES.contains name)) and (not (holds_items o))
       if not (POPUP_MENU_NAMES.contains (button_menu_name name))
         return false
@@ -900,8 +790,7 @@ impl AtspiMenu
     if (name == "...") or (name == "…")
       if not (((pops ()) ?? false) or (holds_items o))
         return false
-    _m90 = o.extents
-    match _m90
+    match o.extents
       Ok(e) ->
         (self.to_surface o ((trunc_i64 e.x) as f64) ((trunc_i64 e.y) as f64)).1 < 120.0
       Err(_) ->
@@ -914,55 +803,49 @@ impl AtspiMenu
   ## bar keeps its ☰).
   def unnamed_burger self frame:Acc -> Option[Acc]
     mut found: Array[(i32, Acc)] = []
-    _tmp92 = fn (o:Acc, r:u32) -> Result[bool, String]
+    helper = fn (o:Acc, r:u32) -> Result[bool, String]
       if ((not (BUTTON_ROLES.contains r)) or (not (o.name?).trim.is_empty)) or (not (on_screen o))
         return Ok false
       if (r != R.PUSH_BUTTON_MENU) and (not ((o.states?).contains S.HAS_POPUP))
         return Ok false
-      if let Ok(_ifb91) = o.extents
-        e = _ifb91
+      if let Ok(e) = o.extents
         if (self.to_surface o ((trunc_i64 e.x) as f64) ((trunc_i64 e.y) as f64)).1 < 120.0
           found.push (e.x, o)
       Ok false
-    mut test = _tmp92
+    mut test = helper
     search frame test true None
     mut best: Option[(i32, Acc)] = None
-    for _for93 in found
-      mut x = _for93.0
-      mut o = _for93.1
+    for (mut x, mut o) in found
       if best.is_none_or (fn (b:(i32, Acc)) = x > b.0)
         best = Some (x, o)
     best.map (fn (b:(i32, Acc)) = b.1)
 
   def burger_key self -> String
-    _tmp96 = fn () -> Result[String, String]
-      _opt94 = self.app
-      a = ((if (_opt94.is_some) == true then Ok (_opt94.unwrap) else Err "no app")?).name?
-      _opt95 = self.trigger
-      t = ((if (_opt95.is_some) == true then Ok (_opt95.unwrap) else Err "no trigger")?).name?
+    helper = fn () -> Result[String, String]
+      opt_val = self.app
+      a = ((if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err "no app")?).name?
+      opt_val_2 = self.trigger
+      t = ((if (opt_val_2.is_some) == true then Ok (opt_val_2.unwrap) else Err "no trigger")?).name?
       al = a.to_lower
       generic = al.is_empty or ((al == "apprun") or (al == "apprun.wrapped") or (al == "python") or (al == "python3") or (al == "java") or (al == "electron") or (al == "main"))
       if generic and (not self.title.is_empty)
         Ok "$a:${self.title}|$t"
       else
         Ok "$a|$t"
-    r = _tmp96
+    r = helper
     r ?? ""
 
   def nid inout self path:Array[i64] -> i64
-    if let Some(_ifb97) = self.ids.get path
-      id = _ifb97
+    if let Some(id) = self.ids.get path
       return id
-    _id98 = (trunc_i64 self.ids.length) + 1
-    self.ids.insert path.to_vec _id98
-    self.paths.insert _id98 path.to_vec
-    _id98
+    id_val = (trunc_i64 self.ids.length) + 1
+    self.ids.insert path.to_vec id_val
+    self.paths.insert id_val path.to_vec
+    id_val
 
   def node self path:Array[i64] -> Option[Acc]
     mut o = self.mb
-    for _for99 in path.enumerate
-      mut depth = _for99.0
-      mut i = _for99.1
+    for (mut depth, mut i) in path.enumerate
       o = o.and_then (fn (x:Acc) = (x.child (trunc_i32 i)).ok.flatten)
       if (depth == 0) and (self.kind == (Some Kind.Web))
         o = o.map (fn (x:Acc) = (unwrap_title_btn x) ?? x)
@@ -973,74 +856,57 @@ impl AtspiMenu
   ## item descendants (without going into an item).
   def items_of self menu:Acc -> Array[Acc]
     ROLES: Array[u32] = [R.MENU_ITEM, R.CHECK_MENU_ITEM, R.RADIO_MENU_ITEM, R.MENU]
-    _le100 = menu.children 300
-    if _le100.is_err
+    let Ok(mut kids) = menu.children 300 else
       return []
-    mut kids = (_le100.unwrap)
-    _kids101: Array[Acc] = kids.flatten
-    roles: Array[Option[u32]] = _kids101.map (fn (k:Acc) = k.role.ok)
-    mut _sc103 = _kids101.is_empty
-    if not _sc103
-      _call102 = roles.any fn (r:Option[u32])
+    kids_val: Array[Acc] = kids.flatten
+    roles: Array[Option[u32]] = kids_val.map (fn (k:Acc) = k.role.ok)
+    mut cond = kids_val.is_empty
+    if not cond
+      cond = roles.any fn (r:Option[u32])
         r.is_some_and (fn (r:u32) = (ROLES.contains r) or (r == R.SEPARATOR))
-      _sc103 = _call102
-    if (_sc103 and true)
-      return _kids101
-    _ms104 = menu.role.ok
-    mut _sc107 = ((_ms104.is_some) and (((_ms104.unwrap) == R.MENU) or ((_ms104.unwrap) == R.SECTION) or ((_ms104.unwrap) == R.PANEL)))
-    if _sc107
-      _call106 = roles.all fn (r:Option[u32])
-        _ca105 = do
+    if (cond and true)
+      return kids_val
+    scrutinee = menu.role.ok
+    mut cond_2 = ((scrutinee.is_some) and (((scrutinee.unwrap) == R.MENU) or ((scrutinee.unwrap) == R.SECTION) or ((scrutinee.unwrap) == R.PANEL)))
+    if cond_2
+      cond_2 = roles.all fn (r:Option[u32])
+        arg_val = do
           mut r: Option[u32] = r
           (r.is_some) and (((r.unwrap) == R.PUSH_BUTTON) or ((r.unwrap) == R.TOGGLE_BUTTON) or ((r.unwrap) == R.CHECK_BOX))
-        (_ca105 or (r == (Some R.ENTRY))) or (r == (Some R.SEPARATOR))
-      _sc107 = _call106
-    mut _sc110 = _sc107
-    if _sc110
-      _call109 = roles.any fn (r:Option[u32])
-        _ca108 = do
+        (arg_val or (r == (Some R.ENTRY))) or (r == (Some R.SEPARATOR))
+    mut cond_3 = cond_2
+    if cond_3
+      cond_3 = roles.any fn (r:Option[u32])
+        do
           mut r: Option[u32] = r
           (r.is_some) and (((r.unwrap) == R.PUSH_BUTTON) or ((r.unwrap) == R.TOGGLE_BUTTON) or ((r.unwrap) == R.CHECK_BOX))
-        _ca108
-      _sc110 = _call109
-    if (_sc110 and true)
-      return ((_kids101.zip roles).filter (fn (_cp0) = _cp0.1 != (Some R.ENTRY))).map (fn (_cp0) = _cp0.0)
+    if (cond_3 and true)
+      return ((kids_val.zip roles).filter (fn (pair) = pair.1 != (Some R.ENTRY))).map (fn (pair) = pair.0)
     mut out = []
-    mut todo: Array[(Acc, u32)] = _kids101.rev.map (fn (k) = (k, 1))
-    while true
-      _wl111 = todo.pop_opt
-      if not ((_wl111.is_some))
-        break
-      mut o = ((_wl111.unwrap)).0
-      mut d = ((_wl111.unwrap)).1
+    mut todo: Array[(Acc, u32)] = kids_val.rev.map (fn (k) = (k, 1))
+    while let Some((mut o, mut d)) = todo.pop_opt
       if out.length >= 300
         break
-      _le112 = o.role
-      if _le112.is_err
+      let Ok(mut r) = o.role else
         continue
-      mut r = (_le112.unwrap)
       if (ROLES.contains r) or (r == R.SEPARATOR)
         if (r == R.SEPARATOR) or (showing o)
           out.push o
         continue
       if d < 20
-        if let Ok(_ifb113) = o.children 100
-          cs = _ifb113
+        if let Ok(cs) = o.children 100
           for c in cs.rev.flatten
             todo.push (c, d + 1)
     out
 
   def item_child self menu:Acc idx:i64 -> Option[Acc]
     items = self.items_of menu
-    _tv114 = if (((0 <= idx) and ((trunc_i64 idx) < items.length))) == true then Some items[trunc_i64 idx] else None
-    _tv114
+    if (((0 <= idx) and ((trunc_i64 idx) < items.length))) == true then Some items[trunc_i64 idx] else None
 
   ## An item's label as convert() reads it.
   def item_label self o:Acc -> String
-    _le115 = o.name
-    if _le115.is_err
+    let Ok(mut n) = o.name else
       return ""
-    mut n = (_le115.unwrap)
     label = (split_shortcut n).0
     if not label.is_empty
       return label
@@ -1054,9 +920,9 @@ impl AtspiMenu
   ## Qt popup that's closed (neither showing nor visible, still its
   ## menu's item).
   def convert inout self o:Acc path:Array[i64] depth:u32 deep:bool closed:bool -> Option[json.Json]
-    _tmp116 = fn () -> Result[_, String]
+    helper = fn () -> Result[_, String]
       Ok (o.role?, o.name?, o.states?)
-    (role, name, st) = _tmp116.ok?
+    (role, name, st) = helper.ok?
     if role == R.SEPARATOR
       return Some (separator (self.nid path))
     if ((not closed) and (not (st.contains S.SHOWING))) and (not (st.contains S.VISIBLE))
@@ -1066,15 +932,13 @@ impl AtspiMenu
       label = labelled_by o
     if label.is_empty
       texts = label_texts o
-      if let Some(_ifb117) = texts.first
-        first = _ifb117
+      if let Some(first) = texts.first
         label = first
         if (texts.length > 1) and (texts[texts.length - 1] != label)
           shortcut = texts[texts.length - 1]
     if shortcut.is_empty
       shortcut = key_shortcut o
-    if let Ok(_ifb118) = o.n_actions
-      n = _ifb118
+    if let Ok(n) = o.n_actions
       kb = if (n > 0) == true then ((o.key_binding 0) ?? "") else ""
       parts: Array[String] = kb.split ";"
       if (parts.length >= 3) and (not parts[2].is_empty)
@@ -1084,55 +948,43 @@ impl AtspiMenu
     mut kids = []
     if (sub and deep) and (depth < 5)
       cs = (o.children 300) ?? ""
-      for _for119 in cs.enumerate
-        mut i = _for119.0
-        mut c = _for119.1
-        _le120 = c
-        if _le120.is_none
+      for (mut i, mut c) in cs.enumerate
+        let Some(mut c) = c else
           continue
-        mut c = (_le120.unwrap)
-        mut _sc122 = qt_popup
-        if _sc122
-          _ms121 = c.role.ok
-          _sc122 = ((_ms121.is_some) and (((_ms121.unwrap) == R.POPUP_MENU) or ((_ms121.unwrap) == R.MENU)))
-        if (_sc122 and true)
-          for _for123 in ((c.children 300) ?? "").enumerate
-            mut j = _for123.0
-            mut cc = _for123.1
-            _le124 = cc
-            if _le124.is_none
+        mut cond = qt_popup
+        if cond
+          scrutinee = c.role.ok
+          cond = ((scrutinee.is_some) and (((scrutinee.unwrap) == R.POPUP_MENU) or ((scrutinee.unwrap) == R.MENU)))
+        if (cond and true)
+          for (mut j, mut cc) in ((c.children 300) ?? "").enumerate
+            let Some(mut cc) = cc else
               continue
-            mut cc = (_le124.unwrap)
             mut p = path.to_vec
             p.extend [trunc_i64 i, trunc_i64 j]
-            if let Some(_ifb125) = self.convert cc p (depth + 1) deep true
-              k = _ifb125
+            if let Some(k) = self.convert cc p (depth + 1) deep true
               kids.push k
           continue
         mut p = path.to_vec
         p.push (trunc_i64 i)
-        if let Some(_ifb126) = self.convert c p (depth + 1) deep closed
-          k = _ifb126
+        if let Some(k) = self.convert c p (depth + 1) deep closed
           kids.push k
-    _mv127 = do
-      match role
-        R.CHECK_MENU_ITEM -> "checkmark"
-        R.RADIO_MENU_ITEM -> "radio"
-        _ -> ""
-    toggle = _mv127
+    toggle = match role
+      R.CHECK_MENU_ITEM -> "checkmark"
+      R.RADIO_MENU_ITEM -> "radio"
+      _ -> ""
     if label.is_empty and (not sub)
       return None
     mut it = item (self.nid path) label
     set it "enabled" ((st.contains S.ENABLED) or (st.contains S.SENSITIVE))
     set it "toggleType" toggle
-    _ifv128 = do
+    branch_val = do
       if toggle.is_empty
         -1
       elif st.contains S.CHECKED
         1
       else
         0
-    set it "toggleState" _ifv128
+    set it "toggleState" branch_val
     set it "shortcut" shortcut
     set it "submenu" sub
     set it "children" kids
@@ -1141,27 +993,22 @@ impl AtspiMenu
   ## The items of an open `menu`, the container at `path`.
   def read inout self menu:Acc path:Array[i64] -> Array[json.Json]
     mut kids = []
-    for _for129 in (self.items_of menu).enumerate
-      mut i = _for129.0
-      mut c = _for129.1
+    for (mut i, mut c) in (self.items_of menu).enumerate
       mut p = path.to_vec
       p.push (trunc_i64 i)
-      if let Some(_ifb130) = self.convert c p 0 false false
-        k = _ifb130
+      if let Some(k) = self.convert c p 0 false false
         kids.push k
     self.cache.insert path.to_vec kids
     kids
 
   ## Items with the submenus read so far put in.
   def filled self items:Array[json.Json] -> Array[json.Json]
-    _call132 = items.map fn (it:json.Json)
+    items.map fn (it:json.Json)
       mut it = it
       p = ((it.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_i64)).and_then (fn (id) = self.paths.get id)
-      if let Some(_ifb131) = p.and_then (fn (p:Path) = self.cache.get p)
-        kids = _ifb131
+      if let Some(kids) = p.and_then (fn (p:Path) = self.cache.get p)
         set it "children" (self.filled kids)
       it
-    _call132
 
   def placeholder nid:i64 -> Array[json.Json]
     mut it = item (-1000 - (if (nid < 0) == true then -nid else nid)) "…"
@@ -1171,29 +1018,23 @@ impl AtspiMenu
   ## [(path, label, kept accessible or None)] of the menu bar's menus.
   def tops self -> Result[Array[(Path, String, Option[Acc])], String]
     if self.kind == (Some Kind.Burger)
-      _le133 = self.burger
-      if _le133.is_none
+      let Some(mut b) = self.burger else
         return Ok [([-2], menu_title self.trigger, None)]
-      mut b = (_le133.unwrap)
       if truthy (b.get "toolbar")
         return Ok [([-1], "Actions", None)]
       if truthy (b.get "flat")
         return Ok [([-1], menu_title self.trigger, None)]
       labels = ((b.get "labels").and_then (fn (_jv:json.Json) = _jv.as_array)) ?? []
-      _call135 = labels.enumerate.filter_map fn (_cp0)
-        mut i = _cp0.0
-        mut l = _cp0.1
+      call_res = labels.enumerate.filter_map fn ((mut i, mut l))
         l = l ?? ""
-        _tv134 = if ((not l.is_empty)) == true then Some ([trunc_i64 i], l, None) else None
-        _tv134
-      return Ok _call135
-    _opt136 = self.mb
-    mb = (if (_opt136.is_some) == true then Ok (_opt136.unwrap) else Err "no menu bar")?
+        if ((not l.is_empty)) == true then Some ([trunc_i64 i], l, None) else None
+      return Ok call_res
+    let Some(mb) = self.mb else
+      return Err "no menu bar"
     mut res = []
     n = mb.child_count?
     for i in 0..n
-      if let Some(_ifb137) = (mb.child i)?
-        c = _ifb137
+      if let Some(c) = (mb.child i)?
         target = if (self.kind == (Some Kind.Web)) == true then ((unwrap_title_btn c) ?? c) else c
         name = target.name?
         if is_title name
@@ -1206,12 +1047,10 @@ impl AtspiMenu
       return ()
     if self.kind == (Some Kind.OcrBar)
       mut tops = []
-      _call138 = self.ocrbar.map fn (b:OcrBar)
+      call_res = self.ocrbar.map fn (b:OcrBar)
         b.titles.map (fn (t:(String, (f64, f64))) = t.0)
-      titles: Array[String] = _call138 ?? []
-      for _for139 in titles.enumerate
-        mut i = _for139.0
-        mut label = _for139.1
+      titles: Array[String] = call_res ?? []
+      for (mut i, mut label) in titles.enumerate
         nid = self.nid [trunc_i64 i]
         mut kids = self.ocr_menu_items (trunc_i64 i)
         if kids.is_empty
@@ -1222,38 +1061,29 @@ impl AtspiMenu
       out (Dict { "type": "menu", "key": self.key, "source": "atspi", "kind": "ocrbar", "menu": root })
       return ()
     mut tops = []
-    _tmp146 = fn () -> Result[(), String]
-      for _for140 in self.tops?
-        mut path = _for140.0
-        mut label = _for140.1
-        mut kept = _for140.2
+    helper = fn () -> Result[(), String]
+      for (mut path, mut label, mut kept) in self.tops?
         nid = self.nid path
-        _ifv145 = do
-          if let Some(_ifb141) = kept
-            k = _ifb141
-            _opt142 = self.convert k path 0 true false
-            mut t = _opt142 ?? (item nid label)
+        mut t = do
+          if let Some(k) = kept
+            mut t = (self.convert k path 0 true false) ?? (item nid label)
             set t "submenu" true
-            _call143 = ((t.get "children").and_then (fn (_jv:json.Json) = _jv.as_array)).is_some_and fn (c:Array[json.Json])
+            named = ((t.get "children").and_then (fn (_jv:json.Json) = _jv.as_array)).is_some_and fn (c:Array[json.Json])
               c.any fn (x:json.Json)
                 ((x.get_opt "label").and_then (fn (_jv:json.Json) = _jv.as_str)).is_some_and (fn (l:String) = not l.is_empty)
-            named = _call143
             if not named
-              if let Some(_ifb144) = (self.cache.get path).filter (fn (c:Array[json.Json]) = not c.is_empty)
-                mut c = _ifb144
+              if let Some(mut c) = (self.cache.get path).filter (fn (c:Array[json.Json]) = not c.is_empty)
                 set t "children" (self.filled c)
             t
           else
             mut kids = self.filled (((self.cache.get path).map (fn (_v) = _v)) ?? [])
             submenu nid label kids
-        mut t = _ifv145
         if ((t.get "children").and_then (fn (_jv:json.Json) = _jv.as_array)).is_none_or (fn (_x) = _x.is_empty)
           set t "children" (AtspiMenu.placeholder nid)
         tops.push t
       Ok ()
-    r = _tmp146 ()
-    if let Err(_ifb147) = r
-      e = _ifb147
+    r = helper ()
+    if let Err(e) = r
       err "AT-SPI: $e"
     mut root = item 0 ""
     set root "children" tops
@@ -1261,42 +1091,34 @@ impl AtspiMenu
     out (Dict { "type": "menu", "key": self.key, "source": "atspi", "kind": kind, "menu": root })
 
   def ocr_menu_items inout self i:i64 -> Array[json.Json]
-    _call148 = (self.ocrbar.and_then (fn (b:OcrBar) = b.items.get i)).map fn (v:Array[ocr.Found])
+    call_res = (self.ocrbar.and_then (fn (b:OcrBar) = b.items.get i)).map fn (v:Array[ocr.Found])
       v.map (fn (f:ocr.Found) = (f.0, f.1))
-    found: Array[(String, String)] = _call148 ?? []
+    found: Array[(String, String)] = call_res ?? []
     enabled: Array[bool] = (self.ocrbar.and_then (fn (b:OcrBar) = b.enabled.get i)) ?? []
-    _call149 = found.enumerate.map fn (_cp0)
-      mut j = _cp0.0
-      mut label = (_cp0.1).0
-      mut sc = (_cp0.1).1
+    found.enumerate.map fn (pair)
+      mut j = pair.0
+      mut label = (pair.1).0
+      mut sc = (pair.1).1
       mut it = item (self.nid [i, trunc_i64 j]) label
       set it "shortcut" sc
       if (enabled.get j) == (Some false)
         set it "enabled" false
       it
-    _call149
 
   ## The app's open popup menus (frames of their own), outermost first.
   def popups inout self -> Array[Acc]
     mut found = []
-    _tmp153 = fn () -> Result[(), String]
-      _opt150 = self.app
-      app = (if (_opt150.is_some) == true then Ok (_opt150.unwrap) else Err "no app")?
+    helper = fn () -> Result[(), String]
+      let Some(app) = self.app else
+        return Err "no app"
       frame_name = self.frame.map name_of
       for f in (app.children 9223372036854775807)?
-        _le151 = f
-        if _le151.is_none
+        let Some(mut f) = f else
           continue
-        mut f = (_le151.unwrap)
         if ((Some f) == self.frame) or ((Some (f.name?)) == (frame_name.map (fn (n) = if (n.is_empty) == true then "\0" else n)))
           continue
         mut todo = [(f, 0)]
-        while true
-          _wl152 = pop_front todo
-          if not ((_wl152.is_some))
-            break
-          mut o = ((_wl152.unwrap)).0
-          mut d = ((_wl152.unwrap)).1
+        while let Some((mut o, mut d)) = pop_front todo
           r = o.role?
           if (r == R.MENU) and ((o.child_count?) > 0)
             found.push o
@@ -1305,22 +1127,20 @@ impl AtspiMenu
             for c in ((o.children 50)?).flatten
               todo.push (c, d + 1)
       Ok ()
-    _tmp153
+    helper
     if found.is_empty
       self.pump
       found = self.shown_popups
     if (found.is_empty and self.frame.is_some) and ((self.toolkit.starts_with "GTK") or (self.toolkit.starts_with "Qt"))
-      _tmp154 = fn (o:Acc, r:u32) -> Result[bool, String]
+      helper_2 = fn (o:Acc, r:u32) -> Result[bool, String]
         Ok ((((r == R.MENU) or (r == R.POPUP_MENU)) and ((o.child_count?) > 0)) and ((o.states?).contains S.SHOWING))
-      mut test = _tmp154
+      mut test = helper_2
       mut m = None
-      if let Some(_ifb155) = self.trigger
-        t = _ifb155
+      if let Some(t) = self.trigger
         m = search t test true None
       if m.is_none
         m = search self.frame.unwrap test true None
-      if let Some(_ifb156) = m
-        mut m = _ifb156
+      if let Some(mut m) = m
         found.push m
     found
 
@@ -1348,9 +1168,9 @@ impl AtspiMenu
                   return Some c
           if near.role.ok == (Some R.PUSH_BUTTON)
             return None
-    _tmp161 = fn (o:Acc, r:u32) -> Result[bool, String]
+    helper = fn (o:Acc, r:u32) -> Result[bool, String]
       Ok (((r == R.MENU) and ((o.child_count?) > 0)) and ((o.states?).contains S.SHOWING))
-    mut test = _tmp161
+    mut test = helper
     found = search near test true None
     if found.is_some
       return found
@@ -1364,15 +1184,11 @@ impl AtspiMenu
     mut doc = None
     mut o = o
     for _ in 0..60
-      _le162 = Some (o.parent)
-      if not (((_le162.is_ok) and ((_le162.unwrap).is_some)))
+      let Ok(Some(mut p)) = Some (o.parent) else
         break
-      mut p = ((_le162.unwrap).unwrap)
       o = p
-      _le163 = o.role
-      if _le163.is_err
+      let Ok(mut r) = o.role else
         break
-      mut r = (_le163.unwrap)
       if (r == R.DOCUMENT_WEB) or (r == R.DOCUMENT_FRAME)
         doc = Some o
       elif (r == R.FRAME) or (r == R.APPLICATION)
@@ -1419,7 +1235,7 @@ impl AtspiMenu
 
   ## A real left click on `o` through arbor (click-window).
   def real_click self o:Acc native:Option[bool] -> bool
-    _native168 = native ?? (self.document o).is_none
+    native_val = native ?? (self.document o).is_none
     if self.window == 0
       return false
     er = o.extents
@@ -1437,18 +1253,16 @@ impl AtspiMenu
     xs = "${_ben_fmt_float x 2}"
     ys = "${_ben_fmt_float y 2}"
     mut args = ["click-window", "--id", w, "--x", xs, "--y", ys]
-    if _native168 and (self.toolkit.starts_with "GTK")
+    if native_val and (self.toolkit.starts_with "GTK")
       args.push "--geometry"
     arbor args
 
   def act self o:Acc -> bool
-    _le171 = o.n_actions
-    if _le171.is_err
+    let Ok(mut n) = o.n_actions else
       return false
-    mut n = (_le171.unwrap)
     if n <= 0
       return false
-    _tmp172 = fn () -> Result[(), String]
+    helper = fn () -> Result[(), String]
       mut idx = 0
       for i in 0..n
         nm = (((o.action_name i) ?? "").replace " " "").to_lower
@@ -1457,32 +1271,20 @@ impl AtspiMenu
           break
       (o.do_action idx)?
       Ok ()
-    r = _tmp172 ()
-    _mv176 = do
-      _ms173 = r
-      mut _mf174 = false
-      mut _mres175: Option[bool] = None
-      if not _mf174
-        if ((_ms173.is_ok) and ((_ms173.unwrap) == ()))
-          _mf174 = true
-          _mres175 = Some (true)
-      if not _mf174
-        match _ms173
-          Err(e) ->
-            _mf174 = true
-            err "AT-SPI action: $e"
-            _mres175 = Some (false)
-          _ -> ()
-      _mres175.unwrap
-    _mv176
+    r = helper ()
+    match r
+      Ok(()) -> true
+      Err(e) ->
+        err "AT-SPI action: $e"
+        false
+      _ -> panic "non-exhaustive match"
 
   ## Poll test() every 40 ms (the app answers asynchronously).
   def wait[T] inout self test_in:fn (inout AtspiMenu) -> Option[T] tries:i64 -> Option[T]
     mut test = test_in
     for _ in 0..tries
       self.pump
-      if let Some(_ifb177) = test self
-        r = _ifb177
+      if let Some(r) = test self
         return Some r
       sleep 0.04
     None
@@ -1491,8 +1293,7 @@ impl AtspiMenu
     mut test = test_in
     for _ in 0..tries
       self.pump
-      if let Some(_ifb177) = test self
-        r = _ifb177
+      if let Some(r) = test self
         return Some r
       sleep 0.04
     None
@@ -1500,35 +1301,29 @@ impl AtspiMenu
   def listen_popups inout self on:bool -> ()
     if (on and self.listener.is_none) and (self.toolkit.starts_with "Qt")
       self.shown = []
-      _m178 = ShowingListener.start
-      match _m178
+      match ShowingListener.start
         Ok(l) ->
           self.listener = Some l
         Err(e) ->
           err "AT-SPI listener: $e"
     elif not on
-      if let Some(_ifb179) = self.listener.take
-        l = _ifb179
+      if let Some(l) = self.listener.take
         l.stop
       self.shown = []
 
   def pump inout self -> ()
-    _le180 = self.listener
-    if _le180.is_none
+    let Some(mut l) = self.listener else
       return ()
-    mut l = (_le180.unwrap)
     events = l.drain
     if events.is_empty
       return ()
     pid = ((self.app.and_then (fn (a:Acc) = a.process_id.ok)).map (fn (p) = trunc_i64 p)) ?? -1
-    for _for181 in events
-      mut o = _for181.0
-      mut detail1 = _for181.1
-      mut _sc183 = ((detail1 != 0) and ((o.process_id.map (fn (p) = (trunc_i64 p) == pid)) ?? false))
-      if _sc183
-        _ms182 = o.role.ok
-        _sc183 = ((_ms182.is_some) and (((_ms182.unwrap) == R.POPUP_MENU) or ((_ms182.unwrap) == R.MENU)))
-      ok = _sc183
+    for (mut o, mut detail1) in events
+      mut cond = ((detail1 != 0) and ((o.process_id.map (fn (p) = (trunc_i64 p) == pid)) ?? false))
+      if cond
+        scrutinee = o.role.ok
+        cond = ((scrutinee.is_some) and (((scrutinee.unwrap) == R.POPUP_MENU) or ((scrutinee.unwrap) == R.MENU)))
+      ok = cond
       if (ok and true)
         self.shown.push o
 
@@ -1536,9 +1331,9 @@ impl AtspiMenu
   def shown_popups self -> Array[Acc]
     mut res: Array[Acc] = []
     for o in self.shown
-      _tmp184 = fn () -> Result[bool, String]
+      helper = fn () -> Result[bool, String]
         Ok (((o.states?).contains S.SHOWING) and ((o.child_count?) > 0))
-      ok = _tmp184 ?? false
+      ok = helper ?? false
       if ok and (not (res.contains o))
         res.push o
     res
@@ -1548,8 +1343,7 @@ impl AtspiMenu
     self.learn_pending = false
     self.busy = true
     self.probe true
-    if let Err(_ifb185) = self.learn_burger
-      e = _ifb185
+    if let Err(e) = self.learn_burger
       err "AT-SPI: reading the ☰: $e"
     self.probe false
     self.busy = false
@@ -1558,29 +1352,20 @@ impl AtspiMenu
   ## Populate `self.cache` from `WEB_CACHE` if this process's web menu bar
   ## was already read. Returns true on a cache hit.
   def restore_web_cache inout self -> bool
-    _le186 = self.tops
-    if _le186.is_err
+    let Ok(mut tops) = self.tops else
       return false
-    mut tops = (_le186.unwrap)
     if tops.is_empty
       return false
-    titles: Array[String] = tops.map (fn (_cp0) = _cp0.1)
+    titles: Array[String] = tops.map (fn (pair) = pair.1)
     cache_key = (self.pid, titles)
-    _wcb187 = (fn (c) = c.get cache_key)
-    _le188 = _wcb187 WEB_CACHE
-    if _le188.is_none
+    callback = (fn (c) = c.get cache_key)
+    let Some(mut cached) = callback WEB_CACHE else
       return false
-    mut cached = (_le188.unwrap)
-    for _for189 in cached
-      mut parent = _for189.0
-      mut entries = _for189.1
-      _call190 = entries.map fn (_cp0)
-        mut p = _cp0.0
-        mut it = _cp0.1
+    for (mut parent, mut entries) in cached
+      kids: Array[json.Json] = entries.map fn ((mut p, mut it))
         nid = self.nid p
         set it "id" nid
         it
-      kids: Array[json.Json] = _call190
       self.cache.insert parent kids
     true
 
@@ -1590,37 +1375,31 @@ impl AtspiMenu
   def learn_web inout self -> ()
     if self.restore_web_cache
       return ()
-    _le191 = self.tops
-    if _le191.is_err
+    let Ok(mut tops) = self.tops else
       return ()
-    mut tops = (_le191.unwrap)
     if tops.is_empty
       return ()
-    titles: Array[String] = tops.map (fn (_cp0) = _cp0.1)
+    titles: Array[String] = tops.map (fn (pair) = pair.1)
     cache_key = (self.pid, titles)
-    _call192 = tops.all fn (_cp0)
-      mut p = _cp0.0
+    all_buttons = tops.all fn (pair)
+      mut p = pair.0
       (self.node p).is_some_and (fn (n) = n.role.ok == (Some R.PUSH_BUTTON))
-    all_buttons = _call192
     if not all_buttons
       return ()
     self.busy = true
     self.probe true
     mut saved: Dict[Path, Array[(Path, json.Json)]] = Dict {}
-    for _for193 in tops
-      mut path = _for193.0
+    for entry in tops
+      mut path = entry.0
       self.probe true
-      if let Some(_ifb194) = self.node path
-        top = _ifb194
+      if let Some(top) = self.node path
         if self.act top
-          if let Some(_ifb195) = self.wait_acc (fn (s) = s.page_menu top) 8
-            menu = _ifb195
+          if let Some(menu) = self.wait_acc (fn (s) = s.page_menu top) 8
             kids = self.read menu path
-            _call196 = kids.filter_map fn (it)
+            entries: Array[(Path, json.Json)] = kids.filter_map fn (it)
               id = ((it.get "id").and_then (fn (_jv:json.Json) = _jv.as_i64))?
               p = (self.paths.get id)?
               Some (p, it)
-            entries: Array[(Path, json.Json)] = _call196
             if not entries.is_empty
               saved.insert path entries
           if (self.page_menu top).is_some
@@ -1629,10 +1408,10 @@ impl AtspiMenu
     self.probe false
     self.busy = false
     if not saved.is_empty
-      _wcb197 = fn (c)
+      callback = fn (c)
         c.insert cache_key saved
         ()
-      _wcb197 WEB_CACHE
+      callback WEB_CACHE
 
   ## The user is in the global menu: a read that waited for it runs.
   def engaged inout self -> ()
@@ -1657,11 +1436,9 @@ impl AtspiMenu
     for tries in [15, 25]
       if not (self.press trigger)
         return None
-      _cb198 = fn (s:AtspiMenu)
+      callback = fn (s:AtspiMenu)
         (Some (s.popups)).filter (fn (m:Array[Acc]) = not m.is_empty)
-      _ifl199 = self.wait _cb198 tries
-      if (_ifl199.is_some)
-        mut menus = (_ifl199.unwrap)
+      if let Some(mut menus) = self.wait callback tries
         self.burger_open = true
         return Some menus
     None
@@ -1719,51 +1496,40 @@ impl AtspiMenu
         if not (self.act c)
           return None
         cur = m
-        _cb203 = fn (s:AtspiMenu) -> Option[Array[Acc]]
+        callback = fn (s:AtspiMenu) -> Option[Array[Acc]]
           p_ = s.popups
           if p_.length > n
             return Some p_
           if s.gtk4 and (s.slid cur label labels0)
             return Some [cur]
           None
-        menus = self.wait _cb203 30
+        menus = self.wait callback 30
         menu = menus.and_then (fn (m:Array[Acc]) = m.last)
     menu
 
   def close_all inout self path:Array[i64] -> ()
-    _m204 = self.kind
-    mut _mf205 = false
-    if not _mf205
-      if ((_m204.is_some) and ((_m204.unwrap) == Kind.Web))
-        _mf205 = true
-        if let Some(_ifb206) = self.node path[:1]
-          top = _ifb206
+    match self.kind
+      Some(Kind.Web) ->
+        if let Some(top) = self.node path[:1]
           if (self.page_menu top).is_some
             if (top.role.ok != (Some R.PUSH_BUTTON)) or (not (self.act top))
               self.press top
             self.wait (fn (s) = if ((s.page_menu top).is_none) == true then Some () else None) 10
-    if not _mf205
-      if ((_m204.is_some) and ((_m204.unwrap) == Kind.Live))
-        _mf205 = true
+      Some(Kind.Live) ->
         top = self.node path[:1]
         if not self.popups.is_empty
-          if let Some(_ifb207) = top
-            mut top = _ifb207
+          if let Some(mut top) = top
             self.act top
-    if not _mf205
-      _mf205 = true
-      if self.burger_open or (not self.popups.is_empty)
-        self.burger_open = false
-        arbor ["close-popups", "--id", "${self.window}"]
-        self.reset_burger = self.trigger.is_some_and (fn (t:Acc) = (self.document t).is_some)
-
+      _ ->
+        if self.burger_open or (not self.popups.is_empty)
+          self.burger_open = false
+          arbor ["close-popups", "--id", "${self.window}"]
+          self.reset_burger = self.trigger.is_some_and (fn (t:Acc) = (self.document t).is_some)
   def open inout self nid:i64 inout timers:Timers -> ()
     if (hearth_common.env "HEARTH_OCR_DEBUG").is_some
       err "open $nid: path ${self.paths.get nid}, kind ${self.kind}, busy ${self.busy}, alive ${self.alive}"
-    _le208 = self.paths.get nid
-    if _le208.is_none
+    let Some(mut path) = self.paths.get nid else
       return ()
-    mut path = (_le208.unwrap)
     if (not self.alive) or self.kind.is_none
       return ()
     if self.busy
@@ -1779,38 +1545,36 @@ impl AtspiMenu
       self.emit
       return ()
     if self.kind == (Some Kind.Kept)
-      _le209 = self.node path
-      if _le209.is_none
+      let Some(mut o) = self.node path else
         return ()
-      mut o = (_le209.unwrap)
-      _tmp210 = fn (o:Acc)
+      helper = fn (o:Acc)
         ((o.child_count ?? 0) == 1) and ((o.child 0).ok.flatten.is_some_and (fn (c) = (c.name ?? "").is_empty and ((c.child_count ?? 0) <= 1)))
-      mut _sc212 = ((o.child_count ?? 0) > 0)
-      if _sc212
-        _ca211 = do
+      mut cond = ((o.child_count ?? 0) > 0)
+      if cond
+        arg_val = do
           mut o: Acc = o
           ((o.child_count ?? 0) == 1) and ((o.child 0).ok.flatten.is_some_and (fn (c) = (c.name ?? "").is_empty and ((c.child_count ?? 0) <= 1)))
-        _sc212 = (not _ca211)
-      if (_sc212 and true)
+        cond = (not arg_val)
+      if (cond and true)
         self.emit
         return ()
       self.probe true
       if not (self.act o)
         self.probe false
         return ()
-      _cb215 = fn (_)
-        mut _sc214 = ((o.child_count ?? 0) > 0)
-        if _sc214
-          _ca213 = do
+      callback = fn (_)
+        mut cond_2 = ((o.child_count ?? 0) > 0)
+        if cond_2
+          arg_val_2 = do
             mut o: Acc = o
             ((o.child_count ?? 0) == 1) and ((o.child 0).ok.flatten.is_some_and (fn (c) = (c.name ?? "").is_empty and ((c.child_count ?? 0) <= 1)))
-          _sc214 = (not _ca213)
-        if (_sc214) == true then Some () else None
-      self.wait _cb215 30
-      _ca216 = do
+          cond_2 = (not arg_val_2)
+        if (cond_2) == true then Some () else None
+      self.wait callback 30
+      arg_val_3 = do
         mut o: Acc = o
         ((o.child_count ?? 0) == 1) and ((o.child 0).ok.flatten.is_some_and (fn (c) = (c.name ?? "").is_empty and ((c.child_count ?? 0) <= 1)))
-      if not _ca216
+      if not arg_val_3
         self.read o path
       if (o.states.map (fn (s) = s.contains S.EXPANDED)) ?? false
         self.act o
@@ -1838,8 +1602,7 @@ impl AtspiMenu
           r = self.learn_burger
           self.probe false
           self.busy = false
-          if let Err(_ifb217) = r
-            e = _ifb217
+          if let Err(e) = r
             return err e
           self.emit
         return ()
@@ -1849,8 +1612,7 @@ impl AtspiMenu
         r = self.learn_burger
         self.probe false
         self.busy = false
-        if let Err(_ifb218) = r
-          e = _ifb218
+        if let Err(e) = r
           return err e
         self.refreshed = Some (os_monotonic_ms ())
         self.emit
@@ -1860,20 +1622,17 @@ impl AtspiMenu
       return ()
     self.busy = true
     self.probe true
-    _ifv220 = do
+    r = do
       if path == [-2]
         self.learn_burger
       else
-        if let Some(_ifb219) = self.open_chain path
-          menu = _ifb219
+        if let Some(menu) = self.open_chain path
           self.read menu path
         self.close_all path
         Ok ()
-    r = _ifv220
     self.probe false
     self.busy = false
-    if let Err(_ifb221) = r
-      e = _ifb221
+    if let Err(e) = r
       return err e
     self.emit
 
@@ -1892,9 +1651,9 @@ impl AtspiMenu
     ROLES: Array[u32] = [R.PUSH_BUTTON, R.TOGGLE_BUTTON, R.LIST_ITEM, R.MENU_ITEM, R.PAGE_TAB, R.LINK, R.CHECK_BOX, R.RADIO_BUTTON, R.PUSH_BUTTON_MENU, R.SWITCH]
     mut found: Dict[String, Acc] = Dict {}
     trigger = self.trigger
-    _tmp223 = fn (o:Acc, r:u32) -> Result[bool, String]
+    helper = fn (o:Acc, r:u32) -> Result[bool, String]
       if (ROLES.contains r) and ((Some o) != trigger)
-        _tmp222 = fn () -> Result[(), String]
+        helper_2 = fn () -> Result[(), String]
           mut name = (o.name?).trim
           if name.is_empty and (r == R.LIST_ITEM)
             name = inner_label o
@@ -1903,12 +1662,11 @@ impl AtspiMenu
           if ((not name.is_empty) and (not (found.contains_key name))) and ((o.states?).contains S.SHOWING)
             found.insert name o
           Ok ()
-        _tmp222
+        helper_2
       Ok false
-    mut test = _tmp223
+    mut test = helper
     skip: Array[u32] = SKIP_ROLES.filter (fn (r) = (r != R.LIST) and (r != R.LIST_BOX))
-    if let Some(_ifb224) = self.frame
-      f = _ifb224
+    if let Some(f) = self.frame
       search f test true (Some skip)
     found
 
@@ -1924,10 +1682,8 @@ impl AtspiMenu
     self.store_drawer new.keys
 
   def drawer_open_and_read inout self before:Dict[String, Acc] -> Dict[String, Acc]
-    _le225 = self.trigger
-    if _le225.is_none
+    let Some(mut trigger) = self.trigger else
       return Dict {}
-    mut trigger = (_le225.unwrap)
     mut new = Dict {}
     mut clicked = false
     for real in [false, true]
@@ -1937,10 +1693,10 @@ impl AtspiMenu
       clicked = real
       for _ in 0..12
         sleep 0.1
-        new = self.visible_actions.filter (fn (_cp0) = not (before.contains_key _cp0.0))
+        new = self.visible_actions.filter (fn (pair) = not (before.contains_key pair.0))
         if not new.is_empty
           sleep 0.25
-          new = self.visible_actions.filter (fn (_cp0) = not (before.contains_key _cp0.0))
+          new = self.visible_actions.filter (fn (pair) = not (before.contains_key pair.0))
           break
       if not new.is_empty
         break
@@ -1956,7 +1712,7 @@ impl AtspiMenu
   ## one flat menu, pressed by name later (click_drawer).
   def store_drawer inout self labels:Array[String] -> ()
     self.cache = Dict {}
-    items: Array[json.Json] = (_ben_arr_take_str labels (40 as i64)).enumerate.map (fn (_cp0) = named_item (self.nid [-1, trunc_i64 _cp0.0]) _cp0.1)
+    items: Array[json.Json] = (_ben_arr_take_str labels (40 as i64)).enumerate.map (fn ((idx, item)) = named_item (self.nid [-1, trunc_i64 idx]) item)
     saved: Array[json.Json] = items.map (fn (it:json.Json) = self.saved it)
     self.cache.insert [-1] items
     self.tree_read = true
@@ -1968,21 +1724,19 @@ impl AtspiMenu
   ## Capture pixels per logical pixel (the output's scale).
   def ocr_scale self size:Option[(i64, i64)] -> f64
     fw = ((self.frame.and_then (fn (f:Acc) = f.extents.ok)).map (fn (e) = e.width)) ?? 0
-    _mv229 = do
-      _ms226 = size
-      mut _mf227 = false
-      mut _mres228: Option[f64] = None
-      if not _mf227
-        if (_ms226.is_some)
-          mut w = ((_ms226.unwrap)).0
-          if (fw > 0)
-            _mf227 = true
-            _mres228 = Some (((trunc_i64 w) as f64) / ((trunc_i64 fw) as f64))
-      if not _mf227
-        _mf227 = true
-        _mres228 = Some (1.0)
-      _mres228.unwrap
-    _mv229
+    scrutinee = size
+    mut matched = false
+    mut match_result: Option[f64] = None
+    if not matched
+      if (scrutinee.is_some)
+        mut w = ((scrutinee.unwrap)).0
+        if (fw > 0)
+          matched = true
+          match_result = Some (((trunc_i64 w) as f64) / ((trunc_i64 fw) as f64))
+    if not matched
+      matched = true
+      match_result = Some (1.0)
+    match_result.unwrap
 
   ## Where real_click would click `o`: [x, y, geometry flag] or None.
   def point_of self o:Acc -> Option[(f64, f64, bool)]
@@ -2003,26 +1757,22 @@ impl AtspiMenu
   ## The ☰ and the other showing buttons with its name (Qt Quick apps
   ## can expose two "Show menu" buttons; one of them opens nothing).
   def twins self -> Array[(f64, f64, bool)]
-    _le230 = self.trigger
-    if _le230.is_none
+    let Some(mut trigger) = self.trigger else
       return []
-    mut trigger = (_le230.unwrap)
     want = button_menu_name (name_of trigger)
     mut found = [trigger]
     if not want.is_empty
-      _tmp231 = fn (o:Acc, r:u32) -> Result[bool, String]
+      helper = fn (o:Acc, r:u32) -> Result[bool, String]
         if (((BUTTON_ROLES.contains r) and (o != trigger)) and ((button_menu_name (name_of o)) == want)) and (showing o)
           found.push o
         Ok false
-      mut test = _tmp231
-      if let Some(_ifb232) = self.frame
-        f = _ifb232
+      mut test = helper
+      if let Some(f) = self.frame
         search f test false None
     mut pts: Array[(f64, f64)] = []
     mut res = []
     for o in found
-      if let Some(_ifb233) = self.point_of o
-        pt = _ifb233
+      if let Some(pt) = self.point_of o
         if not (pts.contains (pt.0, pt.1))
           pts.push (pt.0, pt.1)
           res.push pt
@@ -2039,32 +1789,25 @@ impl AtspiMenu
   def learn_ocr inout self -> bool
     if self.window == 0
       return false
-    _mv235 = do
-      _m234 = Session.new self.window
-      match _m234
-        Ok(s) -> s
-        Err(e) ->
-          err "ocr menus: $e"
-          return false
-          ()
-    mut ses = _mv235
+    mut ses = match Session.new self.window
+      Ok(s) -> s
+      Err(e) ->
+        err "ocr menus: $e"
+        return false
+        ()
     mut found = []
     mut size = None
     mut at = None
-    _le236 = ses.rows None
-    if _le236.is_none
+    extracted = ses.rows None
+    if extracted.is_none
       return false
-    mut before = ((_le236.unwrap)).0
+    mut before = ((extracted.unwrap)).0
     mut pts = self.twins
-    _ifl237 = ses.drawn_burger
-    if (_ifl237.is_some)
-      mut x = ((_ifl237.unwrap)).0
-      mut y = ((_ifl237.unwrap)).1
+    if let Some((mut x, mut y)) = ses.drawn_burger
       d = (round1 x, round1 y, true)
       if not (pts.any (fn (q) = ((math_fabs (q.0 - d.0)) < 3.0) and ((math_fabs (q.1 - d.1)) < 3.0)))
         pts.push d
-    if let Some(_ifb238) = self.burger_at
-      last = _ifb238
+    if let Some(last) = self.burger_at
       if pts.any (fn (q) = (q.0, q.1) == (last.0, last.1))
         pts.sort_by_key (fn (q) = (q.0, q.1) != (last.0, last.1))
     for pt in pts
@@ -2086,12 +1829,12 @@ impl AtspiMenu
     k = self.ocr_scale size
     self.cache = Dict {}
     mut items = []
-    for _for239 in (found.take 40).enumerate
-      mut i = _for239.0
-      mut label = (_for239.1).0
-      mut sc = (_for239.1).1
-      mut x = ((_for239.1).2).0
-      mut y = ((_for239.1).2).1
+    for entry in (found.take 40).enumerate
+      mut i = entry.0
+      mut label = (entry.1).0
+      mut sc = (entry.1).1
+      mut x = ((entry.1).2).0
+      mut y = ((entry.1).2).1
       mut it = item (self.nid [-1, trunc_i64 i]) label
       set it "shortcut" sc
       set it "pos" [round1 (x / k), round1 (y / k)]
@@ -2109,60 +1852,50 @@ impl AtspiMenu
   ## Open the ☰, check the item is still where it was read (the same
   ## text on that line), click it there.
   def click_ocr inout self nid:i64 -> bool
-    _call240 = (self.cache.get [-1]).and_then fn (v:Array[json.Json])
+    it = (self.cache.get [-1]).and_then fn (v:Array[json.Json])
       v.find fn (k:json.Json)
         ((k.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_i64)) == (Some nid)
-    it = _call240
     if (hearth_common.env "HEARTH_OCR_DEBUG").is_some
       err "ocr click $nid: $it window ${self.window} at ${self.burger_at}"
-    _le241 = it
-    if _le241.is_none
+    let Some(mut it) = it else
       return false
-    mut it = (_le241.unwrap)
-    _le242 = ((it.get_opt "pos").and_then (fn (_jv:json.Json) = _jv.as_array)).filter (fn (p:Array[json.Json]) = p.length >= 2)
-    if _le242.is_none
+    let Some(mut pos) = ((it.get_opt "pos").and_then (fn (_jv:json.Json) = _jv.as_array)).filter (fn (p:Array[json.Json]) = p.length >= 2) else
       return false
-    mut pos = (_le242.unwrap)
     (x, y) = (pos[0].as_f64 ?? 0.0, pos[1].as_f64 ?? 0.0)
     if self.window == 0
       return false
-    _le243 = Session.new self.window
-    if _le243.is_err
+    let Ok(mut ses) = Session.new self.window else
       return false
-    mut ses = (_le243.unwrap)
     at = self.burger_at
     trigger = self.trigger
-    _tmp244 = fn (me:AtspiMenu)
+    helper = fn (me:AtspiMenu)
       match at
         Some(a) -> me.click_point a
         None -> trigger.is_some_and (fn (t:Acc) = me.real_click t None)
-    _ca245 = do
+    arg_val = do
       mut me: AtspiMenu = self
       match at
         Some(a) -> me.click_point a
         None -> trigger.is_some_and (fn (t:Acc) = me.real_click t None)
-    if not _ca245
+    if not arg_val
       return false
     sleep 0.5
     mut ok = false
     label = ((it.get_opt "label").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-    if let Some(_ifb246) = ses.shot
-      mut p = _ifb246
-      _m247 = ocr.read_png p
-      match _m247
+    if let Some(mut p) = ses.shot
+      match ocr.read_png p
         Ok(g) ->
           k = self.ocr_scale (Some (g.w, g.h))
-          _mx248 = 0.0
-          _mx249 = (x - 260.0) * k
-          _mx250 = 0.0
-          _mx251 = (y - 14.0) * k
-          _mn252 = (trunc_i64 g.w) as f64
-          _mn253 = (x + 260.0) * k
-          _mn254 = (trunc_i64 g.h) as f64
-          _mn255 = (y + 14.0) * k
-          bx = ((trunc_i32 (if (_mx248 > _mx249) == true then _mx248 else _mx249)) as i64, (trunc_i32 (if (_mx250 > _mx251) == true then _mx250 else _mx251)) as i64, (trunc_i32 (if (_mn252 < _mn253) == true then _mn252 else _mn253)) as i64, (trunc_i32 (if (_mn254 < _mn255) == true then _mn254 else _mn255)) as i64)
-          _m256 = ocr.ocr_rows p (Some bx)
-          match _m256
+          max_val = 0.0
+          max_val_2 = (x - 260.0) * k
+          max_val_3 = 0.0
+          max_val_4 = (y - 14.0) * k
+          min_val = (trunc_i64 g.w) as f64
+          min_val_2 = (x + 260.0) * k
+          min_val_3 = (trunc_i64 g.h) as f64
+          min_val_4 = (y + 14.0) * k
+          bx = ((trunc_i32 (if (max_val > max_val_2) == true then max_val else max_val_2)) as i64, (trunc_i32 (if (max_val_3 > max_val_4) == true then max_val_3 else max_val_4)) as i64, (trunc_i32 (if (min_val < min_val_2) == true then min_val else min_val_2)) as i64, (trunc_i32 (if (min_val_3 < min_val_4) == true then min_val_3 else min_val_4)) as i64)
+          match ocr.ocr_rows p (Some bx)
             Ok(rows) ->
               ok = rows.any (fn (r) = ocr.same_text label r.text)
               if (hearth_common.env "HEARTH_OCR_DEBUG").is_some
@@ -2172,42 +1905,32 @@ impl AtspiMenu
         Err(e) ->
           err "ocr menus: $e"
     if not ok
-      _ca257 = do
+      do
         mut me: AtspiMenu = self
         match at
           Some(a) -> me.click_point a
           None -> trigger.is_some_and (fn (t:Acc) = me.real_click t None)
-      _ca257
       self.forget_tree
       return false
     arbor ["click-window", "--id", "${self.window}", "--x", "${_ben_fmt_float x 1}", "--y", "${_ben_fmt_float y 1}", "--geometry"]
 
   def drawer_items self -> Dict[String, Acc]
     mut found = Dict {}
-    _le258 = self.frame
-    if _le258.is_none
+    let Some(mut frame) = self.frame else
       return found
-    mut frame = (_le258.unwrap)
-    _le259 = frame.children 30
-    if _le259.is_err
+    let Ok(mut kids) = frame.children 30 else
       return found
-    mut kids = (_le259.unwrap)
     for d in kids.flatten
-      _tmp260 = fn () -> Result[bool, String]
+      helper = fn () -> Result[bool, String]
         Ok (((d.role?) == R.DIALOG) and ((d.states?).contains S.SHOWING))
-      is_dialog = _tmp260 ?? false
+      is_dialog = helper ?? false
       if not is_dialog
         continue
       mut todo = [(d, 0)]
-      while true
-        _wl261 = pop_front todo
-        if not ((_wl261.is_some))
-          break
-        mut o = ((_wl261.unwrap)).0
-        mut depth = ((_wl261.unwrap)).1
+      while let Some((mut o, mut depth)) = pop_front todo
         if found.length >= 40
           break
-        _tmp262 = fn () -> Result[(), String]
+        helper_2 = fn () -> Result[(), String]
           r = o.role?
           name = (o.name?).trim
           if ((r == R.PAGE_TAB) or (r == R.LIST_ITEM)) and (not name.is_empty)
@@ -2218,27 +1941,23 @@ impl AtspiMenu
             for c in ((o.children 80)?).flatten
               todo.push (c, depth + 1)
           Ok ()
-        _tmp262
+        helper_2
     found
 
   ## Open the drawer, press the item called `label`.
   def click_drawer inout self label:String -> bool
     before = self.visible_actions
-    if let Some(_ifb263) = before.get label
-      o = _ifb263
+    if let Some(o) = before.get label
       self.press o
       return true
-    _le264 = self.trigger
-    if _le264.is_none
+    let Some(mut trigger) = self.trigger else
       return false
-    mut trigger = (_le264.unwrap)
     if not (self.press trigger)
       return false
     for _ in 0..15
       sleep 0.1
       now = self.visible_actions
-      if let Some(_ifb265) = now.get label
-        mut o = _ifb265
+      if let Some(mut o) = now.get label
         sleep 0.2
         again = self.visible_actions
         self.press ((again.get label) ?? o)
@@ -2252,8 +1971,8 @@ impl AtspiMenu
     self.listen_popups false
     r?
     if (self.burger.is_none and self.trigger.is_some) and (self.trigger != self.frame)
-      _opt266 = self.frame
-      frame = (if (_opt266.is_some) == true then Ok (_opt266.unwrap) else Err "no frame")?
+      let Some(frame) = self.frame else
+        return Err "no frame"
       mut acts = self.page_actions frame
       _ = acts.remove (name_of self.trigger.unwrap).trim
       if acts.length >= 2
@@ -2269,22 +1988,20 @@ impl AtspiMenu
   def learn_burger_inner inout self -> Result[(), String]
     DRAWER: Regex = (Regex.new r"(?i)\b(open|show) drawer\b").unwrap
     before = self.visible_actions
-    _opt267 = self.trigger
-    trigger = (if (_opt267.is_some) == true then Ok (_opt267.unwrap) else Err "no ☰")?
+    let Some(trigger) = self.trigger else
+      return Err "no ☰"
     drawer = DRAWER.is_match (name_of trigger)
     menus = if (drawer) == true then None else self.open_burger
-    _le268 = menus
-    if _le268.is_none
+    let Some(mut menus) = menus else
       if (not drawer) and self.learn_ocr
         return Ok ()
       self.learn_drawer before
       return Ok ()
-    mut menus = (_le268.unwrap)
     root = menus[0]
     mut labels: Array[String] = []
     mut subs = 0
     for c in (self.items_of root).take 60
-      _tmp269 = fn () -> Result[(String, bool), String]
+      helper = fn () -> Result[(String, bool), String]
         st = c.states?
         if (not (st.contains S.SHOWING)) and (not (st.contains S.VISIBLE))
           return Ok ("", false)
@@ -2295,29 +2012,29 @@ impl AtspiMenu
           l = (label_texts c).next ?? ""
         sub = ((c.role?) == R.MENU) or ((c.states?).contains S.HAS_POPUP)
         Ok (l, sub)
-      r = _tmp269 ()
-      mut _mf270 = false
-      if not _mf270
+      r = helper ()
+      mut matched = false
+      if not matched
         if (r.is_ok)
           mut l = ((r.unwrap)).0
           mut sub = ((r.unwrap)).1
-          _mf270 = true
+          matched = true
           labels.push l
           if (sub and true)
             subs += 1
-      if not _mf270
+      if not matched
         match r
           Err(_) ->
-            _mf270 = true
+            matched = true
             labels.push ""
           _ -> ()
     named = (labels.filter (fn (l:String) = not l.is_empty)).length
     if (named == 0) and (not self.cache.is_empty)
       self.close_all [-1]
       return Ok ()
-    _mx271 = 1
-    _mx272 = named / 2
-    flat = subs < (if (_mx271 > _mx272) == true then _mx271 else _mx272)
+    max_val = 1
+    max_val_2 = named / 2
+    flat = subs < (if (max_val > max_val_2) == true then max_val else max_val_2)
     old = self.cache
     start: Path = if (flat) == true then [-1] else []
     mut seen = []
@@ -2325,24 +2042,18 @@ impl AtspiMenu
     self.close_all [-1]
     prev_flat = ((self.burger.and_then (fn (b) = b.get "flat")).map (fn (f) = truthy (Some f))) ?? flat
     if prev_flat == flat
-      for _for273 in old
-        mut p = _for273.0
-        mut items = _for273.1
+      for (mut p, mut items) in old
         if (not (self.cache.contains_key p)) and (not items.is_empty)
           self.cache.insert p items
     self.tree_read = true
-    _ifv275 = do
+    labels_v: json.Json = do
       if named > 0
         labels
       else
-        _opt274 = self.burger.and_then (fn (b) = b.get "labels")
-        _opt274 ?? labels
-    labels_v: json.Json = _ifv275
+        (self.burger.and_then (fn (b) = b.get "labels")) ?? labels
     mut tree = Dict {}
-    entries: Array[(Path, Array[json.Json])] = self.cache.map (fn (_cp0) = (_cp0.0, _cp0.1))
-    for _for276 in entries
-      mut p = _for276.0
-      mut items = _for276.1
+    entries: Array[(Path, Array[json.Json])] = self.cache.map (fn ((a, b)) = (a, b))
+    for (mut p, mut items) in entries
       key = (p.map (fn (x) = "$x")).join ","
       tree.insert key (json.from_array (items.map (fn (it) = self.saved it)))
     self.burger = Some (json_map (Dict { "flat": flat, "labels": labels_v, "exe": self.exe, "tree": tree }))
@@ -2381,8 +2092,7 @@ impl AtspiMenu
     s = self.sig menu
     seen.push (menu, s)
     mut kids = self.read menu path
-    if let Some(_ifb277) = r_header
-      h = _ifb277
+    if let Some(h) = r_header
       kids.retain fn (k)
         last = (((k.get "id").and_then (fn (_jv:json.Json) = _jv.as_i64)).and_then (fn (id) = self.paths.get id)).and_then (fn (p:Path) = p.last)
         not ((last == (Some 0)) and (((k.get "label").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some h)))
@@ -2392,14 +2102,10 @@ impl AtspiMenu
     for it in kids
       if not (truthy (it.get "submenu"))
         continue
-      _le278 = ((it.get "id").and_then (fn (_jv:json.Json) = _jv.as_i64)).and_then (fn (id) = self.paths.get id)
-      if _le278.is_none
+      let Some(mut cpath) = ((it.get "id").and_then (fn (_jv:json.Json) = _jv.as_i64)).and_then (fn (id) = self.paths.get id) else
         continue
-      mut cpath = (_le278.unwrap)
-      _le279 = self.item_child menu cpath.last.unwrap
-      if _le279.is_none
+      let Some(mut c) = self.item_child menu cpath.last.unwrap else
         continue
-      mut c = (_le279.unwrap)
       label = self.item_label c
       of_menu = self.items_of menu
       mut labels0: Array[String] = []
@@ -2407,22 +2113,21 @@ impl AtspiMenu
       while li2 < of_menu.length and li2 < 4
         labels0.push (self.item_label of_menu[li2])
         li2 += 1
-      _call281 = self.popups.map fn (m)
-        _s280 = self.sig m
-        (m, _s280)
-      before: Array[(Acc, Array[String])] = _call281
+      before: Array[(Acc, Array[String])] = self.popups.map fn (m)
+        s_val = self.sig m
+        (m, s_val)
       menu_c = menu
-      _tmp282 = fn (s:AtspiMenu) -> Option[Acc]
+      helper = fn (s:AtspiMenu) -> Option[Acc]
         for m in s.popups.rev
           if m == menu_c
             if s.gtk4 and (s.slid menu_c label labels0)
               return Some menu_c
             continue
           sm = s.sig m
-          if not (before.any (fn (_cp0) = (m == _cp0.0) and (sm == _cp0.1)))
+          if not (before.any (fn ((a, b)) = (m == a) and (sm == b)))
             return Some m
         None
-      test = _tmp282
+      test = helper
       mut sub = None
       for _ in 0..(if (self.gtk4) == true then 1 else 2)
         if not (self.act c)
@@ -2430,18 +2135,17 @@ impl AtspiMenu
         sub = self.wait test (if (self.gtk4) == true then 12 else 25)
         if sub.is_some
           break
-      mut _mf283 = false
-      if not _mf283
+      mut matched = false
+      if not matched
         if (sub.is_some)
           mut s = (sub.unwrap)
           if (s == menu)
-            _mf283 = true
+            matched = true
             self.read_open menu cpath (level + 1) seen (Some label)
-            if let Some(_ifb284) = self.item_child menu 0
-              back = _ifb284
+            if let Some(back) = self.item_child menu 0
               self.act back
               m = menu
-              _cb285 = fn (s:AtspiMenu)
+              callback = fn (s:AtspiMenu)
                 its = s.items_of m
                 mut lbls: Array[String] = []
                 mut ki: i64 = 0
@@ -2449,57 +2153,47 @@ impl AtspiMenu
                   lbls.push (s.item_label its[ki])
                   ki += 1
                 if lbls == labels0 then Some () else None
-              self.wait _cb285 12
-      if not _mf283
+              self.wait callback 12
+      if not matched
         if (sub.is_some)
           mut s = (sub.unwrap)
-          _mf283 = true
+          matched = true
           self.read_open s cpath (level + 1) seen None
-      if not _mf283
+      if not matched
         if (sub.is_none)
-          _mf283 = true
+          matched = true
           ()
 
   def saved self it:json.Json -> json.Json
     mut it = it
     path: Array[i64] = (((it.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_i64)).and_then (fn (id) = self.paths.get id)) ?? []
     set it "path" path
-    if let Some(_ifb286) = it.as_object_mut
-      mut m = _ifb286
+    if let Some(mut m) = it.as_object_mut
       m.remove "id"
     set it "children" []
     it
 
   ## The cached ☰ tree, if it was read from this same app binary.
   def load_tree inout self -> ()
-    _le287 = (self.burger.and_then (fn (b) = b.get "tree")).filter (fn (t) = truthy (Some t))
-    if _le287.is_none
+    let Some(mut tree) = (self.burger.and_then (fn (b) = b.get "tree")).filter (fn (t) = truthy (Some t)) else
       return ()
-    mut tree = (_le287.unwrap)
-    _ifl288 = tree
-    if (_ifl288.as_object.is_some)
-      mut tree = (_ifl288.as_object.unwrap)
-      for _for289 in tree
-        mut key = _for289.0
-        mut items = _for289.1
-        _ifv292 = do
+    if let json.Json.Object(mut tree) = tree
+      for (mut key, mut items) in tree
+        path: Path = do
           if key.is_empty
             []
           else
-            _call291 = (key.split ",").map fn (x)
-              _prs290 = x.trim.parse[i64]
-              (if (_prs290.is_some) == true then Ok (_prs290.unwrap) else Err "parse error") ?? 0
-            _call291
-        path: Path = _ifv292
-        _call294 = (items.as_array ?? []).map fn (it_in:json.Json)
+            (key.split ",").map fn (x)
+              parsed = x.trim.parse[i64]
+              (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error") ?? 0
+        items: Array[json.Json] = (items.as_array ?? []).map fn (it_in:json.Json)
           mut it = it_in
-          _call293 = ((it.get_opt "path").and_then (fn (_jv:json.Json) = _jv.as_array)).map fn (a:Array[json.Json])
+          call_res = ((it.get_opt "path").and_then (fn (_jv:json.Json) = _jv.as_array)).map fn (a:Array[json.Json])
             a.filter_map (fn (_jv:json.Json) = _jv.as_i64)
-          p: Path = _call293 ?? Path ""
+          p: Path = call_res ?? Path ""
           id = self.nid p
           set it "id" id
           it
-        items: Array[json.Json] = _call294
         self.cache.insert path items
     self.tree_read = ((self.burger.and_then (fn (b) = b.get "exe")).and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some self.exe)
     if not self.tree_read
@@ -2525,37 +2219,28 @@ impl AtspiMenu
       return ()
     if (hearth_common.env "HEARTH_OCR_DEBUG").is_some
       err "click $nid: path $path, kind ${self.kind}, busy ${self.busy}"
-    _le295 = path.filter (fn (p) = not p.is_empty)
-    if _le295.is_none
+    let Some(mut path) = path.filter (fn (p) = not p.is_empty) else
       return ()
-    mut path = (_le295.unwrap)
-    _le296 = self.kind
-    if _le296.is_none
+    let Some(mut kind) = self.kind else
       return ()
-    mut kind = (_le296.unwrap)
     if (path.length < 2) and (kind != Kind.Kept)
       return ()
     if kind == Kind.Kept
-      if let Some(_ifb297) = (self.node path).filter (fn (o) = (path.length < 2) or (not (o.name ?? "").is_empty))
-        o = _ifb297
+      if let Some(o) = (self.node path).filter (fn (o) = (path.length < 2) or (not (o.name ?? "").is_empty))
         self.act o
         return ()
       if path.length >= 2
-        if let Some(_ifb298) = self.node path[:1]
-          top = _ifb298
+        if let Some(top) = self.node path[:1]
           self.act top
           p2 = path
-          _cb299 = fn (me:AtspiMenu)
+          callback = fn (me:AtspiMenu)
             (me.node p2).filter (fn (o:Acc) = not (o.name ?? "").is_empty)
-          _ifl300 = self.wait _cb299 75
-          if (_ifl300.is_some)
-            mut it = (_ifl300.unwrap)
+          if let Some(mut it) = self.wait callback 75
             self.act it
       return ()
     if ((kind == Kind.Burger) and (self.trigger.is_some_and holds_items)) and (path[:1] == [-1])
       t = self.trigger.unwrap
-      if let Some(_ifb301) = self.item_child t path.last.unwrap
-        c = _ifb301
+      if let Some(c) = self.item_child t path.last.unwrap
         self.act c
       return ()
     if self.busy
@@ -2569,17 +2254,13 @@ impl AtspiMenu
       return ()
     parent: Path = path[:path.length - 1].to_vec
     if (kind == Kind.Burger) and (self.bflag "drawer")
-      _call302 = (self.cache.get parent).and_then fn (v:Array[json.Json])
+      call_res = (self.cache.get parent).and_then fn (v:Array[json.Json])
         v.find fn (k:json.Json)
           ((k.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_i64)) == (Some nid)
-      _call305 = _call302.map fn (k:json.Json)
-        _mv304 = do
-          _m303 = ((k.get_opt "name").and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (n:String) = not n.is_empty)
-          match _m303
-            Some(n) -> n
-            None -> ((k.get_opt "label").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-        _mv304
-      mut want: Option[String] = _call305
+      mut want: Option[String] = call_res.map fn (k:json.Json)
+        match ((k.get_opt "name").and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (n:String) = not n.is_empty)
+          Some(n) -> n
+          None -> ((k.get_opt "label").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
       if want.is_some and not want.unwrap.is_empty
         mut want_s = want.unwrap
         self.busy = true
@@ -2600,12 +2281,12 @@ impl AtspiMenu
     name = (c.map (fn (c) = self.item_label c)) ?? ""
     if (hearth_common.env "HEARTH_OCR_DEBUG").is_some
       err "click $nid path $path: menu ${menu.is_some}, item $name, want $want"
-    mut _mf307 = false
-    if not _mf307
+    mut matched = false
+    if not matched
       if (c.is_some)
         mut c = (c.unwrap)
         if (want.is_none_or (fn (w:String) = w == name))
-          _mf307 = true
+          matched = true
           if self.toolkit == "AccessKit"
             sleep 0.4
           if ((kind == Kind.Web) and (c.role.ok == (Some R.PUSH_BUTTON))) and (self.act c)
@@ -2613,8 +2294,8 @@ impl AtspiMenu
           else
             self.press c
           self.burger_open = false
-    if not _mf307
-      _mf307 = true
+    if not matched
+      matched = true
       self.close_all path
       if kind == Kind.Burger
         self.forget_tree
@@ -2626,25 +2307,14 @@ impl AtspiMenu
 
   ## Open title i, read its menu, close it again.
   def ocr_keys self keys:String -> bool
-    _mv314 = do
-      _so308 = keys
-      _dlm309 = " "
-      _soi310 = str_index_of _so308 _dlm309
-      _ms311 = if _soi310 >= 0 then Some (_so308[0:_soi310], _so308[(_soi310 + _dlm309.length):]) else None
-      mut _mf312 = false
-      mut _mres313 = None
-      if not _mf312
-        if (_ms311.is_some)
-          mut f = ((_ms311.unwrap)).0
-          mut r = ((_ms311.unwrap)).1
-          if (f == "F10")
-            _mf312 = true
-            _mres313 = Some ((f, Some r))
-      if not _mf312
-        _mf312 = true
-        _mres313 = Some ((keys, None))
-      _mres313.unwrap
-    (first, rest) = _mv314
+    match_val = do
+      split_src = keys
+      delim = " "
+      split_idx = str_index_of split_src delim
+      match if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
+        Some((mut f, mut r)) if f == "F10" -> (f, Some r)
+        _ -> (keys, None)
+    (first, rest) = match_val
     w = "${self.window}"
     if not (arbor ["send-keys", "--id", w, "--keys", first])
       return false
@@ -2717,8 +2387,8 @@ impl AtspiMenu
           size = rr.1
     looks = ses.last_enabled
     if debug
-      _fmt318 = if by_keys then " by keys" else ""
-      err "ocr: title $i at ($x, $y)$_fmt318: $found enabled $looks"
+      formatted = if by_keys then " by keys" else ""
+      err "ocr: title $i at ($x, $y)$formatted: $found enabled $looks"
     mut k: f64 = 1.0
     if size.is_some
       ws_opt = ocr.window_size self.window
@@ -2729,9 +2399,9 @@ impl AtspiMenu
           k = (sz.0 as f64) / ws.0
     if self.ocrbar.is_some
       mut bar = self.ocrbar.unwrap
-      names: Set[String] = bar.titles.map (fn (_cp0) = ocr.norm _cp0.0)
-      call324 = found.enumerate.filter fn (_cp0)
-        l = _cp0.1.0
+      names: Set[String] = bar.titles.map (fn (pair) = ocr.norm pair.0)
+      call324 = found.enumerate.filter fn (pair)
+        l = pair.1.0
         (not (names.contains (ocr.norm l))) and ((l.split_whitespace.filter (fn (w:String) = names.contains (ocr.norm w))).length < 2)
       mut items: Array[(String, String, (f64, f64))] = []
       mut enabled: Array[bool] = []
@@ -2753,72 +2423,61 @@ impl AtspiMenu
     if path.length != 2
       return ()
     (i, j) = (path[0], path[1])
-    _le326 = self.ocrbar
-    if _le326.is_none
+    let Some(mut bar) = self.ocrbar else
       return ()
-    mut bar = (_le326.unwrap)
     if bar.keyboard
       en = (bar.enabled.get i) ?? []
       n = ((bar.items.get i).map (fn (_x) = _x.length)) ?? 0
       if ((trunc_i64 j) >= n) or ((en.get (trunc_i64 j)) == (Some false))
         return ()
       downs = ((0..=(trunc_i64 j)).filter (fn (m) = (en.get m) != (Some false))).length
-      _fmt327 = ["Down"; downs].join " "
-      keys = "${self.ocr_menu_keys i} $_fmt327 Return"
+      formatted = ["Down"; downs].join " "
+      keys = "${self.ocr_menu_keys i} $formatted Return"
       self.ocr_keys keys
       return ()
-    _le328 = (bar.items.get i).and_then (fn (its:Array[ocr.Found]) = its.get (trunc_i64 j))
-    if _le328.is_none
+    extracted = (bar.items.get i).and_then (fn (its:Array[ocr.Found]) = its.get (trunc_i64 j))
+    if extracted.is_none
       return ()
-    mut label = ((_le328.unwrap)).0
-    mut ix = (((_le328.unwrap)).2).0
-    mut iy = (((_le328.unwrap)).2).1
-    _le329 = (bar.titles.get (trunc_i64 i)).map (fn (t:(String, (f64, f64))) = t.1)
-    if _le329.is_none
+    mut label = ((extracted.unwrap)).0
+    mut ix = (((extracted.unwrap)).2).0
+    mut iy = (((extracted.unwrap)).2).1
+    let Some((mut x, mut y)) = (bar.titles.get (trunc_i64 i)).map (fn (t:(String, (f64, f64))) = t.1) else
       return ()
-    mut x = ((_le329.unwrap)).0
-    mut y = ((_le329.unwrap)).1
-    _le330 = Session.new self.window
-    if _le330.is_err
+    let Ok(mut ses) = Session.new self.window else
       return ()
-    mut ses = (_le330.unwrap)
     if not (self.ocr_click_at x y)
       return ()
     sleep 0.5
     mut ok = false
-    if let Some(_ifb331) = ses.shot
-      p = _ifb331
-      if let Ok(_ifb332) = ocr.read_png p
-        g = _ifb332
-        _mv336 = do
-          _ms333 = ocr.window_size self.window
-          mut _mf334 = false
-          mut _mres335: Option[f64] = None
-          if not _mf334
-            if (_ms333.is_some)
-              mut ww = ((_ms333.unwrap)).0
+    if let Some(p) = ses.shot
+      if let Ok(g) = ocr.read_png p
+        k = do
+          scrutinee = ocr.window_size self.window
+          mut matched = false
+          mut match_result: Option[f64] = None
+          if not matched
+            if (scrutinee.is_some)
+              mut ww = ((scrutinee.unwrap)).0
               if (ww != 0.0)
-                _mf334 = true
-                _mres335 = Some (((trunc_i64 g.w) as f64) / ww)
-          if not _mf334
-            _mf334 = true
-            _mres335 = Some (1.0)
-          _mres335.unwrap
-        k = _mv336
-        _mx337 = 0.0
-        _mx338 = (ix - 260.0) * k
-        _mx339 = 0.0
-        _mx340 = (iy - 14.0) * k
-        _mn341 = (trunc_i64 g.w) as f64
-        _mn342 = (ix + 260.0) * k
-        _mn343 = (trunc_i64 g.h) as f64
-        _mn344 = (iy + 14.0) * k
-        bx = ((trunc_i32 (if (_mx337 > _mx338) == true then _mx337 else _mx338)) as i64, (trunc_i32 (if (_mx339 > _mx340) == true then _mx339 else _mx340)) as i64, (trunc_i32 (if (_mn341 < _mn342) == true then _mn341 else _mn342)) as i64, (trunc_i32 (if (_mn343 < _mn344) == true then _mn343 else _mn344)) as i64)
+                matched = true
+                match_result = Some (((trunc_i64 g.w) as f64) / ww)
+          if not matched
+            matched = true
+            match_result = Some (1.0)
+          match_result.unwrap
+        max_val = 0.0
+        max_val_2 = (ix - 260.0) * k
+        max_val_3 = 0.0
+        max_val_4 = (iy - 14.0) * k
+        min_val = (trunc_i64 g.w) as f64
+        min_val_2 = (ix + 260.0) * k
+        min_val_3 = (trunc_i64 g.h) as f64
+        min_val_4 = (iy + 14.0) * k
+        bx = ((trunc_i32 (if (max_val > max_val_2) == true then max_val else max_val_2)) as i64, (trunc_i32 (if (max_val_3 > max_val_4) == true then max_val_3 else max_val_4)) as i64, (trunc_i32 (if (min_val < min_val_2) == true then min_val else min_val_2)) as i64, (trunc_i32 (if (min_val_3 < min_val_4) == true then min_val_3 else min_val_4)) as i64)
         ok = ((ocr.ocr_rows p (Some bx)) ?? "").any (fn (r) = ocr.same_text label r.text)
     if not ok
       self.ocr_click_at x y
-      if let Some(_ifb345) = self.ocrbar
-        mut b = _ifb345
+      if let Some(mut b) = self.ocrbar
         _ = b.items.remove i
       return ()
     self.ocr_click_at ix iy
@@ -2828,54 +2487,41 @@ def round1 x:f64 -> f64
   (math_round (x * 10.0)) / 10.0
 
 def json_map v:json.Json -> Map[String, json.Json]
-  _mv349 = do
-    _ms346 = v
-    mut _mf347 = false
-    mut _mres348: Option[Map[String, json.Json]] = None
-    if not _mf347
-      if (_ms346.as_object.is_some)
-        mut m = (_ms346.as_object.unwrap)
-        _mf347 = true
-        _mres348 = Some (m)
-    if not _mf347
-      _mf347 = true
-      _mres348 = Some (Dict {})
-    _mres348.unwrap
-  _mv349
+  match v
+    json.Json.Object(mut m) -> m
+    _ -> Dict {}
 
 ## Titles that open something. Enpass keeps a hidden Qt menu bar of empty
 ## shells (File… Help, each a childless "menu bar" with no action): shown,
 ## every title opened onto the "…" placeholder.
 def has_titles mb:Acc -> bool
-  _tmp352 = fn () -> Result[bool, String]
+  helper = fn () -> Result[bool, String]
     n = mb.child_count?
-    _mn350 = 30
-    for i in 0..(if (n < _mn350) == true then n else _mn350)
-      _le351 = (mb.child i)?
-      if _le351.is_none
+    min_val = 30
+    for i in 0..(if (n < min_val) == true then n else min_val)
+      let Some(mut c) = (mb.child i)? else
         continue
-      mut c = (_le351.unwrap)
       if (is_title (c.name?)) and (openable c)
         return Ok true
     Ok false
-  _tmp352 ?? false
+  helper ?? false
 
 ## A menu, a menu item, something with children or with an action.
 ## Unknown (an error asking): openable, as before.
 def openable o:Acc -> bool
-  _tmp353 = fn () -> Result[bool, String]
+  helper = fn () -> Result[bool, String]
     r = o.role?
     if ((r == R.MENU) or (r == R.MENU_ITEM)) or ((o.child_count?) > 0)
       return Ok true
     Ok ((o.n_actions ?? 0) > 0)
-  _tmp353 ?? true
+  helper ?? true
 
 ## A container whose children are mostly titled menus, one of them a
 ## standard title (File, Edit, View...): a menu bar in all but role.
 def is_menu_row o:Acc r:u32 -> bool
   if (r == R.MENU) or (r == R.MENU_BAR) or (r == R.MENU_ITEM)
     return false
-  _tmp354 = fn () -> Result[Option[(i64, Array[String])], String]
+  helper = fn () -> Result[Option[(i64, Array[String])], String]
     n = o.child_count?
     if not ((n >= 3) and (n <= 30))
       return Ok None
@@ -2886,12 +2532,11 @@ def is_menu_row o:Acc r:u32 -> bool
         if is_title nm
           names.push nm
     Ok (Some (trunc_i64 n, names))
-  menus = _tmp354
-  _le355 = menus
-  if not (((_le355.is_ok) and ((_le355.unwrap).is_some)))
+  menus = helper ()
+  let Ok(opt) = menus else
     return false
-  mut n = (((_le355.unwrap).unwrap)).0
-  mut names = (((_le355.unwrap).unwrap)).1
+  let Some((n, names)) = opt else
+    return false
   std = names.any (fn (x) = STD_TITLES.contains (x.trim.to_lower.replace "_" ""))
   ((names.length >= 3) and ((names.length * 2) >= n)) and std
 
@@ -2901,11 +2546,9 @@ def is_menu_row o:Acc r:u32 -> bool
 def is_button_menu_row o:Acc r:u32 -> bool
   if r != R.MENU
     return false
-  _tmp358 = fn () -> Result[Option[(i64, Array[String])], String]
-    if let Some(_ifb356) = o.parent?
-      p = _ifb356
-      _ms357 = p.role?
-      if (_ms357 == R.MENU) or (_ms357 == R.MENU_ITEM) or (_ms357 == R.PUSH_BUTTON)
+  helper = fn () -> Result[Option[(i64, Array[String])], String]
+    if let Some(p) = o.parent?
+      if p.role? is R.MENU | R.MENU_ITEM | R.PUSH_BUTTON
         return Ok None
     n = o.child_count?
     if not ((n >= 3) and (n <= 30))
@@ -2917,12 +2560,11 @@ def is_button_menu_row o:Acc r:u32 -> bool
         if is_title nm
           names.push nm
     Ok (Some (trunc_i64 n, names))
-  btns = _tmp358
-  _le359 = btns
-  if not (((_le359.is_ok) and ((_le359.unwrap).is_some)))
+  btns = helper ()
+  let Ok(opt) = btns else
     return false
-  mut n = (((_le359.unwrap).unwrap)).0
-  mut names = (((_le359.unwrap).unwrap)).1
+  let Some((n, names)) = opt else
+    return false
   std = names.any (fn (x) = STD_TITLES.contains x.trim.to_lower)
   ((names.length >= 3) and ((names.length * 2) >= n)) and std
 
@@ -2935,9 +2577,7 @@ def unwrap_title_btn o:Acc -> Option[Acc]
   if (r == R.SECTION) or (r == R.PANEL)
     n = o.child_count.ok?
     if (n >= 1) and (n <= 2)
-      _ifl360 = o.child 0
-      if ((_ifl360.is_ok) and ((_ifl360.unwrap).is_some))
-        mut c = ((_ifl360.unwrap).unwrap)
+      if let Ok(Some(mut c)) = o.child 0
         if c.role.ok == (Some R.PUSH_BUTTON)
           return Some c
   None
@@ -2949,21 +2589,19 @@ def unwrap_title_btn o:Acc -> Option[Acc]
 def is_web_button_menu_row o:Acc r:u32 -> bool
   if not ((r == R.SECTION) or (r == R.PANEL))
     return false
-  _tmp363 = fn () -> Result[Option[(i64, Array[String])], String]
+  helper = fn () -> Result[Option[(i64, Array[String])], String]
     n = o.child_count?
     if not ((n >= 3) and (n <= 12))
       return Ok None
     mut names = []
     mut ys = []
     for c in ((o.children (trunc_i64 n))?).flatten
-      if let Some(_ifb361) = unwrap_title_btn c
-        btn = _ifb361
+      if let Some(btn) = unwrap_title_btn c
         if not ((btn.states?).contains S.SHOWING)
           continue
         nm = btn.name?
         if is_title nm
-          if let Ok(_ifb362) = btn.extents
-            e = _ifb362
+          if let Ok(e) = btn.extents
             if (((e.y >= 0) and (e.y < 100)) and (e.height > 8)) and (e.height < 60)
               ys.push e.y
               names.push nm
@@ -2974,12 +2612,11 @@ def is_web_button_menu_row o:Acc r:u32 -> bool
     if (max_y - min_y) > 12
       return Ok None
     Ok (Some (trunc_i64 n, names))
-  btns = _tmp363
-  _le364 = btns
-  if not (((_le364.is_ok) and ((_le364.unwrap).is_some)))
+  btns = helper ()
+  let Ok(opt) = btns else
     return false
-  mut n = (((_le364.unwrap).unwrap)).0
-  mut names = (((_le364.unwrap).unwrap)).1
+  let Some((n, names)) = opt else
+    return false
   std = names.any (fn (x) = STD_TITLES.contains (x.trim.to_lower.replace "_" ""))
   ((names.length >= 3) and ((names.length * 2) >= n)) and std
 
@@ -2991,8 +2628,8 @@ def Timers _0:Array[(i64, u64, Timer)] -> Timers
 
 impl Timers
   def add inout self delay:f64 serial:u64 t:Timer -> ()
-    _mx365 = 0.0
-    self._0.push ((os_monotonic_ms ()) + (trunc_i64 ((if (delay > _mx365) == true then delay else _mx365) * 1000.0)), serial, t)
+    max_val = 0.0
+    self._0.push ((os_monotonic_ms ()) + (trunc_i64 ((if (delay > max_val) == true then delay else max_val) * 1000.0)), serial, t)
 
 
 def int_of v:Option[json.Json] -> i64
@@ -3004,123 +2641,98 @@ struct State
   serial: u64
 
 def handle inout st:State line:String -> ()
-  _le366 = json.try_parse line
-  if _le366.is_err
+  let Ok(mut c) = json.try_parse line else
     return ()
-  mut c = (_le366.unwrap)
   cmd = ((c.get "cmd").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-  _tmp367 = fn (k:String)
+  helper = fn (k:String)
     ((c.get k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-  mut _mf368 = false
-  if not _mf368
+  mut matched = false
+  if not matched
     if (cmd == "watch")
-      _mf368 = true
-      if let Some(_ifb369) = st.current
-        mut cur = _ifb369
-        _ca370 = do
+      matched = true
+      if let Some(mut cur) = st.current
+        arg_val = do
           mut k: String = "key"
           ((c.get k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-        if (cur.key == _ca370) and cur.kind.is_some
+        if (cur.key == arg_val) and cur.kind.is_some
           cur.emit
           return ()
         cur.alive = false
       st.serial += 1
-      _ca371 = do
+      arg_val_2 = do
         mut k: String = "key"
         ((c.get k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-      _ca372 = do
+      arg_val_3 = do
         mut k: String = "title"
         ((c.get k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-      st.current = Some (AtspiMenu.new st.serial _ca371 _ca372 (int_of (c.get "pid")) (int_of (c.get "window")) st.timers)
-  if not _mf368
+      st.current = Some (AtspiMenu.new st.serial arg_val_2 arg_val_3 (int_of (c.get "pid")) (int_of (c.get "window")) st.timers)
+  if not matched
     if (cmd == "unwatch")
-      _mf368 = true
-      if let Some(_ifb373) = st.current
-        mut cur = _ifb373
+      matched = true
+      if let Some(mut cur) = st.current
         cur.alive = false
       st.current = None
-  if not _mf368
+  if not matched
     if (cmd == "open")
       if (st.current.is_some)
-        _mf368 = true
-        if let Some(_ifb374) = util.as_int (c.get "id")
-          id = _ifb374
-          _let375 = st
-          mut current = _let375.current
-          mut timers = _let375.timers
+        matched = true
+        if let Some(id) = util.as_int (c.get "id")
+          unpacked = st
+          mut current = unpacked.current
+          mut timers = unpacked.timers
           current.unwrap.open id timers
         else
           err "'id'"
-  if not _mf368
+  if not matched
     if (cmd == "click")
       if (st.current.is_some)
-        _mf368 = true
-        if let Some(_ifb376) = util.as_int (c.get "id")
-          id = _ifb376
+        matched = true
+        if let Some(id) = util.as_int (c.get "id")
           st.current.unwrap.click id
         else
           err "'id'"
-  if not _mf368
+  if not matched
     if (cmd == "engaged")
-      _mf368 = true
+      matched = true
       ENGAGED.set (truthy (c.get "on"))
       if ENGAGED.get
-        if let Some(_ifb377) = st.current
-          cur = _ifb377
+        if let Some(cur) = st.current
           cur.engaged
-  if not _mf368
-    _mf368 = true
+  if not matched
+    matched = true
     ()
 
 pub def main _args:Array[String] -> Result[i32, String]
   _ = libc.prctl libc.PR_SET_PDEATHSIG libc.SIGTERM 0 0 0
-  _ch378 = make_chan[Option[String]] 0
-  (tx, rx) = (_ch378, _ch378)
-  _sp381 = fn ()
+  chan = make_chan[Option[String]] 0
+  (tx, rx) = (chan, chan)
+  task = fn ()
     stdin = fs.stdin
     mut lock = stdin
     mut buf = []
     while true
       buf.clear
-      _m379 = lock.read_until 10 buf
-      mut _mf380 = false
-      if not _mf380
-        if ((_m379.is_ok) and ((_m379.unwrap) == 0))
-          _mf380 = true
-          break
-      if not _mf380
-        match _m379
-          Err(_) ->
-            _mf380 = true
-            break
-          _ -> ()
-      if not _mf380
-        if (_m379.is_ok)
-          if (buf.last == (Some 10))
-            _mf380 = true
-            if (tx.send (Some buf[:buf.length - 1])).is_err
-              return ()
-      if not _mf380
-        if (_m379.is_ok)
-          _mf380 = true
-          break
+      match lock.read_until 10 buf
+        Ok(0) | Err(_) -> break
+        Ok(_) if buf.last == (Some 10) ->
+          if (tx.send (Some buf[:buf.length - 1])).is_err
+            return ()
+        Ok(_) -> break
+        _ -> ()
     tx.send None
     ()
-  spawn _sp381
+  spawn task
   mut st = State { current: None, timers: Timers [], serial: 0 }
   while true
     now = os_monotonic_ms ()
     due: Array[(u64, Timer)] = (st.timers._0.filter (fn (t:(i64, u64, Timer)) = t.0 <= now)).map (fn (t:(i64, u64, Timer)) = (t.1, t.2))
     st.timers._0.retain (fn (t) = t.0 > now)
-    for _for382 in due
-      mut serial = _for382.0
-      mut t = _for382.1
+    for (mut serial, mut t) in due
       guarded fn ()
-        _let383 = st
-        mut current = _let383.current
-        mut timers = _let383.timers
-        if let Some(_ifb384) = current.filter (fn (c) = c.serial == serial)
-          mut cur = _ifb384
+        unpacked = st
+        mut current = unpacked.current
+        mut timers = unpacked.timers
+        if let Some(mut cur) = current.filter (fn (c) = c.serial == serial)
           match t
             Timer.Find(a) ->
               cur.find a timers
@@ -3149,10 +2761,8 @@ pub def main _args:Array[String] -> Result[i32, String]
         break
       msg_opt = Some rc_v
     msg = msg_opt.unwrap
-    _le394 = msg
-    if _le394.is_none
+    let Some(mut line) = msg else
       return Ok 0
-    mut line = (_le394.unwrap)
     guarded (fn () = handle st line)
   ()
 
