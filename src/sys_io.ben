@@ -119,7 +119,7 @@ struct ProcLive
   write_ch: Channel[ProcWriteMsg]
 
 static mut G_PROC_EV_CH: Option[Channel[ProcEvent]] = None
-static mut G_PROC_LIVE: Dict[i64, ProcLive] = Dict.new ()
+static mut G_PROC_LIVE: Dict[i64, ProcLive] = Dict.new
 static mut G_PROC_GEN_SEQ: i64 = 1
 static mut G_PROC_INFLIGHT: i64 = 0
 
@@ -309,7 +309,7 @@ pub def proc_spawn obj:i64 cmd:Array[String] self_exe:String is_helper:bool -> (
   stdin_atom = atomic_new -1
   psig_atom = atomic_new 0
   wch = make_chan[ProcWriteMsg] 256
-  ev_ch = _ensure_proc_ch ()
+  ev_ch = _ensure_proc_ch
   G_PROC_LIVE[obj] = ProcLive { seq, pid: pid_atom, stdin_fd: stdin_atom, pending_sig: psig_atom, write_ch: wch }
   G_PROC_INFLIGHT += 1
   cmd_ro = cmd
@@ -423,7 +423,7 @@ struct SockLive
   write_ch: Channel[SockWriteMsg]
 
 static mut G_SOCK_EV_CH: Option[Channel[SockEvent]] = None
-static mut G_SOCK_LIVE: Dict[i64, SockLive] = Dict.new ()
+static mut G_SOCK_LIVE: Dict[i64, SockLive] = Dict.new
 static mut G_SOCK_GEN_SEQ: i64 = 1
 
 def _ensure_sock_ch -> Channel[SockEvent]
@@ -505,7 +505,7 @@ pub def sock_connect obj:i64 headless:bool -> ()
   fd_atom = atomic_new -1
   close_atom = atomic_new 0
   wch = make_chan[SockWriteMsg] 256
-  ev_ch = _ensure_sock_ch ()
+  ev_ch = _ensure_sock_ch
   mk_ro = marker
   G_SOCK_LIVE[obj] = SockLive { seq, fd: fd_atom, want_close: close_atom, write_ch: wch }
   _ = spawn (fn () -> () = _sock_worker obj seq p mk_ro fd_atom close_atom wch ev_ch)
@@ -747,7 +747,7 @@ def _greetd_worker cmd_ch:Channel[GreetdCmd] ev_ch:Channel[GreetdEvent] -> ()
     elif cmd.kind == 4
       ## cancelSession
       if fd >= 0
-        _ = greetd_write_frame fd (greetd_build_cancel_session ())
+        _ = greetd_write_frame fd greetd_build_cancel_session
         _ = greetd_read_frame fd
         _close_fd fd
         fd = -1
@@ -771,19 +771,19 @@ pub def greetd_init obj:i64 -> ()
   ()
 
 pub def greetd_create_session user:String -> ()
-  ch = _ensure_greetd_worker ()
+  ch = _ensure_greetd_worker
   ch.send (GreetdCmd { kind: 1, str1: user, has_val: true, cmds: [], envs: [] })
 
 pub def greetd_respond resp:String has_val:bool -> ()
-  ch = _ensure_greetd_worker ()
+  ch = _ensure_greetd_worker
   ch.send (GreetdCmd { kind: 2, str1: resp, has_val, cmds: [], envs: [] })
 
 pub def greetd_launch cmds:Array[String] envs:Array[String] -> ()
-  ch = _ensure_greetd_worker ()
+  ch = _ensure_greetd_worker
   ch.send (GreetdCmd { kind: 3, str1: "", has_val: true, cmds, envs })
 
 pub def greetd_cancel_session -> ()
-  ch = _ensure_greetd_worker ()
+  ch = _ensure_greetd_worker
   ch.send (GreetdCmd { kind: 4, str1: "", has_val: false, cmds: [], envs: [] })
 
 def _deliver_greetd_ev ge:GreetdEvent -> ()
@@ -832,8 +832,8 @@ static mut G_PAM_CALLOC: i64 = 0
 static mut G_PAM_MALLOC: i64 = 0
 static mut G_PAM_FREE: i64 = 0
 
-static mut G_PAM_SESSIONS: Dict[i64, PamSession] = Dict.new ()
-static mut G_PAM_OBJ_SID: Dict[i64, i64] = Dict.new ()
+static mut G_PAM_SESSIONS: Dict[i64, PamSession] = Dict.new
+static mut G_PAM_OBJ_SID: Dict[i64, i64] = Dict.new
 static mut G_PAM_SID_SEQ: i64 = 100
 static mut G_PAM_UI_CH: Option[Channel[PamUiEvent]] = None
 
@@ -890,7 +890,7 @@ def _pam_conv_tramp num_msg_raw:i64 msg_pp:i64 resp_pp:i64 appdata_ptr:i64 -> i6
   sess = G_PAM_SESSIONS[appdata_ptr]
   if sess.aborted.load != 0
     return 19
-  ui_ch = _ensure_pam_ui_ch ()
+  ui_ch = _ensure_pam_ui_ch
   mut resp_arr: i64 = 0
   unsafe
     if G_PAM_CALLOC == 0
@@ -989,7 +989,7 @@ def _pam_auth_worker sid:i64 obj:i64 svc:String confdir:String user:String ui_ch
 pub def pam_start_ctx obj:i64 -> bool
   if obj < 0 or not (ui_core.alive obj)
     return false
-  if not (pam_load_lib ())
+  if not pam_load_lib
     ui_core.emit obj "error" [(N 6.0)]
     return false
   pam_abort_ctx obj
@@ -1010,7 +1010,7 @@ pub def pam_start_ctx obj:i64 -> bool
   ui_core.set_value obj "responseRequired" (B false)
   ui_core.set_value obj "message" (S "")
   ui_core.set_value obj "messageIsError" (B false)
-  ui_ch = _ensure_pam_ui_ch ()
+  ui_ch = _ensure_pam_ui_ch
   svc_ro = svc
   user_ro = user
   _ = spawn (fn () -> () = _pam_auth_worker sid obj svc_ro confdir user_ro ui_ch)
@@ -1088,7 +1088,7 @@ static mut G_MPV_CMD_STR: i64 = 0
 static mut G_MPV_DESTROY: i64 = 0
 static mut G_MPV_VER: i64 = 0
 
-static mut G_MPV_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new ()
+static mut G_MPV_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new
 static mut G_MPV_EV_CH: Option[Channel[MpvEvent]] = None
 
 def _ensure_mpv_ev_ch -> Channel[MpvEvent]
@@ -1122,7 +1122,7 @@ pub def mpv_load_lib -> bool
     if h == 0
       h = ffi.dlopen "libmpv.so"
     if h == 0
-      np = _find_nix_libmpv ()
+      np = _find_nix_libmpv
       if not np.is_empty
         h = ffi.dlopen np
     G_MPV_LIB = h
@@ -1139,7 +1139,7 @@ pub def mpv_load_lib -> bool
   G_MPV_LIB != 0 and G_MPV_CREATE != 0 and G_MPV_INIT != 0
 
 pub def mpv_api_version -> i64
-  _ = mpv_load_lib ()
+  _ = mpv_load_lib
   G_MPV_VER
 
 def _mpv_set_opt ctx:i64 k:String v:String -> ()
@@ -1191,7 +1191,7 @@ def _mpv_worker obj:i64 cmd_ch:Channel[MpvCmd] ev_ch:Channel[MpvEvent] -> ()
         ev_ch.send (MpvEvent { obj, state: 0, media_status: 7, has_video: false, err_str: "video source not found: $path" })
         continue
       if ctx == 0
-        if not (mpv_load_lib ())
+        if not mpv_load_lib
           ev_ch.send (MpvEvent { obj, state: 0, media_status: 7, has_video: false, err_str: "libmpv.so.2 unavailable" })
           continue
         unsafe
@@ -1250,7 +1250,7 @@ def _mpv_worker obj:i64 cmd_ch:Channel[MpvCmd] ev_ch:Channel[MpvEvent] -> ()
 def _ensure_mpv_chan obj:i64 -> Channel[MpvCmd]
   if not (G_MPV_CHANS.contains obj)
     cch = make_chan[MpvCmd] 32
-    ev_ch = _ensure_mpv_ev_ch ()
+    ev_ch = _ensure_mpv_ev_ch
     G_MPV_CHANS[obj] = cch
     _ = spawn (fn () -> () = _mpv_worker obj cch ev_ch)
   G_MPV_CHANS[obj]

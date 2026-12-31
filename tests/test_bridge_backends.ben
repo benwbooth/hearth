@@ -41,12 +41,12 @@ def ok_check name:String cond:bool detail:String -> ()
 def _pump_until pred:fn () -> bool timeout_ms:i64 -> bool
   mut elapsed: i64 = 0
   while elapsed < timeout_ms
-    _ = bridge.pump ()
+    _ = bridge.pump
     if pred ()
       return true
     sync.sleep_ms 10
     elapsed += 10
-  _ = bridge.pump ()
+  _ = bridge.pump
   pred ()
 
 def _unix_listen sock_path:String -> i64
@@ -124,10 +124,10 @@ def test_process_write_and_signal -> ()
   T1_EXITED = false
   T1_EXIT_STATUS = -1
 
-  sp = ui_core.create "SplitParser" (ui_core.root_ctx ()) -1
+  sp = ui_core.create "SplitParser" ui_core.root_ctx -1
   _ = ui_core.connect sp "read" _t1_on_read false
 
-  pr = ui_core.create "Process" (ui_core.root_ctx ()) -1
+  pr = ui_core.create "Process" ui_core.root_ctx -1
   ui_core.write_raw pr "command" (ui_js.strs ["cat"])
   ui_core.write_raw pr "stdinEnabled" (ui_js.bool true)
   ui_core.write_raw pr "stdout" (ui_js.ref sp)
@@ -191,9 +191,9 @@ def test_socket_write -> ()
     return ()
   _ = spawn (fn () -> () = _t2_echo_server lfd)
 
-  sp = ui_core.create "SplitParser" (ui_core.root_ctx ()) -1
+  sp = ui_core.create "SplitParser" ui_core.root_ctx -1
   _ = ui_core.connect sp "read" _t2_on_read false
-  sk = ui_core.create "Socket" (ui_core.root_ctx ()) -1
+  sk = ui_core.create "Socket" ui_core.root_ctx -1
   ui_core.write_raw sk "path" (ui_js.str sock_p)
   ui_core.write_raw sk "parser" (ui_js.ref sp)
   _ = ui_core.connect sk "connectionStateChanged" _t2_on_conn false
@@ -262,7 +262,7 @@ def test_greetd_ipc -> ()
   _set_env_var "GREETD_SOCK" sock_p
   _ = spawn (fn () -> () = _t3_mock_greetd lfd)
 
-  gd = ui_core.lookup (ui_core.root_ctx ()) -1 "Greetd"
+  gd = ui_core.lookup ui_core.root_ctx -1 "Greetd"
   gd_h = ui_core.SINGLETONS["Greetd"]
   avail = ui_js.truthy (ui_js.get gd "available")
   ok_check "Greetd.available reflects live GREETD_SOCK" avail sock_p
@@ -295,12 +295,12 @@ def test_greetd_ipc -> ()
 
 def test_pam_ffi -> ()
   print "[4/7] PamContext libpam.so.0 FFI"
-  loaded = sys_io.pam_load_lib ()
+  loaded = sys_io.pam_load_lib
   ok_check "libpam.so.0 loaded via FFI" loaded "pam_start/pam_authenticate/pam_end resolved"
-  pc = ui_core.create "PamContext" (ui_core.root_ctx ()) -1
+  pc = ui_core.create "PamContext" ui_core.root_ctx -1
   _ = ui_js.call_method (ui_js.ref pc) "abort" []
-  pr_enum = ui_core.lookup (ui_core.root_ctx ()) -1 "PamResult"
-  pe_enum = ui_core.lookup (ui_core.root_ctx ()) -1 "PamError"
+  pr_enum = ui_core.lookup ui_core.root_ctx -1 "PamResult"
+  pe_enum = ui_core.lookup ui_core.root_ctx -1 "PamError"
   ok_check "PamResult & PamError enums registered" ((not (ui_js.is_nullish pr_enum)) and (not (ui_js.is_nullish pe_enum))) "PamResult.Success=${ui_js.to_i64 (ui_js.get pr_enum "Success")}"
 
 ## ── Test 5: MediaPlayer libmpv.so.2 FFI ─────────────────────────────────────
@@ -313,10 +313,10 @@ def _t5_on_err _args:Array[ui_js.Val] -> ui_js.Val
 
 def test_mediaplayer_mpv -> ()
   print "[5/7] MediaPlayer libmpv.so.2 FFI"
-  loaded = sys_io.mpv_load_lib ()
-  ver = sys_io.mpv_api_version ()
+  loaded = sys_io.mpv_load_lib
+  ver = sys_io.mpv_api_version
   ok_check "libmpv.so.2 loaded via FFI" (loaded and ver > 0) "api_version=$ver"
-  mp = ui_core.create "MediaPlayer" (ui_core.root_ctx ()) -1
+  mp = ui_core.create "MediaPlayer" ui_core.root_ctx -1
   _ = ui_core.connect mp "errorOccurred" _t5_on_err false
   ui_core.set_value mp "source" (ui_js.str "file:///tmp/nonexistent-hearth-video.mp4")
   _ = ui_js.call_method (ui_js.ref mp) "play" []
@@ -331,43 +331,43 @@ def test_mediaplayer_mpv -> ()
 
 def test_live_system_singletons -> ()
   print "[6/7] Live System Singletons (UPower, PowerProfiles, Pipewire, Mpris, SystemTray, Bluetooth, Networking, ToplevelManager)"
-  up = sys_services.query_upower ()
+  up = sys_services.query_upower
   ok_check "UPower reads real sysfs/D-Bus devices" (up.devices.length >= 0) "devices=${up.devices.length} onBattery=${up.on_battery}"
 
-  pp = sys_services.query_power_profiles ()
+  pp = sys_services.query_power_profiles
   ok_check "PowerProfiles reads real D-Bus profile" (pp.profile >= 0 and pp.profile <= 2) "profile=${pp.profile} hasPerf=${pp.has_performance}"
 
-  pw = sys_services.query_pipewire ()
+  pw = sys_services.query_pipewire
   mut def_vol = -1.0
   for nd in pw.nodes
     if nd.id == pw.default_sink_id
       def_vol = nd.volume
   ok_check "Pipewire reads real live sinks/sources (zero fake 0.75/0.8)" (pw.nodes.length > 0 and pw.default_sink_id > 0) "nodes=${pw.nodes.length} defSink=${pw.default_sink_id} vol=$def_vol"
 
-  mp = sys_services.query_mpris ()
+  mp = sys_services.query_mpris
   ok_check "Mpris queries real session D-Bus players" (mp.length >= 0) "players=${mp.length}"
 
-  st = sys_services.query_system_tray ()
+  st = sys_services.query_system_tray
   ok_check "SystemTray queries real SNI D-Bus items" (st.length >= 0) "items=${st.length}"
 
-  bt = sys_services.query_bluetooth ()
+  bt = sys_services.query_bluetooth
   ok_check "Bluetooth queries real BlueZ D-Bus adapter/devices" (bt.devices.length >= 0) "hasAdapter=${bt.has_adapter} enabled=${bt.enabled} devices=${bt.devices.length}"
 
-  nt = sys_services.query_networking ()
+  nt = sys_services.query_networking
   ok_check "Networking queries real NetworkManager/sysfs devices" (nt.backend == 1 and nt.devices.length > 0) "backend=${nt.backend} conn=${nt.connectivity} devices=${nt.devices.length}"
 
-  tl = sys_services.query_toplevels ()
+  tl = sys_services.query_toplevels
   ok_check "ToplevelManager queries real Arbor IPC windows" (tl.length >= 0) "toplevels=${tl.length}"
 
   ## Verify async refresh populates QML singletons via bridge.pump()!
-  sys_services.refresh_once_async ()
-  pw_s = ui_core.lookup (ui_core.root_ctx ()) -1 "Pipewire"
+  sys_services.refresh_once_async
+  pw_s = ui_core.lookup ui_core.root_ctx -1 "Pipewire"
   got_pw = _pump_until (fn () -> bool = not (ui_js.is_nullish (ui_js.get pw_s "defaultAudioSink"))) 5000
   sink_v = ui_js.get pw_s "defaultAudioSink"
   sink_id = if not (ui_js.is_nullish sink_v) then (ui_js.to_i64 (ui_js.get sink_v "id")) else -1
   ok_check "Async poller populates Pipewire.defaultAudioSink on UI thread" (got_pw and sink_id > 0) "sink.id=$sink_id"
 
-  net_s = ui_core.lookup (ui_core.root_ctx ()) -1 "Networking"
+  net_s = ui_core.lookup ui_core.root_ctx -1 "Networking"
   net_devs = ui_js.get (ui_js.get net_s "devices") "values"
   nd_len = if ui_js.is_arr net_devs then (ui_js.arr_ptr net_devs).items.length else 0
   ok_check "Async poller populates Networking.devices.values on UI thread" (nd_len > 0) "devices=$nd_len"
@@ -376,24 +376,24 @@ def test_live_system_singletons -> ()
 
 def test_wayland_dbus_components -> ()
   print "[7/7] NotificationServer, PolkitAgent, WlSessionLock, IdleMonitor, ScreencopyView"
-  ns = ui_core.create "NotificationServer" (ui_core.root_ctx ()) -1
-  pa = ui_core.create "PolkitAgent" (ui_core.root_ctx ()) -1
-  sl = ui_core.create "WlSessionLock" (ui_core.root_ctx ()) -1
-  im = ui_core.create "IdleMonitor" (ui_core.root_ctx ()) -1
-  sv = ui_core.create "ScreencopyView" (ui_core.root_ctx ()) -1
+  ns = ui_core.create "NotificationServer" ui_core.root_ctx -1
+  pa = ui_core.create "PolkitAgent" ui_core.root_ctx -1
+  sl = ui_core.create "WlSessionLock" ui_core.root_ctx -1
+  im = ui_core.create "IdleMonitor" ui_core.root_ctx -1
+  sv = ui_core.create "ScreencopyView" ui_core.root_ctx -1
   ok_check "All 5 Wayland/D-Bus service components instantiate cleanly" (ns >= 0 and pa >= 0 and sl >= 0 and im >= 0 and sv >= 0) "ns=$ns pa=$pa sl=$sl im=$im sv=$sv"
 
 def main -> ()
-  ui_controls_basic.init ()
+  ui_controls_basic.init
   ## Register non-headless so Process/Socket run real commands, then test everything!
   bridge.register_hearth 1440.0 900.0 false
-  test_process_write_and_signal ()
-  test_socket_write ()
-  test_greetd_ipc ()
-  test_pam_ffi ()
-  test_mediaplayer_mpv ()
-  test_live_system_singletons ()
-  test_wayland_dbus_components ()
+  test_process_write_and_signal
+  test_socket_write
+  test_greetd_ipc
+  test_pam_ffi
+  test_mediaplayer_mpv
+  test_live_system_singletons
+  test_wayland_dbus_components
   print "SUMMARY: $PASS_COUNT passed, $FAIL_COUNT failed"
   if FAIL_COUNT > 0
     process.exit 1

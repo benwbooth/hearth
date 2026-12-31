@@ -38,13 +38,13 @@ static mut G_VARIANTS: Array[i64] = []
 static mut G_LAZY: Array[i64] = []
 static mut G_CLOCKS: Array[i64] = []
 static mut G_SHADERS: Array[i64] = []
-static mut G_FILE_TEXTS: Dict[i64, String] = Dict.new ()
-static mut G_LAZY_DONE: Dict[String, bool] = Dict.new ()
+static mut G_FILE_TEXTS: Dict[i64, String] = Dict.new
+static mut G_LAZY_DONE: Dict[String, bool] = Dict.new
 
 ## Cached icon theme roots and icon lookup table
-static mut G_ICON_CACHE: Dict[String, String] = Dict.new ()
+static mut G_ICON_CACHE: Dict[String, String] = Dict.new
 static mut G_DESKTOP_ENTRIES: Array[ui_js.Val] = []
-static mut G_DESKTOP_BY_ID: Dict[String, ui_js.Val] = Dict.new ()
+static mut G_DESKTOP_BY_ID: Dict[String, ui_js.Val] = Dict.new
 static mut G_DESKTOP_LOADED: bool = false
 
 def P name:String t:String d:ui_js.Val -> ui_core.PropDef = ui_core.prop name t d
@@ -132,7 +132,7 @@ def _resolve_icon_path name:String -> String
       G_ICON_CACHE[name] = res
       return res
   ## Check standard icon themes (prefer breeze-dark, breeze, hicolor, Adwaita)
-  roots = _icon_roots ()
+  roots = _icon_roots
   themes = ["breeze-dark", "breeze", "hicolor", "Adwaita", "Papirus-Dark", "Papirus"]
   sizes = ["scalable", "64x64", "48x48", "32x32", "24x24", "22x22", "16x16", "128x128", "256x256", "48", "32", "24", "22", "16"]
   cats = ["apps", "status", "actions", "devices", "places", "categories", "mimetypes", "applets", "preferences", "emblems"]
@@ -208,7 +208,7 @@ def _exec_desktop_cmd clean_exec:String -> ()
 def _make_desktop_entry fpath:String fname:String -> ui_js.Val
   txt_r = fs.read_text fpath
   if txt_r.is_err
-    return NL ()
+    return NL
   body = txt_r.value_or ""
   mut in_entry = false
   mut name = ""
@@ -263,7 +263,7 @@ def _make_desktop_entry fpath:String fname:String -> ui_js.Val
     elif k == "Path" and path_wd.is_empty
       path_wd = v
   if ty != "Application" or hidden or name.is_empty
-    return NL ()
+    return NL
   id = if fname.ends_with ".desktop" then fname[0:(fname.length - 8)] else fname
   clean_exec = _strip_exec_codes exec_s
   mut cmd_vals: Array[ui_js.Val] = []
@@ -282,7 +282,7 @@ def _make_desktop_entry fpath:String fname:String -> ui_js.Val
       kw_vals.push (S tk)
   exec_fn = ui_js.fun "execute" (fn (_c:ui_js.Call) -> ui_js.Val
     _exec_desktop_cmd clean_exec
-    U ()
+    U
   )
   ui_js.obj_of [
     "id", "name", "genericName", "comment", "icon",
@@ -298,7 +298,7 @@ def _load_desktop_entries -> ()
   if G_DESKTOP_LOADED
     return ()
   G_DESKTOP_LOADED = true
-  for dir in _desktop_dirs ()
+  for dir in _desktop_dirs
     if not (fs.path_exists dir)
       continue
     if let Ok(ents) = fs.read_dir dir
@@ -316,7 +316,7 @@ def _load_desktop_entries -> ()
             G_DESKTOP_ENTRIES.push v
 
 def de_by_id r:ui_js.HostReq -> ui_js.Val
-  _load_desktop_entries ()
+  _load_desktop_entries
   id = ui_js.to_str (ui_js.arg r.args 0)
   if G_DESKTOP_BY_ID.contains id
     return G_DESKTOP_BY_ID[id]
@@ -324,13 +324,13 @@ def de_by_id r:ui_js.HostReq -> ui_js.Val
     short = id[0:(id.length - 8)]
     if G_DESKTOP_BY_ID.contains short
       return G_DESKTOP_BY_ID[short]
-  NL ()
+  NL
 
 def de_heuristic r:ui_js.HostReq -> ui_js.Val
-  _load_desktop_entries ()
+  _load_desktop_entries
   q = (ui_js.to_str (ui_js.arg r.args 0)).to_lower
   if q.is_empty
-    return NL ()
+    return NL
   if G_DESKTOP_BY_ID.contains q
     return G_DESKTOP_BY_ID[q]
   for ent in G_DESKTOP_ENTRIES
@@ -343,7 +343,7 @@ def de_heuristic r:ui_js.HostReq -> ui_js.Val
     eid = (ui_js.to_str (ui_js.get ent "id")).to_lower
     if eid.ends_with ".$q" or eid.contains q
       return ent
-  NL ()
+  NL
 
 ## ── Quickshell singleton methods ────────────────────────────────────────────
 
@@ -384,7 +384,7 @@ def qs_icon_path r:ui_js.HostReq -> ui_js.Val
 
 def qs_exec_detached r:ui_js.HostReq -> ui_js.Val
   if G_HEADLESS
-    return U ()
+    return U
   a0 = ui_js.arg r.args 0
   if ui_js.is_arr a0
     elems = (ui_js.arr_ptr a0).items
@@ -396,7 +396,7 @@ def qs_exec_detached r:ui_js.HostReq -> ui_js.Val
         c = c.arg (ui_js.to_str elems[i])
         i += 1
       _ = c.spawn
-  U ()
+  U
 
 ## ── FileView ────────────────────────────────────────────────────────────────
 
@@ -439,16 +439,16 @@ def fv_set_text r:ui_js.HostReq -> ui_js.Val
   if not p.is_empty
     _ = fs.mkdir_p (fs.parent_dir p)
     _ = fs.write_text p s
-  U ()
+  U
 
 def fv_reload r:ui_js.HostReq -> ui_js.Val
   _fileview_load r.h
-  U ()
+  U
 
 def fv_complete obj:i64 -> ()
   _ = ui_core.connect obj "pathChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
     _fileview_load obj
-    U ()
+    U
   ) false
   _fileview_load obj
 
@@ -480,24 +480,24 @@ def proc_exec r:ui_js.HostReq -> ui_js.Val
   if r.args.length > 0
     ui_core.set_value r.h "command" r.args[0]
   ui_core.set_value r.h "running" (B true)
-  U ()
+  U
 
 def proc_write r:ui_js.HostReq -> ui_js.Val
   if r.args.length > 0
     _ = sys_io.proc_write r.h (ui_js.to_str r.args[0])
-  U ()
+  U
 
 def proc_signal r:ui_js.HostReq -> ui_js.Val
   sig = if r.args.length > 0 then (ui_js.to_i64 r.args[0]) else 15
   _ = sys_io.proc_signal r.h sig
-  U ()
+  U
 
 def _proc_running_changed obj:i64 -> ui_js.Val
   if ui_js.truthy (ui_core.peek obj "running")
     _spawn_process obj
   else
     sys_io.proc_stop obj
-  U ()
+  U
 
 def proc_complete obj:i64 -> ()
   _ = ui_core.connect obj "runningChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _proc_running_changed obj) false
@@ -509,16 +509,16 @@ def proc_complete obj:i64 -> ()
 def sock_write r:ui_js.HostReq -> ui_js.Val
   if r.args.length > 0
     _ = sys_io.sock_write r.h (ui_js.to_str r.args[0])
-  U ()
+  U
 
-def sock_flush _r:ui_js.HostReq -> ui_js.Val = U ()
+def sock_flush _r:ui_js.HostReq -> ui_js.Val = U
 
 def _sock_connected_changed obj:i64 -> ui_js.Val
   if ui_js.truthy (ui_core.peek obj "connected")
     sys_io.sock_connect obj G_HEADLESS
   else
     sys_io.sock_disconnect obj
-  U ()
+  U
 
 def sock_complete obj:i64 -> ()
   _ = ui_core.connect obj "connectedChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _sock_connected_changed obj) false
@@ -526,19 +526,19 @@ def sock_complete obj:i64 -> ()
     sys_io.sock_connect obj G_HEADLESS
 
 def greetd_get_available _obj:i64 -> ui_js.Val
-  B (sys_io.greetd_available_now ())
+  B sys_io.greetd_available_now
 
 def greetd_create_session r:ui_js.HostReq -> ui_js.Val
   user = if r.args.length > 0 then (ui_js.to_str r.args[0]) else ""
   sys_io.greetd_create_session user
-  U ()
+  U
 
 def greetd_respond r:ui_js.HostReq -> ui_js.Val
   if r.args.length > 0 and not (ui_js.is_nullish r.args[0])
     sys_io.greetd_respond (ui_js.to_str r.args[0]) true
   else
     sys_io.greetd_respond "" false
-  U ()
+  U
 
 def greetd_launch r:ui_js.HostReq -> ui_js.Val
   mut cmds: Array[String] = []
@@ -550,11 +550,11 @@ def greetd_launch r:ui_js.HostReq -> ui_js.Val
     for el in (ui_js.arr_ptr r.args[1]).items
       envs.push (ui_js.to_str el)
   sys_io.greetd_launch cmds envs
-  U ()
+  U
 
 def greetd_cancel_session _r:ui_js.HostReq -> ui_js.Val
-  sys_io.greetd_cancel_session ()
-  U ()
+  sys_io.greetd_cancel_session
+  U
 
 def pam_start r:ui_js.HostReq -> ui_js.Val
   B (sys_io.pam_start_ctx r.h)
@@ -562,28 +562,28 @@ def pam_start r:ui_js.HostReq -> ui_js.Val
 def pam_respond r:ui_js.HostReq -> ui_js.Val
   resp = if r.args.length > 0 then (ui_js.to_str r.args[0]) else ""
   sys_io.pam_respond_ctx r.h resp
-  U ()
+  U
 
 def pam_abort r:ui_js.HostReq -> ui_js.Val
   sys_io.pam_abort_ctx r.h
-  U ()
+  U
 
 def mpv_play_m r:ui_js.HostReq -> ui_js.Val
   sys_io.mpv_play r.h
-  U ()
+  U
 
 def mpv_pause_m r:ui_js.HostReq -> ui_js.Val
   sys_io.mpv_pause r.h
-  U ()
+  U
 
 def mpv_stop_m r:ui_js.HostReq -> ui_js.Val
   sys_io.mpv_stop r.h
-  U ()
+  U
 
 def mpv_complete obj:i64 -> ()
   _ = ui_core.connect obj "playbackRateChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
     sys_io.mpv_set_rate obj (ui_core.peek_num obj "playbackRate")
-    U ()
+    U
   ) false
 
 def notif_server_complete obj:i64 -> ()
@@ -595,7 +595,7 @@ def polkit_agent_complete obj:i64 -> ()
 def _session_lock_changed obj:i64 -> ui_js.Val
   lk = ui_js.truthy (ui_core.peek obj "locked")
   sys_services.session_lock_set obj lk G_HEADLESS
-  U ()
+  U
 
 def session_lock_complete obj:i64 -> ()
   _ = ui_core.connect obj "lockedChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _session_lock_changed obj) false
@@ -610,22 +610,22 @@ def session_lock_surface_init obj:i64 -> ()
 def idle_monitor_complete obj:i64 -> ()
   _ = ui_core.connect obj "enabledChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
     sys_services.idle_monitor_sync obj G_HEADLESS
-    U ()
+    U
   ) false
   _ = ui_core.connect obj "timeoutChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
     sys_services.idle_monitor_sync obj G_HEADLESS
-    U ()
+    U
   ) false
   sys_services.idle_monitor_sync obj G_HEADLESS
 
 def screencopy_complete obj:i64 -> ()
   _ = ui_core.connect obj "liveChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
     sys_services.screencopy_sync obj G_HEADLESS
-    U ()
+    U
   ) false
   _ = ui_core.connect obj "captureSourceChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
     sys_services.screencopy_sync obj G_HEADLESS
-    U ()
+    U
   ) false
   sys_services.screencopy_sync obj G_HEADLESS
 
@@ -636,7 +636,7 @@ def _sync_variant obj:i64 -> ()
     return ()
   mv = ui_core.peek obj "model"
   mut count: i64 = 0
-  mut first_val: ui_js.Val = U ()
+  mut first_val: ui_js.Val = U
   if ui_js.is_arr mv
     elems = (ui_js.arr_ptr mv).items
     count = elems.length
@@ -683,9 +683,9 @@ def _sync_lazy obj:i64 -> ()
       ui_core.set_value fw "x" (N ((G_SCREEN_W - tw) * 0.5))
       ui_core.set_value fw "y" (N ((G_SCREEN_H - th) * 0.5))
       ui_core.set_value fw "visible" (B true)
-      ui_core.mark_layout_dirty ()
+      ui_core.mark_layout_dirty
   else
-    ui_core.set_value obj "item" (NL ())
+    ui_core.set_value obj "item" NL
 
 def _sync_panel obj:i64 -> ()
   if obj < 0 or not (ui_core.alive obj)
@@ -804,7 +804,7 @@ def variants_complete obj:i64 -> ()
   G_VARIANTS.push obj
   _ = ui_core.connect obj "modelChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
     _sync_variant obj
-    U ()
+    U
   ) false
   _sync_variant obj
 
@@ -812,7 +812,7 @@ def lazy_complete obj:i64 -> ()
   G_LAZY.push obj
   _ = ui_core.connect obj "activeChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
     _sync_lazy obj
-    U ()
+    U
   ) false
   _sync_lazy obj
 
@@ -875,7 +875,7 @@ def _sync_script_model obj:i64 -> ()
 def script_model_complete obj:i64 -> ()
   _ = ui_core.connect obj "valuesChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
     _sync_script_model obj
-    U ()
+    U
   ) false
   _sync_script_model obj
 
@@ -924,15 +924,15 @@ def panel_complete obj:i64 -> ()
     _ = ui_core.connect obj "openChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
       _sync_panel obj
       G_LAYOUT_NEEDS_SYNC = true
-      ui_core.mark_layout_dirty ()
-      U ()
+      ui_core.mark_layout_dirty
+      U
     ) false
   else
     _ = ui_core.connect obj "visibleChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
       _sync_panel obj
       G_LAYOUT_NEEDS_SYNC = true
-      ui_core.mark_layout_dirty ()
-      U ()
+      ui_core.mark_layout_dirty
+      U
     ) false
   _sync_panel obj
 
@@ -949,7 +949,7 @@ def popup_init obj:i64 -> ()
   ui_core.write_raw obj "visible" (B false)
   ui_core.write_raw obj "z" (N 350.0)
   anc = ui_js.obj_of ["window", "edges", "gravity", "adjustment", "rect"] [
-    (NL ()), (N 0.0), (N 0.0), (N 0.0),
+    NL, (N 0.0), (N 0.0), (N 0.0),
     (ui_js.obj_of ["x", "y", "width", "height"] [(N 0.0), (N 0.0), (N 0.0), (N 0.0)])
   ]
   ui_core.write_raw obj "anchor" anc
@@ -957,13 +957,13 @@ def popup_init obj:i64 -> ()
 ## ── SystemClock ─────────────────────────────────────────────────────────────
 
 def _make_now_date -> ui_js.Val
-  sn = datetime.now_unix_secs_nanos ()
+  sn = datetime.now_unix_secs_nanos
   ms = if sn.length >= 2 then (sn[0] * 1000) + (sn[1] / 1000000) else 0
   ui_js.new_date (ms as f64)
 
 def clock_init obj:i64 -> ()
   G_CLOCKS.push obj
-  ui_core.write_raw obj "date" (_make_now_date ())
+  ui_core.write_raw obj "date" _make_now_date
 
 ## ── Public pump / sync API ──────────────────────────────────────────────────
 
@@ -1031,12 +1031,12 @@ pub def lazy_child parent:i64 ctx:i64 comp_name:String singleton_name:String pro
       G_LAZY_DONE[key] = true
       _ = ui_core.child comp_name ctx parent
       G_LAYOUT_NEEDS_SYNC = true
-      sync_layout ()
+      sync_layout
       ui_core.emit sobj "${prop_name}Changed" []
-      ui_core.mark_layout_dirty ()
+      ui_core.mark_layout_dirty
   _ = ui_core.connect sobj "${prop_name}Changed" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
     check_fn ()
-    U ()
+    U
   ) false
   check_fn ()
 
@@ -1057,12 +1057,12 @@ pub def on_window_resize win:i64 -> ()
   if G_ROOT_CONTENT >= 0 and (ui_core.alive G_ROOT_CONTENT)
     ui_core.write_raw G_ROOT_CONTENT "width" (N nw)
     ui_core.write_raw G_ROOT_CONTENT "height" (N nh)
-  sync_layout ()
-  ui_core.mark_layout_dirty ()
+  sync_layout
+  ui_core.mark_layout_dirty
 
 pub def sync_layout -> ()
   G_LAYOUT_NEEDS_SYNC = false
-  _detach_indicator_popups ()
+  _detach_indicator_popups
   for v in G_VARIANTS
     _sync_variant v
   for l in G_LAZY
@@ -1080,11 +1080,11 @@ pub def sync_layout -> ()
 
 pub def pump -> bool
   mut changed = false
-  if sys_io.pump ()
+  if sys_io.pump
     changed = true
-  if sys_services.pump ()
+  if sys_services.pump
     changed = true
-  sn = datetime.now_unix_secs_nanos ()
+  sn = datetime.now_unix_secs_nanos
   sec = if sn.length >= 1 then sn[0] else 0
   min = sec / 60
   if sec != G_LAST_CLOCK_SEC
@@ -1102,22 +1102,22 @@ pub def pump -> bool
             now_val = Some (ui_js.new_date (ms as f64))
           ui_core.set_value c "date" now_val.unwrap
   if changed or G_LAYOUT_NEEDS_SYNC
-    sync_layout ()
+    sync_layout
   changed
 
 pub def pump_tick -> ()
-  _ = pump ()
+  _ = pump
   ()
 
 pub def wait_procs timeout_ms:i64 -> ()
   mut elapsed: i64 = 0
-  while (sys_io.proc_inflight ()) > 0 and elapsed < timeout_ms
-    _ = pump ()
-    if (sys_io.proc_inflight ()) <= 0
+  while sys_io.proc_inflight > 0 and elapsed < timeout_ms
+    _ = pump
+    if sys_io.proc_inflight <= 0
       break
     sync.sleep_ms 20
     elapsed += 20
-  _ = pump ()
+  _ = pump
 
 def _enclosing_window obj:i64 -> i64
   mut cur = obj
@@ -1142,7 +1142,7 @@ def item_get_screen _obj:i64 -> ui_js.Val
 def _pad2 n:i64 -> String = if n < 10 then "0$n" else "$n"
 
 def _fmt_qt_dt _d:ui_js.Val fmt:String -> String
-  dt = datetime.now_local ()
+  dt = datetime.now_local
   wds = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
   wdf = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
   mos = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -1203,14 +1203,14 @@ def qswindow_get_window att_obj:i64 -> ui_js.Val
   w = _enclosing_window owner
   if w >= 0
     return ui_js.ref w
-  NL ()
+  NL
 
 def inst_object_at r:ui_js.HostReq -> ui_js.Val
   idx = ui_js.to_i64 (ui_js.arg r.args 0)
   chs = ui_core.children_of r.h
   if idx >= 0 and idx < chs.length
     return ui_js.ref chs[idx]
-  NL ()
+  NL
 
 ## ── Registration ────────────────────────────────────────────────────────────
 
@@ -1226,7 +1226,7 @@ def _reg_enum name:String pairs:Array[(String, ui_js.Val)] -> ()
   ui_core.native_method name "toString" (fn (r:ui_js.HostReq) -> ui_js.Val
     S "${ui_js.to_i64 (ui_js.arg r.args 0)}"
   )
-  obj = ui_core.create name (ui_core.root_ctx ()) -1
+  obj = ui_core.create name ui_core.root_ctx -1
   ui_core.register_singleton name obj
 
 def worker_send_message r:ui_js.HostReq -> ui_js.Val
@@ -1235,12 +1235,12 @@ def worker_send_message r:ui_js.HostReq -> ui_js.Val
     resp = emoji_worker.handle_message (ui_js.arg r.args 0)
     if not (ui_js.is_undef resp)
       ui_core.emit r.h "message" [resp]
-  U ()
+  U
 
 def _register_native_js_modules -> ()
-  account_setups.register ()
-  cloud_icons.register ()
-  rclone_guides.register ()
+  account_setups.register
+  cloud_icons.register
+  rclone_guides.register
 
 pub def register_hearth w:f64 h:f64 headless:bool -> ()
   if G_REGISTERED
@@ -1249,8 +1249,8 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   G_SCREEN_W = w
   G_SCREEN_H = h
   G_HEADLESS = headless
-  G_SHELL_DIR = _detect_shell_dir ()
-  G_SELF_EXE = _detect_self_exe ()
+  G_SHELL_DIR = _detect_shell_dir
+  G_SELF_EXE = _detect_self_exe
 
   ## 1. Enums & Attached properties
   _reg_enum "WlrLayer" [("Background", N 0.0), ("Bottom", N 1.0), ("Top", N 2.0), ("Overlay", N 3.0)]
@@ -1285,13 +1285,13 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "keyboardFocus" "int" (N 0.0),
     P "exclusionMode" "int" (N 0.0),
     P "exclusiveZone" "int" (N 0.0),
-    P "surface" "var" (NL ())
+    P "surface" "var" NL
   ]
   ui_core.register_type "WlrLayershell" "QtObject" false []
   ui_core.type_attached "WlrLayershell" "WlrLayershell.Attached"
 
   ui_core.register_type "QsWindow.Attached" "QtObject" false [
-    P "contentItem" "var" (NL ())
+    P "contentItem" "var" NL
   ]
   ui_core.native_getter "QsWindow.Attached" "window" qswindow_get_window
   ui_core.register_type "QsWindow" "QtObject" false []
@@ -1299,7 +1299,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.native_getter "Item" "QsWindow" item_get_qswindow
   ui_core.native_getter "Item" "Screen" item_get_screen
   _reg_enum "Locale" [("LongFormat", N 0.0), ("ShortFormat", N 1.0), ("NarrowFormat", N 2.0)]
-  _patch_qt_global ()
+  _patch_qt_global
 
   ui_core.native_method "Instantiator" "objectAt" inst_object_at
 
@@ -1315,11 +1315,11 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "manufacturer" "string" (S ""),
     P "serialNumber" "string" (S "")
   ]
-  scr_obj = ui_core.create "QsScreen" (ui_core.root_ctx ()) -1
+  scr_obj = ui_core.create "QsScreen" ui_core.root_ctx -1
   G_PRIMARY_SCREEN_OBJ = scr_obj
   scr = ui_js.ref scr_obj
   G_PRIMARY_SCREEN = scr
-  ui_core.set_extra (ui_core.root_ctx ()) "modelData" scr
+  ui_core.set_extra ui_core.root_ctx "modelData" scr
   ui_core.register_type "QuickshellSingleton" "QtObject" false [
     P "screens" "var" (ui_js.arr [scr]),
     P "shellDir" "string" (S G_SHELL_DIR)
@@ -1329,19 +1329,19 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.native_method "QuickshellSingleton" "cachePath" qs_cache_path
   ui_core.native_method "QuickshellSingleton" "iconPath" qs_icon_path
   ui_core.native_method "QuickshellSingleton" "execDetached" qs_exec_detached
-  qs_obj = ui_core.create "QuickshellSingleton" (ui_core.root_ctx ()) -1
+  qs_obj = ui_core.create "QuickshellSingleton" ui_core.root_ctx -1
   ui_core.register_singleton "Quickshell" qs_obj
 
-  _load_desktop_entries ()
+  _load_desktop_entries
   ui_core.register_type "DesktopEntriesSingleton" "QtObject" false [
     P "applications" "var" (ui_js.obj_of ["values"] [(ui_js.arr G_DESKTOP_ENTRIES)])
   ]
   ui_core.native_method "DesktopEntriesSingleton" "byId" de_by_id
   ui_core.native_method "DesktopEntriesSingleton" "heuristicLookup" de_heuristic
-  de_obj = ui_core.create "DesktopEntriesSingleton" (ui_core.root_ctx ()) -1
+  de_obj = ui_core.create "DesktopEntriesSingleton" ui_core.root_ctx -1
   ui_core.register_singleton "DesktopEntries" de_obj
 
-  sys_services.register_types ()
+  sys_services.register_types
 
   disp_dev = ui_js.obj_of [
     "ready", "isLaptopBattery", "isPresent", "percentage", "state", "type",
@@ -1357,7 +1357,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "displayDevice" "var" disp_dev,
     P "onBattery" "bool" (B false)
   ]
-  upower_obj = ui_core.create "UPowerSingleton" (ui_core.root_ctx ()) -1
+  upower_obj = ui_core.create "UPowerSingleton" ui_core.root_ctx -1
   ui_core.register_singleton "UPower" upower_obj
 
   ui_core.register_type "PowerProfilesSingleton" "QtObject" false [
@@ -1365,37 +1365,37 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "hasPerformanceProfile" "bool" (B false),
     P "degradationReason" "int" (N 0.0)
   ]
-  profiles_obj = ui_core.create "PowerProfilesSingleton" (ui_core.root_ctx ()) -1
+  profiles_obj = ui_core.create "PowerProfilesSingleton" ui_core.root_ctx -1
   ui_core.register_singleton "PowerProfiles" profiles_obj
 
   ui_core.register_type "PipewireSingleton" "QtObject" false [
-    P "defaultAudioSink" "var" (NL ()),
-    P "defaultAudioSource" "var" (NL ()),
-    P "preferredDefaultAudioSink" "var" (NL ()),
-    P "preferredDefaultAudioSource" "var" (NL ()),
+    P "defaultAudioSink" "var" NL,
+    P "defaultAudioSource" "var" NL,
+    P "preferredDefaultAudioSink" "var" NL,
+    P "preferredDefaultAudioSource" "var" NL,
     P "nodes" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])]),
     P "links" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
   ]
-  pw_obj = ui_core.create "PipewireSingleton" (ui_core.root_ctx ()) -1
+  pw_obj = ui_core.create "PipewireSingleton" ui_core.root_ctx -1
   ui_core.register_singleton "Pipewire" pw_obj
 
   ui_core.register_type "MprisSingleton" "QtObject" false [
     P "players" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
   ]
-  mpris_obj = ui_core.create "MprisSingleton" (ui_core.root_ctx ()) -1
+  mpris_obj = ui_core.create "MprisSingleton" ui_core.root_ctx -1
   ui_core.register_singleton "Mpris" mpris_obj
 
   ui_core.register_type "SystemTraySingleton" "QtObject" false [
     P "items" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
   ]
-  tray_obj = ui_core.create "SystemTraySingleton" (ui_core.root_ctx ()) -1
+  tray_obj = ui_core.create "SystemTraySingleton" ui_core.root_ctx -1
   ui_core.register_singleton "SystemTray" tray_obj
 
   ui_core.register_type "BluetoothSingleton" "QtObject" false [
-    P "defaultAdapter" "var" (NL ()),
+    P "defaultAdapter" "var" NL,
     P "devices" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
   ]
-  bt_obj = ui_core.create "BluetoothSingleton" (ui_core.root_ctx ()) -1
+  bt_obj = ui_core.create "BluetoothSingleton" ui_core.root_ctx -1
   ui_core.register_singleton "Bluetooth" bt_obj
 
   ui_core.register_type "NetworkingSingleton" "QtObject" false [
@@ -1405,14 +1405,14 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
     P "wifiEnabled" "bool" (B false),
     P "wifiHardwareEnabled" "bool" (B false)
   ]
-  net_obj = ui_core.create "NetworkingSingleton" (ui_core.root_ctx ()) -1
+  net_obj = ui_core.create "NetworkingSingleton" ui_core.root_ctx -1
   ui_core.register_singleton "Networking" net_obj
 
   ui_core.register_type "ToplevelManagerSingleton" "QtObject" false [
-    P "activeToplevel" "var" (NL ()),
+    P "activeToplevel" "var" NL,
     P "toplevels" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
   ]
-  top_obj = ui_core.create "ToplevelManagerSingleton" (ui_core.root_ctx ()) -1
+  top_obj = ui_core.create "ToplevelManagerSingleton" ui_core.root_ctx -1
   ui_core.register_singleton "ToplevelManager" top_obj
 
   sys_services.attach_singletons upower_obj profiles_obj pw_obj mpris_obj tray_obj bt_obj net_obj top_obj headless
@@ -1429,7 +1429,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.native_method "GreetdSingleton" "respond" greetd_respond
   ui_core.native_method "GreetdSingleton" "launch" greetd_launch
   ui_core.native_method "GreetdSingleton" "cancelSession" greetd_cancel_session
-  gd_obj = ui_core.create "GreetdSingleton" (ui_core.root_ctx ()) -1
+  gd_obj = ui_core.create "GreetdSingleton" ui_core.root_ctx -1
   sys_io.greetd_init gd_obj
   ui_core.register_singleton "Greetd" gd_obj
 
@@ -1443,13 +1443,13 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ]
 
   ui_core.register_type "PanelWindow" "Item" true [
-    P "screen" "var" (NL ()),
+    P "screen" "var" NL,
     P "color" "color" (ui_js.color 0),
     P "exclusionMode" "int" (N 0.0),
     P "exclusiveZone" "int" (N 0.0),
     P "aboveWindows" "bool" (B true),
-    P "mask" "var" (NL ()),
-    P "margins" "var" (NL ()),
+    P "mask" "var" NL,
+    P "margins" "var" NL,
     P "focusable" "bool" (B false)
   ]
   ui_core.type_init "PanelWindow" panel_init
@@ -1457,30 +1457,30 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
 
   ui_core.register_type "FloatingWindow" "Rectangle" true [
     P "title" "string" (S ""),
-    P "minimumSize" "var" (NL ()),
-    P "maximumSize" "var" (NL ())
+    P "minimumSize" "var" NL,
+    P "maximumSize" "var" NL
   ]
   ui_core.type_init "FloatingWindow" floating_init
 
   ui_core.register_type "PopupWindow" "Item" true [
     P "color" "color" (ui_js.color 0),
-    P "anchor" "var" (NL ()),
-    P "mask" "var" (NL ()),
+    P "anchor" "var" NL,
+    P "mask" "var" NL,
     P "grabFocus" "bool" (B false)
   ]
   ui_core.type_init "PopupWindow" popup_init
 
   ui_core.register_type "Variants" "Item" true [
     P "model" "var" (ui_js.arr []),
-    P "delegate" "var" (NL ())
+    P "delegate" "var" NL
   ]
   ui_core.type_complete "Variants" variants_complete
 
   ui_core.register_type "LazyLoader" "Item" true [
     P "active" "bool" (B false),
     P "loading" "bool" (B false),
-    P "item" "var" (NL ()),
-    P "component" "var" (NL ())
+    P "item" "var" NL,
+    P "component" "var" NL
   ]
   ui_core.type_complete "LazyLoader" lazy_complete
 
@@ -1501,7 +1501,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.type_init "ClippingRectangle" clip_rect_init
 
   ui_core.register_type "Region" "QtObject" false [
-    P "item" "var" (NL ()),
+    P "item" "var" NL,
     P "x" "real" (N 0.0),
     P "y" "real" (N 0.0),
     P "width" "real" (N 0.0),
@@ -1513,7 +1513,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.register_type "SystemClock" "QtObject" false [
     P "precision" "int" (N 2.0),
     P "enabled" "bool" (B true),
-    P "date" "var" (_make_now_date ())
+    P "date" "var" _make_now_date
   ]
   ui_core.type_enum "SystemClock" "Seconds" (N 1.0)
   ui_core.type_enum "SystemClock" "Minutes" (N 2.0)
@@ -1549,11 +1549,11 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.register_type "Process" "QtObject" false [
     P "command" "var" (ui_js.arr []),
     P "running" "bool" (B false),
-    P "environment" "var" (NL ()),
+    P "environment" "var" NL,
     P "workingDirectory" "string" (S ""),
     P "stdinEnabled" "bool" (B false),
-    P "stdout" "var" (NL ()),
-    P "stderr" "var" (NL ())
+    P "stdout" "var" NL,
+    P "stderr" "var" NL
   ]
   ui_core.type_signal "Process" "exited" ["exitCode", "exitStatus"]
   ui_core.type_complete "Process" proc_complete
@@ -1568,7 +1568,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.register_type "Socket" "QtObject" false [
     P "path" "string" (S ""),
     P "connected" "bool" (B false),
-    P "parser" "var" (NL ())
+    P "parser" "var" NL
   ]
   ui_core.type_signal "Socket" "connectionStateChanged" []
   ui_core.type_complete "Socket" sock_complete
@@ -1610,22 +1610,22 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
 
   ui_core.register_type "PolkitAgent" "QtObject" false [
     P "path" "string" (S "/org/hearth/PolkitAgent"),
-    P "flow" "var" (NL ())
+    P "flow" "var" NL
   ]
   ui_core.type_complete "PolkitAgent" polkit_agent_complete
   ui_core.register_type "PwObjectTracker" "QtObject" false [
     P "objects" "var" (ui_js.arr [])
   ]
   ui_core.register_type "QsMenuOpener" "QtObject" false [
-    P "menu" "var" (NL ()),
+    P "menu" "var" NL,
     P "children" "var" (ui_js.obj_of ["values"] [(ui_js.arr [])])
   ]
   ui_core.register_type "ScreencopyView" "Item" true [
-    P "captureSource" "var" (NL ()),
+    P "captureSource" "var" NL,
     P "live" "bool" (B false),
     P "hasContent" "bool" (B false),
     P "paintCursor" "bool" (B false),
-    P "constraintSize" "var" (NL ())
+    P "constraintSize" "var" NL
   ]
   ui_core.type_complete "ScreencopyView" screencopy_complete
   ui_core.register_type "IdleMonitor" "QtObject" false [
@@ -1637,7 +1637,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.type_complete "IdleMonitor" idle_monitor_complete
   ui_core.register_type "ShortcutInhibitor" "QtObject" false [
     P "enabled" "bool" (B false),
-    P "window" "var" (NL ())
+    P "window" "var" NL
   ]
   ui_core.register_type "WlSessionLock" "QtObject" false [
     P "locked" "bool" (B false),
@@ -1646,7 +1646,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.type_complete "WlSessionLock" session_lock_complete
   ui_core.register_type "WlSessionLockSurface" "Item" true [
     P "color" "color" (ui_js.color 0),
-    P "screen" "var" (NL ())
+    P "screen" "var" NL
   ]
   ui_core.type_init "WlSessionLockSurface" session_lock_surface_init
   ui_core.register_type "FontLoader" "QtObject" false [
@@ -1669,22 +1669,22 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.native_method "WorkerScript" "sendMessage" worker_send_message
 
   ## Pure-BenLang ports of AccountSetups, CloudIcons, and RcloneGuides
-  _register_native_js_modules ()
+  _register_native_js_modules
 
   ui_core.register_type "DayOfWeekRow" "Item" true [
-    P "locale" "var" (NL ()),
-    P "delegate" "var" (NL ())
+    P "locale" "var" NL,
+    P "delegate" "var" NL
   ]
   ui_core.register_type "MonthGrid" "Item" true [
     P "month" "int" (N 0.0),
     P "year" "int" (N 2026.0),
-    P "locale" "var" (NL ()),
-    P "delegate" "var" (NL ())
+    P "locale" "var" NL,
+    P "delegate" "var" NL
   ]
   ui_core.register_type "CaptureSession" "QtObject" false [
-    P "camera" "var" (NL ()),
-    P "imageCapture" "var" (NL ()),
-    P "videoOutput" "var" (NL ())
+    P "camera" "var" NL,
+    P "imageCapture" "var" NL,
+    P "videoOutput" "var" NL
   ]
   ui_core.register_type "ImageCapture" "QtObject" false []
   ui_core.register_type "MediaDevices" "QtObject" false [
@@ -1693,7 +1693,7 @@ pub def register_hearth w:f64 h:f64 headless:bool -> ()
   ui_core.register_type "MediaPlayer" "QtObject" false [
     P "source" "string" (S ""),
     P "loops" "int" (N 1.0),
-    P "videoOutput" "var" (NL ()),
+    P "videoOutput" "var" NL,
     P "playbackState" "int" (N 0.0),
     P "playbackRate" "real" (N 1.0),
     P "hasVideo" "bool" (B false),

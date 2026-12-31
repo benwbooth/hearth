@@ -265,9 +265,9 @@ def search root:Acc inout test:Test web:bool skip:Option[Array[u32]] -> Option[A
   skip_val = skip ?? SKIP_ROLES
   mut todo = [(root, 0)]
   mut seen = 0
-  until = (os_monotonic_ms ()) + (trunc_i64 (1.5 * 1000.0))
+  until = os_monotonic_ms + (trunc_i64 (1.5 * 1000.0))
   while let Some((mut o, mut d)) = pop_front todo
-    if (seen >= 5000) or ((os_monotonic_ms ()) >= until)
+    if (seen >= 5000) or (os_monotonic_ms >= until)
       break
     seen += 1
     r = match o.role
@@ -488,7 +488,7 @@ impl AtspiMenu
     truthy (self.burger.and_then (fn (b) = b.get k))
 
   def since_refreshed self -> f64
-    (self.refreshed.map (fn (t) = ((trunc_i64 ((os_monotonic_ms ()) - t)) as f64) / 1000.0)) ?? (1.0 / 0.0)
+    (self.refreshed.map (fn (t) = ((trunc_i64 (os_monotonic_ms - t)) as f64) / 1000.0)) ?? (1.0 / 0.0)
 
   def find inout self attempt:i64 inout timers:Timers -> ()
     if not self.alive
@@ -1347,7 +1347,7 @@ impl AtspiMenu
       err "AT-SPI: reading the ☰: $e"
     self.probe false
     self.busy = false
-    self.refreshed = Some (os_monotonic_ms ())
+    self.refreshed = Some os_monotonic_ms
 
   ## Populate `self.cache` from `WEB_CACHE` if this process's web menu bar
   ## was already read. Returns true on a cache hit.
@@ -1596,7 +1596,7 @@ impl AtspiMenu
       if self.cache.contains_key path
         self.emit
         if self.since_refreshed > 10.0
-          self.refreshed = Some (os_monotonic_ms ())
+          self.refreshed = Some os_monotonic_ms
           self.busy = true
           self.probe true
           r = self.learn_burger
@@ -1614,7 +1614,7 @@ impl AtspiMenu
         self.busy = false
         if let Err(e) = r
           return err e
-        self.refreshed = Some (os_monotonic_ms ())
+        self.refreshed = Some os_monotonic_ms
         self.emit
         return ()
     if (self.kind == (Some Kind.Web)) and ((self.cache.get path).is_some_and (fn (c:Array[json.Json]) = not c.is_empty))
@@ -2629,7 +2629,7 @@ def Timers _0:Array[(i64, u64, Timer)] -> Timers
 impl Timers
   def add inout self delay:f64 serial:u64 t:Timer -> ()
     max_val = 0.0
-    self._0.push ((os_monotonic_ms ()) + (trunc_i64 ((if (delay > max_val) == true then delay else max_val) * 1000.0)), serial, t)
+    self._0.push (os_monotonic_ms + (trunc_i64 ((if (delay > max_val) == true then delay else max_val) * 1000.0)), serial, t)
 
 
 def int_of v:Option[json.Json] -> i64
@@ -2724,7 +2724,7 @@ pub def main _args:Array[String] -> Result[i32, String]
   spawn task
   mut st = State { current: None, timers: Timers [], serial: 0 }
   while true
-    now = os_monotonic_ms ()
+    now = os_monotonic_ms
     due: Array[(u64, Timer)] = (st.timers._0.filter (fn (t:(i64, u64, Timer)) = t.0 <= now)).map (fn (t:(i64, u64, Timer)) = (t.1, t.2))
     st.timers._0.retain (fn (t) = t.0 > now)
     for (mut serial, mut t) in due
@@ -2742,7 +2742,7 @@ pub def main _args:Array[String] -> Result[i32, String]
               cur.open nid timers
         else
           ()
-    now2 = os_monotonic_ms ()
+    now2 = os_monotonic_ms
     mut next_t: Option[i64] = None
     for t in st.timers._0
       if next_t.is_none or t.0 < next_t.unwrap

@@ -111,8 +111,8 @@ def _load_json_file path:String -> ui_js.Val
     Err _ -> ui_js.Val.Undef
     Ok txt ->
       v = ui_js.json_parse txt
-      if ui_js.throwing ()
-        _ = ui_js.catch_value ()
+      if ui_js.throwing
+        _ = ui_js.catch_value
         return ui_js.Val.Undef
       v
 
@@ -232,8 +232,8 @@ def test_sysinfo_once counts:Array[i64] -> ()
   mut detail = "rc=${r.rc}"
   if ok
     payload = ui_js.json_parse r.out
-    if ui_js.throwing ()
-      _ = ui_js.catch_value ()
+    if ui_js.throwing
+      _ = ui_js.catch_value
       ok = false
       detail = "invalid JSON"
     else
@@ -533,7 +533,7 @@ def test_account_setups_module counts:Array[i64] -> ()
   v_db_bad = account_setups.valid "dropbox" (ui_js.obj_of ["client_id", "client_secret"] [(ui_js.str "k"), (ui_js.str "   ")])
 
   ## Also verify ui_core singleton dispatch (`Setups.steps(...)`)
-  s_ref = ui_core.lookup (ui_core.root_ctx ()) -1 "Setups"
+  s_ref = ui_core.lookup ui_core.root_ctx -1 "Setups"
   s_via_core = ui_js.call_method s_ref "steps" [(ui_js.str "google"), (ui_js.str "demo")]
   core_ok = (ui_js.items s_via_core).length == 9
 
@@ -541,7 +541,7 @@ def test_account_setups_module counts:Array[i64] -> ()
   _record counts "Pure-BenLang AccountSetups (src/account_setups.ben)" ok "google=9, ms=3, yahoo=2, aol=2, dropbox=3, box=2; valid() & Setups singleton OK"
 
 def test_cloud_icons_module counts:Array[i64] -> ()
-  icons = cloud_icons.icons_val ()
+  icons = cloud_icons.icons_val
   cnt = (ui_js.obj_ptr icons).keys.length
   d_icon = _jstr icons "drive"
   m_icon = _jstr icons "s3:Minio"
@@ -549,7 +549,7 @@ def test_cloud_icons_module counts:Array[i64] -> ()
   f2 = cloud_icons.file "google photos"
   f3 = cloud_icons.file "drive"
 
-  ci_ref = ui_core.lookup (ui_core.root_ctx ()) -1 "CloudIcons"
+  ci_ref = ui_core.lookup ui_core.root_ctx -1 "CloudIcons"
   ci_icons = ui_js.get ci_ref "icons"
   ci_gcs = _jstr ci_icons "s3:GCS"
   ci_file = ui_js.to_str (ui_js.call_method ci_ref "file" [(ui_js.str "google cloud storage")])
@@ -558,9 +558,9 @@ def test_cloud_icons_module counts:Array[i64] -> ()
   _record counts "Pure-BenLang CloudIcons (src/cloud_icons.ben)" ok "$cnt icon mappings; file() & CloudIcons singleton OK"
 
 def test_rclone_guides_module counts:Array[i64] -> ()
-  g_ref = ui_core.lookup (ui_core.root_ctx ()) -1 "Guides"
+  g_ref = ui_core.lookup ui_core.root_ctx -1 "Guides"
   guides = ui_js.get g_ref "guides"
-  not_throwing = not (ui_js.throwing ())
+  not_throwing = not ui_js.throwing
   cnt = (ui_js.obj_ptr guides).keys.length
   drv = ui_js.get guides "drive"
   drv_title = _jstr drv "title"
@@ -573,7 +573,7 @@ def test_rclone_guides_module counts:Array[i64] -> ()
   s3_root = ui_js.get guides "s3"
   s3_root_title = _jstr s3_root "title"
 
-  ok = not_throwing and cnt == 128 and cnt == (rclone_guides.guide_count ()) and drv_title == "Google Drive" and drv_steps == 7 and drv_allow == "Continue" and (not s3_cf_title.is_empty) and s3_other_title == "Other S3-compatible storage" and s3_root_title == "S3 storage"
+  ok = not_throwing and cnt == 128 and cnt == rclone_guides.guide_count and drv_title == "Google Drive" and drv_steps == 7 and drv_allow == "Continue" and (not s3_cf_title.is_empty) and s3_other_title == "Other S3-compatible storage" and s3_root_title == "S3 storage"
   _record counts "Pure-BenLang RcloneGuides (src/rclone_guides.ben)" ok "$cnt/128 provider guides parsed cleanly; Guides singleton OK"
 
 static mut G_WORKER_EVENTS: Array[ui_js.Val] = []
@@ -600,7 +600,7 @@ def test_emoji_worker_module counts:Array[i64] -> ()
   ]
   ui_core.type_signal "WorkerScript" "message" ["messageObject"]
   ui_core.native_method "WorkerScript" "sendMessage" _test_ws_send
-  ws = ui_core.create "WorkerScript" (ui_core.root_ctx ()) -1
+  ws = ui_core.create "WorkerScript" ui_core.root_ctx -1
   ui_core.set_value ws "source" (ui_js.str "emoji-worker")
   G_WORKER_EVENTS = []
   _ = ui_core.connect ws "message" _test_ws_recv false
@@ -653,10 +653,10 @@ def main -> ()
     eprint "FAIL: binary not found at $BIN"
     process.exit 1
 
-  ui_core.init ()
-  account_setups.register ()
-  cloud_icons.register ()
-  rclone_guides.register ()
+  ui_core.init
+  account_setups.register
+  cloud_icons.register
+  rclone_guides.register
 
   mut counts: Array[i64] = [0, 0]
   print "=== hearth-ben Pure-BenLang Feature Test Suite ($BIN) ==="
