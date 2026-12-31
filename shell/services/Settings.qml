@@ -170,6 +170,10 @@ Singleton {
             folders: [],                // slideshow folders: [{ path, interval, shuffle, recursive }]
             added: [],                  // pictures/videos/shaders/dynamic sets added by hand: [{ type, path }]
             extraDirs: []               // more folders to look in for videos, shaders and dynamic sets
+        },
+        settingsWindow: {
+            sidebarShown: true,
+            sidebarWidth: 220
         }
     })
 
@@ -205,6 +209,12 @@ Singleton {
         saveSoon.restart();
     }
     function reset(key) { set(key, undefined); }
+    function flush() {
+        if (saveSoon.running) {
+            saveSoon.stop();
+            mkdir.running = true;
+        }
+    }
 
     // Old names in a loaded settings.json; true when it changed. Search
     // was called Spotlight until 2026-12-02 (`spotlight` settings, the
