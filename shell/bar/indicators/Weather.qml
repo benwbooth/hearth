@@ -20,6 +20,15 @@ Indicator {
         ? `High ${Math.round(Weather.current.high)}° · Low ${Math.round(Weather.current.low)}°`
         : Weather.error
 
+    // Denser frosted glass so bright/colorful windows behind the forecast
+    // stay a soft ambient glow instead of fighting the numbers and labels.
+    popup.tint: Theme.glassColor(
+        Theme.dark ? Qt.rgba(0.11, 0.12, 0.14, 1) : Qt.rgba(0.97, 0.975, 0.985, 1),
+        Theme.dark ? 0.80 : 0.86)
+    popup.realGlassTint: 0.92
+    popup.glassParams: ({ blur_radius: 36, saturation: 1.1 })
+    popup.padding: 14
+
     function deg(t) { return Math.round(t) + "°"; }
     function dayName(iso, i) {
         if (i === 0) return "Today";
@@ -32,20 +41,37 @@ Indicator {
         id: pop
         // Search mode until a location is set, or while changing it.
         property bool searching: !Weather.hasLocation
+        // High-contrast surface palette over translucent glass. Precipitation
+        // uses a dedicated sky/rain blue instead of Theme.accent (dark accents
+        // like indigo #5e5ce6 are nearly illegible on dark glass).
+        readonly property color fgSecondary: Theme.dark ? "#d2d8e0" : "#444c56"
+        readonly property color fgSubtle: Theme.dark ? "#adb6c2" : "#5c6670"
+        readonly property color precipColor: Theme.dark ? "#64d2ff" : "#0055b8"
+        readonly property color cardBg: Theme.dark ? Qt.rgba(0, 0, 0, 0.28) : Qt.rgba(0, 0, 0, 0.045)
+        readonly property color cardBorder: Theme.dark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.08)
+        readonly property color rowDivider: Theme.dark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0, 0, 0, 0.07)
         spacing: 10
 
         // --- Header: place, units, change location ---
         RowLayout {
             Layout.fillWidth: true
-            Layout.minimumWidth: 460
+            Layout.minimumWidth: 500
             spacing: 4
             Label {
+                id: headerTitle
                 Layout.fillWidth: true
                 text: Weather.hasLocation
                     ? Weather.location.name + (Weather.location.admin1 ? ", " + Weather.location.admin1 : "")
                       + (Weather.location.country ? ", " + Weather.location.country : "")
                     : "Weather"
+                font.pointSize: Theme.fontSize + 0.5
                 font.weight: Font.DemiBold
+                HoverHandler { id: headerHover }
+                Tooltip {
+                    anchorItem: headerTitle
+                    text: headerTitle.text
+                    hovered: headerHover.hovered && headerTitle.truncated
+                }
             }
             BarButton {
                 implicitHeight: 28
@@ -95,7 +121,7 @@ Indicator {
                 font.family: Theme.fontFamily
                 font.pointSize: Theme.fontSize
                 color: Theme.fg
-                placeholderTextColor: Theme.fgDim
+                placeholderTextColor: pop.fgSubtle
                 selectByMouse: true
                 leftPadding: 8
                 background: Rectangle {
@@ -127,7 +153,7 @@ Indicator {
                 Layout.fillWidth: true
                 visible: search.status !== ""
                 text: search.status
-                color: Theme.fgDim
+                color: pop.fgSecondary
                 wrapMode: Text.Wrap
             }
             Repeater {
@@ -150,7 +176,7 @@ Indicator {
         Label {
             visible: !pop.searching && !Weather.current
             text: Weather.error ? "Couldn't load the weather: " + Weather.error : "Loading…"
-            color: Weather.error ? Theme.warn : Theme.fgDim
+            color: Weather.error ? Theme.warn : pop.fgSecondary
         }
 
         RowLayout {
@@ -162,20 +188,22 @@ Indicator {
                 name: Weather.current ? Weather.current.icon : ""
             }
             ColumnLayout {
-                spacing: 0
+                spacing: 2
                 Label {
                     text: Weather.current ? root.deg(Weather.current.temp) : ""
-                    font.pointSize: 24
-                    font.weight: Font.Light
+                    font.pointSize: 28
+                    font.weight: Font.Medium
                 }
                 Label {
                     text: Weather.current ? Weather.current.text : ""
-                    color: Theme.fgDim
+                    color: pop.fgSecondary
+                    font.pointSize: Theme.fontSize + 0.5
+                    font.weight: Font.Medium
                 }
             }
             Item { Layout.fillWidth: true }
             Column {
-                spacing: 2
+                spacing: 3
                 Repeater {
                     model: Weather.current ? [
                         ["Feels like", root.deg(Weather.current.feels)],
@@ -188,14 +216,15 @@ Indicator {
                         required property var modelData
                         spacing: 10
                         Label {
-                            width: 80
+                            width: 86
                             text: modelData[0]
-                            color: Theme.fgDim
-                            font.pointSize: Theme.smallFontSize
+                            color: pop.fgSecondary
+                            font.pointSize: Theme.smallFontSize + 0.5
                         }
                         Label {
                             text: modelData[1]
-                            font.pointSize: Theme.smallFontSize
+                            font.pointSize: Theme.smallFontSize + 0.5
+                            font.weight: Font.Medium
                         }
                     }
                 }
@@ -205,42 +234,48 @@ Indicator {
         // --- Next 12 hours ---
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 1
+            implicitHeight: hours.implicitHeight + 16
             visible: !pop.searching && Weather.hourly.length > 0
-            color: Theme.border
-        }
-        Row {
-            id: hours
-            Layout.fillWidth: true
-            visible: !pop.searching && Weather.hourly.length > 0
-            Repeater {
-                model: Weather.hourly.slice(0, 12)
-                delegate: Column {
-                    required property var modelData
-                    required property int index
-                    width: hours.width / 12
-                    spacing: 2
-                    Label {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: index === 0 ? "Now" : root.clock(modelData.time).substring(0, 2)
-                        color: Theme.fgDim
-                        font.pointSize: Theme.smallFontSize
-                    }
-                    Icon {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        implicitSize: 22
-                        name: modelData.icon
-                    }
-                    Label {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: root.deg(modelData.temp)
-                        font.pointSize: Theme.smallFontSize
-                    }
-                    Label {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: modelData.pop > 0 ? modelData.pop + "%" : " "
-                        color: Theme.accent
-                        font.pointSize: Theme.smallFontSize - 1
+            radius: 10
+            color: pop.cardBg
+            border.width: 1
+            border.color: pop.cardBorder
+
+            Row {
+                id: hours
+                anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 6; rightMargin: 6; topMargin: 8 }
+                Repeater {
+                    model: Weather.hourly.slice(0, 12)
+                    delegate: Column {
+                        required property var modelData
+                        required property int index
+                        width: hours.width / 12
+                        spacing: 3
+                        Label {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: index === 0 ? "Now" : root.clock(modelData.time).substring(0, 2)
+                            color: index === 0 ? Theme.fg : pop.fgSecondary
+                            font.pointSize: Theme.smallFontSize
+                            font.weight: index === 0 ? Font.DemiBold : Font.Normal
+                        }
+                        Icon {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            implicitSize: 22
+                            name: modelData.icon
+                        }
+                        Label {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: root.deg(modelData.temp)
+                            font.pointSize: Theme.smallFontSize + 0.5
+                            font.weight: Font.Medium
+                        }
+                        Label {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: modelData.pop > 0 ? modelData.pop + "%" : " "
+                            color: pop.precipColor
+                            font.pointSize: Theme.smallFontSize
+                            font.weight: Font.DemiBold
+                        }
                     }
                 }
             }
@@ -249,51 +284,78 @@ Indicator {
         // --- 7 days ---
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 1
+            implicitHeight: dailyCol.implicitHeight + 12
             visible: !pop.searching && Weather.daily.length > 0
-            color: Theme.border
-        }
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: !pop.searching && Weather.daily.length > 0
-            spacing: 2
-            Repeater {
-                model: Weather.daily
-                delegate: RowLayout {
-                    required property var modelData
-                    required property int index
-                    Layout.fillWidth: true
-                    spacing: 10
-                    Label {
-                        Layout.preferredWidth: 48
-                        text: root.dayName(modelData.date, index)
-                    }
-                    Icon {
-                        implicitSize: 22
-                        name: modelData.icon
-                    }
-                    Label {
+            radius: 10
+            color: pop.cardBg
+            border.width: 1
+            border.color: pop.cardBorder
+
+            ColumnLayout {
+                id: dailyCol
+                anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 10; rightMargin: 10; topMargin: 6 }
+                spacing: 0
+                Repeater {
+                    model: Weather.daily
+                    delegate: ColumnLayout {
+                        id: dayRow
+                        required property var modelData
+                        required property int index
                         Layout.fillWidth: true
-                        text: modelData.text
-                        color: Theme.fgDim
-                    }
-                    Label {
-                        Layout.preferredWidth: 40
-                        horizontalAlignment: Text.AlignRight
-                        text: modelData.pop > 0 ? modelData.pop + "%" : ""
-                        color: Theme.accent
-                        font.pointSize: Theme.smallFontSize
-                    }
-                    Label {
-                        Layout.preferredWidth: 36
-                        horizontalAlignment: Text.AlignRight
-                        text: root.deg(modelData.min)
-                        color: Theme.fgDim
-                    }
-                    Label {
-                        Layout.preferredWidth: 36
-                        horizontalAlignment: Text.AlignRight
-                        text: root.deg(modelData.max)
+                        spacing: 0
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 1
+                            visible: dayRow.index > 0
+                            color: pop.rowDivider
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 4
+                            Layout.bottomMargin: 4
+                            spacing: 10
+                            Label {
+                                Layout.preferredWidth: 52
+                                text: root.dayName(dayRow.modelData.date, dayRow.index)
+                                font.weight: dayRow.index === 0 ? Font.DemiBold : Font.Medium
+                            }
+                            Icon {
+                                implicitSize: 22
+                                name: dayRow.modelData.icon
+                            }
+                            Label {
+                                id: condLabel
+                                Layout.fillWidth: true
+                                text: dayRow.modelData.text
+                                color: pop.fgSecondary
+                                HoverHandler { id: condHover }
+                                Tooltip {
+                                    anchorItem: condLabel
+                                    text: condLabel.text
+                                    hovered: condHover.hovered && condLabel.truncated
+                                }
+                            }
+                            Label {
+                                Layout.preferredWidth: 44
+                                horizontalAlignment: Text.AlignRight
+                                text: dayRow.modelData.pop > 0 ? dayRow.modelData.pop + "%" : ""
+                                color: pop.precipColor
+                                font.pointSize: Theme.smallFontSize + 0.5
+                                font.weight: Font.DemiBold
+                            }
+                            Label {
+                                Layout.preferredWidth: 38
+                                horizontalAlignment: Text.AlignRight
+                                text: root.deg(dayRow.modelData.min)
+                                color: pop.fgSecondary
+                            }
+                            Label {
+                                Layout.preferredWidth: 38
+                                horizontalAlignment: Text.AlignRight
+                                text: root.deg(dayRow.modelData.max)
+                                font.weight: Font.DemiBold
+                            }
+                        }
                     }
                 }
             }
@@ -304,8 +366,8 @@ Indicator {
             visible: !pop.searching && Weather.current !== null
             text: "Open-Meteo · updated " + Qt.formatTime(Weather.updated, "HH:mm")
                   + (Weather.error ? " · " + Weather.error : "")
-            color: Theme.fgDim
-            font.pointSize: Theme.smallFontSize - 1
+            color: pop.fgSubtle
+            font.pointSize: Theme.smallFontSize
             horizontalAlignment: Text.AlignRight
         }
     }
