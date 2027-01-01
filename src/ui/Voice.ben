@@ -2,209 +2,169 @@
 import ui_core
 import ui_items
 import ui_js
+import ui_qml
 
-pub def _q_env_root -> Arc[ui_js.JsObj]
-  ui_js.new_obj
 
-pub def _q_env_new _q_p:Arc[ui_js.JsObj] -> Arc[ui_js.JsObj]
-  _q_e = ui_js.new_obj
-  ui_js.obj_put _q_e "@p" (ui_js.Val.Obj _q_p)
-  _q_e
-
-pub def _q_env_get _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] _q_k:String -> ui_js.Val
-  mut _q_cur = _q_env
-  while true
-    if _q_cur.vals.contains _q_k
-      return _q_cur.vals[_q_k]
-    if _q_cur.vals.contains "@p"
-      _q_cur = ui_js.obj_ptr _q_cur.vals["@p"]
-    else
-      break
-  ui_core.lookup _q_ctx _q_scope _q_k
-
-pub def _q_env_set _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] _q_k:String _q_v:ui_js.Val -> ui_js.Val
-  mut _q_cur = _q_env
-  while true
-    if _q_cur.vals.contains _q_k
-      _q_cur.vals[_q_k] = _q_v
-      return _q_v
-    if _q_cur.vals.contains "@p"
-      _q_cur = ui_js.obj_ptr _q_cur.vals["@p"]
-    else
-      break
-  ui_core.lookup_assign _q_ctx _q_scope _q_k _q_v
-
-pub def _q_env_call _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] _q_k:String _q_args:Array[ui_js.Val] -> ui_js.Val
-  mut _q_cur = _q_env
-  while true
-    if _q_cur.vals.contains _q_k
-      return ui_js.call _q_cur.vals[_q_k] _q_args
-    if _q_cur.vals.contains "@p"
-      _q_cur = ui_js.obj_ptr _q_cur.vals["@p"]
-    else
-      break
-  ui_core.lookup_call _q_ctx _q_scope _q_k _q_args
-
-pub def _q_hdl_0 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "obj" (ui_js.arg _q_args 0)
-  if ui_js.truthy (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "proc") "running"))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "proc") "running" (ui_js.bool true))
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "proc") "write" [(ui_js.add (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "stringify" [(_q_env_get _q_ctx _q_scope _q_env "obj")]) (ui_js.str "\n"))])
+pub def handle_send_0 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "obj" (ui_js.arg arguments 0)
+  if ui_js.truthy (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "proc") "running"))
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "proc") "running" (ui_js.bool true))
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "proc") "write" [(ui_js.add (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "stringify" [(ui_qml.env_get qmlContext scopeObject locals "obj")]) (ui_js.str "\n"))])
   ui_js.Val.Undef
 
-pub def _q_hdl_1 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "follow" (ui_js.arg _q_args 0)
-  if ui_js.truthy (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "cfg") "enabled"))
-    _ = (_q_env_set _q_ctx _q_scope _q_env "replyError" (ui_js.bool true))
-    _ = (_q_env_set _q_ctx _q_scope _q_env "reply" (ui_js.str "The voice assistant is turned off in Settings > Voice."))
-    _ = (_q_env_set _q_ctx _q_scope _q_env "phase" (ui_js.str "answer"))
+pub def handle_listen_1 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "follow" (ui_js.arg arguments 0)
+  if ui_js.truthy (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "cfg") "enabled"))
+    _ = (ui_qml.env_set qmlContext scopeObject locals "replyError" (ui_js.bool true))
+    _ = (ui_qml.env_set qmlContext scopeObject locals "reply" (ui_js.str "The voice assistant is turned off in Settings > Voice."))
+    _ = (ui_qml.env_set qmlContext scopeObject locals "phase" (ui_js.str "answer"))
     return ui_js.Val.Undef
-  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "askId")
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Ai") "cancel" [(_q_env_get _q_ctx _q_scope _q_env "askId")])
-    _ = (_q_env_set _q_ctx _q_scope _q_env "askId" (ui_js.num 0.0))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "heard" (ui_js.str ""))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "reply" (ui_js.str ""))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "replyError" (ui_js.bool false))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "steps" (ui_js.arr []))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "followingUp" (ui_js.lnot (ui_js.lnot (_q_env_get _q_ctx _q_scope _q_env "follow"))))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "phase" (ui_js.str "connecting"))
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Ai") "warm" [(_q_env_call _q_ctx _q_scope _q_env "askContext" [])])
-  _ = (_q_env_call _q_ctx _q_scope _q_env "chime" [(ui_js.str "start")])
+  if ui_js.truthy (ui_qml.env_get qmlContext scopeObject locals "askId")
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Ai") "cancel" [(ui_qml.env_get qmlContext scopeObject locals "askId")])
+    _ = (ui_qml.env_set qmlContext scopeObject locals "askId" (ui_js.num 0.0))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "heard" (ui_js.str ""))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "reply" (ui_js.str ""))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "replyError" (ui_js.bool false))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "steps" (ui_js.arr []))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "followingUp" (ui_js.lnot (ui_js.lnot (ui_qml.env_get qmlContext scopeObject locals "follow"))))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "phase" (ui_js.str "connecting"))
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Ai") "warm" [(ui_qml.env_call qmlContext scopeObject locals "askContext" [])])
+  _ = (ui_qml.env_call qmlContext scopeObject locals "chime" [(ui_js.str "start")])
   _q_t0 = ui_js.new_obj
   ui_js.obj_put _q_t0 "cmd" (ui_js.str "listen")
-  ui_js.obj_put _q_t0 "follow" (_q_env_get _q_ctx _q_scope _q_env "followingUp")
-  _ = (_q_env_call _q_ctx _q_scope _q_env "send" [(ui_js.Val.Obj _q_t0)])
+  ui_js.obj_put _q_t0 "follow" (ui_qml.env_get qmlContext scopeObject locals "followingUp")
+  _ = (ui_qml.env_call qmlContext scopeObject locals "send" [(ui_js.Val.Obj _q_t0)])
   ui_js.Val.Undef
 
-pub def _q_hdl_2 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
+pub def handle_stop_2 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
   _q_t1 = ui_js.new_obj
   ui_js.obj_put _q_t1 "cmd" (ui_js.str "stop")
-  _ = (_q_env_call _q_ctx _q_scope _q_env "send" [(ui_js.Val.Obj _q_t1)])
+  _ = (ui_qml.env_call qmlContext scopeObject locals "send" [(ui_js.Val.Obj _q_t1)])
   ui_js.Val.Undef
 
-pub def _q_hdl_3 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  mut _q_t2 = (ui_js.seq (_q_env_get _q_ctx _q_scope _q_env "phase") (ui_js.str "listening"))
+pub def handle_toggle_3 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  mut _q_t2 = (ui_js.seq (ui_qml.env_get qmlContext scopeObject locals "phase") (ui_js.str "listening"))
   if not (ui_js.truthy _q_t2)
-    _q_t2 = (ui_js.seq (_q_env_get _q_ctx _q_scope _q_env "phase") (ui_js.str "connecting"))
+    _q_t2 = (ui_js.seq (ui_qml.env_get qmlContext scopeObject locals "phase") (ui_js.str "connecting"))
   if ui_js.truthy _q_t2
-    _ = (_q_env_call _q_ctx _q_scope _q_env "stop" [])
+    _ = (ui_qml.env_call qmlContext scopeObject locals "stop" [])
   else
-    _ = (_q_env_call _q_ctx _q_scope _q_env "listen" [])
+    _ = (ui_qml.env_call qmlContext scopeObject locals "listen" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_4 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
+pub def handle_dismiss_4 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
   _q_t3 = ui_js.new_obj
   ui_js.obj_put _q_t3 "cmd" (ui_js.str "cancel")
-  _ = (_q_env_call _q_ctx _q_scope _q_env "send" [(ui_js.Val.Obj _q_t3)])
-  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "askId")
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Ai") "cancel" [(_q_env_get _q_ctx _q_scope _q_env "askId")])
-  _ = (_q_env_set _q_ctx _q_scope _q_env "askId" (ui_js.num 0.0))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "phase" (ui_js.str "idle"))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "history" (ui_js.arr []))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "level" (ui_js.num 0.0))
+  _ = (ui_qml.env_call qmlContext scopeObject locals "send" [(ui_js.Val.Obj _q_t3)])
+  if ui_js.truthy (ui_qml.env_get qmlContext scopeObject locals "askId")
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Ai") "cancel" [(ui_qml.env_get qmlContext scopeObject locals "askId")])
+  _ = (ui_qml.env_set qmlContext scopeObject locals "askId" (ui_js.num 0.0))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "phase" (ui_js.str "idle"))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "history" (ui_js.arr []))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "level" (ui_js.num 0.0))
   ui_js.Val.Undef
 
-pub def _q_hdl_5 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
+pub def handle_askContext_5 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
   _q_t4 = ui_js.new_obj
   mut _q_t5 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Weather") "hasLocation")
-    _q_t5 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Weather") "locationName")
+  if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Weather") "hasLocation")
+    _q_t5 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Weather") "locationName")
   else
     _q_t5 = (ui_js.str "")
   ui_js.obj_put _q_t4 "place" _q_t5
   return (ui_js.Val.Obj _q_t4)
   ui_js.Val.Undef
 
-pub def _q_fn_7 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  ui_js.obj_put _q_env "name" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "args" (ui_js.arg _q_args 1)
+pub def _q_fn_7 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  ui_js.obj_put locals "name" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "args" (ui_js.arg arguments 1)
   _q_t8 = ui_js.new_obj
-  ui_js.obj_put _q_t8 "name" (_q_env_get _q_ctx _q_scope _q_env "name")
-  ui_js.obj_put _q_t8 "text" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "describe" [(_q_env_get _q_ctx _q_scope _q_env "name"), (_q_env_get _q_ctx _q_scope _q_env "args")])
-  (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "steps" (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "steps") "concat" [(ui_js.arr [(ui_js.Val.Obj _q_t8)])]))
+  ui_js.obj_put _q_t8 "name" (ui_qml.env_get qmlContext scopeObject locals "name")
+  ui_js.obj_put _q_t8 "text" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "describe" [(ui_qml.env_get qmlContext scopeObject locals "name"), (ui_qml.env_get qmlContext scopeObject locals "args")])
+  (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "steps" (ui_js.call_method (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "steps") "concat" [(ui_js.arr [(ui_js.Val.Obj _q_t8)])]))
 
-pub def _q_fn_8 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  ui_js.obj_put _q_env "answer" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "err" (ui_js.arg _q_args 1)
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "askId" (ui_js.num 0.0))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "reply" (_q_env_get _q_ctx _q_scope _q_env "answer"))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "replyError" (_q_env_get _q_ctx _q_scope _q_env "err"))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "phase" (ui_js.str "answer"))
-  if ui_js.truthy (ui_js.lnot (_q_env_get _q_ctx _q_scope _q_env "err"))
+pub def _q_fn_8 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  ui_js.obj_put locals "answer" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "err" (ui_js.arg arguments 1)
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "askId" (ui_js.num 0.0))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "reply" (ui_qml.env_get qmlContext scopeObject locals "answer"))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "replyError" (ui_qml.env_get qmlContext scopeObject locals "err"))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "phase" (ui_js.str "answer"))
+  if ui_js.truthy (ui_js.lnot (ui_qml.env_get qmlContext scopeObject locals "err"))
     _q_t9 = ui_js.new_obj
     ui_js.obj_put _q_t9 "role" (ui_js.str "user")
-    ui_js.obj_put _q_t9 "content" (_q_env_get _q_ctx _q_scope _q_env "q")
+    ui_js.obj_put _q_t9 "content" (ui_qml.env_get qmlContext scopeObject locals "q")
     _q_t10 = ui_js.new_obj
     ui_js.obj_put _q_t10 "role" (ui_js.str "assistant")
-    ui_js.obj_put _q_t10 "content" (_q_env_get _q_ctx _q_scope _q_env "answer")
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "history" (ui_js.call_method (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "history") "concat" [(ui_js.arr [(ui_js.Val.Obj _q_t9), (ui_js.Val.Obj _q_t10)])]) "slice" [(ui_js.neg (ui_js.num 8.0))]))
-  mut _q_t11 = (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "cfg") "speak")
+    ui_js.obj_put _q_t10 "content" (ui_qml.env_get qmlContext scopeObject locals "answer")
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "history" (ui_js.call_method (ui_js.call_method (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "history") "concat" [(ui_js.arr [(ui_js.Val.Obj _q_t9), (ui_js.Val.Obj _q_t10)])]) "slice" [(ui_js.neg (ui_js.num 8.0))]))
+  mut _q_t11 = (ui_js.get (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "cfg") "speak")
   if ui_js.truthy _q_t11
-    _q_t11 = (ui_js.lnot (_q_env_get _q_ctx _q_scope _q_env "err"))
+    _q_t11 = (ui_js.lnot (ui_qml.env_get qmlContext scopeObject locals "err"))
   if ui_js.truthy _q_t11
     _q_t12 = ui_js.new_obj
     ui_js.obj_put _q_t12 "cmd" (ui_js.str "speak")
-    ui_js.obj_put _q_t12 "text" (_q_env_get _q_ctx _q_scope _q_env "answer")
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "send" [(ui_js.Val.Obj _q_t12)])
+    ui_js.obj_put _q_t12 "text" (ui_qml.env_get qmlContext scopeObject locals "answer")
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "send" [(ui_js.Val.Obj _q_t12)])
   else
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "followUp" [])
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "followUp" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_6 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "text" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "byVoice" (ui_js.arg _q_args 1)
-  mut _q_t6 = (_q_env_get _q_ctx _q_scope _q_env "text")
+pub def handle_ask_6 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "text" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "byVoice" (ui_js.arg arguments 1)
+  mut _q_t6 = (ui_qml.env_get qmlContext scopeObject locals "text")
   if not (ui_js.truthy _q_t6)
     _q_t6 = (ui_js.str "")
-  _ = (_q_env_set _q_ctx _q_scope _q_env "text" (ui_js.call_method _q_t6 "trim" []))
-  if ui_js.truthy (ui_js.lnot (_q_env_get _q_ctx _q_scope _q_env "text"))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "text" (ui_js.call_method _q_t6 "trim" []))
+  if ui_js.truthy (ui_js.lnot (ui_qml.env_get qmlContext scopeObject locals "text"))
     return ui_js.Val.Undef
-  _ = (_q_env_set _q_ctx _q_scope _q_env "voiceAsk" (ui_js.lnot (ui_js.lnot (_q_env_get _q_ctx _q_scope _q_env "byVoice"))))
-  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "askId")
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Ai") "cancel" [(_q_env_get _q_ctx _q_scope _q_env "askId")])
-  _ = (_q_env_set _q_ctx _q_scope _q_env "heard" (_q_env_get _q_ctx _q_scope _q_env "text"))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "reply" (ui_js.str ""))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "replyError" (ui_js.bool false))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "steps" (ui_js.arr []))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "phase" (ui_js.str "thinking"))
-  ui_js.obj_put _q_env "ctx" (_q_env_call _q_ctx _q_scope _q_env "askContext" [])
-  ui_js.obj_put _q_env "q" (_q_env_get _q_ctx _q_scope _q_env "text")
+  _ = (ui_qml.env_set qmlContext scopeObject locals "voiceAsk" (ui_js.lnot (ui_js.lnot (ui_qml.env_get qmlContext scopeObject locals "byVoice"))))
+  if ui_js.truthy (ui_qml.env_get qmlContext scopeObject locals "askId")
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Ai") "cancel" [(ui_qml.env_get qmlContext scopeObject locals "askId")])
+  _ = (ui_qml.env_set qmlContext scopeObject locals "heard" (ui_qml.env_get qmlContext scopeObject locals "text"))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "reply" (ui_js.str ""))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "replyError" (ui_js.bool false))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "steps" (ui_js.arr []))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "phase" (ui_js.str "thinking"))
+  ui_js.obj_put locals "ctx" (ui_qml.env_call qmlContext scopeObject locals "askContext" [])
+  ui_js.obj_put locals "q" (ui_qml.env_get qmlContext scopeObject locals "text")
   _q_t7 = ui_js.new_obj
-  ui_js.obj_put _q_t7 "history" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "history")
-  ui_js.obj_put _q_t7 "onStep" (ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_7 _q_ctx _q_scope _q_env _q_call.args))
-  ui_js.obj_put _q_t7 "onReply" (ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_8 _q_ctx _q_scope _q_env _q_call.args))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "askId" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Ai") "ask" [(_q_env_get _q_ctx _q_scope _q_env "text"), (_q_env_get _q_ctx _q_scope _q_env "ctx"), (ui_js.Val.Obj _q_t7)]))
+  ui_js.obj_put _q_t7 "history" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "history")
+  ui_js.obj_put _q_t7 "onStep" (ui_js.fun "" (fn (invocation:ui_js.Call) -> ui_js.Val = _q_fn_7 qmlContext scopeObject locals invocation.args))
+  ui_js.obj_put _q_t7 "onReply" (ui_js.fun "" (fn (invocation:ui_js.Call) -> ui_js.Val = _q_fn_8 qmlContext scopeObject locals invocation.args))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "askId" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Ai") "ask" [(ui_qml.env_get qmlContext scopeObject locals "text"), (ui_qml.env_get qmlContext scopeObject locals "ctx"), (ui_js.Val.Obj _q_t7)]))
   ui_js.Val.Undef
 
-pub def _q_hdl_9 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  mut _q_t15 = (ui_js.seq (_q_env_get _q_ctx _q_scope _q_env "phase") (ui_js.str "answer"))
+pub def handle_followUp_9 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  mut _q_t15 = (ui_js.seq (ui_qml.env_get qmlContext scopeObject locals "phase") (ui_js.str "answer"))
   if ui_js.truthy _q_t15
-    _q_t15 = (_q_env_get _q_ctx _q_scope _q_env "voiceAsk")
+    _q_t15 = (ui_qml.env_get qmlContext scopeObject locals "voiceAsk")
   mut _q_t14 = _q_t15
   if ui_js.truthy _q_t14
-    _q_t14 = (ui_js.lnot (_q_env_get _q_ctx _q_scope _q_env "replyError"))
+    _q_t14 = (ui_js.lnot (ui_qml.env_get qmlContext scopeObject locals "replyError"))
   mut _q_t13 = _q_t14
   if ui_js.truthy _q_t13
-    _q_t13 = (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "cfg") "followUp") (ui_js.bool false))
+    _q_t13 = (ui_js.sne (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "cfg") "followUp") (ui_js.bool false))
   if ui_js.truthy _q_t13
-    _ = (_q_env_call _q_ctx _q_scope _q_env "listen" [(ui_js.bool true)])
+    _ = (ui_qml.env_call qmlContext scopeObject locals "listen" [(ui_js.bool true)])
   ui_js.Val.Undef
 
-pub def _q_hdl_10 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "name" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "a" (ui_js.arg _q_args 1)
-  _q_t16 = (_q_env_get _q_ctx _q_scope _q_env "name")
+pub def handle_describe_10 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "name" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "a" (ui_js.arg arguments 1)
+  _q_t16 = (ui_qml.env_get qmlContext scopeObject locals "name")
   mut _q_t17: i64 = -1
   if _q_t17 < 0
     if ui_js.strict_eq _q_t16 (ui_js.str "search_files")
@@ -306,40 +266,40 @@ pub def _q_hdl_10 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   while true
     if _q_t18 or _q_t17 == 0
       _q_t18 = true
-      mut _q_t19 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "query")
+      mut _q_t19 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "query")
       if not (ui_js.truthy _q_t19)
         _q_t19 = (ui_js.str "")
       mut _q_t20 = ui_js.Val.Undef
-      if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "kind")
-        _q_t20 = (ui_js.add (ui_js.add (ui_js.str " (") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "kind")) (ui_js.str ")"))
+      if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "kind")
+        _q_t20 = (ui_js.add (ui_js.add (ui_js.str " (") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "kind")) (ui_js.str ")"))
       else
         _q_t20 = (ui_js.str "")
       return (ui_js.add (ui_js.add (ui_js.add (ui_js.str "Searching for “") _q_t19) (ui_js.str "”")) _q_t20)
     if _q_t18 or _q_t17 == 1
       _q_t18 = true
-      mut _q_t21 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "path")
+      mut _q_t21 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "path")
       if not (ui_js.truthy _q_t21)
         _q_t21 = (ui_js.str "")
-      return (ui_js.add (ui_js.str "Opening ") (ui_js.call_method (ui_js.call_method (_q_env_call _q_ctx _q_scope _q_env "String" [_q_t21]) "split" [(ui_js.str "/")]) "pop" []))
+      return (ui_js.add (ui_js.str "Opening ") (ui_js.call_method (ui_js.call_method (ui_qml.env_call qmlContext scopeObject locals "String" [_q_t21]) "split" [(ui_js.str "/")]) "pop" []))
     if _q_t18 or _q_t17 == 2
       _q_t18 = true
       return (ui_js.str "Showing it in the file manager")
     if _q_t18 or _q_t17 == 3
       _q_t18 = true
-      mut _q_t23 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "name")
+      mut _q_t23 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "name")
       if not (ui_js.truthy _q_t23)
-        _q_t23 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "app")
+        _q_t23 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "app")
       mut _q_t22 = _q_t23
       if not (ui_js.truthy _q_t22)
         _q_t22 = (ui_js.str "the app")
       return (ui_js.add (ui_js.str "Opening ") _q_t22)
     if _q_t18 or _q_t17 == 4
       _q_t18 = true
-      return (ui_js.add (ui_js.add (ui_js.str "Volume ") (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "round" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "percent")])) (ui_js.str "%"))
+      return (ui_js.add (ui_js.add (ui_js.str "Volume ") (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Math") "round" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "percent")])) (ui_js.str "%"))
     if _q_t18 or _q_t17 == 5
       _q_t18 = true
       mut _q_t24 = ui_js.Val.Undef
-      if ui_js.truthy (ui_js.ge (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "delta") (ui_js.num 0.0))
+      if ui_js.truthy (ui_js.ge (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "delta") (ui_js.num 0.0))
         _q_t24 = (ui_js.str "Volume up")
       else
         _q_t24 = (ui_js.str "Volume down")
@@ -347,7 +307,7 @@ pub def _q_hdl_10 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
     if _q_t18 or _q_t17 == 6
       _q_t18 = true
       mut _q_t25 = ui_js.Val.Undef
-      if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "muted")
+      if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "muted")
         _q_t25 = (ui_js.str "Muting")
       else
         _q_t25 = (ui_js.str "Unmuting")
@@ -357,7 +317,7 @@ pub def _q_hdl_10 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       return (ui_js.str "Checking the weather")
     if _q_t18 or _q_t17 == 8
       _q_t18 = true
-      mut _q_t26 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "expression")
+      mut _q_t26 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "expression")
       if not (ui_js.truthy _q_t26)
         _q_t26 = (ui_js.str "")
       return (ui_js.add (ui_js.str "Calculating ") _q_t26)
@@ -366,19 +326,19 @@ pub def _q_hdl_10 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       return (ui_js.str "Searching the web")
     if _q_t18 or _q_t17 == 10
       _q_t18 = true
-      mut _q_t27 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "action")
+      mut _q_t27 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "action")
       if not (ui_js.truthy _q_t27)
         _q_t27 = (ui_js.str "")
-      return (ui_js.call_method (_q_env_call _q_ctx _q_scope _q_env "String" [_q_t27]) "replace" [(ui_js.new_regexp "_" "g"), (ui_js.str " ")])
+      return (ui_js.call_method (ui_qml.env_call qmlContext scopeObject locals "String" [_q_t27]) "replace" [(ui_js.new_regexp "_" "g"), (ui_js.str " ")])
     if _q_t18 or _q_t17 == 11
       _q_t18 = true
-      return (ui_js.add (ui_js.add (ui_js.str "Asking ") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Ai") "assistantName")) (ui_js.str " (needs more thought)"))
+      return (ui_js.add (ui_js.add (ui_js.str "Asking ") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Ai") "assistantName")) (ui_js.str " (needs more thought)"))
     if _q_t18 or _q_t17 == 12
       _q_t18 = true
-      mut _q_t28 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "command")
+      mut _q_t28 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "command")
       if not (ui_js.truthy _q_t28)
         _q_t28 = (ui_js.str "")
-      return (ui_js.add (ui_js.str "Running ") (ui_js.call_method (ui_js.get_idx (ui_js.call_method (_q_env_call _q_ctx _q_scope _q_env "String" [_q_t28]) "split" [(ui_js.str "\n")]) (ui_js.num 0.0)) "slice" [(ui_js.num 0.0), (ui_js.num 60.0)]))
+      return (ui_js.add (ui_js.str "Running ") (ui_js.call_method (ui_js.get_idx (ui_js.call_method (ui_qml.env_call qmlContext scopeObject locals "String" [_q_t28]) "split" [(ui_js.str "\n")]) (ui_js.num 0.0)) "slice" [(ui_js.num 0.0), (ui_js.num 60.0)]))
     if _q_t18 or _q_t17 == 13
       _q_t18 = true
       return (ui_js.str "Looking at the open windows")
@@ -390,12 +350,12 @@ pub def _q_hdl_10 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       return (ui_js.str "Looking at the running apps")
     if _q_t18 or _q_t17 == 16
       _q_t18 = true
-      mut _q_t31 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "app")
+      mut _q_t31 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "app")
       if not (ui_js.truthy _q_t31)
-        _q_t31 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "title")
+        _q_t31 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "title")
       mut _q_t30 = _q_t31
       if not (ui_js.truthy _q_t30)
-        _q_t30 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "app_id")
+        _q_t30 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "app_id")
       mut _q_t29 = _q_t30
       if not (ui_js.truthy _q_t29)
         _q_t29 = (ui_js.str "the window")
@@ -405,23 +365,23 @@ pub def _q_hdl_10 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       return (ui_js.str "Looking at the screen")
     if _q_t18 or _q_t17 == 18
       _q_t18 = true
-      mut _q_t33 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "title")
+      mut _q_t33 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "title")
       if not (ui_js.truthy _q_t33)
-        _q_t33 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "app_id")
+        _q_t33 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "app_id")
       mut _q_t32 = _q_t33
       if not (ui_js.truthy _q_t32)
         _q_t32 = (ui_js.str "a window")
       return (ui_js.add (ui_js.str "Switching to ") _q_t32)
     if _q_t18 or _q_t17 == 19
       _q_t18 = true
-      mut _q_t35 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "name")
+      mut _q_t35 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "name")
       if not (ui_js.truthy _q_t35)
-        _q_t35 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "text")
+        _q_t35 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "text")
       mut _q_t34 = _q_t35
       if not (ui_js.truthy _q_t34)
         mut _q_t36 = ui_js.Val.Undef
-        if ui_js.truthy (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "element_index") ui_js.Val.Undef)
-          _q_t36 = (ui_js.add (ui_js.str "item ") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "element_index"))
+        if ui_js.truthy (ui_js.sne (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "element_index") ui_js.Val.Undef)
+          _q_t36 = (ui_js.add (ui_js.str "item ") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "element_index"))
         else
           _q_t36 = (ui_js.str "the screen")
         _q_t34 = _q_t36
@@ -429,39 +389,39 @@ pub def _q_hdl_10 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
     if _q_t18 or _q_t17 == 20
       _q_t18 = true
       mut _q_t37 = ui_js.Val.Undef
-      if ui_js.truthy (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "window_id") ui_js.Val.Undef)
-        _q_t37 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "window_id")
+      if ui_js.truthy (ui_js.sne (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "window_id") ui_js.Val.Undef)
+        _q_t37 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "window_id")
       else
         _q_t37 = (ui_js.str "")
       return (ui_js.add (ui_js.str "Clicking in window ") _q_t37)
     if _q_t18 or _q_t17 == 21
       _q_t18 = true
-      mut _q_t39 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "keys")
+      mut _q_t39 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "keys")
       if not (ui_js.truthy _q_t39)
-        _q_t39 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "chords")
+        _q_t39 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "chords")
       mut _q_t38 = _q_t39
       if not (ui_js.truthy _q_t38)
         _q_t38 = (ui_js.str "keys")
       return (ui_js.add (ui_js.str "Pressing ") _q_t38)
     if _q_t18 or _q_t17 == 22
       _q_t18 = true
-      mut _q_t40 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "text")
+      mut _q_t40 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "text")
       if not (ui_js.truthy _q_t40)
         _q_t40 = (ui_js.str "")
-      mut _q_t41 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "text")
+      mut _q_t41 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "text")
       if not (ui_js.truthy _q_t41)
         _q_t41 = (ui_js.str "")
       mut _q_t42 = ui_js.Val.Undef
-      if ui_js.truthy (ui_js.gt (ui_js.get (_q_env_call _q_ctx _q_scope _q_env "String" [_q_t41]) "length") (ui_js.num 40.0))
+      if ui_js.truthy (ui_js.gt (ui_js.get (ui_qml.env_call qmlContext scopeObject locals "String" [_q_t41]) "length") (ui_js.num 40.0))
         _q_t42 = (ui_js.str "…")
       else
         _q_t42 = (ui_js.str "")
-      return (ui_js.add (ui_js.add (ui_js.add (ui_js.str "Typing “") (ui_js.call_method (_q_env_call _q_ctx _q_scope _q_env "String" [_q_t40]) "slice" [(ui_js.num 0.0), (ui_js.num 40.0)])) _q_t42) (ui_js.str "”"))
+      return (ui_js.add (ui_js.add (ui_js.add (ui_js.str "Typing “") (ui_js.call_method (ui_qml.env_call qmlContext scopeObject locals "String" [_q_t40]) "slice" [(ui_js.num 0.0), (ui_js.num 40.0)])) _q_t42) (ui_js.str "”"))
     if _q_t18 or _q_t17 == 23
       _q_t18 = true
-      mut _q_t44 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "key")
+      mut _q_t44 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "key")
       if not (ui_js.truthy _q_t44)
-        _q_t44 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "keys")
+        _q_t44 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "keys")
       mut _q_t43 = _q_t44
       if not (ui_js.truthy _q_t43)
         _q_t43 = (ui_js.str "a key")
@@ -469,16 +429,16 @@ pub def _q_hdl_10 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
     if _q_t18 or _q_t17 == 24
       _q_t18 = true
       mut _q_t45 = ui_js.Val.Undef
-      if ui_js.truthy (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "window_id") ui_js.Val.Undef)
-        _q_t45 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "window_id")
+      if ui_js.truthy (ui_js.sne (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "window_id") ui_js.Val.Undef)
+        _q_t45 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "window_id")
       else
         _q_t45 = (ui_js.str "")
       return (ui_js.add (ui_js.str "Resizing window ") _q_t45)
     if _q_t18 or _q_t17 == 25
       _q_t18 = true
       mut _q_t46 = ui_js.Val.Undef
-      if ui_js.truthy (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "window_id") ui_js.Val.Undef)
-        _q_t46 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "window_id")
+      if ui_js.truthy (ui_js.sne (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "window_id") ui_js.Val.Undef)
+        _q_t46 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "window_id")
       else
         _q_t46 = (ui_js.str "")
       return (ui_js.add (ui_js.str "Updating window ") _q_t46)
@@ -487,16 +447,16 @@ pub def _q_hdl_10 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       return (ui_js.str "Comparing screenshots")
     if _q_t18 or _q_t17 == 27
       _q_t18 = true
-      mut _q_t48 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "task")
+      mut _q_t48 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "task")
       if not (ui_js.truthy _q_t48)
-        _q_t48 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "thought")
+        _q_t48 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "thought")
       mut _q_t47 = _q_t48
       if not (ui_js.truthy _q_t47)
         _q_t47 = (ui_js.str "Updating activity HUD")
       return _q_t47
     if _q_t18 or _q_t17 == 28
       _q_t18 = true
-      mut _q_t49 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "app")
+      mut _q_t49 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "app")
       if not (ui_js.truthy _q_t49)
         _q_t49 = (ui_js.str "app")
       return (ui_js.add (ui_js.str "Stress testing ") _q_t49)
@@ -505,120 +465,120 @@ pub def _q_hdl_10 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       return (ui_js.str "Scrolling")
     if _q_t18 or _q_t17 == 30
       _q_t18 = true
-      mut _q_t50 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "name")
+      mut _q_t50 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "name")
       if not (ui_js.truthy _q_t50)
         _q_t50 = (ui_js.str "a field")
       return (ui_js.add (ui_js.str "Filling in ") _q_t50)
     if _q_t18 or _q_t17 == 31
       _q_t18 = true
-      mut _q_t51 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "action")
+      mut _q_t51 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "action")
       if not (ui_js.truthy _q_t51)
         _q_t51 = (ui_js.str "Using")
-      mut _q_t52 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "name")
+      mut _q_t52 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "name")
       if not (ui_js.truthy _q_t52)
         _q_t52 = (ui_js.str "a control")
       return (ui_js.add (ui_js.add _q_t51 (ui_js.str " ")) _q_t52)
     break
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "name") "replace" [(ui_js.new_regexp "_" "g"), (ui_js.str " ")])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "name") "replace" [(ui_js.new_regexp "_" "g"), (ui_js.str " ")])
   ui_js.Val.Undef
 
-pub def _q_hdl_11 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "which" (ui_js.arg _q_args 0)
-  if ui_js.truthy (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "cfg") "sounds"))
+pub def handle_chime_11 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "which" (ui_js.arg arguments 0)
+  if ui_js.truthy (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "cfg") "sounds"))
     return ui_js.Val.Undef
-  ui_js.obj_put _q_env "dir" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Quickshell") "env" [(ui_js.str "HEARTH_SOUND_DIR")])
-  if ui_js.truthy (ui_js.lnot (_q_env_get _q_ctx _q_scope _q_env "dir"))
+  ui_js.obj_put locals "dir" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Quickshell") "env" [(ui_js.str "HEARTH_SOUND_DIR")])
+  if ui_js.truthy (ui_js.lnot (ui_qml.env_get qmlContext scopeObject locals "dir"))
     return ui_js.Val.Undef
   mut _q_t53 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.seq (_q_env_get _q_ctx _q_scope _q_env "which") (ui_js.str "start"))
+  if ui_js.truthy (ui_js.seq (ui_qml.env_get qmlContext scopeObject locals "which") (ui_js.str "start"))
     _q_t53 = (ui_js.str "/message-new-instant.oga")
   else
     _q_t53 = (ui_js.str "/complete.oga")
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Quickshell") "execDetached" [(ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "play"), (ui_js.str "--volume"), (ui_js.str "0.5"), (ui_js.add (_q_env_get _q_ctx _q_scope _q_env "dir") _q_t53)])])
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Quickshell") "execDetached" [(ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "play"), (ui_js.str "--volume"), (ui_js.str "0.5"), (ui_js.add (ui_qml.env_get qmlContext scopeObject locals "dir") _q_t53)])])
   ui_js.Val.Undef
 
-pub def _q_hdl_12 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
+pub def handle_refreshVoices_12 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
   _q_t54 = ui_js.new_obj
   ui_js.obj_put _q_t54 "cmd" (ui_js.str "voices")
-  _ = (_q_env_call _q_ctx _q_scope _q_env "send" [(ui_js.Val.Obj _q_t54)])
+  _ = (ui_qml.env_call qmlContext scopeObject locals "send" [(ui_js.Val.Obj _q_t54)])
   ui_js.Val.Undef
 
-pub def _q_hdl_13 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "v" (ui_js.arg _q_args 0)
+pub def handle_downloadVoice_13 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "v" (ui_js.arg arguments 0)
   _q_t55 = ui_js.new_obj
-  ui_js.obj_put _q_t55 "voice" (_q_env_get _q_ctx _q_scope _q_env "v")
+  ui_js.obj_put _q_t55 "voice" (ui_qml.env_get qmlContext scopeObject locals "v")
   ui_js.obj_put _q_t55 "done" (ui_js.num 0.0)
   ui_js.obj_put _q_t55 "total" (ui_js.num 0.0)
-  _ = (_q_env_set _q_ctx _q_scope _q_env "download" (ui_js.Val.Obj _q_t55))
+  _ = (ui_qml.env_set qmlContext scopeObject locals "download" (ui_js.Val.Obj _q_t55))
   _q_t56 = ui_js.new_obj
   ui_js.obj_put _q_t56 "cmd" (ui_js.str "download")
-  ui_js.obj_put _q_t56 "voice" (_q_env_get _q_ctx _q_scope _q_env "v")
-  _ = (_q_env_call _q_ctx _q_scope _q_env "send" [(ui_js.Val.Obj _q_t56)])
+  ui_js.obj_put _q_t56 "voice" (ui_qml.env_get qmlContext scopeObject locals "v")
+  _ = (ui_qml.env_call qmlContext scopeObject locals "send" [(ui_js.Val.Obj _q_t56)])
   ui_js.Val.Undef
 
-pub def _q_hdl_14 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "text" (ui_js.arg _q_args 0)
+pub def handle_speak_14 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "text" (ui_js.arg arguments 0)
   _q_t57 = ui_js.new_obj
   ui_js.obj_put _q_t57 "cmd" (ui_js.str "speak")
-  ui_js.obj_put _q_t57 "text" (_q_env_get _q_ctx _q_scope _q_env "text")
-  _ = (_q_env_call _q_ctx _q_scope _q_env "send" [(ui_js.Val.Obj _q_t57)])
+  ui_js.obj_put _q_t57 "text" (ui_qml.env_get qmlContext scopeObject locals "text")
+  _ = (ui_qml.env_call qmlContext scopeObject locals "send" [(ui_js.Val.Obj _q_t57)])
   ui_js.Val.Undef
 
-pub def _q_hdl_15 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
+pub def handle_hush_15 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
   _q_t58 = ui_js.new_obj
   ui_js.obj_put _q_t58 "cmd" (ui_js.str "hush")
-  _ = (_q_env_call _q_ctx _q_scope _q_env "send" [(ui_js.Val.Obj _q_t58)])
+  _ = (ui_qml.env_call qmlContext scopeObject locals "send" [(ui_js.Val.Obj _q_t58)])
   ui_js.Val.Undef
 
-pub def _q_hdl_16 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  mut _q_t59 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "speaking")
+pub def handle_speakSelection_16 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  mut _q_t59 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "speaking")
   if not (ui_js.truthy _q_t59)
-    _q_t59 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "selectionReader") "running")
+    _q_t59 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "selectionReader") "running")
   if ui_js.truthy _q_t59
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "readingSelection" (ui_js.bool false))
-    _ = (_q_env_call _q_ctx _q_scope _q_env "hush" [])
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "speaking" (ui_js.bool false))
-    _ = (_q_env_call _q_ctx _q_scope _q_env "closeSpeakNote" [])
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "readingSelection" (ui_js.bool false))
+    _ = (ui_qml.env_call qmlContext scopeObject locals "hush" [])
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "speaking" (ui_js.bool false))
+    _ = (ui_qml.env_call qmlContext scopeObject locals "closeSpeakNote" [])
     return ui_js.Val.Undef
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "selectionReader") "running" (ui_js.bool true))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "selectionReader") "running" (ui_js.bool true))
   ui_js.Val.Undef
 
-pub def _q_hdl_17 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "summary" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "body" (ui_js.arg _q_args 1)
-  ui_js.obj_put _q_env "stay" (ui_js.arg _q_args 2)
+pub def handle_speakNote_17 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "summary" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "body" (ui_js.arg arguments 1)
+  ui_js.obj_put locals "stay" (ui_js.arg arguments 2)
   mut _q_t60 = ui_js.Val.Undef
-  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "stay")
+  if ui_js.truthy (ui_qml.env_get qmlContext scopeObject locals "stay")
     _q_t60 = (ui_js.str "0")
   else
     _q_t60 = (ui_js.str "5000")
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Quickshell") "execDetached" [(ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "notify"), (ui_js.str "-a"), (ui_js.str "Speak Selection"), (ui_js.str "-i"), (ui_js.str "audio-speakers"), (ui_js.str "-e"), (ui_js.str "-t"), _q_t60, (ui_js.str "-h"), (ui_js.str "string:x-canonical-private-synchronous:hearth-speak-selection"), (_q_env_get _q_ctx _q_scope _q_env "summary"), (_q_env_get _q_ctx _q_scope _q_env "body")])])
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Quickshell") "execDetached" [(ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "notify"), (ui_js.str "-a"), (ui_js.str "Speak Selection"), (ui_js.str "-i"), (ui_js.str "audio-speakers"), (ui_js.str "-e"), (ui_js.str "-t"), _q_t60, (ui_js.str "-h"), (ui_js.str "string:x-canonical-private-synchronous:hearth-speak-selection"), (ui_qml.env_get qmlContext scopeObject locals "summary"), (ui_qml.env_get qmlContext scopeObject locals "body")])])
   ui_js.Val.Undef
 
-pub def _q_hdl_18 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  for _q_t61 in ui_js.for_of_values (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Notifications") "all") "slice" [])
-    ui_js.obj_put _q_env "n" _q_t61
-    mut _q_t62 = (_q_env_get _q_ctx _q_scope _q_env "n")
+pub def handle_closeSpeakNote_18 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  for _q_t61 in ui_js.for_of_values (ui_js.call_method (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Notifications") "all") "slice" [])
+    ui_js.obj_put locals "n" _q_t61
+    mut _q_t62 = (ui_qml.env_get qmlContext scopeObject locals "n")
     if ui_js.truthy _q_t62
-      _q_t62 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "n") "appName") (ui_js.str "Speak Selection"))
+      _q_t62 = (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "n") "appName") (ui_js.str "Speak Selection"))
     if ui_js.truthy _q_t62
-      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Notifications") "dismiss" [(_q_env_get _q_ctx _q_scope _q_env "n")])
-  if ui_js.truthy (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "speakNoteRecheck") "running"))
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "speakNoteRecheck") "restart" [])
+      _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Notifications") "dismiss" [(ui_qml.env_get qmlContext scopeObject locals "n")])
+  if ui_js.truthy (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "speakNoteRecheck") "running"))
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "speakNoteRecheck") "restart" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_19 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "m" (ui_js.arg _q_args 0)
-  _q_t63 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "type")
+pub def handle_handle_19 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "m" (ui_js.arg arguments 0)
+  _q_t63 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "type")
   mut _q_t64: i64 = -1
   if _q_t64 < 0
     if ui_js.strict_eq _q_t63 (ui_js.str "state")
@@ -651,171 +611,171 @@ pub def _q_hdl_19 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   while true
     if _q_t65 or _q_t64 == 0
       _q_t65 = true
-      mut _q_t67 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "state") (ui_js.str "connecting"))
+      mut _q_t67 = (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "state") (ui_js.str "connecting"))
       if not (ui_js.truthy _q_t67)
-        _q_t67 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "state") (ui_js.str "listening"))
+        _q_t67 = (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "state") (ui_js.str "listening"))
       mut _q_t66 = _q_t67
       if not (ui_js.truthy _q_t66)
-        _q_t66 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "state") (ui_js.str "transcribing"))
+        _q_t66 = (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "state") (ui_js.str "transcribing"))
       if ui_js.truthy _q_t66
-        _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "phase" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "state"))
-      if ui_js.truthy (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "state") (ui_js.str "transcribing"))
-        _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "chime" [(ui_js.str "end")])
+        _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "phase" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "state"))
+      if ui_js.truthy (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "state") (ui_js.str "transcribing"))
+        _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "chime" [(ui_js.str "end")])
       break
     if _q_t65 or _q_t64 == 1
       _q_t65 = true
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "level" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "level"))
+      _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "level" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "level"))
       break
     if _q_t65 or _q_t64 == 2
       _q_t65 = true
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "heard" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "text"))
+      _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "heard" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "text"))
       break
     if _q_t65 or _q_t64 == 3
       _q_t65 = true
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "level" (ui_js.num 0.0))
-      if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "text")
-        _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "ask" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "text"), (ui_js.bool true)])
+      _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "level" (ui_js.num 0.0))
+      if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "text")
+        _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "ask" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "text"), (ui_js.bool true)])
       else
-        if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "followingUp")
-          _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "followingUp" (ui_js.bool false))
-          _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "dismiss" [])
+        if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "followingUp")
+          _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "followingUp" (ui_js.bool false))
+          _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "dismiss" [])
         else
           mut _q_t68 = ui_js.Val.Undef
-          if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "heard")
+          if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "heard")
             _q_t68 = (ui_js.str "Sorry, I didn't catch that.")
           else
             _q_t68 = (ui_js.str "I didn't hear anything. Check the microphone in Sound settings.")
-          _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "reply" _q_t68)
-          _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "replyError" (ui_js.bool true))
-          _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "phase" (ui_js.str "answer"))
+          _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "reply" _q_t68)
+          _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "replyError" (ui_js.bool true))
+          _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "phase" (ui_js.str "answer"))
       break
     if _q_t65 or _q_t64 == 4
       _q_t65 = true
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "reply" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "message"))
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "replyError" (ui_js.bool true))
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "phase" (ui_js.str "answer"))
+      _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "reply" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "message"))
+      _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "replyError" (ui_js.bool true))
+      _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "phase" (ui_js.str "answer"))
       break
     if _q_t65 or _q_t64 == 5
       _q_t65 = true
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "speaking" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "on"))
-      if ui_js.truthy (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "on"))
-        if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "readingSelection")
-          _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "closeSpeakNote" [])
-        _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "readingSelection" (ui_js.bool false))
-        if ui_js.truthy (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "stopped"))
-          _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "followUp" [])
+      _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "speaking" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "on"))
+      if ui_js.truthy (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "on"))
+        if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "readingSelection")
+          _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "closeSpeakNote" [])
+        _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "readingSelection" (ui_js.bool false))
+        if ui_js.truthy (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "stopped"))
+          _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "followUp" [])
       break
     if _q_t65 or _q_t64 == 6
       _q_t65 = true
-      if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "readingSelection")
-        ui_js.obj_put _q_env "t" (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "selectionText") "replace" [(ui_js.new_regexp "\\s+" "g"), (ui_js.str " ")])
+      if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "readingSelection")
+        ui_js.obj_put locals "t" (ui_js.call_method (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "selectionText") "replace" [(ui_js.new_regexp "\\s+" "g"), (ui_js.str " ")])
         mut _q_t69 = ui_js.Val.Undef
-        if ui_js.truthy (ui_js.gt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "t") "length") (ui_js.num 120.0))
-          _q_t69 = (ui_js.add (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "t") "slice" [(ui_js.num 0.0), (ui_js.num 117.0)]) (ui_js.str "…"))
+        if ui_js.truthy (ui_js.gt (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "t") "length") (ui_js.num 120.0))
+          _q_t69 = (ui_js.add (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "t") "slice" [(ui_js.num 0.0), (ui_js.num 117.0)]) (ui_js.str "…"))
         else
-          _q_t69 = (_q_env_get _q_ctx _q_scope _q_env "t")
-        _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "speakNote" [(ui_js.str "Speaking selected text"), (ui_js.add _q_t69 (ui_js.str "\nPress the key again to stop.")), (ui_js.bool true)])
+          _q_t69 = (ui_qml.env_get qmlContext scopeObject locals "t")
+        _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "speakNote" [(ui_js.str "Speaking selected text"), (ui_js.add _q_t69 (ui_js.str "\nPress the key again to stop.")), (ui_js.bool true)])
       break
     if _q_t65 or _q_t64 == 7
       _q_t65 = true
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "voices" (_q_env_get _q_ctx _q_scope _q_env "m"))
+      _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "voices" (ui_qml.env_get qmlContext scopeObject locals "m"))
       break
     if _q_t65 or _q_t64 == 8
       _q_t65 = true
       mut _q_t70 = ui_js.Val.Undef
-      if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "finished")
+      if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "finished")
         _q_t70 = ui_js.Val.Null
       else
         _q_t71 = ui_js.new_obj
-        ui_js.obj_put _q_t71 "voice" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "voice")
-        ui_js.obj_put _q_t71 "done" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "done")
-        ui_js.obj_put _q_t71 "total" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "total")
+        ui_js.obj_put _q_t71 "voice" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "voice")
+        ui_js.obj_put _q_t71 "done" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "done")
+        ui_js.obj_put _q_t71 "total" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "total")
         _q_t70 = (ui_js.Val.Obj _q_t71)
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "download" _q_t70)
-      mut _q_t73 = (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "finished"))
+      _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "download" _q_t70)
+      mut _q_t73 = (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "finished"))
       if ui_js.truthy _q_t73
-        _q_t73 = (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "done"))
+        _q_t73 = (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "done"))
       mut _q_t72 = _q_t73
       if ui_js.truthy _q_t72
-        _q_t72 = (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "phase") (ui_js.str "answer"))
+        _q_t72 = (ui_js.sne (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "phase") (ui_js.str "answer"))
       if ui_js.truthy _q_t72
-        _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "reply" (ui_js.str "Getting the voice for spoken replies…"))
-      if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "error")
-        _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "reply" (ui_js.add (ui_js.str "Couldn't download the voice: ") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "m") "error")))
+        _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "reply" (ui_js.str "Getting the voice for spoken replies…"))
+      if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "error")
+        _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "reply" (ui_js.add (ui_js.str "Couldn't download the voice: ") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "m") "error")))
       break
     break
   ui_js.Val.Undef
 
-pub def _q_hdl_20 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "toggle" [])
+pub def handle_toggle_20 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "toggle" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_21 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "listen" [])
+pub def handle_start_21 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "listen" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_22 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "stop" [])
+pub def handle_stop_22 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "stop" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_23 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "dismiss" [])
+pub def handle_cancel_23 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "dismiss" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_24 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "text" (ui_js.arg _q_args 0)
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "ask" [(_q_env_get _q_ctx _q_scope _q_env "text")])
+pub def handle_ask_24 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "text" (ui_js.arg arguments 0)
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "ask" [(ui_qml.env_get qmlContext scopeObject locals "text")])
   ui_js.Val.Undef
 
-pub def _q_hdl_25 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "speakSelection" [])
+pub def handle_speakSelection_25 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "speakSelection" [])
   ui_js.Val.Undef
 
-pub def _q_fn_27 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  ui_js.obj_put _q_env "_" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "i" (ui_js.arg _q_args 1)
+pub def _q_fn_27 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  ui_js.obj_put locals "_" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "i" (ui_js.arg arguments 1)
   _q_t75 = ui_js.new_obj
   ui_js.obj_put _q_t75 "name" (ui_js.str "step")
   mut _q_t76 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.mod (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.num 2.0))
+  if ui_js.truthy (ui_js.mod (ui_qml.env_get qmlContext scopeObject locals "i") (ui_js.num 2.0))
     _q_t76 = (ui_js.str "Reading the window")
   else
-    _q_t76 = (ui_js.add (ui_js.str "Clicking item ") (ui_js.add (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.num 1.0)))
+    _q_t76 = (ui_js.add (ui_js.str "Clicking item ") (ui_js.add (ui_qml.env_get qmlContext scopeObject locals "i") (ui_js.num 1.0)))
   ui_js.obj_put _q_t75 "text" _q_t76
   (ui_js.Val.Obj _q_t75)
 
-pub def _q_hdl_26 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "heard" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "steps" (ui_js.arg _q_args 1)
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "voiceAsk" (ui_js.bool false))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "heard" (_q_env_get _q_ctx _q_scope _q_env "heard"))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "reply" (ui_js.str ""))
+pub def handle_preview_26 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "heard" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "steps" (ui_js.arg arguments 1)
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "voiceAsk" (ui_js.bool false))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "heard" (ui_qml.env_get qmlContext scopeObject locals "heard"))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "reply" (ui_js.str ""))
   _q_t74 = ui_js.new_obj
-  ui_js.obj_put _q_t74 "length" (_q_env_get _q_ctx _q_scope _q_env "steps")
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "steps" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Array") "from" [(ui_js.Val.Obj _q_t74), (ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_27 _q_ctx _q_scope _q_env _q_call.args))]))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "phase" (ui_js.str "thinking"))
+  ui_js.obj_put _q_t74 "length" (ui_qml.env_get qmlContext scopeObject locals "steps")
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "steps" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Array") "from" [(ui_js.Val.Obj _q_t74), (ui_js.fun "" (fn (invocation:ui_js.Call) -> ui_js.Val = _q_fn_27 qmlContext scopeObject locals invocation.args))]))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "phase" (ui_js.str "thinking"))
   ui_js.Val.Undef
 
-pub def _q_hdl_28 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
+pub def handle_state_28 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
   _q_t77 = ui_js.new_obj
-  ui_js.obj_put _q_t77 "phase" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "phase")
-  ui_js.obj_put _q_t77 "heard" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "heard")
-  ui_js.obj_put _q_t77 "reply" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "reply")
-  ui_js.obj_put _q_t77 "steps" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "steps")
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "stringify" [(ui_js.Val.Obj _q_t77)])
+  ui_js.obj_put _q_t77 "phase" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "phase")
+  ui_js.obj_put _q_t77 "heard" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "heard")
+  ui_js.obj_put _q_t77 "reply" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "reply")
+  ui_js.obj_put _q_t77 "steps" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "steps")
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "stringify" [(ui_js.Val.Obj _q_t77)])
   ui_js.Val.Undef
 
-pub def _q_bind_29 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_defaults_29 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   _q_t78 = ui_js.new_obj
   ui_js.obj_put _q_t78 "enabled" (ui_js.bool true)
   ui_js.obj_put _q_t78 "whisperUrl" (ui_js.str "ws://127.0.0.1:9090")
@@ -832,28 +792,28 @@ pub def _q_bind_29 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   ui_js.obj_put _q_t78 "edgeGlow" (ui_js.bool true)
   (ui_js.Val.Obj _q_t78)
 
-pub def _q_fn_31 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Settings") "data")
+pub def _q_fn_31 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  _ = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Settings") "data")
   _ = ui_js.Val.Undef
   _q_t79 = ui_js.new_obj
-  mut _q_t80 = (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Settings") "data") "voice")
+  mut _q_t80 = (ui_js.get (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Settings") "data") "voice")
   if not (ui_js.truthy _q_t80)
     _q_t81 = ui_js.new_obj
     _q_t80 = (ui_js.Val.Obj _q_t81)
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "assign" [(ui_js.Val.Obj _q_t79), (_q_env_get _q_ctx _q_scope _q_env "defaults"), _q_t80])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Object") "assign" [(ui_js.Val.Obj _q_t79), (ui_qml.env_get qmlContext scopeObject locals "defaults"), _q_t80])
   ui_js.Val.Undef
 
-pub def _q_bind_30 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_31 _q_ctx _q_scope _q_env [])
+pub def bind_cfg_30 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_31 qmlContext scopeObject locals [])
 
-pub def _q_bind_32 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_steps_32 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   (ui_js.arr [])
 
-pub def _q_bind_33 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_kokoroVoices_33 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   _q_t82 = ui_js.new_obj
   ui_js.obj_put _q_t82 "value" (ui_js.str "af_heart")
   ui_js.obj_put _q_t82 "label" (ui_js.str "Heart (US English, woman)")
@@ -883,257 +843,257 @@ pub def _q_bind_33 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   ui_js.obj_put _q_t90 "label" (ui_js.str "Fable (UK English, man)")
   (ui_js.arr [(ui_js.Val.Obj _q_t82), (ui_js.Val.Obj _q_t83), (ui_js.Val.Obj _q_t84), (ui_js.Val.Obj _q_t85), (ui_js.Val.Obj _q_t86), (ui_js.Val.Obj _q_t87), (ui_js.Val.Obj _q_t88), (ui_js.Val.Obj _q_t89), (ui_js.Val.Obj _q_t90)])
 
-pub def _q_bind_34 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.sne (_q_env_get _q_ctx _q_scope _q_env "phase") (ui_js.str "idle"))
+pub def bind_visible_34 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.sne (ui_qml.env_get qmlContext scopeObject locals "phase") (ui_js.str "idle"))
 
-pub def _q_bind_35 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_history_35 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   (ui_js.arr [])
 
-pub def _q_bind_36 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_voices_36 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   _q_t91 = ui_js.new_obj
   ui_js.obj_put _q_t91 "installed" (ui_js.arr [])
   ui_js.obj_put _q_t91 "available" (ui_js.arr [])
   (ui_js.Val.Obj _q_t91)
 
-pub def _q_fn_39 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  ui_js.obj_put _q_env "b" (ui_js.arg _q_args 0)
-  mut _q_t92 = (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "b") "off"))
+pub def _q_fn_39 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  ui_js.obj_put locals "b" (ui_js.arg arguments 0)
+  mut _q_t92 = (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "b") "off"))
   if ui_js.truthy _q_t92
-    _q_t92 = (ui_js.call_method (ui_js.new_regexp "\"voice\" \"toggle\"" "") "test" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "b") "action")])
+    _q_t92 = (ui_js.call_method (ui_js.new_regexp "\"voice\" \"toggle\"" "") "test" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "b") "action")])
   _q_t92
 
-pub def _q_fn_38 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  ui_js.obj_put _q_env "e" (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Binds") "effective") "find" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_39 _q_ctx _q_scope _q_env _q_call.args))])
+pub def _q_fn_38 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  ui_js.obj_put locals "e" (ui_js.call_method (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Binds") "effective") "find" [(ui_js.fun "" (fn (invocation:ui_js.Call) -> ui_js.Val = _q_fn_39 qmlContext scopeObject locals invocation.args))])
   mut _q_t93 = ui_js.Val.Undef
-  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "e")
-    _q_t93 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Binds") "pretty" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "e") "key")])
+  if ui_js.truthy (ui_qml.env_get qmlContext scopeObject locals "e")
+    _q_t93 = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Binds") "pretty" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "e") "key")])
   else
     _q_t93 = (ui_js.str "Super+Alt+Space")
   return _q_t93
   ui_js.Val.Undef
 
-pub def _q_bind_37 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_38 _q_ctx _q_scope _q_env [])
+pub def bind_shortcutText_37 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_38 qmlContext scopeObject locals [])
 
-pub def _q_fn_41 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  if ui_js.truthy (ui_js.sne (_q_env_get _q_ctx _q_scope _q_env "phase") (ui_js.str "thinking"))
+pub def _q_fn_41 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  if ui_js.truthy (ui_js.sne (ui_qml.env_get qmlContext scopeObject locals "phase") (ui_js.str "thinking"))
     return (ui_js.bool false)
-  mut _q_t94 = (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Ai") "cfg") "assistant")
+  mut _q_t94 = (ui_js.get (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Ai") "cfg") "assistant")
   if not (ui_js.truthy _q_t94)
     _q_t95 = ui_js.new_obj
     _q_t94 = (ui_js.Val.Obj _q_t95)
-  ui_js.obj_put _q_env "a" _q_t94
-  ui_js.obj_put _q_env "p" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Ai") "provider" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "provider")])
-  mut _q_t98 = (ui_js.lnot (ui_js.lnot (_q_env_get _q_ctx _q_scope _q_env "p")))
+  ui_js.obj_put locals "a" _q_t94
+  ui_js.obj_put locals "p" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Ai") "provider" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "provider")])
+  mut _q_t98 = (ui_js.lnot (ui_js.lnot (ui_qml.env_get qmlContext scopeObject locals "p")))
   if ui_js.truthy _q_t98
-    _q_t98 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "p") "kind") (ui_js.str "local"))
+    _q_t98 = (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "p") "kind") (ui_js.str "local"))
   mut _q_t97 = _q_t98
   if ui_js.truthy _q_t97
-    _q_t97 = (ui_js.lnot (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "model")))
+    _q_t97 = (ui_js.lnot (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "model")))
   mut _q_t96 = _q_t97
   if ui_js.truthy _q_t96
-    _q_t96 = (ui_js.lnot (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Ai") "isLoaded" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "provider"), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "a") "model")]))
+    _q_t96 = (ui_js.lnot (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Ai") "isLoaded" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "provider"), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "a") "model")]))
   return _q_t96
   ui_js.Val.Undef
 
-pub def _q_bind_40 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_41 _q_ctx _q_scope _q_env [])
+pub def bind_loadingModel_40 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_41 qmlContext scopeObject locals [])
 
-pub def _q_bind_42 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_thinkingText_42 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   mut _q_t99 = ui_js.Val.Undef
-  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "loadingModel")
+  if ui_js.truthy (ui_qml.env_get qmlContext scopeObject locals "loadingModel")
     _q_t99 = (ui_js.str "Loading the model…")
   else
     _q_t99 = (ui_js.str "Thinking…")
   _q_t99
 
-pub def _q_bind_43 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "loadingModel")
+pub def bind_running_43 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "loadingModel")
 
-pub def _q_hdl_44 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Ai") "refresh" [])
+pub def handle_triggered_44 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Ai") "refresh" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_45 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  if ui_js.truthy (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "readingSelection"))
-    for _q_t100 in ui_js.for_of_values (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Notifications") "all") "slice" [])
-      ui_js.obj_put _q_env "n" _q_t100
-      mut _q_t102 = (_q_env_get _q_ctx _q_scope _q_env "n")
+pub def handle_triggered_45 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  if ui_js.truthy (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "readingSelection"))
+    for _q_t100 in ui_js.for_of_values (ui_js.call_method (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Notifications") "all") "slice" [])
+      ui_js.obj_put locals "n" _q_t100
+      mut _q_t102 = (ui_qml.env_get qmlContext scopeObject locals "n")
       if ui_js.truthy _q_t102
-        _q_t102 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "n") "appName") (ui_js.str "Speak Selection"))
+        _q_t102 = (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "n") "appName") (ui_js.str "Speak Selection"))
       mut _q_t101 = _q_t102
       if ui_js.truthy _q_t101
-        _q_t101 = (ui_js.call_method (_q_env_call _q_ctx _q_scope _q_env "String" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "n") "summary")]) "startsWith" [(ui_js.str "Speaking")])
+        _q_t101 = (ui_js.call_method (ui_qml.env_call qmlContext scopeObject locals "String" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "n") "summary")]) "startsWith" [(ui_js.str "Speaking")])
       if ui_js.truthy _q_t101
-        _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Notifications") "dismiss" [(_q_env_get _q_ctx _q_scope _q_env "n")])
+        _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Notifications") "dismiss" [(ui_qml.env_get qmlContext scopeObject locals "n")])
   ui_js.Val.Undef
 
-pub def _q_bind_46 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_command_46 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   (ui_js.arr [(ui_js.str "hearth-clipboard"), (ui_js.str "paste"), (ui_js.str "--primary")])
 
-pub def _q_hdl_47 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "t" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "text") "trim" [])
-  if ui_js.truthy (ui_js.lnot (_q_env_get _q_ctx _q_scope _q_env "t"))
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "speakNote" [(ui_js.str "Nothing selected"), (ui_js.str "Select some text, then press the key again.")])
+pub def handle_streamFinished_47 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "t" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "text") "trim" [])
+  if ui_js.truthy (ui_js.lnot (ui_qml.env_get qmlContext scopeObject locals "t"))
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "speakNote" [(ui_js.str "Nothing selected"), (ui_js.str "Select some text, then press the key again.")])
     return ui_js.Val.Undef
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "selectionText" (_q_env_get _q_ctx _q_scope _q_env "t"))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "readingSelection" (ui_js.bool true))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "speaking" (ui_js.bool true))
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "speak" [(_q_env_get _q_ctx _q_scope _q_env "t")])
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "selectionText" (ui_qml.env_get qmlContext scopeObject locals "t"))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "readingSelection" (ui_js.bool true))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "speaking" (ui_js.bool true))
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "speak" [(ui_qml.env_get qmlContext scopeObject locals "t")])
   ui_js.Val.Undef
 
-pub def _q_bind_48 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_command_48 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   (ui_js.arr [(ui_js.str "hearth-voice")])
 
-pub def _q_try_50 _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] -> ui_js.Val
-  _ = (_q_env_set _q_ctx _q_scope _q_env "m" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "parse" [(_q_env_get _q_ctx _q_scope _q_env "line")]))
-  ui_js.obj_put _q_env "@try_ft" (ui_js.bool true)
+pub def _q_try_50 qmlContext:i64 scopeObject:i64 locals:Arc[ui_js.JsObj] -> ui_js.Val
+  _ = (ui_qml.env_set qmlContext scopeObject locals "m" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "parse" [(ui_qml.env_get qmlContext scopeObject locals "line")]))
+  ui_js.obj_put locals "@try_ft" (ui_js.bool true)
   ui_js.Val.Undef
 
-pub def _q_hdl_49 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "line" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "m" ui_js.Val.Undef
-  ui_js.obj_put _q_env "@try_ft" (ui_js.bool false)
-  _q_t103 = _q_try_50 _q_ctx _q_scope _q_env
+pub def handle_read_49 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "line" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "m" ui_js.Val.Undef
+  ui_js.obj_put locals "@try_ft" (ui_js.bool false)
+  _q_t103 = _q_try_50 qmlContext scopeObject locals
   mut _q_t104 = false
   if ui_js.throwing
     _q_t105 = ui_js.catch_value
-    ui_js.obj_put _q_env "e" _q_t105
+    ui_js.obj_put locals "e" _q_t105
     return ui_js.Val.Undef
-  elif not (ui_js.truthy (ui_js.obj_get _q_env "@try_ft"))
+  elif not (ui_js.truthy (ui_js.obj_get locals "@try_ft"))
     _q_t104 = true
   if _q_t104
     return _q_t103
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "handle" [(_q_env_get _q_ctx _q_scope _q_env "m")])
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "handle" [(ui_qml.env_get qmlContext scopeObject locals "m")])
   ui_js.Val.Undef
 
-pub def _q_hdl_51 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "line" (ui_js.arg _q_args 0)
-  (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "console") "warn" [(ui_js.str "hearth-voice:"), (_q_env_get _q_ctx _q_scope _q_env "line")])
+pub def handle_read_51 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "line" (ui_js.arg arguments 0)
+  (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "console") "warn" [(ui_js.str "hearth-voice:"), (ui_qml.env_get qmlContext scopeObject locals "line")])
 
-pub def build_Voice _q_req:ui_core.BuildReq -> i64
-  _q_ctx = ui_core.ctx_new _q_req.ctx
-  _q_o0 = ui_core.begin_root "Voice" "Singleton" _q_req
-  ui_core.set_ctx_root _q_ctx _q_o0
-  ui_core.set_id _q_ctx "root" _q_o0
-  _ = ui_core.declare_readonly _q_o0 "defaults" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "cfg" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare _q_o0 "phase" "string" (ui_js.str "")
-  _ = ui_core.declare _q_o0 "level" "real" (ui_js.num 0.0)
-  _ = ui_core.declare _q_o0 "heard" "string" (ui_js.str "")
-  _ = ui_core.declare _q_o0 "reply" "string" (ui_js.str "")
-  _ = ui_core.declare _q_o0 "replyError" "bool" (ui_js.bool false)
-  _ = ui_core.declare _q_o0 "steps" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare _q_o0 "speaking" "bool" (ui_js.bool false)
-  _ = ui_core.declare _q_o0 "voiceAsk" "bool" (ui_js.bool false)
-  _ = ui_core.declare _q_o0 "followingUp" "bool" (ui_js.bool false)
-  _ = ui_core.declare_readonly _q_o0 "kokoroVoices" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare _q_o0 "visible" "bool" (ui_js.bool false)
-  _ = ui_core.declare _q_o0 "askId" "int" (ui_js.num 0.0)
-  _ = ui_core.declare _q_o0 "history" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare _q_o0 "voices" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare _q_o0 "download" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "shortcutText" "string" (ui_js.str "")
-  _ = ui_core.declare_readonly _q_o0 "loadingModel" "bool" (ui_js.bool false)
-  _ = ui_core.declare_readonly _q_o0 "thinkingText" "string" (ui_js.str "")
-  _ = ui_core.declare _q_o0 "readingSelection" "bool" (ui_js.bool false)
-  _ = ui_core.declare _q_o0 "selectionText" "string" (ui_js.str "")
-  ui_core.declare_method _q_o0 "send" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_0 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "listen" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_1 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "stop" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_2 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "toggle" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_3 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "dismiss" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_4 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "askContext" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_5 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "ask" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_6 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "followUp" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_9 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "describe" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_10 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "chime" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_11 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "refreshVoices" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_12 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "downloadVoice" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_13 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "speak" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_14 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "hush" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_15 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "speakSelection" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_16 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "speakNote" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_17 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "closeSpeakNote" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_18 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "handle" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_19 _q_ctx _q_o0 _q_call.args)
-  _q_o1 = ui_core.child "Timer" _q_ctx _q_o0
-  _q_o2 = ui_core.child "Timer" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "speakNoteRecheck" _q_o2
-  _q_o3 = ui_core.child "Process" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "selectionReader" _q_o3
-  _q_o4 = ui_core.child "StdioCollector" _q_ctx _q_o3
-  _q_o5 = ui_core.child "Process" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "proc" _q_o5
-  _q_o6 = ui_core.child "SplitParser" _q_ctx _q_o5
-  _q_o7 = ui_core.child "SplitParser" _q_ctx _q_o5
-  _q_o8 = ui_core.child "IpcHandler" _q_ctx _q_o0
-  ui_core.declare_method _q_o8 "toggle" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_20 _q_ctx _q_o8 _q_call.args)
-  ui_core.declare_method _q_o8 "start" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_21 _q_ctx _q_o8 _q_call.args)
-  ui_core.declare_method _q_o8 "stop" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_22 _q_ctx _q_o8 _q_call.args)
-  ui_core.declare_method _q_o8 "cancel" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_23 _q_ctx _q_o8 _q_call.args)
-  ui_core.declare_method _q_o8 "ask" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_24 _q_ctx _q_o8 _q_call.args)
-  ui_core.declare_method _q_o8 "speakSelection" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_25 _q_ctx _q_o8 _q_call.args)
-  ui_core.declare_method _q_o8 "preview" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_26 _q_ctx _q_o8 _q_call.args)
-  ui_core.declare_method _q_o8 "state" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_28 _q_ctx _q_o8 _q_call.args)
+pub def build_Voice buildRequest:ui_core.BuildReq -> i64
+  qmlContext = ui_core.ctx_new buildRequest.ctx
+  item_Voice_0 = ui_core.begin_root "Voice" "Singleton" buildRequest
+  ui_core.set_ctx_root qmlContext item_Voice_0
+  ui_core.set_id qmlContext "root" item_Voice_0
+  _ = ui_core.declare_readonly item_Voice_0 "defaults" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Voice_0 "cfg" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare item_Voice_0 "phase" "string" (ui_js.str "")
+  _ = ui_core.declare item_Voice_0 "level" "real" (ui_js.num 0.0)
+  _ = ui_core.declare item_Voice_0 "heard" "string" (ui_js.str "")
+  _ = ui_core.declare item_Voice_0 "reply" "string" (ui_js.str "")
+  _ = ui_core.declare item_Voice_0 "replyError" "bool" (ui_js.bool false)
+  _ = ui_core.declare item_Voice_0 "steps" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare item_Voice_0 "speaking" "bool" (ui_js.bool false)
+  _ = ui_core.declare item_Voice_0 "voiceAsk" "bool" (ui_js.bool false)
+  _ = ui_core.declare item_Voice_0 "followingUp" "bool" (ui_js.bool false)
+  _ = ui_core.declare_readonly item_Voice_0 "kokoroVoices" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare item_Voice_0 "visible" "bool" (ui_js.bool false)
+  _ = ui_core.declare item_Voice_0 "askId" "int" (ui_js.num 0.0)
+  _ = ui_core.declare item_Voice_0 "history" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare item_Voice_0 "voices" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare item_Voice_0 "download" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Voice_0 "shortcutText" "string" (ui_js.str "")
+  _ = ui_core.declare_readonly item_Voice_0 "loadingModel" "bool" (ui_js.bool false)
+  _ = ui_core.declare_readonly item_Voice_0 "thinkingText" "string" (ui_js.str "")
+  _ = ui_core.declare item_Voice_0 "readingSelection" "bool" (ui_js.bool false)
+  _ = ui_core.declare item_Voice_0 "selectionText" "string" (ui_js.str "")
+  ui_core.declare_method item_Voice_0 "send" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_send_0 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "listen" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_listen_1 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "stop" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_stop_2 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "toggle" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_toggle_3 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "dismiss" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_dismiss_4 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "askContext" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_askContext_5 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "ask" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_ask_6 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "followUp" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_followUp_9 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "describe" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_describe_10 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "chime" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_chime_11 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "refreshVoices" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_refreshVoices_12 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "downloadVoice" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_downloadVoice_13 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "speak" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_speak_14 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "hush" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_hush_15 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "speakSelection" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_speakSelection_16 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "speakNote" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_speakNote_17 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "closeSpeakNote" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_closeSpeakNote_18 qmlContext item_Voice_0 invocation.args)
+  ui_core.declare_method item_Voice_0 "handle" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_handle_19 qmlContext item_Voice_0 invocation.args)
+  item_Timer_1 = ui_core.child "Timer" qmlContext item_Voice_0
+  item_Timer_2 = ui_core.child "Timer" qmlContext item_Voice_0
+  ui_core.set_id qmlContext "speakNoteRecheck" item_Timer_2
+  item_Process_3 = ui_core.child "Process" qmlContext item_Voice_0
+  ui_core.set_id qmlContext "selectionReader" item_Process_3
+  item_StdioCollector_4 = ui_core.child "StdioCollector" qmlContext item_Process_3
+  item_Process_5 = ui_core.child "Process" qmlContext item_Voice_0
+  ui_core.set_id qmlContext "proc" item_Process_5
+  item_SplitParser_6 = ui_core.child "SplitParser" qmlContext item_Process_5
+  item_SplitParser_7 = ui_core.child "SplitParser" qmlContext item_Process_5
+  item_IpcHandler_8 = ui_core.child "IpcHandler" qmlContext item_Voice_0
+  ui_core.declare_method item_IpcHandler_8 "toggle" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_toggle_20 qmlContext item_IpcHandler_8 invocation.args)
+  ui_core.declare_method item_IpcHandler_8 "start" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_start_21 qmlContext item_IpcHandler_8 invocation.args)
+  ui_core.declare_method item_IpcHandler_8 "stop" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_stop_22 qmlContext item_IpcHandler_8 invocation.args)
+  ui_core.declare_method item_IpcHandler_8 "cancel" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_cancel_23 qmlContext item_IpcHandler_8 invocation.args)
+  ui_core.declare_method item_IpcHandler_8 "ask" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_ask_24 qmlContext item_IpcHandler_8 invocation.args)
+  ui_core.declare_method item_IpcHandler_8 "speakSelection" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_speakSelection_25 qmlContext item_IpcHandler_8 invocation.args)
+  ui_core.declare_method item_IpcHandler_8 "preview" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_preview_26 qmlContext item_IpcHandler_8 invocation.args)
+  ui_core.declare_method item_IpcHandler_8 "state" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_state_28 qmlContext item_IpcHandler_8 invocation.args)
   ui_core.defer_bindings_begin
-  ui_core.bind _q_o0 "defaults" (fn () -> ui_js.Val = _q_bind_29 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "cfg" (fn () -> ui_js.Val = _q_bind_30 _q_ctx _q_o0)
-  ui_core.set_value _q_o0 "phase" (ui_js.str "idle")
-  ui_core.set_value _q_o0 "level" (ui_js.num 0.0)
-  ui_core.set_value _q_o0 "heard" (ui_js.str "")
-  ui_core.set_value _q_o0 "reply" (ui_js.str "")
-  ui_core.set_value _q_o0 "replyError" (ui_js.bool false)
-  ui_core.bind _q_o0 "steps" (fn () -> ui_js.Val = _q_bind_32 _q_ctx _q_o0)
-  ui_core.set_value _q_o0 "speaking" (ui_js.bool false)
-  ui_core.set_value _q_o0 "voiceAsk" (ui_js.bool false)
-  ui_core.set_value _q_o0 "followingUp" (ui_js.bool false)
-  ui_core.bind _q_o0 "kokoroVoices" (fn () -> ui_js.Val = _q_bind_33 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "visible" (fn () -> ui_js.Val = _q_bind_34 _q_ctx _q_o0)
-  ui_core.set_value _q_o0 "askId" (ui_js.num 0.0)
-  ui_core.bind _q_o0 "history" (fn () -> ui_js.Val = _q_bind_35 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "voices" (fn () -> ui_js.Val = _q_bind_36 _q_ctx _q_o0)
-  ui_core.set_value _q_o0 "download" (ui_js.Val.Null)
-  ui_core.bind _q_o0 "shortcutText" (fn () -> ui_js.Val = _q_bind_37 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "loadingModel" (fn () -> ui_js.Val = _q_bind_40 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "thinkingText" (fn () -> ui_js.Val = _q_bind_42 _q_ctx _q_o0)
-  ui_core.set_value _q_o0 "readingSelection" (ui_js.bool false)
-  ui_core.set_value _q_o0 "selectionText" (ui_js.str "")
-  ui_core.set_value _q_o1 "interval" (ui_js.num 2000.0)
-  ui_core.set_value _q_o1 "repeat" (ui_js.bool true)
-  ui_core.bind _q_o1 "running" (fn () -> ui_js.Val = _q_bind_43 _q_ctx _q_o1)
-  ui_core.on _q_o1 "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_44 _q_ctx _q_o1 _q_args)
-  ui_core.set_value _q_o2 "interval" (ui_js.num 800.0)
-  ui_core.on _q_o2 "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_45 _q_ctx _q_o2 _q_args)
-  ui_core.bind _q_o3 "command" (fn () -> ui_js.Val = _q_bind_46 _q_ctx _q_o3)
-  ui_core.set_value _q_o3 "stdout" (ui_js.ref _q_o4)
-  ui_core.on _q_o4 "streamFinished" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_47 _q_ctx _q_o4 _q_args)
-  ui_core.bind _q_o5 "command" (fn () -> ui_js.Val = _q_bind_48 _q_ctx _q_o5)
-  ui_core.set_value _q_o5 "running" (ui_js.bool false)
-  ui_core.set_value _q_o5 "stdinEnabled" (ui_js.bool true)
-  ui_core.set_value _q_o5 "stdout" (ui_js.ref _q_o6)
-  ui_core.on _q_o6 "read" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_49 _q_ctx _q_o6 _q_args)
-  ui_core.set_value _q_o5 "stderr" (ui_js.ref _q_o7)
-  ui_core.on _q_o7 "read" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_51 _q_ctx _q_o7 _q_args)
-  ui_core.set_value _q_o8 "target" (ui_js.str "voice")
+  ui_core.bind item_Voice_0 "defaults" (fn () -> ui_js.Val = bind_defaults_29 qmlContext item_Voice_0)
+  ui_core.bind item_Voice_0 "cfg" (fn () -> ui_js.Val = bind_cfg_30 qmlContext item_Voice_0)
+  ui_core.set_value item_Voice_0 "phase" (ui_js.str "idle")
+  ui_core.set_value item_Voice_0 "level" (ui_js.num 0.0)
+  ui_core.set_value item_Voice_0 "heard" (ui_js.str "")
+  ui_core.set_value item_Voice_0 "reply" (ui_js.str "")
+  ui_core.set_value item_Voice_0 "replyError" (ui_js.bool false)
+  ui_core.bind item_Voice_0 "steps" (fn () -> ui_js.Val = bind_steps_32 qmlContext item_Voice_0)
+  ui_core.set_value item_Voice_0 "speaking" (ui_js.bool false)
+  ui_core.set_value item_Voice_0 "voiceAsk" (ui_js.bool false)
+  ui_core.set_value item_Voice_0 "followingUp" (ui_js.bool false)
+  ui_core.bind item_Voice_0 "kokoroVoices" (fn () -> ui_js.Val = bind_kokoroVoices_33 qmlContext item_Voice_0)
+  ui_core.bind item_Voice_0 "visible" (fn () -> ui_js.Val = bind_visible_34 qmlContext item_Voice_0)
+  ui_core.set_value item_Voice_0 "askId" (ui_js.num 0.0)
+  ui_core.bind item_Voice_0 "history" (fn () -> ui_js.Val = bind_history_35 qmlContext item_Voice_0)
+  ui_core.bind item_Voice_0 "voices" (fn () -> ui_js.Val = bind_voices_36 qmlContext item_Voice_0)
+  ui_core.set_value item_Voice_0 "download" (ui_js.Val.Null)
+  ui_core.bind item_Voice_0 "shortcutText" (fn () -> ui_js.Val = bind_shortcutText_37 qmlContext item_Voice_0)
+  ui_core.bind item_Voice_0 "loadingModel" (fn () -> ui_js.Val = bind_loadingModel_40 qmlContext item_Voice_0)
+  ui_core.bind item_Voice_0 "thinkingText" (fn () -> ui_js.Val = bind_thinkingText_42 qmlContext item_Voice_0)
+  ui_core.set_value item_Voice_0 "readingSelection" (ui_js.bool false)
+  ui_core.set_value item_Voice_0 "selectionText" (ui_js.str "")
+  ui_core.set_value item_Timer_1 "interval" (ui_js.num 2000.0)
+  ui_core.set_value item_Timer_1 "repeat" (ui_js.bool true)
+  ui_core.bind item_Timer_1 "running" (fn () -> ui_js.Val = bind_running_43 qmlContext item_Timer_1)
+  ui_core.on item_Timer_1 "triggered" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_triggered_44 qmlContext item_Timer_1 arguments)
+  ui_core.set_value item_Timer_2 "interval" (ui_js.num 800.0)
+  ui_core.on item_Timer_2 "triggered" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_triggered_45 qmlContext item_Timer_2 arguments)
+  ui_core.bind item_Process_3 "command" (fn () -> ui_js.Val = bind_command_46 qmlContext item_Process_3)
+  ui_core.set_value item_Process_3 "stdout" (ui_js.ref item_StdioCollector_4)
+  ui_core.on item_StdioCollector_4 "streamFinished" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_streamFinished_47 qmlContext item_StdioCollector_4 arguments)
+  ui_core.bind item_Process_5 "command" (fn () -> ui_js.Val = bind_command_48 qmlContext item_Process_5)
+  ui_core.set_value item_Process_5 "running" (ui_js.bool false)
+  ui_core.set_value item_Process_5 "stdinEnabled" (ui_js.bool true)
+  ui_core.set_value item_Process_5 "stdout" (ui_js.ref item_SplitParser_6)
+  ui_core.on item_SplitParser_6 "read" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_read_49 qmlContext item_SplitParser_6 arguments)
+  ui_core.set_value item_Process_5 "stderr" (ui_js.ref item_SplitParser_7)
+  ui_core.on item_SplitParser_7 "read" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_read_51 qmlContext item_SplitParser_7 arguments)
+  ui_core.set_value item_IpcHandler_8 "target" (ui_js.str "voice")
   ui_core.defer_bindings_end
-  _q_o0
+  item_Voice_0
 
 pub def register -> ()
   ui_items.init

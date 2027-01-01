@@ -2,895 +2,855 @@
 import ui_core
 import ui_items
 import ui_js
+import ui_qml
 
-pub def _q_env_root -> Arc[ui_js.JsObj]
-  ui_js.new_obj
 
-pub def _q_env_new _q_p:Arc[ui_js.JsObj] -> Arc[ui_js.JsObj]
-  _q_e = ui_js.new_obj
-  ui_js.obj_put _q_e "@p" (ui_js.Val.Obj _q_p)
-  _q_e
-
-pub def _q_env_get _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] _q_k:String -> ui_js.Val
-  mut _q_cur = _q_env
-  while true
-    if _q_cur.vals.contains _q_k
-      return _q_cur.vals[_q_k]
-    if _q_cur.vals.contains "@p"
-      _q_cur = ui_js.obj_ptr _q_cur.vals["@p"]
-    else
-      break
-  ui_core.lookup _q_ctx _q_scope _q_k
-
-pub def _q_env_set _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] _q_k:String _q_v:ui_js.Val -> ui_js.Val
-  mut _q_cur = _q_env
-  while true
-    if _q_cur.vals.contains _q_k
-      _q_cur.vals[_q_k] = _q_v
-      return _q_v
-    if _q_cur.vals.contains "@p"
-      _q_cur = ui_js.obj_ptr _q_cur.vals["@p"]
-    else
-      break
-  ui_core.lookup_assign _q_ctx _q_scope _q_k _q_v
-
-pub def _q_env_call _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] _q_k:String _q_args:Array[ui_js.Val] -> ui_js.Val
-  mut _q_cur = _q_env
-  while true
-    if _q_cur.vals.contains _q_k
-      return ui_js.call _q_cur.vals[_q_k] _q_args
-    if _q_cur.vals.contains "@p"
-      _q_cur = ui_js.obj_ptr _q_cur.vals["@p"]
-    else
-      break
-  ui_core.lookup_call _q_ctx _q_scope _q_k _q_args
-
-pub def _q_hdl_1 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "writer") "running")
+pub def handle_read_1 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "writer") "running")
     return ui_js.Val.Undef
-  if ui_js.truthy (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "kind") (ui_js.str "ddc"))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "reader") "running" (ui_js.bool true))
+  if ui_js.truthy (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "kind") (ui_js.str "ddc"))
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "reader") "running" (ui_js.bool true))
   else
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "blMax") "reload" [])
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "blCur") "reload" [])
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "blMax") "reload" [])
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "blCur") "reload" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_2 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "pct" (ui_js.arg _q_args 0)
+pub def handle_set_2 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "pct" (ui_js.arg arguments 0)
   mut _q_t0 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "kind") (ui_js.str "backlight"))
+  if ui_js.truthy (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "kind") (ui_js.str "backlight"))
     _q_t0 = (ui_js.num 1.0)
   else
     _q_t0 = (ui_js.num 0.0)
-  _ = (_q_env_set _q_ctx _q_scope _q_env "pct" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "max" [_q_t0, (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "min" [(ui_js.num 100.0), (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "round" [(_q_env_get _q_ctx _q_scope _q_env "pct")])])]))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "value" (_q_env_get _q_ctx _q_scope _q_env "pct"))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "wanted" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "round" [(ui_js.div (ui_js.mul (_q_env_get _q_ctx _q_scope _q_env "pct") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "max")) (ui_js.num 100.0))]))
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "dev") "flush" [])
+  _ = (ui_qml.env_set qmlContext scopeObject locals "pct" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Math") "max" [_q_t0, (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Math") "min" [(ui_js.num 100.0), (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Math") "round" [(ui_qml.env_get qmlContext scopeObject locals "pct")])])]))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "value" (ui_qml.env_get qmlContext scopeObject locals "pct"))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "wanted" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Math") "round" [(ui_js.div (ui_js.mul (ui_qml.env_get qmlContext scopeObject locals "pct") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "max")) (ui_js.num 100.0))]))
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "dev") "flush" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_3 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  mut _q_t2 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "writer") "running")
+pub def handle_flush_3 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  mut _q_t2 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "writer") "running")
   if not (ui_js.truthy _q_t2)
-    _q_t2 = (ui_js.lt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "wanted") (ui_js.num 0.0))
+    _q_t2 = (ui_js.lt (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "wanted") (ui_js.num 0.0))
   mut _q_t1 = _q_t2
   if not (ui_js.truthy _q_t1)
-    _q_t1 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "wanted") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "written"))
+    _q_t1 = (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "wanted") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "written"))
   if ui_js.truthy _q_t1
     return ui_js.Val.Undef
-  ui_js.obj_put _q_env "raw" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "wanted")
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "written" (_q_env_get _q_ctx _q_scope _q_env "raw"))
-  ui_js.obj_put _q_env "cmd" ui_js.Val.Undef
-  if ui_js.truthy (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "kind") (ui_js.str "ddc"))
-    _ = (_q_env_set _q_ctx _q_scope _q_env "cmd" (ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "ddc-set"), (_q_env_call _q_ctx _q_scope _q_env "String" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "bus")]), (_q_env_call _q_ctx _q_scope _q_env "String" [(_q_env_get _q_ctx _q_scope _q_env "raw")])]))
+  ui_js.obj_put locals "raw" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "wanted")
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "written" (ui_qml.env_get qmlContext scopeObject locals "raw"))
+  ui_js.obj_put locals "cmd" ui_js.Val.Undef
+  if ui_js.truthy (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "kind") (ui_js.str "ddc"))
+    _ = (ui_qml.env_set qmlContext scopeObject locals "cmd" (ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "ddc-set"), (ui_qml.env_call qmlContext scopeObject locals "String" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "bus")]), (ui_qml.env_call qmlContext scopeObject locals "String" [(ui_qml.env_get qmlContext scopeObject locals "raw")])]))
   else
-    _ = (_q_env_set _q_ctx _q_scope _q_env "cmd" (ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "call"), (ui_js.str "--system"), (ui_js.str "org.freedesktop.login1"), (ui_js.str "/org/freedesktop/login1/session/auto"), (ui_js.str "org.freedesktop.login1.Session"), (ui_js.str "SetBrightness"), (ui_js.str "ssu"), (ui_js.str "backlight"), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "device"), (_q_env_call _q_ctx _q_scope _q_env "String" [(_q_env_get _q_ctx _q_scope _q_env "raw")])]))
-  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "dryRun")
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "console") "info" [(ui_js.str "hearth brightness (dry run):"), (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "cmd") "join" [(ui_js.str " ")])])
-    _ = (_q_env_set _q_ctx _q_scope _q_env "cmd" (ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "wait-file"), (ui_js.str "/nonexistent"), (ui_js.str "300")]))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "writer") "command" (_q_env_get _q_ctx _q_scope _q_env "cmd"))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "writer") "running" (ui_js.bool true))
+    _ = (ui_qml.env_set qmlContext scopeObject locals "cmd" (ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "call"), (ui_js.str "--system"), (ui_js.str "org.freedesktop.login1"), (ui_js.str "/org/freedesktop/login1/session/auto"), (ui_js.str "org.freedesktop.login1.Session"), (ui_js.str "SetBrightness"), (ui_js.str "ssu"), (ui_js.str "backlight"), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "device"), (ui_qml.env_call qmlContext scopeObject locals "String" [(ui_qml.env_get qmlContext scopeObject locals "raw")])]))
+  if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "dryRun")
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "console") "info" [(ui_js.str "hearth brightness (dry run):"), (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "cmd") "join" [(ui_js.str " ")])])
+    _ = (ui_qml.env_set qmlContext scopeObject locals "cmd" (ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "wait-file"), (ui_js.str "/nonexistent"), (ui_js.str "300")]))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "writer") "command" (ui_qml.env_get qmlContext scopeObject locals "cmd"))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "writer") "running" (ui_js.bool true))
   ui_js.Val.Undef
 
-pub def _q_bind_4 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_bus_4 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   (ui_js.neg (ui_js.num 1.0))
 
-pub def _q_bind_5 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_wanted_5 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   (ui_js.neg (ui_js.num 1.0))
 
-pub def _q_bind_6 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_written_6 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   (ui_js.neg (ui_js.num 1.0))
 
-pub def _q_hdl_7 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (_q_env_call _q_ctx _q_scope _q_env "read" [])
+pub def handle_completed_7 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_qml.env_call qmlContext scopeObject locals "read" [])
   ui_js.Val.Undef
 
-pub def _q_bind_8 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "ddc-get"), (_q_env_call _q_ctx _q_scope _q_env "String" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "bus")])])
+pub def bind_command_8 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "ddc-get"), (ui_qml.env_call qmlContext scopeObject locals "String" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "bus")])])
 
-pub def _q_hdl_9 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "m" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "text") "match" [(ui_js.new_regexp "VCP\\s+10\\s+C\\s+(\\d+)\\s+(\\d+)" "")])
-  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "m")
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "max" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "max" [(ui_js.num 1.0), (_q_env_call _q_ctx _q_scope _q_env "parseInt" [(ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "m") (ui_js.num 2.0))])]))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "written" (_q_env_call _q_ctx _q_scope _q_env "parseInt" [(ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "m") (ui_js.num 1.0))]))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "value" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "round" [(ui_js.div (ui_js.mul (_q_env_call _q_ctx _q_scope _q_env "parseInt" [(ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "m") (ui_js.num 1.0))]) (ui_js.num 100.0)) (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "max"))]))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "ready" (ui_js.bool true))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "error" (ui_js.str ""))
+pub def handle_streamFinished_9 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "m" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "text") "match" [(ui_js.new_regexp "VCP\\s+10\\s+C\\s+(\\d+)\\s+(\\d+)" "")])
+  if ui_js.truthy (ui_qml.env_get qmlContext scopeObject locals "m")
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "max" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Math") "max" [(ui_js.num 1.0), (ui_qml.env_call qmlContext scopeObject locals "parseInt" [(ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "m") (ui_js.num 2.0))])]))
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "written" (ui_qml.env_call qmlContext scopeObject locals "parseInt" [(ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "m") (ui_js.num 1.0))]))
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "value" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Math") "round" [(ui_js.div (ui_js.mul (ui_qml.env_call qmlContext scopeObject locals "parseInt" [(ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "m") (ui_js.num 1.0))]) (ui_js.num 100.0)) (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "max"))]))
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "ready" (ui_js.bool true))
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "error" (ui_js.str ""))
   else
-    mut _q_t3 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "text") "trim" [])
+    mut _q_t3 = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "text") "trim" [])
     if not (ui_js.truthy _q_t3)
       _q_t3 = (ui_js.str "No reply over DDC/CI")
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "error" _q_t3)
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "error" _q_t3)
   ui_js.Val.Undef
 
-pub def _q_hdl_10 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  if ui_js.truthy (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "text") "trim" [])
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "error" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "text") "trim" []))
+pub def handle_streamFinished_10 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  if ui_js.truthy (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "text") "trim" [])
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "error" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "text") "trim" []))
   ui_js.Val.Undef
 
-pub def _q_hdl_11 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  if ui_js.truthy (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "text") "trim" [])
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "console") "warn" [(ui_js.str "hearth brightness:"), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "name"), (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "text") "trim" [])])
+pub def handle_streamFinished_11 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  if ui_js.truthy (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "text") "trim" [])
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "console") "warn" [(ui_js.str "hearth brightness:"), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "name"), (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "text") "trim" [])])
   ui_js.Val.Undef
 
-pub def _q_hdl_12 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "code" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "status" (ui_js.arg _q_args 1)
-  (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "dev") "flush" [])
+pub def handle_exited_12 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "code" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "status" (ui_js.arg arguments 1)
+  (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "dev") "flush" [])
 
-pub def _q_bind_13 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_path_13 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   mut _q_t4 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "kind") (ui_js.str "backlight"))
-    _q_t4 = (ui_js.str ("/sys/class/backlight/" + (ui_js.to_str (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "device")) + "/max_brightness"))
+  if ui_js.truthy (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "kind") (ui_js.str "backlight"))
+    _q_t4 = (ui_js.str ("/sys/class/backlight/" + (ui_js.to_str (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "device")) + "/max_brightness"))
   else
     _q_t4 = (ui_js.str "")
   _q_t4
 
-pub def _q_hdl_14 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "max" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "max" [(ui_js.num 1.0), (_q_env_call _q_ctx _q_scope _q_env "parseInt" [(_q_env_call _q_ctx _q_scope _q_env "text" [])])]))
+pub def handle_loaded_14 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "max" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Math") "max" [(ui_js.num 1.0), (ui_qml.env_call qmlContext scopeObject locals "parseInt" [(ui_qml.env_call qmlContext scopeObject locals "text" [])])]))
   ui_js.Val.Undef
 
-pub def _q_bind_15 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_path_15 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   mut _q_t5 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "kind") (ui_js.str "backlight"))
-    _q_t5 = (ui_js.str ("/sys/class/backlight/" + (ui_js.to_str (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "device")) + "/brightness"))
+  if ui_js.truthy (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "kind") (ui_js.str "backlight"))
+    _q_t5 = (ui_js.str ("/sys/class/backlight/" + (ui_js.to_str (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "device")) + "/brightness"))
   else
     _q_t5 = (ui_js.str "")
   _q_t5
 
-pub def _q_hdl_16 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "written" (_q_env_call _q_ctx _q_scope _q_env "parseInt" [(_q_env_call _q_ctx _q_scope _q_env "text" [])]))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "value" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "round" [(ui_js.div (ui_js.mul (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "written") (ui_js.num 100.0)) (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "dev") "max"))]))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "dev") "ready" (ui_js.bool true))
+pub def handle_loaded_16 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "written" (ui_qml.env_call qmlContext scopeObject locals "parseInt" [(ui_qml.env_call qmlContext scopeObject locals "text" [])]))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "value" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Math") "round" [(ui_js.div (ui_js.mul (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "written") (ui_js.num 100.0)) (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "dev") "max"))]))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "dev") "ready" (ui_js.bool true))
   ui_js.Val.Undef
 
-pub def _q_comp_0 _q_req:ui_core.BuildReq -> i64
-  _q_ctx = ui_core.ctx_new _q_req.ctx
-  _q_o1 = ui_core.create "Scope" _q_ctx _q_req.parent
-  ui_core.set_ctx_root _q_ctx _q_o1
-  ui_core.set_id _q_ctx "dev" _q_o1
-  _ = ui_core.declare _q_o1 "kind" "string" (ui_js.str "")
-  _ = ui_core.declare _q_o1 "bus" "int" (ui_js.num 0.0)
-  _ = ui_core.declare _q_o1 "device" "string" (ui_js.str "")
-  _ = ui_core.declare _q_o1 "name" "string" (ui_js.str "")
-  _ = ui_core.declare _q_o1 "model" "string" (ui_js.str "")
-  _ = ui_core.declare _q_o1 "value" "int" (ui_js.num 0.0)
-  _ = ui_core.declare _q_o1 "max" "int" (ui_js.num 0.0)
-  _ = ui_core.declare _q_o1 "ready" "bool" (ui_js.bool false)
-  _ = ui_core.declare _q_o1 "error" "string" (ui_js.str "")
-  _ = ui_core.declare _q_o1 "wanted" "int" (ui_js.num 0.0)
-  _ = ui_core.declare _q_o1 "written" "int" (ui_js.num 0.0)
-  ui_core.declare_method _q_o1 "read" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_1 _q_ctx _q_o1 _q_call.args)
-  ui_core.declare_method _q_o1 "set" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_2 _q_ctx _q_o1 _q_call.args)
-  ui_core.declare_method _q_o1 "flush" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_3 _q_ctx _q_o1 _q_call.args)
-  _q_o2 = ui_core.child "Process" _q_ctx _q_o1
-  ui_core.set_id _q_ctx "reader" _q_o2
-  _q_o3 = ui_core.child "StdioCollector" _q_ctx _q_o2
-  _q_o4 = ui_core.child "StdioCollector" _q_ctx _q_o2
-  _q_o5 = ui_core.child "Process" _q_ctx _q_o1
-  ui_core.set_id _q_ctx "writer" _q_o5
-  _q_o6 = ui_core.child "StdioCollector" _q_ctx _q_o5
-  _q_o7 = ui_core.child "FileView" _q_ctx _q_o1
-  ui_core.set_id _q_ctx "blMax" _q_o7
-  _q_o8 = ui_core.child "FileView" _q_ctx _q_o1
-  ui_core.set_id _q_ctx "blCur" _q_o8
+pub def _q_comp_0 buildRequest:ui_core.BuildReq -> i64
+  qmlContext = ui_core.ctx_new buildRequest.ctx
+  item_Scope_1 = ui_core.create "Scope" qmlContext buildRequest.parent
+  ui_core.set_ctx_root qmlContext item_Scope_1
+  ui_core.set_id qmlContext "dev" item_Scope_1
+  _ = ui_core.declare item_Scope_1 "kind" "string" (ui_js.str "")
+  _ = ui_core.declare item_Scope_1 "bus" "int" (ui_js.num 0.0)
+  _ = ui_core.declare item_Scope_1 "device" "string" (ui_js.str "")
+  _ = ui_core.declare item_Scope_1 "name" "string" (ui_js.str "")
+  _ = ui_core.declare item_Scope_1 "model" "string" (ui_js.str "")
+  _ = ui_core.declare item_Scope_1 "value" "int" (ui_js.num 0.0)
+  _ = ui_core.declare item_Scope_1 "max" "int" (ui_js.num 0.0)
+  _ = ui_core.declare item_Scope_1 "ready" "bool" (ui_js.bool false)
+  _ = ui_core.declare item_Scope_1 "error" "string" (ui_js.str "")
+  _ = ui_core.declare item_Scope_1 "wanted" "int" (ui_js.num 0.0)
+  _ = ui_core.declare item_Scope_1 "written" "int" (ui_js.num 0.0)
+  ui_core.declare_method item_Scope_1 "read" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_read_1 qmlContext item_Scope_1 invocation.args)
+  ui_core.declare_method item_Scope_1 "set" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_set_2 qmlContext item_Scope_1 invocation.args)
+  ui_core.declare_method item_Scope_1 "flush" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_flush_3 qmlContext item_Scope_1 invocation.args)
+  item_Process_2 = ui_core.child "Process" qmlContext item_Scope_1
+  ui_core.set_id qmlContext "reader" item_Process_2
+  item_StdioCollector_3 = ui_core.child "StdioCollector" qmlContext item_Process_2
+  item_StdioCollector_4 = ui_core.child "StdioCollector" qmlContext item_Process_2
+  item_Process_5 = ui_core.child "Process" qmlContext item_Scope_1
+  ui_core.set_id qmlContext "writer" item_Process_5
+  item_StdioCollector_6 = ui_core.child "StdioCollector" qmlContext item_Process_5
+  item_FileView_7 = ui_core.child "FileView" qmlContext item_Scope_1
+  ui_core.set_id qmlContext "blMax" item_FileView_7
+  item_FileView_8 = ui_core.child "FileView" qmlContext item_Scope_1
+  ui_core.set_id qmlContext "blCur" item_FileView_8
   ui_core.defer_bindings_begin
-  ui_core.set_value _q_o1 "kind" (ui_js.str "ddc")
-  ui_core.bind _q_o1 "bus" (fn () -> ui_js.Val = _q_bind_4 _q_ctx _q_o1)
-  ui_core.set_value _q_o1 "device" (ui_js.str "")
-  ui_core.set_value _q_o1 "name" (ui_js.str "")
-  ui_core.set_value _q_o1 "model" (ui_js.str "")
-  ui_core.set_value _q_o1 "value" (ui_js.num 0.0)
-  ui_core.set_value _q_o1 "max" (ui_js.num 100.0)
-  ui_core.set_value _q_o1 "ready" (ui_js.bool false)
-  ui_core.set_value _q_o1 "error" (ui_js.str "")
-  ui_core.bind _q_o1 "wanted" (fn () -> ui_js.Val = _q_bind_5 _q_ctx _q_o1)
-  ui_core.bind _q_o1 "written" (fn () -> ui_js.Val = _q_bind_6 _q_ctx _q_o1)
-  ui_core.on _q_o1 "completed" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_7 _q_ctx _q_o1 _q_args)
-  ui_core.bind _q_o2 "command" (fn () -> ui_js.Val = _q_bind_8 _q_ctx _q_o2)
-  ui_core.set_value _q_o2 "stdout" (ui_js.ref _q_o3)
-  ui_core.on _q_o3 "streamFinished" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_9 _q_ctx _q_o3 _q_args)
-  ui_core.set_value _q_o2 "stderr" (ui_js.ref _q_o4)
-  ui_core.on _q_o4 "streamFinished" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_10 _q_ctx _q_o4 _q_args)
-  ui_core.set_value _q_o5 "stderr" (ui_js.ref _q_o6)
-  ui_core.on _q_o6 "streamFinished" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_11 _q_ctx _q_o6 _q_args)
-  ui_core.on _q_o5 "exited" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_12 _q_ctx _q_o5 _q_args)
-  ui_core.bind _q_o7 "path" (fn () -> ui_js.Val = _q_bind_13 _q_ctx _q_o7)
-  ui_core.set_value _q_o7 "printErrors" (ui_js.bool false)
-  ui_core.on _q_o7 "loaded" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_14 _q_ctx _q_o7 _q_args)
-  ui_core.bind _q_o8 "path" (fn () -> ui_js.Val = _q_bind_15 _q_ctx _q_o8)
-  ui_core.set_value _q_o8 "printErrors" (ui_js.bool false)
-  ui_core.on _q_o8 "loaded" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_16 _q_ctx _q_o8 _q_args)
+  ui_core.set_value item_Scope_1 "kind" (ui_js.str "ddc")
+  ui_core.bind item_Scope_1 "bus" (fn () -> ui_js.Val = bind_bus_4 qmlContext item_Scope_1)
+  ui_core.set_value item_Scope_1 "device" (ui_js.str "")
+  ui_core.set_value item_Scope_1 "name" (ui_js.str "")
+  ui_core.set_value item_Scope_1 "model" (ui_js.str "")
+  ui_core.set_value item_Scope_1 "value" (ui_js.num 0.0)
+  ui_core.set_value item_Scope_1 "max" (ui_js.num 100.0)
+  ui_core.set_value item_Scope_1 "ready" (ui_js.bool false)
+  ui_core.set_value item_Scope_1 "error" (ui_js.str "")
+  ui_core.bind item_Scope_1 "wanted" (fn () -> ui_js.Val = bind_wanted_5 qmlContext item_Scope_1)
+  ui_core.bind item_Scope_1 "written" (fn () -> ui_js.Val = bind_written_6 qmlContext item_Scope_1)
+  ui_core.on item_Scope_1 "completed" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_completed_7 qmlContext item_Scope_1 arguments)
+  ui_core.bind item_Process_2 "command" (fn () -> ui_js.Val = bind_command_8 qmlContext item_Process_2)
+  ui_core.set_value item_Process_2 "stdout" (ui_js.ref item_StdioCollector_3)
+  ui_core.on item_StdioCollector_3 "streamFinished" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_streamFinished_9 qmlContext item_StdioCollector_3 arguments)
+  ui_core.set_value item_Process_2 "stderr" (ui_js.ref item_StdioCollector_4)
+  ui_core.on item_StdioCollector_4 "streamFinished" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_streamFinished_10 qmlContext item_StdioCollector_4 arguments)
+  ui_core.set_value item_Process_5 "stderr" (ui_js.ref item_StdioCollector_6)
+  ui_core.on item_StdioCollector_6 "streamFinished" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_streamFinished_11 qmlContext item_StdioCollector_6 arguments)
+  ui_core.on item_Process_5 "exited" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_exited_12 qmlContext item_Process_5 arguments)
+  ui_core.bind item_FileView_7 "path" (fn () -> ui_js.Val = bind_path_13 qmlContext item_FileView_7)
+  ui_core.set_value item_FileView_7 "printErrors" (ui_js.bool false)
+  ui_core.on item_FileView_7 "loaded" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_loaded_14 qmlContext item_FileView_7 arguments)
+  ui_core.bind item_FileView_8 "path" (fn () -> ui_js.Val = bind_path_15 qmlContext item_FileView_8)
+  ui_core.set_value item_FileView_8 "printErrors" (ui_js.bool false)
+  ui_core.on item_FileView_8 "loaded" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_loaded_16 qmlContext item_FileView_8 arguments)
   ui_core.defer_bindings_end
-  _q_o1
+  item_Scope_1
 
-pub def _q_hdl_17 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "device" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "pct" (ui_js.arg _q_args 1)
-  ui_js.obj_put _q_env "showOsd" (ui_js.arg _q_args 2)
-  if ui_js.truthy (ui_js.lnot (_q_env_get _q_ctx _q_scope _q_env "device"))
+pub def handle_set_17 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "device" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "pct" (ui_js.arg arguments 1)
+  ui_js.obj_put locals "showOsd" (ui_js.arg arguments 2)
+  if ui_js.truthy (ui_js.lnot (ui_qml.env_get qmlContext scopeObject locals "device"))
     return ui_js.Val.Undef
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "device") "set" [(_q_env_get _q_ctx _q_scope _q_env "pct")])
-  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "showOsd")
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "osd" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "device") "value")])
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "device") "set" [(ui_qml.env_get qmlContext scopeObject locals "pct")])
+  if ui_js.truthy (ui_qml.env_get qmlContext scopeObject locals "showOsd")
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "osd" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "device") "value")])
   ui_js.Val.Undef
 
-pub def _q_hdl_18 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "pct" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "showOsd" (ui_js.arg _q_args 1)
-  for _q_t6 in ui_js.for_of_values (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "displays")
-    ui_js.obj_put _q_env "d" _q_t6
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "d") "set" [(_q_env_get _q_ctx _q_scope _q_env "pct")])
-  mut _q_t7 = (_q_env_get _q_ctx _q_scope _q_env "showOsd")
+pub def handle_setAll_18 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "pct" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "showOsd" (ui_js.arg arguments 1)
+  for _q_t6 in ui_js.for_of_values (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "displays")
+    ui_js.obj_put locals "d" _q_t6
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "d") "set" [(ui_qml.env_get qmlContext scopeObject locals "pct")])
+  mut _q_t7 = (ui_qml.env_get qmlContext scopeObject locals "showOsd")
   if ui_js.truthy _q_t7
-    _q_t7 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "available")
+    _q_t7 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "available")
   if ui_js.truthy _q_t7
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "osd" [(ui_js.get (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "displays") (ui_js.num 0.0)) "value")])
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "osd" [(ui_js.get (ui_js.get_idx (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "displays") (ui_js.num 0.0)) "value")])
   ui_js.Val.Undef
 
-pub def _q_hdl_19 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "delta" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "showOsd" (ui_js.arg _q_args 1)
-  for _q_t8 in ui_js.for_of_values (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "displays")
-    ui_js.obj_put _q_env "d" _q_t8
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "d") "set" [(ui_js.add (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "d") "value") (_q_env_get _q_ctx _q_scope _q_env "delta"))])
-  mut _q_t9 = (_q_env_get _q_ctx _q_scope _q_env "showOsd")
+pub def handle_step_19 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "delta" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "showOsd" (ui_js.arg arguments 1)
+  for _q_t8 in ui_js.for_of_values (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "displays")
+    ui_js.obj_put locals "d" _q_t8
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "d") "set" [(ui_js.add (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "d") "value") (ui_qml.env_get qmlContext scopeObject locals "delta"))])
+  mut _q_t9 = (ui_qml.env_get qmlContext scopeObject locals "showOsd")
   if ui_js.truthy _q_t9
-    _q_t9 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "available")
+    _q_t9 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "available")
   if ui_js.truthy _q_t9
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "osd" [(ui_js.get (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "displays") (ui_js.num 0.0)) "value")])
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "osd" [(ui_js.get (ui_js.get_idx (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "displays") (ui_js.num 0.0)) "value")])
   ui_js.Val.Undef
 
-pub def _q_hdl_20 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  for _q_t10 in ui_js.for_of_values (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "displays")
-    ui_js.obj_put _q_env "d" _q_t10
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "d") "read" [])
+pub def handle_refresh_20 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  for _q_t10 in ui_js.for_of_values (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "displays")
+    ui_js.obj_put locals "d" _q_t10
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "d") "read" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_21 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "on" (ui_js.arg _q_args 0)
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "nightLight" (_q_env_get _q_ctx _q_scope _q_env "on"))
+pub def handle_setNightLight_21 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "on" (ui_js.arg arguments 0)
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "nightLight" (ui_qml.env_get qmlContext scopeObject locals "on"))
   mut _q_t11 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.seq (_q_env_get _q_ctx _q_scope _q_env "on") (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "scheduledNight" []))
+  if ui_js.truthy (ui_js.seq (ui_qml.env_get qmlContext scopeObject locals "on") (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "scheduledNight" []))
     _q_t11 = (ui_js.num 0.0)
   else
-    _q_t11 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "nextScheduleChange" [])
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "overrideUntil" _q_t11)
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "applyNightLight" [])
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "saveState" [])
+    _q_t11 = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "nextScheduleChange" [])
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "overrideUntil" _q_t11)
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "applyNightLight" [])
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "saveState" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_22 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "k" (ui_js.arg _q_args 0)
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "temperature" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "max" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "minTemperature"), (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "min" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "maxTemperature"), (ui_js.mul (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "round" [(ui_js.div (_q_env_get _q_ctx _q_scope _q_env "k") (ui_js.num 100.0))]) (ui_js.num 100.0))])]))
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "tempDebounce") "restart" [])
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "saveState" [])
+pub def handle_setTemperature_22 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "k" (ui_js.arg arguments 0)
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "temperature" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Math") "max" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "minTemperature"), (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Math") "min" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "maxTemperature"), (ui_js.mul (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Math") "round" [(ui_js.div (ui_qml.env_get qmlContext scopeObject locals "k") (ui_js.num 100.0))]) (ui_js.num 100.0))])]))
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "tempDebounce") "restart" [])
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "saveState" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_23 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "a" (ui_js.arr [])
-  ui_js.obj_put _q_env "i" (ui_js.num 0.0)
+pub def handle_collect_23 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "a" (ui_js.arr [])
+  ui_js.obj_put locals "i" (ui_js.num 0.0)
   mut _q_t12 = true
   while true
     if not _q_t12
-      _q_t13 = ui_js.num (ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "i"))
+      _q_t13 = ui_js.num (ui_js.to_num (ui_qml.env_get qmlContext scopeObject locals "i"))
       _q_t14 = ui_js.add _q_t13 (ui_js.num 1.0)
-      _ = _q_env_set _q_ctx _q_scope _q_env "i" _q_t14
+      _ = ui_qml.env_set qmlContext scopeObject locals "i" _q_t14
       _ = _q_t13
     _q_t12 = false
-    if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ddcInst") "count")))
+    if not (ui_js.truthy (ui_js.lt (ui_qml.env_get qmlContext scopeObject locals "i") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "ddcInst") "count")))
       break
-    if ui_js.truthy (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "ddcInst") "objectAt" [(_q_env_get _q_ctx _q_scope _q_env "i")])
-      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "a") "push" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "ddcInst") "objectAt" [(_q_env_get _q_ctx _q_scope _q_env "i")])])
-  ui_js.obj_put _q_env "i" (ui_js.num 0.0)
+    if ui_js.truthy (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "ddcInst") "objectAt" [(ui_qml.env_get qmlContext scopeObject locals "i")])
+      _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "a") "push" [(ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "ddcInst") "objectAt" [(ui_qml.env_get qmlContext scopeObject locals "i")])])
+  ui_js.obj_put locals "i" (ui_js.num 0.0)
   mut _q_t15 = true
   while true
     if not _q_t15
-      _q_t16 = ui_js.num (ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "i"))
+      _q_t16 = ui_js.num (ui_js.to_num (ui_qml.env_get qmlContext scopeObject locals "i"))
       _q_t17 = ui_js.add _q_t16 (ui_js.num 1.0)
-      _ = _q_env_set _q_ctx _q_scope _q_env "i" _q_t17
+      _ = ui_qml.env_set qmlContext scopeObject locals "i" _q_t17
       _ = _q_t16
     _q_t15 = false
-    if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "blInst") "count")))
+    if not (ui_js.truthy (ui_js.lt (ui_qml.env_get qmlContext scopeObject locals "i") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "blInst") "count")))
       break
-    if ui_js.truthy (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "blInst") "objectAt" [(_q_env_get _q_ctx _q_scope _q_env "i")])
-      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "a") "push" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "blInst") "objectAt" [(_q_env_get _q_ctx _q_scope _q_env "i")])])
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "displays" (_q_env_get _q_ctx _q_scope _q_env "a"))
+    if ui_js.truthy (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "blInst") "objectAt" [(ui_qml.env_get qmlContext scopeObject locals "i")])
+      _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "a") "push" [(ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "blInst") "objectAt" [(ui_qml.env_get qmlContext scopeObject locals "i")])])
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "displays" (ui_qml.env_get qmlContext scopeObject locals "a"))
   ui_js.Val.Undef
 
-pub def _q_hdl_24 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  if ui_js.truthy (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "scheduleOn"))
+pub def handle_scheduledNight_24 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  if ui_js.truthy (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "scheduleOn"))
     return (ui_js.bool false)
-  ui_js.obj_put _q_env "h" (ui_js.call_method (ui_js.construct (_q_env_get _q_ctx _q_scope _q_env "Date") []) "getHours" [])
+  ui_js.obj_put locals "h" (ui_js.call_method (ui_js.construct (ui_qml.env_get qmlContext scopeObject locals "Date") []) "getHours" [])
   mut _q_t18 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.le (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightStartHour") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightEndHour"))
-    mut _q_t19 = (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "h") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightStartHour"))
+  if ui_js.truthy (ui_js.le (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightStartHour") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightEndHour"))
+    mut _q_t19 = (ui_js.ge (ui_qml.env_get qmlContext scopeObject locals "h") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightStartHour"))
     if ui_js.truthy _q_t19
-      _q_t19 = (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "h") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightEndHour"))
+      _q_t19 = (ui_js.lt (ui_qml.env_get qmlContext scopeObject locals "h") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightEndHour"))
     _q_t18 = _q_t19
   else
-    mut _q_t20 = (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "h") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightStartHour"))
+    mut _q_t20 = (ui_js.ge (ui_qml.env_get qmlContext scopeObject locals "h") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightStartHour"))
     if not (ui_js.truthy _q_t20)
-      _q_t20 = (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "h") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightEndHour"))
+      _q_t20 = (ui_js.lt (ui_qml.env_get qmlContext scopeObject locals "h") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightEndHour"))
     _q_t18 = _q_t20
   return _q_t18
   ui_js.Val.Undef
 
-pub def _q_hdl_25 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "d" (ui_js.construct (_q_env_get _q_ctx _q_scope _q_env "Date") [])
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "d") "setMinutes" [(ui_js.num 0.0), (ui_js.num 0.0), (ui_js.num 0.0)])
+pub def handle_nextScheduleChange_25 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "d" (ui_js.construct (ui_qml.env_get qmlContext scopeObject locals "Date") [])
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "d") "setMinutes" [(ui_js.num 0.0), (ui_js.num 0.0), (ui_js.num 0.0)])
   mut _q_t21 = true
   while true
     if not _q_t21
-      mut _q_t22 = (ui_js.sne (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "d") "getHours" []) (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightEndHour"))
+      mut _q_t22 = (ui_js.sne (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "d") "getHours" []) (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightEndHour"))
       if ui_js.truthy _q_t22
-        mut _q_t23 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "scheduleOn")
+        mut _q_t23 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "scheduleOn")
         if ui_js.truthy _q_t23
-          _q_t23 = (ui_js.seq (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "d") "getHours" []) (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightStartHour"))
+          _q_t23 = (ui_js.seq (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "d") "getHours" []) (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightStartHour"))
         _q_t22 = (ui_js.lnot _q_t23)
       if not (ui_js.truthy _q_t22)
         break
     _q_t21 = false
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "d") "setHours" [(ui_js.add (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "d") "getHours" []) (ui_js.num 1.0))])
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "d") "getTime" [])
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "d") "setHours" [(ui_js.add (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "d") "getHours" []) (ui_js.num 1.0))])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "d") "getTime" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_26 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  if ui_js.truthy (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "stateRead"))
+pub def handle_followSchedule_26 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  if ui_js.truthy (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "stateRead"))
     return ui_js.Val.Undef
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "overrideUntil" (ui_js.num 0.0))
-  ui_js.obj_put _q_env "now" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "scheduledNight" [])
-  if ui_js.truthy (ui_js.sne (_q_env_get _q_ctx _q_scope _q_env "now") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightLight"))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "nightLight" (_q_env_get _q_ctx _q_scope _q_env "now"))
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "applyNightLight" [])
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "saveState" [])
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "overrideUntil" (ui_js.num 0.0))
+  ui_js.obj_put locals "now" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "scheduledNight" [])
+  if ui_js.truthy (ui_js.sne (ui_qml.env_get qmlContext scopeObject locals "now") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightLight"))
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "nightLight" (ui_qml.env_get qmlContext scopeObject locals "now"))
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "applyNightLight" [])
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "saveState" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_27 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  if ui_js.truthy (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Compositor") "isArbor"))
+pub def handle_applyNightLight_27 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  if ui_js.truthy (ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Compositor") "isArbor"))
     return ui_js.Val.Undef
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "gammastep") "running" (ui_js.bool false))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "gammastep") "command" (ui_js.arr [(ui_js.str "hearth-gamma"), (_q_env_call _q_ctx _q_scope _q_env "String" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "temperature")])]))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "gammastep") "running" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightLight"))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "gammastep") "running" (ui_js.bool false))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "gammastep") "command" (ui_js.arr [(ui_js.str "hearth-gamma"), (ui_qml.env_call qmlContext scopeObject locals "String" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "temperature")])]))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "gammastep") "running" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightLight"))
   ui_js.Val.Undef
 
-pub def _q_hdl_28 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "stateRead")
+pub def handle_stateReady_28 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "stateRead")
     return ui_js.Val.Undef
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "stateRead" (ui_js.bool true))
-  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Compositor") "isArbor")
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "applyNightLight" [])
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "stateRead" (ui_js.bool true))
+  if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Compositor") "isArbor")
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "applyNightLight" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_29 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
+pub def handle_saveState_29 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
   _q_t24 = ui_js.new_obj
-  ui_js.obj_put _q_t24 "temperature" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "temperature")
-  ui_js.obj_put _q_env "s" (ui_js.Val.Obj _q_t24)
-  if ui_js.truthy (ui_js.gt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "overrideUntil") (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Date") "now" []))
+  ui_js.obj_put _q_t24 "temperature" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "temperature")
+  ui_js.obj_put locals "s" (ui_js.Val.Obj _q_t24)
+  if ui_js.truthy (ui_js.gt (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "overrideUntil") (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Date") "now" []))
     _q_t25 = ui_js.new_obj
-    ui_js.obj_put _q_t25 "on" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightLight")
-    ui_js.obj_put _q_t25 "until" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "overrideUntil")
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "s") "override" (ui_js.Val.Obj _q_t25))
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "state") "setText" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "stringify" [(_q_env_get _q_ctx _q_scope _q_env "s"), ui_js.Val.Null, (ui_js.num 2.0)])])
+    ui_js.obj_put _q_t25 "on" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightLight")
+    ui_js.obj_put _q_t25 "until" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "overrideUntil")
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "s") "override" (ui_js.Val.Obj _q_t25))
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "state") "setText" [(ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "stringify" [(ui_qml.env_get qmlContext scopeObject locals "s"), ui_js.Val.Null, (ui_js.num 2.0)])])
   ui_js.Val.Undef
 
-pub def _q_hdl_30 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "step" [(ui_js.num 5.0), (ui_js.bool true)])
+pub def handle_up_30 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "step" [(ui_js.num 5.0), (ui_js.bool true)])
   ui_js.Val.Undef
 
-pub def _q_hdl_31 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "step" [(ui_js.neg (ui_js.num 5.0)), (ui_js.bool true)])
+pub def handle_down_31 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "step" [(ui_js.neg (ui_js.num 5.0)), (ui_js.bool true)])
   ui_js.Val.Undef
 
-pub def _q_hdl_32 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "percent" (ui_js.arg _q_args 0)
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "setAll" [(_q_env_get _q_ctx _q_scope _q_env "percent"), (ui_js.bool true)])
+pub def handle_set_32 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "percent" (ui_js.arg arguments 0)
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "setAll" [(ui_qml.env_get qmlContext scopeObject locals "percent"), (ui_js.bool true)])
   ui_js.Val.Undef
 
-pub def _q_fn_34 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  ui_js.obj_put _q_env "d" (ui_js.arg _q_args 0)
-  (ui_js.str ((ui_js.to_str (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "d") "name")) + ": " + (ui_js.to_str (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "d") "value")) + "%"))
+pub def _q_fn_34 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  ui_js.obj_put locals "d" (ui_js.arg arguments 0)
+  (ui_js.str ((ui_js.to_str (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "d") "name")) + ": " + (ui_js.to_str (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "d") "value")) + "%"))
 
-pub def _q_hdl_33 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  return (ui_js.call_method (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "displays") "map" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_34 _q_ctx _q_scope _q_env _q_call.args))]) "join" [(ui_js.str "\n")])
+pub def handle_get_33 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  return (ui_js.call_method (ui_js.call_method (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "displays") "map" [(ui_js.fun "" (fn (invocation:ui_js.Call) -> ui_js.Val = _q_fn_34 qmlContext scopeObject locals invocation.args))]) "join" [(ui_js.str "\n")])
   ui_js.Val.Undef
 
-pub def _q_hdl_35 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "refresh" [])
+pub def handle_refresh_35 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "refresh" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_36 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "setNightLight" [(ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightLight"))])
+pub def handle_toggleNightLight_36 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "setNightLight" [(ui_js.lnot (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightLight"))])
   ui_js.Val.Undef
 
-pub def _q_hdl_37 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "setNightLight" [(ui_js.bool true)])
+pub def handle_nightLightOn_37 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "setNightLight" [(ui_js.bool true)])
   ui_js.Val.Undef
 
-pub def _q_hdl_38 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "setNightLight" [(ui_js.bool false)])
+pub def handle_nightLightOff_38 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "setNightLight" [(ui_js.bool false)])
   ui_js.Val.Undef
 
-pub def _q_hdl_39 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "kelvin" (ui_js.arg _q_args 0)
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "setTemperature" [(_q_env_get _q_ctx _q_scope _q_env "kelvin")])
+pub def handle_setTemperature_39 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "kelvin" (ui_js.arg arguments 0)
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "setTemperature" [(ui_qml.env_get qmlContext scopeObject locals "kelvin")])
   ui_js.Val.Undef
 
-pub def _q_bind_41 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "bus")
+pub def bind_bus_41 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "modelData") "bus")
 
-pub def _q_bind_42 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  mut _q_t26 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "connector")
+pub def bind_name_42 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  mut _q_t26 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "modelData") "connector")
   if not (ui_js.truthy _q_t26)
-    _q_t26 = (ui_js.add (ui_js.str "i2c-") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "bus"))
+    _q_t26 = (ui_js.add (ui_js.str "i2c-") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "modelData") "bus"))
   _q_t26
 
-pub def _q_bind_43 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "model")
+pub def bind_model_43 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "modelData") "model")
 
-pub def _q_comp_40 _q_req:ui_core.BuildReq -> i64
-  _q_ctx = ui_core.ctx_new _q_req.ctx
-  _q_o15 = ui_core.create "Brightness__Device" _q_ctx _q_req.parent
-  ui_core.set_ctx_root _q_ctx _q_o15
-  _ = ui_core.declare _q_o15 "modelData" "var" (ui_js.Val.Undef)
+pub def _q_comp_40 buildRequest:ui_core.BuildReq -> i64
+  qmlContext = ui_core.ctx_new buildRequest.ctx
+  item_Brightness__Device_15 = ui_core.create "Brightness__Device" qmlContext buildRequest.parent
+  ui_core.set_ctx_root qmlContext item_Brightness__Device_15
+  _ = ui_core.declare item_Brightness__Device_15 "modelData" "var" (ui_js.Val.Undef)
   ui_core.defer_bindings_begin
-  ui_core.set_value _q_o15 "kind" (ui_js.str "ddc")
-  ui_core.bind _q_o15 "bus" (fn () -> ui_js.Val = _q_bind_41 _q_ctx _q_o15)
-  ui_core.bind _q_o15 "name" (fn () -> ui_js.Val = _q_bind_42 _q_ctx _q_o15)
-  ui_core.bind _q_o15 "model" (fn () -> ui_js.Val = _q_bind_43 _q_ctx _q_o15)
+  ui_core.set_value item_Brightness__Device_15 "kind" (ui_js.str "ddc")
+  ui_core.bind item_Brightness__Device_15 "bus" (fn () -> ui_js.Val = bind_bus_41 qmlContext item_Brightness__Device_15)
+  ui_core.bind item_Brightness__Device_15 "name" (fn () -> ui_js.Val = bind_name_42 qmlContext item_Brightness__Device_15)
+  ui_core.bind item_Brightness__Device_15 "model" (fn () -> ui_js.Val = bind_model_43 qmlContext item_Brightness__Device_15)
   ui_core.defer_bindings_end
-  _q_o15
+  item_Brightness__Device_15
 
-pub def _q_bind_45 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "device")
+pub def bind_device_45 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "modelData") "device")
 
-pub def _q_bind_46 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "device")
+pub def bind_name_46 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "modelData") "device")
 
-pub def _q_comp_44 _q_req:ui_core.BuildReq -> i64
-  _q_ctx = ui_core.ctx_new _q_req.ctx
-  _q_o18 = ui_core.create "Brightness__Device" _q_ctx _q_req.parent
-  ui_core.set_ctx_root _q_ctx _q_o18
-  _ = ui_core.declare _q_o18 "modelData" "var" (ui_js.Val.Undef)
+pub def _q_comp_44 buildRequest:ui_core.BuildReq -> i64
+  qmlContext = ui_core.ctx_new buildRequest.ctx
+  item_Brightness__Device_18 = ui_core.create "Brightness__Device" qmlContext buildRequest.parent
+  ui_core.set_ctx_root qmlContext item_Brightness__Device_18
+  _ = ui_core.declare item_Brightness__Device_18 "modelData" "var" (ui_js.Val.Undef)
   ui_core.defer_bindings_begin
-  ui_core.set_value _q_o18 "kind" (ui_js.str "backlight")
-  ui_core.bind _q_o18 "device" (fn () -> ui_js.Val = _q_bind_45 _q_ctx _q_o18)
-  ui_core.bind _q_o18 "name" (fn () -> ui_js.Val = _q_bind_46 _q_ctx _q_o18)
-  ui_core.set_value _q_o18 "model" (ui_js.str "Built-in display")
+  ui_core.set_value item_Brightness__Device_18 "kind" (ui_js.str "backlight")
+  ui_core.bind item_Brightness__Device_18 "device" (fn () -> ui_js.Val = bind_device_45 qmlContext item_Brightness__Device_18)
+  ui_core.bind item_Brightness__Device_18 "name" (fn () -> ui_js.Val = bind_name_46 qmlContext item_Brightness__Device_18)
+  ui_core.set_value item_Brightness__Device_18 "model" (ui_js.str "Built-in display")
   ui_core.defer_bindings_end
-  _q_o18
+  item_Brightness__Device_18
 
-pub def _q_bind_47 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_displays_47 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   (ui_js.arr [])
 
-pub def _q_bind_48 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.gt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "displays") "length") (ui_js.num 0.0))
+pub def bind_available_48 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.gt (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "displays") "length") (ui_js.num 0.0))
 
-pub def _q_bind_49 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_percent_49 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   mut _q_t27 = ui_js.Val.Undef
-  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "available")
-    _q_t27 = (ui_js.get (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "displays") (ui_js.num 0.0)) "value")
+  if ui_js.truthy (ui_qml.env_get qmlContext scopeObject locals "available")
+    _q_t27 = (ui_js.get (ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "displays") (ui_js.num 0.0)) "value")
   else
     _q_t27 = (ui_js.num 0.0)
   _q_t27
 
-pub def _q_bind_50 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  mut _q_t28 = (_q_env_get _q_ctx _q_scope _q_env "available")
+pub def bind_known_50 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  mut _q_t28 = (ui_qml.env_get qmlContext scopeObject locals "available")
   if ui_js.truthy _q_t28
-    _q_t28 = (ui_js.lnot (ui_js.lnot (ui_js.get (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "displays") (ui_js.num 0.0)) "ready")))
+    _q_t28 = (ui_js.lnot (ui_js.lnot (ui_js.get (ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "displays") (ui_js.num 0.0)) "ready")))
   _q_t28
 
-pub def _q_bind_51 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.seq (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Quickshell") "env" [(ui_js.str "HEARTH_BRIGHTNESS_DRYRUN")]) (ui_js.str "1"))
+pub def bind_dryRun_51 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.seq (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Quickshell") "env" [(ui_js.str "HEARTH_BRIGHTNESS_DRYRUN")]) (ui_js.str "1"))
 
-pub def _q_bind_52 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_env_call _q_ctx _q_scope _q_env "scheduledNight" [])
+pub def bind_nightLight_52 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_qml.env_call qmlContext scopeObject locals "scheduledNight" [])
 
-pub def _q_bind_53 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_ddcInfo_53 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   (ui_js.arr [])
 
-pub def _q_bind_54 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_backlightInfo_54 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   (ui_js.arr [])
 
-pub def _q_bind_55 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  mut _q_t30 = (ui_js.sne (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Quickshell") "env" [(ui_js.str "HEARTH_NO_DDC")]) (ui_js.str "1"))
+pub def bind_ddcEnabled_55 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  mut _q_t30 = (ui_js.sne (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Quickshell") "env" [(ui_js.str "HEARTH_NO_DDC")]) (ui_js.str "1"))
   if ui_js.truthy _q_t30
-    _q_t30 = (ui_js.sne (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Quickshell") "env" [(ui_js.str "ARBOR_BACKEND")]) (ui_js.str "headless"))
+    _q_t30 = (ui_js.sne (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Quickshell") "env" [(ui_js.str "ARBOR_BACKEND")]) (ui_js.str "headless"))
   mut _q_t29 = _q_t30
   if ui_js.truthy _q_t29
-    _q_t29 = (ui_js.sne (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Quickshell") "env" [(ui_js.str "HEARTH_SESSION_DRYRUN")]) (ui_js.str "1"))
+    _q_t29 = (ui_js.sne (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Quickshell") "env" [(ui_js.str "HEARTH_SESSION_DRYRUN")]) (ui_js.str "1"))
   _q_t29
 
-pub def _q_bind_56 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  mut _q_t31 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Settings") "nightShift")
+pub def bind_cfg_56 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  mut _q_t31 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Settings") "nightShift")
   if not (ui_js.truthy _q_t31)
     _q_t32 = ui_js.new_obj
     _q_t31 = (ui_js.Val.Obj _q_t32)
   _q_t31
 
-pub def _q_bind_57 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "cfg") "schedule") (ui_js.str "custom"))
+pub def bind_scheduleOn_57 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "cfg") "schedule") (ui_js.str "custom"))
 
-pub def _q_bind_58 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_nightStartHour_58 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   mut _q_t33 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "cfg") "from") ui_js.Val.Undef)
-    _q_t33 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "cfg") "from")
+  if ui_js.truthy (ui_js.sne (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "cfg") "from") ui_js.Val.Undef)
+    _q_t33 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "cfg") "from")
   else
     _q_t33 = (ui_js.num 19.0)
   _q_t33
 
-pub def _q_bind_59 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_nightEndHour_59 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   mut _q_t34 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "cfg") "to") ui_js.Val.Undef)
-    _q_t34 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "cfg") "to")
+  if ui_js.truthy (ui_js.sne (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "cfg") "to") ui_js.Val.Undef)
+    _q_t34 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "cfg") "to")
   else
     _q_t34 = (ui_js.num 7.0)
   _q_t34
 
-pub def _q_hdl_60 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (_q_env_call _q_ctx _q_scope _q_env "followSchedule" [])
+pub def handle_scheduleOnChanged_60 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_qml.env_call qmlContext scopeObject locals "followSchedule" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_61 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (_q_env_call _q_ctx _q_scope _q_env "followSchedule" [])
+pub def handle_nightStartHourChanged_61 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_qml.env_call qmlContext scopeObject locals "followSchedule" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_62 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (_q_env_call _q_ctx _q_scope _q_env "followSchedule" [])
+pub def handle_nightEndHourChanged_62 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_qml.env_call qmlContext scopeObject locals "followSchedule" [])
   ui_js.Val.Undef
 
-pub def _q_bind_63 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_command_63 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   (ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "ddc-detect")])
 
-pub def _q_bind_64 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "ddcEnabled")
+pub def bind_running_64 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "ddcEnabled")
 
-pub def _q_fn_67 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  ui_js.obj_put _q_env "d" (ui_js.arg _q_args 0)
-  (ui_js.ge (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "d") "bus") (ui_js.num 0.0))
+pub def _q_fn_67 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  ui_js.obj_put locals "d" (ui_js.arg arguments 0)
+  (ui_js.ge (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "d") "bus") (ui_js.num 0.0))
 
-pub def _q_try_66 _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] -> ui_js.Val
-  _ = (_q_env_set _q_ctx _q_scope _q_env "out" (ui_js.call_method (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "parse" [(_q_env_get _q_ctx _q_scope _q_env "text")]) "filter" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_67 _q_ctx _q_scope _q_env _q_call.args))]))
-  ui_js.obj_put _q_env "@try_ft" (ui_js.bool true)
+pub def _q_try_66 qmlContext:i64 scopeObject:i64 locals:Arc[ui_js.JsObj] -> ui_js.Val
+  _ = (ui_qml.env_set qmlContext scopeObject locals "out" (ui_js.call_method (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "parse" [(ui_qml.env_get qmlContext scopeObject locals "text")]) "filter" [(ui_js.fun "" (fn (invocation:ui_js.Call) -> ui_js.Val = _q_fn_67 qmlContext scopeObject locals invocation.args))]))
+  ui_js.obj_put locals "@try_ft" (ui_js.bool true)
   ui_js.Val.Undef
 
-pub def _q_hdl_65 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "out" (ui_js.arr [])
-  ui_js.obj_put _q_env "@try_ft" (ui_js.bool false)
-  _q_t35 = _q_try_66 _q_ctx _q_scope _q_env
+pub def handle_streamFinished_65 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "out" (ui_js.arr [])
+  ui_js.obj_put locals "@try_ft" (ui_js.bool false)
+  _q_t35 = _q_try_66 qmlContext scopeObject locals
   mut _q_t36 = false
   if ui_js.throwing
     _q_t37 = ui_js.catch_value
-    ui_js.obj_put _q_env "e" _q_t37
-  elif not (ui_js.truthy (ui_js.obj_get _q_env "@try_ft"))
+    ui_js.obj_put locals "e" _q_t37
+  elif not (ui_js.truthy (ui_js.obj_get locals "@try_ft"))
     _q_t36 = true
   if _q_t36
     return _q_t35
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "ddcInfo" (_q_env_get _q_ctx _q_scope _q_env "out"))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "ddcInfo" (ui_qml.env_get qmlContext scopeObject locals "out"))
   ui_js.Val.Undef
 
-pub def _q_bind_68 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_command_68 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   (ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "ls"), (ui_js.str "/sys/class/backlight")])
 
-pub def _q_fn_70 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  ui_js.obj_put _q_env "s" (ui_js.arg _q_args 0)
-  (_q_env_get _q_ctx _q_scope _q_env "s")
+pub def _q_fn_70 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  ui_js.obj_put locals "s" (ui_js.arg arguments 0)
+  (ui_qml.env_get qmlContext scopeObject locals "s")
 
-pub def _q_fn_71 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  ui_js.obj_put _q_env "s" (ui_js.arg _q_args 0)
+pub def _q_fn_71 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  ui_js.obj_put locals "s" (ui_js.arg arguments 0)
   _q_t38 = ui_js.new_obj
-  ui_js.obj_put _q_t38 "device" (_q_env_get _q_ctx _q_scope _q_env "s")
+  ui_js.obj_put _q_t38 "device" (ui_qml.env_get qmlContext scopeObject locals "s")
   (ui_js.Val.Obj _q_t38)
 
-pub def _q_hdl_69 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "backlightInfo" (ui_js.call_method (ui_js.call_method (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "text") "split" [(ui_js.str "\n")]) "filter" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_70 _q_ctx _q_scope _q_env _q_call.args))]) "map" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_71 _q_ctx _q_scope _q_env _q_call.args))]))
+pub def handle_streamFinished_69 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "backlightInfo" (ui_js.call_method (ui_js.call_method (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "text") "split" [(ui_js.str "\n")]) "filter" [(ui_js.fun "" (fn (invocation:ui_js.Call) -> ui_js.Val = _q_fn_70 qmlContext scopeObject locals invocation.args))]) "map" [(ui_js.fun "" (fn (invocation:ui_js.Call) -> ui_js.Val = _q_fn_71 qmlContext scopeObject locals invocation.args))]))
   ui_js.Val.Undef
 
-pub def _q_bind_72 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "ddcInfo")
+pub def bind_model_72 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "ddcInfo")
 
-pub def _q_hdl_73 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "collect" [])
+pub def handle_objectAdded_73 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "collect" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_74 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "collect" [])
+pub def handle_objectRemoved_74 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "collect" [])
   ui_js.Val.Undef
 
-pub def _q_bind_75 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "backlightInfo")
+pub def bind_model_75 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "backlightInfo")
 
-pub def _q_hdl_76 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "collect" [])
+pub def handle_objectAdded_76 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "collect" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_77 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "collect" [])
+pub def handle_objectRemoved_77 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "collect" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_78 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightLight")
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "applyNightLight" [])
+pub def handle_triggered_78 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightLight")
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "applyNightLight" [])
   ui_js.Val.Undef
 
-pub def _q_bind_79 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "scheduledNight" [])
+pub def bind_last_79 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "scheduledNight" [])
 
-pub def _q_hdl_80 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  mut _q_t39 = (ui_js.gt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "overrideUntil") (ui_js.num 0.0))
+pub def handle_triggered_80 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  mut _q_t39 = (ui_js.gt (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "overrideUntil") (ui_js.num 0.0))
   if ui_js.truthy _q_t39
-    _q_t39 = (ui_js.ge (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Date") "now" []) (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "overrideUntil"))
+    _q_t39 = (ui_js.ge (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Date") "now" []) (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "overrideUntil"))
   if ui_js.truthy _q_t39
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "overrideUntil" (ui_js.num 0.0))
-    ui_js.obj_put _q_env "s" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "scheduledNight" [])
-    if ui_js.truthy (ui_js.sne (_q_env_get _q_ctx _q_scope _q_env "s") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "nightLight"))
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "nightLight" (_q_env_get _q_ctx _q_scope _q_env "s"))
-      if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Compositor") "isArbor")
-        _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "applyNightLight" [])
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "saveState" [])
-  ui_js.obj_put _q_env "now" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "scheduledNight" [])
-  if ui_js.truthy (ui_js.sne (_q_env_get _q_ctx _q_scope _q_env "now") (_q_env_get _q_ctx _q_scope _q_env "last"))
-    _ = (_q_env_set _q_ctx _q_scope _q_env "last" (_q_env_get _q_ctx _q_scope _q_env "now"))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "overrideUntil" (ui_js.num 0.0))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "nightLight" (_q_env_get _q_ctx _q_scope _q_env "now"))
-    if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Compositor") "isArbor")
-      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "applyNightLight" [])
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "saveState" [])
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "overrideUntil" (ui_js.num 0.0))
+    ui_js.obj_put locals "s" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "scheduledNight" [])
+    if ui_js.truthy (ui_js.sne (ui_qml.env_get qmlContext scopeObject locals "s") (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "nightLight"))
+      _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "nightLight" (ui_qml.env_get qmlContext scopeObject locals "s"))
+      if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Compositor") "isArbor")
+        _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "applyNightLight" [])
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "saveState" [])
+  ui_js.obj_put locals "now" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "scheduledNight" [])
+  if ui_js.truthy (ui_js.sne (ui_qml.env_get qmlContext scopeObject locals "now") (ui_qml.env_get qmlContext scopeObject locals "last"))
+    _ = (ui_qml.env_set qmlContext scopeObject locals "last" (ui_qml.env_get qmlContext scopeObject locals "now"))
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "overrideUntil" (ui_js.num 0.0))
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "nightLight" (ui_qml.env_get qmlContext scopeObject locals "now"))
+    if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "Compositor") "isArbor")
+      _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "applyNightLight" [])
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "saveState" [])
   ui_js.Val.Undef
 
-pub def _q_bind_81 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Quickshell") "statePath" [(ui_js.str "brightness.json")])
+pub def bind_path_81 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Quickshell") "statePath" [(ui_js.str "brightness.json")])
 
-pub def _q_try_83 _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] -> ui_js.Val
-  ui_js.obj_put _q_env "s" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "parse" [(_q_env_call _q_ctx _q_scope _q_env "text" [])])
-  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "s") "temperature")
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "temperature" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "s") "temperature"))
-  mut _q_t40 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "s") "override")
+pub def _q_try_83 qmlContext:i64 scopeObject:i64 locals:Arc[ui_js.JsObj] -> ui_js.Val
+  ui_js.obj_put locals "s" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "parse" [(ui_qml.env_call qmlContext scopeObject locals "text" [])])
+  if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "s") "temperature")
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "temperature" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "s") "temperature"))
+  mut _q_t40 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "s") "override")
   if ui_js.truthy _q_t40
-    _q_t40 = (ui_js.gt (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "s") "override") "until") (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Date") "now" []))
+    _q_t40 = (ui_js.gt (ui_js.get (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "s") "override") "until") (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Date") "now" []))
   if ui_js.truthy _q_t40
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "overrideUntil" (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "s") "override") "until"))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "nightLight" (ui_js.lnot (ui_js.lnot (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "s") "override") "on"))))
-  ui_js.obj_put _q_env "@try_ft" (ui_js.bool true)
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "overrideUntil" (ui_js.get (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "s") "override") "until"))
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "nightLight" (ui_js.lnot (ui_js.lnot (ui_js.get (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "s") "override") "on"))))
+  ui_js.obj_put locals "@try_ft" (ui_js.bool true)
   ui_js.Val.Undef
 
-pub def _q_hdl_82 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "@try_ft" (ui_js.bool false)
-  _q_t41 = _q_try_83 _q_ctx _q_scope _q_env
+pub def handle_loaded_82 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "@try_ft" (ui_js.bool false)
+  _q_t41 = _q_try_83 qmlContext scopeObject locals
   mut _q_t42 = false
   if ui_js.throwing
     _q_t43 = ui_js.catch_value
-    ui_js.obj_put _q_env "e" _q_t43
-  elif not (ui_js.truthy (ui_js.obj_get _q_env "@try_ft"))
+    ui_js.obj_put locals "e" _q_t43
+  elif not (ui_js.truthy (ui_js.obj_get locals "@try_ft"))
     _q_t42 = true
   if _q_t42
     return _q_t41
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "stateReady" [])
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "stateReady" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_84 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "stateReady" [])
+pub def handle_loadFailed_84 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "stateReady" [])
   ui_js.Val.Undef
 
-pub def build_Brightness _q_req:ui_core.BuildReq -> i64
-  _q_ctx = ui_core.ctx_new _q_req.ctx
-  _q_o0 = ui_core.begin_root "Brightness" "Singleton" _q_req
-  ui_core.set_ctx_root _q_ctx _q_o0
-  ui_core.set_id _q_ctx "root" _q_o0
-  ui_core.set_extra _q_ctx "Device" (ui_core.component "Brightness__Device" _q_ctx _q_comp_0)
-  _ = ui_core.declare _q_o0 "displays" "list" (ui_js.arr [])
-  _ = ui_core.declare_readonly _q_o0 "available" "bool" (ui_js.bool false)
-  _ = ui_core.declare_readonly _q_o0 "percent" "int" (ui_js.num 0.0)
-  _ = ui_core.declare_readonly _q_o0 "known" "bool" (ui_js.bool false)
-  _ = ui_core.declare_readonly _q_o0 "dryRun" "bool" (ui_js.bool false)
-  _ = ui_core.declare _q_o0 "nightLight" "bool" (ui_js.bool false)
-  _ = ui_core.declare _q_o0 "temperature" "int" (ui_js.num 0.0)
-  _ = ui_core.declare_readonly _q_o0 "minTemperature" "int" (ui_js.num 0.0)
-  _ = ui_core.declare_readonly _q_o0 "maxTemperature" "int" (ui_js.num 0.0)
-  _ = ui_core.declare _q_o0 "ddcInfo" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare _q_o0 "backlightInfo" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "ddcEnabled" "bool" (ui_js.bool false)
-  _ = ui_core.declare_readonly _q_o0 "cfg" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "scheduleOn" "bool" (ui_js.bool false)
-  _ = ui_core.declare_readonly _q_o0 "nightStartHour" "int" (ui_js.num 0.0)
-  _ = ui_core.declare_readonly _q_o0 "nightEndHour" "int" (ui_js.num 0.0)
-  _ = ui_core.declare _q_o0 "overrideUntil" "real" (ui_js.num 0.0)
-  _ = ui_core.declare _q_o0 "stateRead" "bool" (ui_js.bool false)
-  ui_core.declare_signal _q_o0 "osd" ["percent"]
-  ui_core.declare_method _q_o0 "set" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_17 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "setAll" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_18 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "step" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_19 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "refresh" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_20 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "setNightLight" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_21 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "setTemperature" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_22 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "collect" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_23 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "scheduledNight" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_24 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "nextScheduleChange" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_25 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "followSchedule" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_26 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "applyNightLight" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_27 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "stateReady" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_28 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "saveState" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_29 _q_ctx _q_o0 _q_call.args)
-  _q_o9 = ui_core.child "IpcHandler" _q_ctx _q_o0
-  ui_core.declare_method _q_o9 "up" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_30 _q_ctx _q_o9 _q_call.args)
-  ui_core.declare_method _q_o9 "down" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_31 _q_ctx _q_o9 _q_call.args)
-  ui_core.declare_method _q_o9 "set" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_32 _q_ctx _q_o9 _q_call.args)
-  ui_core.declare_method _q_o9 "get" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_33 _q_ctx _q_o9 _q_call.args)
-  ui_core.declare_method _q_o9 "refresh" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_35 _q_ctx _q_o9 _q_call.args)
-  ui_core.declare_method _q_o9 "toggleNightLight" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_36 _q_ctx _q_o9 _q_call.args)
-  ui_core.declare_method _q_o9 "nightLightOn" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_37 _q_ctx _q_o9 _q_call.args)
-  ui_core.declare_method _q_o9 "nightLightOff" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_38 _q_ctx _q_o9 _q_call.args)
-  ui_core.declare_method _q_o9 "setTemperature" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_39 _q_ctx _q_o9 _q_call.args)
-  _q_o10 = ui_core.child "Process" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "detect" _q_o10
-  _q_o11 = ui_core.child "StdioCollector" _q_ctx _q_o10
-  _q_o12 = ui_core.child "Process" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "listBacklights" _q_o12
-  _q_o13 = ui_core.child "StdioCollector" _q_ctx _q_o12
-  _q_o14 = ui_core.child "Instantiator" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "ddcInst" _q_o14
-  _q_o16 = ui_js.raw_ref (ui_core.component "Brightness__Device" _q_ctx _q_comp_40)
-  _q_o17 = ui_core.child "Instantiator" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "blInst" _q_o17
-  _q_o19 = ui_js.raw_ref (ui_core.component "Brightness__Device" _q_ctx _q_comp_44)
-  _q_o20 = ui_core.child "Process" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "gammastep" _q_o20
-  _q_o21 = ui_core.child "Timer" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "tempDebounce" _q_o21
-  _q_o22 = ui_core.child "Timer" _q_ctx _q_o0
-  _ = ui_core.declare _q_o22 "last" "bool" (ui_js.bool false)
-  _q_o23 = ui_core.child "FileView" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "state" _q_o23
+pub def build_Brightness buildRequest:ui_core.BuildReq -> i64
+  qmlContext = ui_core.ctx_new buildRequest.ctx
+  item_Brightness_0 = ui_core.begin_root "Brightness" "Singleton" buildRequest
+  ui_core.set_ctx_root qmlContext item_Brightness_0
+  ui_core.set_id qmlContext "root" item_Brightness_0
+  ui_core.set_extra qmlContext "Device" (ui_core.component "Brightness__Device" qmlContext _q_comp_0)
+  _ = ui_core.declare item_Brightness_0 "displays" "list" (ui_js.arr [])
+  _ = ui_core.declare_readonly item_Brightness_0 "available" "bool" (ui_js.bool false)
+  _ = ui_core.declare_readonly item_Brightness_0 "percent" "int" (ui_js.num 0.0)
+  _ = ui_core.declare_readonly item_Brightness_0 "known" "bool" (ui_js.bool false)
+  _ = ui_core.declare_readonly item_Brightness_0 "dryRun" "bool" (ui_js.bool false)
+  _ = ui_core.declare item_Brightness_0 "nightLight" "bool" (ui_js.bool false)
+  _ = ui_core.declare item_Brightness_0 "temperature" "int" (ui_js.num 0.0)
+  _ = ui_core.declare_readonly item_Brightness_0 "minTemperature" "int" (ui_js.num 0.0)
+  _ = ui_core.declare_readonly item_Brightness_0 "maxTemperature" "int" (ui_js.num 0.0)
+  _ = ui_core.declare item_Brightness_0 "ddcInfo" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare item_Brightness_0 "backlightInfo" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Brightness_0 "ddcEnabled" "bool" (ui_js.bool false)
+  _ = ui_core.declare_readonly item_Brightness_0 "cfg" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Brightness_0 "scheduleOn" "bool" (ui_js.bool false)
+  _ = ui_core.declare_readonly item_Brightness_0 "nightStartHour" "int" (ui_js.num 0.0)
+  _ = ui_core.declare_readonly item_Brightness_0 "nightEndHour" "int" (ui_js.num 0.0)
+  _ = ui_core.declare item_Brightness_0 "overrideUntil" "real" (ui_js.num 0.0)
+  _ = ui_core.declare item_Brightness_0 "stateRead" "bool" (ui_js.bool false)
+  ui_core.declare_signal item_Brightness_0 "osd" ["percent"]
+  ui_core.declare_method item_Brightness_0 "set" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_set_17 qmlContext item_Brightness_0 invocation.args)
+  ui_core.declare_method item_Brightness_0 "setAll" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_setAll_18 qmlContext item_Brightness_0 invocation.args)
+  ui_core.declare_method item_Brightness_0 "step" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_step_19 qmlContext item_Brightness_0 invocation.args)
+  ui_core.declare_method item_Brightness_0 "refresh" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_refresh_20 qmlContext item_Brightness_0 invocation.args)
+  ui_core.declare_method item_Brightness_0 "setNightLight" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_setNightLight_21 qmlContext item_Brightness_0 invocation.args)
+  ui_core.declare_method item_Brightness_0 "setTemperature" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_setTemperature_22 qmlContext item_Brightness_0 invocation.args)
+  ui_core.declare_method item_Brightness_0 "collect" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_collect_23 qmlContext item_Brightness_0 invocation.args)
+  ui_core.declare_method item_Brightness_0 "scheduledNight" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_scheduledNight_24 qmlContext item_Brightness_0 invocation.args)
+  ui_core.declare_method item_Brightness_0 "nextScheduleChange" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_nextScheduleChange_25 qmlContext item_Brightness_0 invocation.args)
+  ui_core.declare_method item_Brightness_0 "followSchedule" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_followSchedule_26 qmlContext item_Brightness_0 invocation.args)
+  ui_core.declare_method item_Brightness_0 "applyNightLight" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_applyNightLight_27 qmlContext item_Brightness_0 invocation.args)
+  ui_core.declare_method item_Brightness_0 "stateReady" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_stateReady_28 qmlContext item_Brightness_0 invocation.args)
+  ui_core.declare_method item_Brightness_0 "saveState" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_saveState_29 qmlContext item_Brightness_0 invocation.args)
+  item_IpcHandler_9 = ui_core.child "IpcHandler" qmlContext item_Brightness_0
+  ui_core.declare_method item_IpcHandler_9 "up" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_up_30 qmlContext item_IpcHandler_9 invocation.args)
+  ui_core.declare_method item_IpcHandler_9 "down" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_down_31 qmlContext item_IpcHandler_9 invocation.args)
+  ui_core.declare_method item_IpcHandler_9 "set" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_set_32 qmlContext item_IpcHandler_9 invocation.args)
+  ui_core.declare_method item_IpcHandler_9 "get" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_get_33 qmlContext item_IpcHandler_9 invocation.args)
+  ui_core.declare_method item_IpcHandler_9 "refresh" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_refresh_35 qmlContext item_IpcHandler_9 invocation.args)
+  ui_core.declare_method item_IpcHandler_9 "toggleNightLight" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_toggleNightLight_36 qmlContext item_IpcHandler_9 invocation.args)
+  ui_core.declare_method item_IpcHandler_9 "nightLightOn" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_nightLightOn_37 qmlContext item_IpcHandler_9 invocation.args)
+  ui_core.declare_method item_IpcHandler_9 "nightLightOff" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_nightLightOff_38 qmlContext item_IpcHandler_9 invocation.args)
+  ui_core.declare_method item_IpcHandler_9 "setTemperature" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_setTemperature_39 qmlContext item_IpcHandler_9 invocation.args)
+  item_Process_10 = ui_core.child "Process" qmlContext item_Brightness_0
+  ui_core.set_id qmlContext "detect" item_Process_10
+  item_StdioCollector_11 = ui_core.child "StdioCollector" qmlContext item_Process_10
+  item_Process_12 = ui_core.child "Process" qmlContext item_Brightness_0
+  ui_core.set_id qmlContext "listBacklights" item_Process_12
+  item_StdioCollector_13 = ui_core.child "StdioCollector" qmlContext item_Process_12
+  item_Instantiator_14 = ui_core.child "Instantiator" qmlContext item_Brightness_0
+  ui_core.set_id qmlContext "ddcInst" item_Instantiator_14
+  _q_o16 = ui_js.raw_ref (ui_core.component "Brightness__Device" qmlContext _q_comp_40)
+  item_Instantiator_17 = ui_core.child "Instantiator" qmlContext item_Brightness_0
+  ui_core.set_id qmlContext "blInst" item_Instantiator_17
+  _q_o19 = ui_js.raw_ref (ui_core.component "Brightness__Device" qmlContext _q_comp_44)
+  item_Process_20 = ui_core.child "Process" qmlContext item_Brightness_0
+  ui_core.set_id qmlContext "gammastep" item_Process_20
+  item_Timer_21 = ui_core.child "Timer" qmlContext item_Brightness_0
+  ui_core.set_id qmlContext "tempDebounce" item_Timer_21
+  item_Timer_22 = ui_core.child "Timer" qmlContext item_Brightness_0
+  _ = ui_core.declare item_Timer_22 "last" "bool" (ui_js.bool false)
+  item_FileView_23 = ui_core.child "FileView" qmlContext item_Brightness_0
+  ui_core.set_id qmlContext "state" item_FileView_23
   ui_core.defer_bindings_begin
-  ui_core.bind _q_o0 "displays" (fn () -> ui_js.Val = _q_bind_47 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "available" (fn () -> ui_js.Val = _q_bind_48 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "percent" (fn () -> ui_js.Val = _q_bind_49 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "known" (fn () -> ui_js.Val = _q_bind_50 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "dryRun" (fn () -> ui_js.Val = _q_bind_51 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "nightLight" (fn () -> ui_js.Val = _q_bind_52 _q_ctx _q_o0)
-  ui_core.set_value _q_o0 "temperature" (ui_js.num 4500.0)
-  ui_core.set_value _q_o0 "minTemperature" (ui_js.num 2500.0)
-  ui_core.set_value _q_o0 "maxTemperature" (ui_js.num 6500.0)
-  ui_core.bind _q_o0 "ddcInfo" (fn () -> ui_js.Val = _q_bind_53 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "backlightInfo" (fn () -> ui_js.Val = _q_bind_54 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "ddcEnabled" (fn () -> ui_js.Val = _q_bind_55 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "cfg" (fn () -> ui_js.Val = _q_bind_56 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "scheduleOn" (fn () -> ui_js.Val = _q_bind_57 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "nightStartHour" (fn () -> ui_js.Val = _q_bind_58 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "nightEndHour" (fn () -> ui_js.Val = _q_bind_59 _q_ctx _q_o0)
-  ui_core.set_value _q_o0 "overrideUntil" (ui_js.num 0.0)
-  ui_core.set_value _q_o0 "stateRead" (ui_js.bool false)
-  ui_core.on _q_o0 "scheduleOnChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_60 _q_ctx _q_o0 _q_args)
-  ui_core.on _q_o0 "nightStartHourChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_61 _q_ctx _q_o0 _q_args)
-  ui_core.on _q_o0 "nightEndHourChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_62 _q_ctx _q_o0 _q_args)
-  ui_core.set_value _q_o9 "target" (ui_js.str "brightness")
-  ui_core.bind _q_o10 "command" (fn () -> ui_js.Val = _q_bind_63 _q_ctx _q_o10)
-  ui_core.bind _q_o10 "running" (fn () -> ui_js.Val = _q_bind_64 _q_ctx _q_o10)
-  ui_core.set_value _q_o10 "stdout" (ui_js.ref _q_o11)
-  ui_core.on _q_o11 "streamFinished" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_65 _q_ctx _q_o11 _q_args)
-  ui_core.bind _q_o12 "command" (fn () -> ui_js.Val = _q_bind_68 _q_ctx _q_o12)
-  ui_core.set_value _q_o12 "running" (ui_js.bool true)
-  ui_core.set_value _q_o12 "stdout" (ui_js.ref _q_o13)
-  ui_core.on _q_o13 "streamFinished" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_69 _q_ctx _q_o13 _q_args)
-  ui_core.bind _q_o14 "model" (fn () -> ui_js.Val = _q_bind_72 _q_ctx _q_o14)
-  ui_core.set_value _q_o14 "delegate" (ui_js.ref _q_o16)
-  ui_core.on _q_o14 "objectAdded" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_73 _q_ctx _q_o14 _q_args)
-  ui_core.on _q_o14 "objectRemoved" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_74 _q_ctx _q_o14 _q_args)
-  ui_core.bind _q_o17 "model" (fn () -> ui_js.Val = _q_bind_75 _q_ctx _q_o17)
-  ui_core.set_value _q_o17 "delegate" (ui_js.ref _q_o19)
-  ui_core.on _q_o17 "objectAdded" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_76 _q_ctx _q_o17 _q_args)
-  ui_core.on _q_o17 "objectRemoved" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_77 _q_ctx _q_o17 _q_args)
-  ui_core.set_value _q_o21 "interval" (ui_js.num 150.0)
-  ui_core.on _q_o21 "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_78 _q_ctx _q_o21 _q_args)
-  ui_core.bind _q_o22 "last" (fn () -> ui_js.Val = _q_bind_79 _q_ctx _q_o22)
-  ui_core.set_value _q_o22 "interval" (ui_js.num 60000.0)
-  ui_core.set_value _q_o22 "running" (ui_js.bool true)
-  ui_core.set_value _q_o22 "repeat" (ui_js.bool true)
-  ui_core.on _q_o22 "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_80 _q_ctx _q_o22 _q_args)
-  ui_core.bind _q_o23 "path" (fn () -> ui_js.Val = _q_bind_81 _q_ctx _q_o23)
-  ui_core.set_value _q_o23 "printErrors" (ui_js.bool false)
-  ui_core.on _q_o23 "loaded" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_82 _q_ctx _q_o23 _q_args)
-  ui_core.on _q_o23 "loadFailed" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_84 _q_ctx _q_o23 _q_args)
+  ui_core.bind item_Brightness_0 "displays" (fn () -> ui_js.Val = bind_displays_47 qmlContext item_Brightness_0)
+  ui_core.bind item_Brightness_0 "available" (fn () -> ui_js.Val = bind_available_48 qmlContext item_Brightness_0)
+  ui_core.bind item_Brightness_0 "percent" (fn () -> ui_js.Val = bind_percent_49 qmlContext item_Brightness_0)
+  ui_core.bind item_Brightness_0 "known" (fn () -> ui_js.Val = bind_known_50 qmlContext item_Brightness_0)
+  ui_core.bind item_Brightness_0 "dryRun" (fn () -> ui_js.Val = bind_dryRun_51 qmlContext item_Brightness_0)
+  ui_core.bind item_Brightness_0 "nightLight" (fn () -> ui_js.Val = bind_nightLight_52 qmlContext item_Brightness_0)
+  ui_core.set_value item_Brightness_0 "temperature" (ui_js.num 4500.0)
+  ui_core.set_value item_Brightness_0 "minTemperature" (ui_js.num 2500.0)
+  ui_core.set_value item_Brightness_0 "maxTemperature" (ui_js.num 6500.0)
+  ui_core.bind item_Brightness_0 "ddcInfo" (fn () -> ui_js.Val = bind_ddcInfo_53 qmlContext item_Brightness_0)
+  ui_core.bind item_Brightness_0 "backlightInfo" (fn () -> ui_js.Val = bind_backlightInfo_54 qmlContext item_Brightness_0)
+  ui_core.bind item_Brightness_0 "ddcEnabled" (fn () -> ui_js.Val = bind_ddcEnabled_55 qmlContext item_Brightness_0)
+  ui_core.bind item_Brightness_0 "cfg" (fn () -> ui_js.Val = bind_cfg_56 qmlContext item_Brightness_0)
+  ui_core.bind item_Brightness_0 "scheduleOn" (fn () -> ui_js.Val = bind_scheduleOn_57 qmlContext item_Brightness_0)
+  ui_core.bind item_Brightness_0 "nightStartHour" (fn () -> ui_js.Val = bind_nightStartHour_58 qmlContext item_Brightness_0)
+  ui_core.bind item_Brightness_0 "nightEndHour" (fn () -> ui_js.Val = bind_nightEndHour_59 qmlContext item_Brightness_0)
+  ui_core.set_value item_Brightness_0 "overrideUntil" (ui_js.num 0.0)
+  ui_core.set_value item_Brightness_0 "stateRead" (ui_js.bool false)
+  ui_core.on item_Brightness_0 "scheduleOnChanged" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_scheduleOnChanged_60 qmlContext item_Brightness_0 arguments)
+  ui_core.on item_Brightness_0 "nightStartHourChanged" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_nightStartHourChanged_61 qmlContext item_Brightness_0 arguments)
+  ui_core.on item_Brightness_0 "nightEndHourChanged" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_nightEndHourChanged_62 qmlContext item_Brightness_0 arguments)
+  ui_core.set_value item_IpcHandler_9 "target" (ui_js.str "brightness")
+  ui_core.bind item_Process_10 "command" (fn () -> ui_js.Val = bind_command_63 qmlContext item_Process_10)
+  ui_core.bind item_Process_10 "running" (fn () -> ui_js.Val = bind_running_64 qmlContext item_Process_10)
+  ui_core.set_value item_Process_10 "stdout" (ui_js.ref item_StdioCollector_11)
+  ui_core.on item_StdioCollector_11 "streamFinished" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_streamFinished_65 qmlContext item_StdioCollector_11 arguments)
+  ui_core.bind item_Process_12 "command" (fn () -> ui_js.Val = bind_command_68 qmlContext item_Process_12)
+  ui_core.set_value item_Process_12 "running" (ui_js.bool true)
+  ui_core.set_value item_Process_12 "stdout" (ui_js.ref item_StdioCollector_13)
+  ui_core.on item_StdioCollector_13 "streamFinished" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_streamFinished_69 qmlContext item_StdioCollector_13 arguments)
+  ui_core.bind item_Instantiator_14 "model" (fn () -> ui_js.Val = bind_model_72 qmlContext item_Instantiator_14)
+  ui_core.set_value item_Instantiator_14 "delegate" (ui_js.ref _q_o16)
+  ui_core.on item_Instantiator_14 "objectAdded" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_objectAdded_73 qmlContext item_Instantiator_14 arguments)
+  ui_core.on item_Instantiator_14 "objectRemoved" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_objectRemoved_74 qmlContext item_Instantiator_14 arguments)
+  ui_core.bind item_Instantiator_17 "model" (fn () -> ui_js.Val = bind_model_75 qmlContext item_Instantiator_17)
+  ui_core.set_value item_Instantiator_17 "delegate" (ui_js.ref _q_o19)
+  ui_core.on item_Instantiator_17 "objectAdded" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_objectAdded_76 qmlContext item_Instantiator_17 arguments)
+  ui_core.on item_Instantiator_17 "objectRemoved" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_objectRemoved_77 qmlContext item_Instantiator_17 arguments)
+  ui_core.set_value item_Timer_21 "interval" (ui_js.num 150.0)
+  ui_core.on item_Timer_21 "triggered" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_triggered_78 qmlContext item_Timer_21 arguments)
+  ui_core.bind item_Timer_22 "last" (fn () -> ui_js.Val = bind_last_79 qmlContext item_Timer_22)
+  ui_core.set_value item_Timer_22 "interval" (ui_js.num 60000.0)
+  ui_core.set_value item_Timer_22 "running" (ui_js.bool true)
+  ui_core.set_value item_Timer_22 "repeat" (ui_js.bool true)
+  ui_core.on item_Timer_22 "triggered" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_triggered_80 qmlContext item_Timer_22 arguments)
+  ui_core.bind item_FileView_23 "path" (fn () -> ui_js.Val = bind_path_81 qmlContext item_FileView_23)
+  ui_core.set_value item_FileView_23 "printErrors" (ui_js.bool false)
+  ui_core.on item_FileView_23 "loaded" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_loaded_82 qmlContext item_FileView_23 arguments)
+  ui_core.on item_FileView_23 "loadFailed" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_loadFailed_84 qmlContext item_FileView_23 arguments)
   ui_core.defer_bindings_end
-  _q_o0
+  item_Brightness_0
 
 pub def register -> ()
   ui_items.init

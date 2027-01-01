@@ -2,223 +2,183 @@
 import ui_core
 import ui_items
 import ui_js
+import ui_qml
 
-pub def _q_env_root -> Arc[ui_js.JsObj]
-  ui_js.new_obj
 
-pub def _q_env_new _q_p:Arc[ui_js.JsObj] -> Arc[ui_js.JsObj]
-  _q_e = ui_js.new_obj
-  ui_js.obj_put _q_e "@p" (ui_js.Val.Obj _q_p)
-  _q_e
-
-pub def _q_env_get _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] _q_k:String -> ui_js.Val
-  mut _q_cur = _q_env
-  while true
-    if _q_cur.vals.contains _q_k
-      return _q_cur.vals[_q_k]
-    if _q_cur.vals.contains "@p"
-      _q_cur = ui_js.obj_ptr _q_cur.vals["@p"]
-    else
-      break
-  ui_core.lookup _q_ctx _q_scope _q_k
-
-pub def _q_env_set _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] _q_k:String _q_v:ui_js.Val -> ui_js.Val
-  mut _q_cur = _q_env
-  while true
-    if _q_cur.vals.contains _q_k
-      _q_cur.vals[_q_k] = _q_v
-      return _q_v
-    if _q_cur.vals.contains "@p"
-      _q_cur = ui_js.obj_ptr _q_cur.vals["@p"]
-    else
-      break
-  ui_core.lookup_assign _q_ctx _q_scope _q_k _q_v
-
-pub def _q_env_call _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] _q_k:String _q_args:Array[ui_js.Val] -> ui_js.Val
-  mut _q_cur = _q_env
-  while true
-    if _q_cur.vals.contains _q_k
-      return ui_js.call _q_cur.vals[_q_k] _q_args
-    if _q_cur.vals.contains "@p"
-      _q_cur = ui_js.obj_ptr _q_cur.vals["@p"]
-    else
-      break
-  ui_core.lookup_call _q_ctx _q_scope _q_k _q_args
-
-pub def _q_hdl_0 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "obj" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "key" (ui_js.arg _q_args 1)
-  ui_js.obj_put _q_env "o" (_q_env_get _q_ctx _q_scope _q_env "obj")
-  for _q_t0 in ui_js.for_of_values (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "key") "split" [(ui_js.str ".")])
-    ui_js.obj_put _q_env "p" _q_t0
-    mut _q_t3 = (ui_js.seq (_q_env_get _q_ctx _q_scope _q_env "o") ui_js.Val.Null)
+pub def handle_lookup_0 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "obj" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "key" (ui_js.arg arguments 1)
+  ui_js.obj_put locals "o" (ui_qml.env_get qmlContext scopeObject locals "obj")
+  for _q_t0 in ui_js.for_of_values (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "key") "split" [(ui_js.str ".")])
+    ui_js.obj_put locals "p" _q_t0
+    mut _q_t3 = (ui_js.seq (ui_qml.env_get qmlContext scopeObject locals "o") ui_js.Val.Null)
     if not (ui_js.truthy _q_t3)
-      _q_t3 = (ui_js.seq (_q_env_get _q_ctx _q_scope _q_env "o") ui_js.Val.Undef)
+      _q_t3 = (ui_js.seq (ui_qml.env_get qmlContext scopeObject locals "o") ui_js.Val.Undef)
     mut _q_t2 = _q_t3
     if not (ui_js.truthy _q_t2)
-      mut _q_t4 = _q_env_get _q_ctx _q_scope _q_env "o"
+      mut _q_t4 = ui_qml.env_get qmlContext scopeObject locals "o"
       if ui_js.throwing
         _ = ui_js.catch_value
         _q_t4 = ui_js.Val.Undef
       _q_t2 = (ui_js.sne (ui_js.typeof _q_t4) (ui_js.str "object"))
     mut _q_t1 = _q_t2
     if not (ui_js.truthy _q_t1)
-      _q_t1 = (ui_js.lnot (ui_js.in_op (_q_env_get _q_ctx _q_scope _q_env "p") (_q_env_get _q_ctx _q_scope _q_env "o")))
+      _q_t1 = (ui_js.lnot (ui_js.in_op (ui_qml.env_get qmlContext scopeObject locals "p") (ui_qml.env_get qmlContext scopeObject locals "o")))
     if ui_js.truthy _q_t1
       return ui_js.Val.Undef
-    _ = (_q_env_set _q_ctx _q_scope _q_env "o" (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "o") (_q_env_get _q_ctx _q_scope _q_env "p")))
-  return (_q_env_get _q_ctx _q_scope _q_env "o")
+    _ = (ui_qml.env_set qmlContext scopeObject locals "o" (ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "o") (ui_qml.env_get qmlContext scopeObject locals "p")))
+  return (ui_qml.env_get qmlContext scopeObject locals "o")
   ui_js.Val.Undef
 
-pub def _q_hdl_1 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "key" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "v" (_q_env_call _q_ctx _q_scope _q_env "lookup" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data"), (_q_env_get _q_ctx _q_scope _q_env "key")])
+pub def handle_get_1 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "key" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "v" (ui_qml.env_call qmlContext scopeObject locals "lookup" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data"), (ui_qml.env_get qmlContext scopeObject locals "key")])
   mut _q_t5 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.sne (_q_env_get _q_ctx _q_scope _q_env "v") ui_js.Val.Undef)
-    _q_t5 = (_q_env_get _q_ctx _q_scope _q_env "v")
+  if ui_js.truthy (ui_js.sne (ui_qml.env_get qmlContext scopeObject locals "v") ui_js.Val.Undef)
+    _q_t5 = (ui_qml.env_get qmlContext scopeObject locals "v")
   else
-    _q_t5 = (_q_env_call _q_ctx _q_scope _q_env "lookup" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "defaults"), (_q_env_get _q_ctx _q_scope _q_env "key")])
+    _q_t5 = (ui_qml.env_call qmlContext scopeObject locals "lookup" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "defaults"), (ui_qml.env_get qmlContext scopeObject locals "key")])
   return _q_t5
   ui_js.Val.Undef
 
-pub def _q_hdl_2 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "key" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "value" (ui_js.arg _q_args 1)
-  mut _q_t6 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
+pub def handle_set_2 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "key" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "value" (ui_js.arg arguments 1)
+  mut _q_t6 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
   if not (ui_js.truthy _q_t6)
     _q_t7 = ui_js.new_obj
     _q_t6 = (ui_js.Val.Obj _q_t7)
-  ui_js.obj_put _q_env "d" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "parse" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "stringify" [_q_t6])])
-  ui_js.obj_put _q_env "parts" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "key") "split" [(ui_js.str ".")])
-  ui_js.obj_put _q_env "o" (_q_env_get _q_ctx _q_scope _q_env "d")
-  ui_js.obj_put _q_env "i" (ui_js.num 0.0)
+  ui_js.obj_put locals "d" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "parse" [(ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "stringify" [_q_t6])])
+  ui_js.obj_put locals "parts" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "key") "split" [(ui_js.str ".")])
+  ui_js.obj_put locals "o" (ui_qml.env_get qmlContext scopeObject locals "d")
+  ui_js.obj_put locals "i" (ui_js.num 0.0)
   mut _q_t8 = true
   while true
     if not _q_t8
-      _q_t9 = ui_js.num (ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "i"))
+      _q_t9 = ui_js.num (ui_js.to_num (ui_qml.env_get qmlContext scopeObject locals "i"))
       _q_t10 = ui_js.add _q_t9 (ui_js.num 1.0)
-      _ = _q_env_set _q_ctx _q_scope _q_env "i" _q_t10
+      _ = ui_qml.env_set qmlContext scopeObject locals "i" _q_t10
       _ = _q_t9
     _q_t8 = false
-    if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.sub (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "parts") "length") (ui_js.num 1.0))))
+    if not (ui_js.truthy (ui_js.lt (ui_qml.env_get qmlContext scopeObject locals "i") (ui_js.sub (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "parts") "length") (ui_js.num 1.0))))
       break
-    mut _q_t11 = (ui_js.sne (ui_js.typeof (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "o") (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "parts") (_q_env_get _q_ctx _q_scope _q_env "i")))) (ui_js.str "object"))
+    mut _q_t11 = (ui_js.sne (ui_js.typeof (ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "o") (ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "parts") (ui_qml.env_get qmlContext scopeObject locals "i")))) (ui_js.str "object"))
     if not (ui_js.truthy _q_t11)
-      _q_t11 = (ui_js.seq (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "o") (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "parts") (_q_env_get _q_ctx _q_scope _q_env "i"))) ui_js.Val.Null)
+      _q_t11 = (ui_js.seq (ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "o") (ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "parts") (ui_qml.env_get qmlContext scopeObject locals "i"))) ui_js.Val.Null)
     if ui_js.truthy _q_t11
       _q_t12 = ui_js.new_obj
-      _ = (ui_js.set_idx (_q_env_get _q_ctx _q_scope _q_env "o") (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "parts") (_q_env_get _q_ctx _q_scope _q_env "i")) (ui_js.Val.Obj _q_t12))
-    _ = (_q_env_set _q_ctx _q_scope _q_env "o" (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "o") (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "parts") (_q_env_get _q_ctx _q_scope _q_env "i"))))
-  if ui_js.truthy (ui_js.seq (_q_env_get _q_ctx _q_scope _q_env "value") ui_js.Val.Undef)
-    _ = (ui_js.del (_q_env_get _q_ctx _q_scope _q_env "o") (ui_js.to_str (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "parts") (ui_js.sub (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "parts") "length") (ui_js.num 1.0)))))
+      _ = (ui_js.set_idx (ui_qml.env_get qmlContext scopeObject locals "o") (ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "parts") (ui_qml.env_get qmlContext scopeObject locals "i")) (ui_js.Val.Obj _q_t12))
+    _ = (ui_qml.env_set qmlContext scopeObject locals "o" (ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "o") (ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "parts") (ui_qml.env_get qmlContext scopeObject locals "i"))))
+  if ui_js.truthy (ui_js.seq (ui_qml.env_get qmlContext scopeObject locals "value") ui_js.Val.Undef)
+    _ = (ui_js.del (ui_qml.env_get qmlContext scopeObject locals "o") (ui_js.to_str (ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "parts") (ui_js.sub (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "parts") "length") (ui_js.num 1.0)))))
   else
-    _ = (ui_js.set_idx (_q_env_get _q_ctx _q_scope _q_env "o") (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "parts") (ui_js.sub (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "parts") "length") (ui_js.num 1.0))) (_q_env_get _q_ctx _q_scope _q_env "value"))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "data" (_q_env_get _q_ctx _q_scope _q_env "d"))
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "saveSoon") "restart" [])
+    _ = (ui_js.set_idx (ui_qml.env_get qmlContext scopeObject locals "o") (ui_js.get_idx (ui_qml.env_get qmlContext scopeObject locals "parts") (ui_js.sub (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "parts") "length") (ui_js.num 1.0))) (ui_qml.env_get qmlContext scopeObject locals "value"))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "data" (ui_qml.env_get qmlContext scopeObject locals "d"))
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "saveSoon") "restart" [])
   ui_js.Val.Undef
 
-pub def _q_hdl_3 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "key" (ui_js.arg _q_args 0)
-  _ = (_q_env_call _q_ctx _q_scope _q_env "set" [(_q_env_get _q_ctx _q_scope _q_env "key"), ui_js.Val.Undef])
+pub def handle_reset_3 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "key" (ui_js.arg arguments 0)
+  _ = (ui_qml.env_call qmlContext scopeObject locals "set" [(ui_qml.env_get qmlContext scopeObject locals "key"), ui_js.Val.Undef])
   ui_js.Val.Undef
 
-pub def _q_hdl_4 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "saveSoon") "running")
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "saveSoon") "stop" [])
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mkdir") "running" (ui_js.bool true))
+pub def handle_flush_4 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  if ui_js.truthy (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "saveSoon") "running")
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "saveSoon") "stop" [])
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "mkdir") "running" (ui_js.bool true))
   ui_js.Val.Undef
 
-pub def _q_hdl_5 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "d" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "changed" (ui_js.bool false)
-  if ui_js.truthy (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "d") "spotlight") ui_js.Val.Undef)
-    if ui_js.truthy (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "d") "search") ui_js.Val.Undef)
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "d") "search" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "d") "spotlight"))
-    _ = (ui_js.del (_q_env_get _q_ctx _q_scope _q_env "d") "spotlight")
-    _ = (_q_env_set _q_ctx _q_scope _q_env "changed" (ui_js.bool true))
-  mut _q_t13 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "d") "menubar")
+pub def handle_migrate_5 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "d" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "changed" (ui_js.bool false)
+  if ui_js.truthy (ui_js.sne (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "d") "spotlight") ui_js.Val.Undef)
+    if ui_js.truthy (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "d") "search") ui_js.Val.Undef)
+      _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "d") "search" (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "d") "spotlight"))
+    _ = (ui_js.del (ui_qml.env_get qmlContext scopeObject locals "d") "spotlight")
+    _ = (ui_qml.env_set qmlContext scopeObject locals "changed" (ui_js.bool true))
+  mut _q_t13 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "d") "menubar")
   if ui_js.truthy _q_t13
-    _q_t13 = (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "d") "menubar") "items")
-  ui_js.obj_put _q_env "items" _q_t13
-  if ui_js.truthy (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Array") "isArray" [(_q_env_get _q_ctx _q_scope _q_env "items")])
-    for _q_t14 in ui_js.for_of_values (_q_env_get _q_ctx _q_scope _q_env "items")
-      ui_js.obj_put _q_env "e" _q_t14
-      mut _q_t15 = (_q_env_get _q_ctx _q_scope _q_env "e")
+    _q_t13 = (ui_js.get (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "d") "menubar") "items")
+  ui_js.obj_put locals "items" _q_t13
+  if ui_js.truthy (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Array") "isArray" [(ui_qml.env_get qmlContext scopeObject locals "items")])
+    for _q_t14 in ui_js.for_of_values (ui_qml.env_get qmlContext scopeObject locals "items")
+      ui_js.obj_put locals "e" _q_t14
+      mut _q_t15 = (ui_qml.env_get qmlContext scopeObject locals "e")
       if ui_js.truthy _q_t15
-        _q_t15 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "e") "id") (ui_js.str "spotlight"))
+        _q_t15 = (ui_js.seq (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "e") "id") (ui_js.str "spotlight"))
       if ui_js.truthy _q_t15
-        _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "e") "id" (ui_js.str "search"))
-        _ = (_q_env_set _q_ctx _q_scope _q_env "changed" (ui_js.bool true))
-  return (_q_env_get _q_ctx _q_scope _q_env "changed")
+        _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "e") "id" (ui_js.str "search"))
+        _ = (ui_qml.env_set qmlContext scopeObject locals "changed" (ui_js.bool true))
+  return (ui_qml.env_get qmlContext scopeObject locals "changed")
   ui_js.Val.Undef
 
-pub def _q_hdl_6 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "openRequested" [(ui_js.str "")])
+pub def handle_open_6 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "openRequested" [(ui_js.str "")])
   ui_js.Val.Undef
 
-pub def _q_hdl_7 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "pane" (ui_js.arg _q_args 0)
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "openRequested" [(_q_env_get _q_ctx _q_scope _q_env "pane")])
+pub def handle_openPane_7 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "pane" (ui_js.arg arguments 0)
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "openRequested" [(ui_qml.env_get qmlContext scopeObject locals "pane")])
   ui_js.Val.Undef
 
-pub def _q_hdl_8 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "query" (ui_js.arg _q_args 0)
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "searchRequested" [(_q_env_get _q_ctx _q_scope _q_env "query")])
+pub def handle_search_8 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "query" (ui_js.arg arguments 0)
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "searchRequested" [(ui_qml.env_get qmlContext scopeObject locals "query")])
   ui_js.Val.Undef
 
-pub def _q_try_10 _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] -> ui_js.Val
-  _ = (_q_env_set _q_ctx _q_scope _q_env "v" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "parse" [(_q_env_get _q_ctx _q_scope _q_env "json")]))
-  ui_js.obj_put _q_env "@try_ft" (ui_js.bool true)
+pub def _q_try_10 qmlContext:i64 scopeObject:i64 locals:Arc[ui_js.JsObj] -> ui_js.Val
+  _ = (ui_qml.env_set qmlContext scopeObject locals "v" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "parse" [(ui_qml.env_get qmlContext scopeObject locals "json")]))
+  ui_js.obj_put locals "@try_ft" (ui_js.bool true)
   ui_js.Val.Undef
 
-pub def _q_hdl_9 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "key" (ui_js.arg _q_args 0)
-  ui_js.obj_put _q_env "json" (ui_js.arg _q_args 1)
-  ui_js.obj_put _q_env "v" ui_js.Val.Undef
-  ui_js.obj_put _q_env "@try_ft" (ui_js.bool false)
-  _q_t16 = _q_try_10 _q_ctx _q_scope _q_env
+pub def handle_set_9 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "key" (ui_js.arg arguments 0)
+  ui_js.obj_put locals "json" (ui_js.arg arguments 1)
+  ui_js.obj_put locals "v" ui_js.Val.Undef
+  ui_js.obj_put locals "@try_ft" (ui_js.bool false)
+  _q_t16 = _q_try_10 qmlContext scopeObject locals
   mut _q_t17 = false
   if ui_js.throwing
     _q_t18 = ui_js.catch_value
-    ui_js.obj_put _q_env "e" _q_t18
-    _ = (_q_env_set _q_ctx _q_scope _q_env "v" (_q_env_get _q_ctx _q_scope _q_env "json"))
-  elif not (ui_js.truthy (ui_js.obj_get _q_env "@try_ft"))
+    ui_js.obj_put locals "e" _q_t18
+    _ = (ui_qml.env_set qmlContext scopeObject locals "v" (ui_qml.env_get qmlContext scopeObject locals "json"))
+  elif not (ui_js.truthy (ui_js.obj_get locals "@try_ft"))
     _q_t17 = true
   if _q_t17
     return _q_t16
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "set" [(_q_env_get _q_ctx _q_scope _q_env "key"), (_q_env_get _q_ctx _q_scope _q_env "v")])
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "stringify" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "get" [(_q_env_get _q_ctx _q_scope _q_env "key")])])
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "set" [(ui_qml.env_get qmlContext scopeObject locals "key"), (ui_qml.env_get qmlContext scopeObject locals "v")])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "stringify" [(ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "get" [(ui_qml.env_get qmlContext scopeObject locals "key")])])
   ui_js.Val.Undef
 
-pub def _q_hdl_11 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "key" (ui_js.arg _q_args 0)
+pub def handle_get_11 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "key" (ui_js.arg arguments 0)
   mut _q_t19 = ui_js.Val.Undef
-  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "key")
-    _q_t19 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "get" [(_q_env_get _q_ctx _q_scope _q_env "key")])
+  if ui_js.truthy (ui_qml.env_get qmlContext scopeObject locals "key")
+    _q_t19 = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "get" [(ui_qml.env_get qmlContext scopeObject locals "key")])
   else
-    _q_t19 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "stringify" [_q_t19, ui_js.Val.Null, (ui_js.num 2.0)])
+    _q_t19 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "stringify" [_q_t19, ui_js.Val.Null, (ui_js.num 2.0)])
   ui_js.Val.Undef
 
-pub def _q_hdl_12 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "key" (ui_js.arg _q_args 0)
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "reset" [(_q_env_get _q_ctx _q_scope _q_env "key")])
+pub def handle_reset_12 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "key" (ui_js.arg arguments 0)
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "reset" [(ui_qml.env_get qmlContext scopeObject locals "key")])
   ui_js.Val.Undef
 
-pub def _q_bind_13 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_defaults_13 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   _q_t20 = ui_js.new_obj
   ui_js.obj_put _q_t20 "layout" (ui_js.str "mac")
   _q_t21 = ui_js.new_obj
@@ -365,358 +325,358 @@ pub def _q_bind_13 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   ui_js.obj_put _q_t20 "settingsWindow" (ui_js.Val.Obj _q_t37)
   (ui_js.Val.Obj _q_t20)
 
-pub def _q_bind_14 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
+pub def bind_data_14 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
   _q_t38 = ui_js.new_obj
   (ui_js.Val.Obj _q_t38)
 
-pub def _q_bind_15 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  mut _q_t39 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Quickshell") "env" [(ui_js.str "XDG_CONFIG_HOME")])
+pub def bind_dir_15 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  mut _q_t39 = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Quickshell") "env" [(ui_js.str "XDG_CONFIG_HOME")])
   if not (ui_js.truthy _q_t39)
-    _q_t39 = (ui_js.add (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Quickshell") "env" [(ui_js.str "HOME")]) (ui_js.str "/.config"))
+    _q_t39 = (ui_js.add (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Quickshell") "env" [(ui_js.str "HOME")]) (ui_js.str "/.config"))
   (ui_js.add _q_t39 (ui_js.str "/hearth"))
 
-pub def _q_bind_16 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.add (_q_env_get _q_ctx _q_scope _q_env "dir") (ui_js.str "/settings.json"))
+pub def bind_path_16 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.add (ui_qml.env_get qmlContext scopeObject locals "dir") (ui_js.str "/settings.json"))
 
-pub def _q_bind_17 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  mut _q_t40 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Quickshell") "env" [(ui_js.str "HEARTH_LAYOUT")])
+pub def bind_layout_17 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  mut _q_t40 = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Quickshell") "env" [(ui_js.str "HEARTH_LAYOUT")])
   if not (ui_js.truthy _q_t40)
-    _q_t40 = (_q_env_call _q_ctx _q_scope _q_env "get" [(ui_js.str "layout")])
+    _q_t40 = (ui_qml.env_call qmlContext scopeObject locals "get" [(ui_js.str "layout")])
   _q_t40
 
-pub def _q_bind_18 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.sne (_q_env_get _q_ctx _q_scope _q_env "layout") (ui_js.str "panel"))
+pub def bind_mac_18 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.sne (ui_qml.env_get qmlContext scopeObject locals "layout") (ui_js.str "panel"))
 
-pub def _q_fn_20 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
+pub def _q_fn_20 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  _ = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
   _ = ui_js.Val.Undef
   _q_t41 = ui_js.new_obj
-  mut _q_t42 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "data") "appearance")
+  mut _q_t42 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "data") "appearance")
   if not (ui_js.truthy _q_t42)
     _q_t43 = ui_js.new_obj
     _q_t42 = (ui_js.Val.Obj _q_t43)
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "assign" [(ui_js.Val.Obj _q_t41), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "defaults") "appearance"), _q_t42])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Object") "assign" [(ui_js.Val.Obj _q_t41), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "defaults") "appearance"), _q_t42])
   ui_js.Val.Undef
 
-pub def _q_bind_19 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_20 _q_ctx _q_scope _q_env [])
+pub def bind_appearance_19 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_20 qmlContext scopeObject locals [])
 
-pub def _q_fn_22 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
+pub def _q_fn_22 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  _ = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
   _ = ui_js.Val.Undef
   _q_t44 = ui_js.new_obj
-  mut _q_t45 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "data") "menubar")
+  mut _q_t45 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "data") "menubar")
   if not (ui_js.truthy _q_t45)
     _q_t46 = ui_js.new_obj
     _q_t45 = (ui_js.Val.Obj _q_t46)
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "assign" [(ui_js.Val.Obj _q_t44), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "defaults") "menubar"), _q_t45])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Object") "assign" [(ui_js.Val.Obj _q_t44), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "defaults") "menubar"), _q_t45])
   ui_js.Val.Undef
 
-pub def _q_bind_21 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_22 _q_ctx _q_scope _q_env [])
+pub def bind_menubar_21 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_22 qmlContext scopeObject locals [])
 
-pub def _q_fn_24 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
+pub def _q_fn_24 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  _ = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
   _ = ui_js.Val.Undef
   _q_t47 = ui_js.new_obj
-  mut _q_t48 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "data") "dock")
+  mut _q_t48 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "data") "dock")
   if not (ui_js.truthy _q_t48)
     _q_t49 = ui_js.new_obj
     _q_t48 = (ui_js.Val.Obj _q_t49)
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "assign" [(ui_js.Val.Obj _q_t47), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "defaults") "dock"), _q_t48])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Object") "assign" [(ui_js.Val.Obj _q_t47), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "defaults") "dock"), _q_t48])
   ui_js.Val.Undef
 
-pub def _q_bind_23 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_24 _q_ctx _q_scope _q_env [])
+pub def bind_dock_23 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_24 qmlContext scopeObject locals [])
 
-pub def _q_fn_26 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
+pub def _q_fn_26 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  _ = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
   _ = ui_js.Val.Undef
   _q_t50 = ui_js.new_obj
-  mut _q_t51 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "data") "launchpad")
+  mut _q_t51 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "data") "launchpad")
   if not (ui_js.truthy _q_t51)
     _q_t52 = ui_js.new_obj
     _q_t51 = (ui_js.Val.Obj _q_t52)
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "assign" [(ui_js.Val.Obj _q_t50), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "defaults") "launchpad"), _q_t51])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Object") "assign" [(ui_js.Val.Obj _q_t50), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "defaults") "launchpad"), _q_t51])
   ui_js.Val.Undef
 
-pub def _q_bind_25 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_26 _q_ctx _q_scope _q_env [])
+pub def bind_launchpad_25 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_26 qmlContext scopeObject locals [])
 
-pub def _q_fn_28 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
+pub def _q_fn_28 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  _ = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
   _ = ui_js.Val.Undef
   _q_t53 = ui_js.new_obj
-  mut _q_t54 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "data") "docking")
+  mut _q_t54 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "data") "docking")
   if not (ui_js.truthy _q_t54)
     _q_t55 = ui_js.new_obj
     _q_t54 = (ui_js.Val.Obj _q_t55)
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "assign" [(ui_js.Val.Obj _q_t53), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "defaults") "docking"), _q_t54])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Object") "assign" [(ui_js.Val.Obj _q_t53), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "defaults") "docking"), _q_t54])
   ui_js.Val.Undef
 
-pub def _q_bind_27 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_28 _q_ctx _q_scope _q_env [])
+pub def bind_docking_27 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_28 qmlContext scopeObject locals [])
 
-pub def _q_fn_30 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
+pub def _q_fn_30 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  _ = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
   _ = ui_js.Val.Undef
   _q_t56 = ui_js.new_obj
-  mut _q_t57 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "data") "notifications")
+  mut _q_t57 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "data") "notifications")
   if not (ui_js.truthy _q_t57)
     _q_t58 = ui_js.new_obj
     _q_t57 = (ui_js.Val.Obj _q_t58)
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "assign" [(ui_js.Val.Obj _q_t56), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "defaults") "notifications"), _q_t57])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Object") "assign" [(ui_js.Val.Obj _q_t56), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "defaults") "notifications"), _q_t57])
   ui_js.Val.Undef
 
-pub def _q_bind_29 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_30 _q_ctx _q_scope _q_env [])
+pub def bind_notifications_29 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_30 qmlContext scopeObject locals [])
 
-pub def _q_fn_32 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
+pub def _q_fn_32 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  _ = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
   _ = ui_js.Val.Undef
   _q_t59 = ui_js.new_obj
-  mut _q_t60 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "data") "sound")
+  mut _q_t60 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "data") "sound")
   if not (ui_js.truthy _q_t60)
     _q_t61 = ui_js.new_obj
     _q_t60 = (ui_js.Val.Obj _q_t61)
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "assign" [(ui_js.Val.Obj _q_t59), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "defaults") "sound"), _q_t60])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Object") "assign" [(ui_js.Val.Obj _q_t59), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "defaults") "sound"), _q_t60])
   ui_js.Val.Undef
 
-pub def _q_bind_31 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_32 _q_ctx _q_scope _q_env [])
+pub def bind_sound_31 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_32 qmlContext scopeObject locals [])
 
-pub def _q_fn_34 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
+pub def _q_fn_34 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  _ = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
   _ = ui_js.Val.Undef
   _q_t62 = ui_js.new_obj
-  mut _q_t63 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "data") "hotCorners")
+  mut _q_t63 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "data") "hotCorners")
   if not (ui_js.truthy _q_t63)
     _q_t64 = ui_js.new_obj
     _q_t63 = (ui_js.Val.Obj _q_t64)
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "assign" [(ui_js.Val.Obj _q_t62), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "defaults") "hotCorners"), _q_t63])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Object") "assign" [(ui_js.Val.Obj _q_t62), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "defaults") "hotCorners"), _q_t63])
   ui_js.Val.Undef
 
-pub def _q_bind_33 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_34 _q_ctx _q_scope _q_env [])
+pub def bind_hotCorners_33 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_34 qmlContext scopeObject locals [])
 
-pub def _q_fn_36 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
+pub def _q_fn_36 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  _ = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
   _ = ui_js.Val.Undef
   _q_t65 = ui_js.new_obj
-  mut _q_t66 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "data") "power")
+  mut _q_t66 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "data") "power")
   if not (ui_js.truthy _q_t66)
     _q_t67 = ui_js.new_obj
     _q_t66 = (ui_js.Val.Obj _q_t67)
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "assign" [(ui_js.Val.Obj _q_t65), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "defaults") "power"), _q_t66])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Object") "assign" [(ui_js.Val.Obj _q_t65), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "defaults") "power"), _q_t66])
   ui_js.Val.Undef
 
-pub def _q_bind_35 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_36 _q_ctx _q_scope _q_env [])
+pub def bind_power_35 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_36 qmlContext scopeObject locals [])
 
-pub def _q_fn_38 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
+pub def _q_fn_38 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  _ = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
   _ = ui_js.Val.Undef
   _q_t68 = ui_js.new_obj
-  mut _q_t69 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "data") "lockScreen")
+  mut _q_t69 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "data") "lockScreen")
   if not (ui_js.truthy _q_t69)
     _q_t70 = ui_js.new_obj
     _q_t69 = (ui_js.Val.Obj _q_t70)
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "assign" [(ui_js.Val.Obj _q_t68), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "defaults") "lockScreen"), _q_t69])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Object") "assign" [(ui_js.Val.Obj _q_t68), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "defaults") "lockScreen"), _q_t69])
   ui_js.Val.Undef
 
-pub def _q_bind_37 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_38 _q_ctx _q_scope _q_env [])
+pub def bind_lockScreen_37 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_38 qmlContext scopeObject locals [])
 
-pub def _q_fn_40 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
+pub def _q_fn_40 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  _ = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
   _ = ui_js.Val.Undef
   _q_t71 = ui_js.new_obj
-  mut _q_t72 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "data") "clipboard")
+  mut _q_t72 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "data") "clipboard")
   if not (ui_js.truthy _q_t72)
     _q_t73 = ui_js.new_obj
     _q_t72 = (ui_js.Val.Obj _q_t73)
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "assign" [(ui_js.Val.Obj _q_t71), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "defaults") "clipboard"), _q_t72])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Object") "assign" [(ui_js.Val.Obj _q_t71), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "defaults") "clipboard"), _q_t72])
   ui_js.Val.Undef
 
-pub def _q_bind_39 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_40 _q_ctx _q_scope _q_env [])
+pub def bind_clipboard_39 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_40 qmlContext scopeObject locals [])
 
-pub def _q_fn_42 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")
+pub def _q_fn_42 qmlContext:i64 scopeObject:i64 parentEnv:Arc[ui_js.JsObj] arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_new parentEnv
+  _ = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")
   _ = ui_js.Val.Undef
   _q_t74 = ui_js.new_obj
-  mut _q_t75 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "data") "wallpaper")
+  mut _q_t75 = (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "data") "wallpaper")
   if not (ui_js.truthy _q_t75)
     _q_t76 = ui_js.new_obj
     _q_t75 = (ui_js.Val.Obj _q_t76)
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "assign" [(ui_js.Val.Obj _q_t74), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "defaults") "wallpaper"), _q_t75])
+  return (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "Object") "assign" [(ui_js.Val.Obj _q_t74), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "defaults") "wallpaper"), _q_t75])
   ui_js.Val.Undef
 
-pub def _q_bind_41 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (_q_fn_42 _q_ctx _q_scope _q_env [])
+pub def bind_wallpaper_41 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (_q_fn_42 qmlContext scopeObject locals [])
 
-pub def _q_hdl_43 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mkdir") "running" (ui_js.bool true))
+pub def handle_triggered_43 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "mkdir") "running" (ui_js.bool true))
   ui_js.Val.Undef
 
-pub def _q_bind_44 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "mkdir"), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "dir")])
+pub def bind_command_44 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.arr [(ui_js.str "hearth-sys"), (ui_js.str "mkdir"), (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "dir")])
 
-pub def _q_hdl_45 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "file") "setText" [(ui_js.add (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "stringify" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data"), ui_js.Val.Null, (ui_js.num 2.0)]) (ui_js.str "\n"))])
+pub def handle_exited_45 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "file") "setText" [(ui_js.add (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "stringify" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data"), ui_js.Val.Null, (ui_js.num 2.0)]) (ui_js.str "\n"))])
   ui_js.Val.Undef
 
-pub def _q_bind_46 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root
-  (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "path")
+pub def bind_path_46 qmlContext:i64 scopeObject:i64 -> ui_js.Val
+  locals = ui_qml.env_root
+  (ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "path")
 
-pub def _q_hdl_47 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (_q_env_call _q_ctx _q_scope _q_env "reload" [])
+pub def handle_fileChanged_47 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_qml.env_call qmlContext scopeObject locals "reload" [])
   ui_js.Val.Undef
 
-pub def _q_try_49 _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] -> ui_js.Val
-  ui_js.obj_put _q_env "d" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "parse" [(_q_env_call _q_ctx _q_scope _q_env "text" [])])
-  if ui_js.truthy (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "root") "migrate" [(_q_env_get _q_ctx _q_scope _q_env "d")])
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "saveSoon") "restart" [])
-  if ui_js.truthy (ui_js.sne (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "stringify" [(_q_env_get _q_ctx _q_scope _q_env "d")]) (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "stringify" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "root") "data")]))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "data" (_q_env_get _q_ctx _q_scope _q_env "d"))
-  ui_js.obj_put _q_env "@try_ft" (ui_js.bool true)
+pub def _q_try_49 qmlContext:i64 scopeObject:i64 locals:Arc[ui_js.JsObj] -> ui_js.Val
+  ui_js.obj_put locals "d" (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "parse" [(ui_qml.env_call qmlContext scopeObject locals "text" [])])
+  if ui_js.truthy (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "root") "migrate" [(ui_qml.env_get qmlContext scopeObject locals "d")])
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "saveSoon") "restart" [])
+  if ui_js.truthy (ui_js.sne (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "stringify" [(ui_qml.env_get qmlContext scopeObject locals "d")]) (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "JSON") "stringify" [(ui_js.get (ui_qml.env_get qmlContext scopeObject locals "root") "data")]))
+    _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "data" (ui_qml.env_get qmlContext scopeObject locals "d"))
+  ui_js.obj_put locals "@try_ft" (ui_js.bool true)
   ui_js.Val.Undef
 
-pub def _q_hdl_48 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  ui_js.obj_put _q_env "@try_ft" (ui_js.bool false)
-  _q_t77 = _q_try_49 _q_ctx _q_scope _q_env
+pub def handle_loaded_48 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  ui_js.obj_put locals "@try_ft" (ui_js.bool false)
+  _q_t77 = _q_try_49 qmlContext scopeObject locals
   mut _q_t78 = false
   if ui_js.throwing
     _q_t79 = ui_js.catch_value
-    ui_js.obj_put _q_env "e" _q_t79
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "console") "warn" [(ui_js.str "settings.json:"), (_q_env_get _q_ctx _q_scope _q_env "e")])
-  elif not (ui_js.truthy (ui_js.obj_get _q_env "@try_ft"))
+    ui_js.obj_put locals "e" _q_t79
+    _ = (ui_js.call_method (ui_qml.env_get qmlContext scopeObject locals "console") "warn" [(ui_js.str "settings.json:"), (ui_qml.env_get qmlContext scopeObject locals "e")])
+  elif not (ui_js.truthy (ui_js.obj_get locals "@try_ft"))
     _q_t78 = true
   if _q_t78
     return _q_t77
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "loaded" (ui_js.bool true))
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "loaded" (ui_js.bool true))
   ui_js.Val.Undef
 
-pub def _q_hdl_50 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
-  _q_env = _q_env_root
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "root") "loaded" (ui_js.bool true))
+pub def handle_loadFailed_50 qmlContext:i64 scopeObject:i64 arguments:Array[ui_js.Val] -> ui_js.Val
+  locals = ui_qml.env_root
+  _ = (ui_js.set (ui_qml.env_get qmlContext scopeObject locals "root") "loaded" (ui_js.bool true))
   ui_js.Val.Undef
 
-pub def build_Settings _q_req:ui_core.BuildReq -> i64
-  _q_ctx = ui_core.ctx_new _q_req.ctx
-  _q_o0 = ui_core.begin_root "Settings" "Singleton" _q_req
-  ui_core.set_ctx_root _q_ctx _q_o0
-  ui_core.set_id _q_ctx "root" _q_o0
-  _ = ui_core.declare_readonly _q_o0 "defaults" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare _q_o0 "data" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare _q_o0 "loaded" "bool" (ui_js.bool false)
-  _ = ui_core.declare_readonly _q_o0 "dir" "string" (ui_js.str "")
-  _ = ui_core.declare_readonly _q_o0 "path" "string" (ui_js.str "")
-  _ = ui_core.declare_readonly _q_o0 "layout" "string" (ui_js.str "")
-  _ = ui_core.declare_readonly _q_o0 "mac" "bool" (ui_js.bool false)
-  _ = ui_core.declare_readonly _q_o0 "appearance" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "menubar" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "dock" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "launchpad" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "docking" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "notifications" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "sound" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "hotCorners" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "power" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "lockScreen" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "clipboard" "var" (ui_js.Val.Undef)
-  _ = ui_core.declare_readonly _q_o0 "wallpaper" "var" (ui_js.Val.Undef)
-  ui_core.declare_signal _q_o0 "openRequested" ["pane"]
-  ui_core.declare_signal _q_o0 "searchRequested" ["query"]
-  ui_core.declare_method _q_o0 "lookup" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_0 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "get" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_1 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "set" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_2 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "reset" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_3 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "flush" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_4 _q_ctx _q_o0 _q_call.args)
-  ui_core.declare_method _q_o0 "migrate" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_5 _q_ctx _q_o0 _q_call.args)
-  _q_o1 = ui_core.child "IpcHandler" _q_ctx _q_o0
-  ui_core.declare_method _q_o1 "open" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_6 _q_ctx _q_o1 _q_call.args)
-  ui_core.declare_method _q_o1 "openPane" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_7 _q_ctx _q_o1 _q_call.args)
-  ui_core.declare_method _q_o1 "search" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_8 _q_ctx _q_o1 _q_call.args)
-  ui_core.declare_method _q_o1 "set" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_9 _q_ctx _q_o1 _q_call.args)
-  ui_core.declare_method _q_o1 "get" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_11 _q_ctx _q_o1 _q_call.args)
-  ui_core.declare_method _q_o1 "reset" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_12 _q_ctx _q_o1 _q_call.args)
-  _q_o2 = ui_core.child "Timer" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "saveSoon" _q_o2
-  _q_o3 = ui_core.child "Process" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "mkdir" _q_o3
-  _q_o4 = ui_core.child "FileView" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "file" _q_o4
+pub def build_Settings buildRequest:ui_core.BuildReq -> i64
+  qmlContext = ui_core.ctx_new buildRequest.ctx
+  item_Settings_0 = ui_core.begin_root "Settings" "Singleton" buildRequest
+  ui_core.set_ctx_root qmlContext item_Settings_0
+  ui_core.set_id qmlContext "root" item_Settings_0
+  _ = ui_core.declare_readonly item_Settings_0 "defaults" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare item_Settings_0 "data" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare item_Settings_0 "loaded" "bool" (ui_js.bool false)
+  _ = ui_core.declare_readonly item_Settings_0 "dir" "string" (ui_js.str "")
+  _ = ui_core.declare_readonly item_Settings_0 "path" "string" (ui_js.str "")
+  _ = ui_core.declare_readonly item_Settings_0 "layout" "string" (ui_js.str "")
+  _ = ui_core.declare_readonly item_Settings_0 "mac" "bool" (ui_js.bool false)
+  _ = ui_core.declare_readonly item_Settings_0 "appearance" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Settings_0 "menubar" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Settings_0 "dock" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Settings_0 "launchpad" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Settings_0 "docking" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Settings_0 "notifications" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Settings_0 "sound" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Settings_0 "hotCorners" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Settings_0 "power" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Settings_0 "lockScreen" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Settings_0 "clipboard" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare_readonly item_Settings_0 "wallpaper" "var" (ui_js.Val.Undef)
+  ui_core.declare_signal item_Settings_0 "openRequested" ["pane"]
+  ui_core.declare_signal item_Settings_0 "searchRequested" ["query"]
+  ui_core.declare_method item_Settings_0 "lookup" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_lookup_0 qmlContext item_Settings_0 invocation.args)
+  ui_core.declare_method item_Settings_0 "get" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_get_1 qmlContext item_Settings_0 invocation.args)
+  ui_core.declare_method item_Settings_0 "set" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_set_2 qmlContext item_Settings_0 invocation.args)
+  ui_core.declare_method item_Settings_0 "reset" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_reset_3 qmlContext item_Settings_0 invocation.args)
+  ui_core.declare_method item_Settings_0 "flush" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_flush_4 qmlContext item_Settings_0 invocation.args)
+  ui_core.declare_method item_Settings_0 "migrate" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_migrate_5 qmlContext item_Settings_0 invocation.args)
+  item_IpcHandler_1 = ui_core.child "IpcHandler" qmlContext item_Settings_0
+  ui_core.declare_method item_IpcHandler_1 "open" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_open_6 qmlContext item_IpcHandler_1 invocation.args)
+  ui_core.declare_method item_IpcHandler_1 "openPane" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_openPane_7 qmlContext item_IpcHandler_1 invocation.args)
+  ui_core.declare_method item_IpcHandler_1 "search" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_search_8 qmlContext item_IpcHandler_1 invocation.args)
+  ui_core.declare_method item_IpcHandler_1 "set" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_set_9 qmlContext item_IpcHandler_1 invocation.args)
+  ui_core.declare_method item_IpcHandler_1 "get" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_get_11 qmlContext item_IpcHandler_1 invocation.args)
+  ui_core.declare_method item_IpcHandler_1 "reset" (fn (invocation:ui_js.Call) -> ui_js.Val = handle_reset_12 qmlContext item_IpcHandler_1 invocation.args)
+  item_Timer_2 = ui_core.child "Timer" qmlContext item_Settings_0
+  ui_core.set_id qmlContext "saveSoon" item_Timer_2
+  item_Process_3 = ui_core.child "Process" qmlContext item_Settings_0
+  ui_core.set_id qmlContext "mkdir" item_Process_3
+  item_FileView_4 = ui_core.child "FileView" qmlContext item_Settings_0
+  ui_core.set_id qmlContext "file" item_FileView_4
   ui_core.defer_bindings_begin
-  ui_core.bind _q_o0 "defaults" (fn () -> ui_js.Val = _q_bind_13 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "data" (fn () -> ui_js.Val = _q_bind_14 _q_ctx _q_o0)
-  ui_core.set_value _q_o0 "loaded" (ui_js.bool false)
-  ui_core.bind _q_o0 "dir" (fn () -> ui_js.Val = _q_bind_15 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "path" (fn () -> ui_js.Val = _q_bind_16 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "layout" (fn () -> ui_js.Val = _q_bind_17 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "mac" (fn () -> ui_js.Val = _q_bind_18 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "appearance" (fn () -> ui_js.Val = _q_bind_19 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "menubar" (fn () -> ui_js.Val = _q_bind_21 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "dock" (fn () -> ui_js.Val = _q_bind_23 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "launchpad" (fn () -> ui_js.Val = _q_bind_25 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "docking" (fn () -> ui_js.Val = _q_bind_27 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "notifications" (fn () -> ui_js.Val = _q_bind_29 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "sound" (fn () -> ui_js.Val = _q_bind_31 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "hotCorners" (fn () -> ui_js.Val = _q_bind_33 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "power" (fn () -> ui_js.Val = _q_bind_35 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "lockScreen" (fn () -> ui_js.Val = _q_bind_37 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "clipboard" (fn () -> ui_js.Val = _q_bind_39 _q_ctx _q_o0)
-  ui_core.bind _q_o0 "wallpaper" (fn () -> ui_js.Val = _q_bind_41 _q_ctx _q_o0)
-  ui_core.set_value _q_o1 "target" (ui_js.str "settings")
-  ui_core.set_value _q_o2 "interval" (ui_js.num 250.0)
-  ui_core.on _q_o2 "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_43 _q_ctx _q_o2 _q_args)
-  ui_core.bind _q_o3 "command" (fn () -> ui_js.Val = _q_bind_44 _q_ctx _q_o3)
-  ui_core.on _q_o3 "exited" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_45 _q_ctx _q_o3 _q_args)
-  ui_core.bind _q_o4 "path" (fn () -> ui_js.Val = _q_bind_46 _q_ctx _q_o4)
-  ui_core.set_value _q_o4 "blockLoading" (ui_js.bool true)
-  ui_core.set_value _q_o4 "watchChanges" (ui_js.bool true)
-  ui_core.set_value _q_o4 "atomicWrites" (ui_js.bool true)
-  ui_core.set_value _q_o4 "printErrors" (ui_js.bool false)
-  ui_core.on _q_o4 "fileChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_47 _q_ctx _q_o4 _q_args)
-  ui_core.on _q_o4 "loaded" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_48 _q_ctx _q_o4 _q_args)
-  ui_core.on _q_o4 "loadFailed" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_50 _q_ctx _q_o4 _q_args)
+  ui_core.bind item_Settings_0 "defaults" (fn () -> ui_js.Val = bind_defaults_13 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "data" (fn () -> ui_js.Val = bind_data_14 qmlContext item_Settings_0)
+  ui_core.set_value item_Settings_0 "loaded" (ui_js.bool false)
+  ui_core.bind item_Settings_0 "dir" (fn () -> ui_js.Val = bind_dir_15 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "path" (fn () -> ui_js.Val = bind_path_16 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "layout" (fn () -> ui_js.Val = bind_layout_17 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "mac" (fn () -> ui_js.Val = bind_mac_18 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "appearance" (fn () -> ui_js.Val = bind_appearance_19 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "menubar" (fn () -> ui_js.Val = bind_menubar_21 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "dock" (fn () -> ui_js.Val = bind_dock_23 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "launchpad" (fn () -> ui_js.Val = bind_launchpad_25 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "docking" (fn () -> ui_js.Val = bind_docking_27 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "notifications" (fn () -> ui_js.Val = bind_notifications_29 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "sound" (fn () -> ui_js.Val = bind_sound_31 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "hotCorners" (fn () -> ui_js.Val = bind_hotCorners_33 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "power" (fn () -> ui_js.Val = bind_power_35 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "lockScreen" (fn () -> ui_js.Val = bind_lockScreen_37 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "clipboard" (fn () -> ui_js.Val = bind_clipboard_39 qmlContext item_Settings_0)
+  ui_core.bind item_Settings_0 "wallpaper" (fn () -> ui_js.Val = bind_wallpaper_41 qmlContext item_Settings_0)
+  ui_core.set_value item_IpcHandler_1 "target" (ui_js.str "settings")
+  ui_core.set_value item_Timer_2 "interval" (ui_js.num 250.0)
+  ui_core.on item_Timer_2 "triggered" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_triggered_43 qmlContext item_Timer_2 arguments)
+  ui_core.bind item_Process_3 "command" (fn () -> ui_js.Val = bind_command_44 qmlContext item_Process_3)
+  ui_core.on item_Process_3 "exited" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_exited_45 qmlContext item_Process_3 arguments)
+  ui_core.bind item_FileView_4 "path" (fn () -> ui_js.Val = bind_path_46 qmlContext item_FileView_4)
+  ui_core.set_value item_FileView_4 "blockLoading" (ui_js.bool true)
+  ui_core.set_value item_FileView_4 "watchChanges" (ui_js.bool true)
+  ui_core.set_value item_FileView_4 "atomicWrites" (ui_js.bool true)
+  ui_core.set_value item_FileView_4 "printErrors" (ui_js.bool false)
+  ui_core.on item_FileView_4 "fileChanged" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_fileChanged_47 qmlContext item_FileView_4 arguments)
+  ui_core.on item_FileView_4 "loaded" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_loaded_48 qmlContext item_FileView_4 arguments)
+  ui_core.on item_FileView_4 "loadFailed" (fn (arguments:Array[ui_js.Val]) -> ui_js.Val = handle_loadFailed_50 qmlContext item_FileView_4 arguments)
   ui_core.defer_bindings_end
-  _q_o0
+  item_Settings_0
 
 pub def register -> ()
   ui_items.init
