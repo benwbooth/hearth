@@ -25,6 +25,10 @@ timeout -k 1 12 "$2" --greeter >hearth.log 2>&1 &
 hpid=$!
 for _ in {1..100}; do [[ -f hearth-greeter-drawn ]] && break; sleep .06; done
 [[ -f hearth-greeter-drawn ]]
+if grep -Eq "qml: (TypeError|ReferenceError|Unable to assign)" hearth.log; then
+    grep -E "qml: (TypeError|ReferenceError|Unable to assign)" hearth.log >&2
+    exit 1
+fi
 sleep 1
 layers=$("$1" msg layers)
 windows=$("$1" msg windows)
