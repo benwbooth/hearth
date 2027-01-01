@@ -20,23 +20,23 @@ import portal.gio as gio
 import portal.gvariant as gvariant
 import portal.dbusx as zdbus
 import portal.r_print as r_print
-from portal.gvariant import GV
-from hearth_common import emit
+pub from portal.gvariant import GV
+pub from hearth_common import emit
 
-const BUS_NAME: String = "org.freedesktop.impl.portal.desktop.hearth"
-const PATH: String = "/org/freedesktop/portal/desktop"
-const IMPL: String = "org.freedesktop.impl.portal."
-const PROPS: String = "org.freedesktop.DBus.Properties"
-const UI_NAME: String = "io.github.benwbooth.hearth.PortalUI"
-const UI_PATH: String = "/io/github/benwbooth/hearth/PortalUI"
-const UI_IFACE: String = UI_NAME
-const BACKEND_IFACE: String = "io.github.benwbooth.hearth.PortalBackend"
-const APPEARANCE: String = "org.freedesktop.appearance"
-const KDE_NS: String = "org.kde.kdeglobals."
-const OK: u32 = 0
-const CANCELLED: u32 = 1
-const ENDED: u32 = 2
-const USAGE: String = "hearth-portal: hearth's desktop portal backend\n  hearth-portal serve   the backend (D-Bus activated; runs without hearth)\n  hearth-portal ui      hearth's relay for the dialogs\nOptions: --name NAME serves another bus name (tests).\nEnv: HEARTH_PORTAL_STATE overrides the appearance file (tests)."
+pub const BUS_NAME: String = "org.freedesktop.impl.portal.desktop.hearth"
+pub const PATH: String = "/org/freedesktop/portal/desktop"
+pub const IMPL: String = "org.freedesktop.impl.portal."
+pub const PROPS: String = "org.freedesktop.DBus.Properties"
+pub const UI_NAME: String = "io.github.benwbooth.hearth.PortalUI"
+pub const UI_PATH: String = "/io/github/benwbooth/hearth/PortalUI"
+pub const UI_IFACE: String = UI_NAME
+pub const BACKEND_IFACE: String = "io.github.benwbooth.hearth.PortalBackend"
+pub const APPEARANCE: String = "org.freedesktop.appearance"
+pub const KDE_NS: String = "org.kde.kdeglobals."
+pub const OK: u32 = 0
+pub const CANCELLED: u32 = 1
+pub const ENDED: u32 = 2
+pub const USAGE: String = "hearth-portal: hearth's desktop portal backend\n  hearth-portal serve   the backend (D-Bus activated; runs without hearth)\n  hearth-portal ui      hearth's relay for the dialogs\nOptions: --name NAME serves another bus name (tests).\nEnv: HEARTH_PORTAL_STATE overrides the appearance file (tests)."
 
 pub def log msg:String -> ()
   eprint "hearth-portal: $msg"
@@ -47,49 +47,49 @@ pub def gvariant_value text:String -> Option[zvariant.Value]
     None -> None
     Some(gv) -> gv.to_dbus()
 
-enum AppVal
+pub enum AppVal
   U(u32)
   Rgb(Array[f64])
 
-def appval_z v:AppVal -> zvariant.Value
+pub def appval_z v:AppVal -> zvariant.Value
   match v
     AppVal.U(n) -> zvariant.Value.U32 n
     AppVal.Rgb(c) -> zvariant.Value.Structure [zvariant.Value.F64 c[0], zvariant.Value.F64 c[1], zvariant.Value.F64 c[2]]
 
-enum Ev
+pub enum Ev
   Answer(Option[Dict[String, json.Json]])
   Closed
 
 @derive(Debug)
-struct NoteBack
-  app_id: String
-  nid: String
-  keys: Dict[String, (String, Option[json.Json])]
+pub struct NoteBack
+  pub app_id: String
+  pub nid: String
+  pub keys: Dict[String, (String, Option[json.Json])]
 
-struct Core
-  raw: i64
-  dconf: Mutex[Dict[String, Dict[String, GV]]]
-  state: Mutex[Dict[String, json.Json]]
-  kde: Mutex[Dict[String, Dict[String, String]]]
-  lockdown_last: Mutex[Array[(String, bool)]]
-  pending: Mutex[Dict[i64, Channel[Ev]]]
-  handles: Mutex[Dict[String, i64]]
-  ui_ids: Mutex[i64]
-  ui_owner: Mutex[String]
-  notes: Mutex[Dict[String, u64]]
-  notes_back: Mutex[Dict[u64, NoteBack]]
-  print_tokens: Mutex[Dict[u64, r_print.Job]]
-  print_ids: Mutex[u64]
+pub struct Core
+  pub raw: i64
+  pub dconf: Mutex[Dict[String, Dict[String, GV]]]
+  pub state: Mutex[Dict[String, json.Json]]
+  pub kde: Mutex[Dict[String, Dict[String, String]]]
+  pub lockdown_last: Mutex[Array[(String, bool)]]
+  pub pending: Mutex[Dict[i64, Channel[Ev]]]
+  pub handles: Mutex[Dict[String, i64]]
+  pub ui_ids: Mutex[i64]
+  pub ui_owner: Mutex[String]
+  pub notes: Mutex[Dict[String, u64]]
+  pub notes_back: Mutex[Dict[u64, NoteBack]]
+  pub print_tokens: Mutex[Dict[u64, r_print.Job]]
+  pub print_ids: Mutex[u64]
 
-struct User
-  id: String
-  name: String
-  image: String
+pub struct User
+  pub id: String
+  pub name: String
+  pub image: String
 
-def json_str v:json.Json -> String
+pub def json_str v:json.Json -> String
   v.as_str ?? ""
 
-def json_int v:json.Json -> Option[i64]
+pub def json_int v:json.Json -> Option[i64]
   if let Some(b) = v.as_bool
     return Some (if b then 1 else 0)
   if let Some(i) = v.as_i64
@@ -100,7 +100,7 @@ def json_int v:json.Json -> Option[i64]
     return s.trim.replace "_" "" .parse[i64]
   None
 
-def json_truth v:json.Json -> bool
+pub def json_truth v:json.Json -> bool
   if v.is_null
     return false
   if let Some(b) = v.as_bool
@@ -117,10 +117,10 @@ def json_truth v:json.Json -> bool
     return not o.keys.is_empty
   true
 
-def get_or o:Dict[String, json.Json] k:String d:json.Json -> json.Json
+pub def get_or o:Dict[String, json.Json] k:String d:json.Json -> json.Json
   o.get k ?? d
 
-def json_to_zvalue v:json.Json -> zvariant.Value
+pub def json_to_zvalue v:json.Json -> zvariant.Value
   if v.is_null
     return zvariant.Value.Str ""
   if let Some(b) = v.as_bool
@@ -147,36 +147,36 @@ def json_to_zvalue v:json.Json -> zvariant.Value
     return zvariant.Value.Dict (zvariant.DictVal { sig: "a{sv}", pairs: pairs })
   zvariant.Value.Str ""
 
-def z_dict_sv pairs:Array[(String, zvariant.Value)] -> zvariant.Value
+pub def z_dict_sv pairs:Array[(String, zvariant.Value)] -> zvariant.Value
   mut ps: Array[(zvariant.Value, zvariant.Value)] = []
   for kv in pairs
     ps.push (zvariant.Value.Str kv.0, zvariant.Value.Value kv.1)
   zvariant.Value.Dict (zvariant.DictVal { sig: "a{sv}", pairs: ps })
 
-def z_dict_raw_sv pairs:Array[(String, zvariant.Value)] -> zvariant.Value
+pub def z_dict_raw_sv pairs:Array[(String, zvariant.Value)] -> zvariant.Value
   mut ps: Array[(zvariant.Value, zvariant.Value)] = []
   for kv in pairs
     ps.push (zvariant.Value.Str kv.0, kv.1)
   zvariant.Value.Dict (zvariant.DictVal { sig: "a{sv}", pairs: ps })
 
-def z_dict_ss pairs:Array[(String, String)] -> zvariant.Value
+pub def z_dict_ss pairs:Array[(String, String)] -> zvariant.Value
   mut ps: Array[(zvariant.Value, zvariant.Value)] = []
   for kv in pairs
     ps.push (zvariant.Value.Str kv.0, zvariant.Value.Str kv.1)
   zvariant.Value.Dict (zvariant.DictVal { sig: "a{ss}", pairs: ps })
 
-def z_empty_array sig:String -> zvariant.Value
+pub def z_empty_array sig:String -> zvariant.Value
   zvariant.Value.Array (zvariant.Array { sig: sig, items: [] })
 
-def state_file -> Path
+pub def state_file -> Path
   match hearth_common.env "HEARTH_PORTAL_STATE"
     Some(p) -> Path p
     None -> (hearth_common.state_home.join "hearth").join "appearance.json"
 
-def kdeglobals_file -> Path
+pub def kdeglobals_file -> Path
   hearth_common.config_home.join "kdeglobals"
 
-def hex_to_rgb text:String -> Option[Array[f64]]
+pub def hex_to_rgb text:String -> Option[Array[f64]]
   mut t = text.trim
   if t.starts_with "#"
     t = t[1:]
@@ -205,7 +205,7 @@ def hex_to_rgb text:String -> Option[Array[f64]]
     i += 2
   Some out
 
-def read_state -> Dict[String, json.Json]
+pub def read_state -> Dict[String, json.Json]
   mut d: Dict[String, json.Json] = Dict {}
   match fs.read_text (state_file.to_string)
     Ok(t) ->
@@ -217,7 +217,7 @@ def read_state -> Dict[String, json.Json]
     Err(_) -> ()
   d
 
-def read_kdeglobals -> Dict[String, Dict[String, String]]
+pub def read_kdeglobals -> Dict[String, Dict[String, String]]
   mut groups: Dict[String, Dict[String, String]] = Dict {}
   text = match fs.read_text (kdeglobals_file.to_string)
     Ok(t) -> t
@@ -239,7 +239,7 @@ def read_kdeglobals -> Dict[String, Dict[String, String]]
         groups[cur][k] = v
   groups
 
-def dconf_dump -> Dict[String, Dict[String, GV]]
+pub def dconf_dump -> Dict[String, Dict[String, GV]]
   mut out: Dict[String, Dict[String, GV]] = Dict {}
   for kv in dconf.dump "/org/gnome/"
     path = kv.0
@@ -259,14 +259,14 @@ def dconf_dump -> Dict[String, Dict[String, GV]]
       out[ns][key] = gv
   out
 
-def dconf_bool d:Dict[String, Dict[String, GV]] ns:String key:String def_val:bool -> bool
+pub def dconf_bool d:Dict[String, Dict[String, GV]] ns:String key:String def_val:bool -> bool
   if not d.contains_key ns
     return def_val
   if not d[ns].contains_key key
     return def_val
   d[ns][key].truthy
 
-def appearance_from state:Dict[String, json.Json] d:Dict[String, Dict[String, GV]] -> Array[(String, AppVal)]
+pub def appearance_from state:Dict[String, json.Json] d:Dict[String, Dict[String, GV]] -> Array[(String, AppVal)]
   mut mode = ""
   if let Some(mv) = state.get "mode"
     if let Some(ms) = mv.as_str
@@ -303,12 +303,12 @@ def appearance_from state:Dict[String, json.Json] d:Dict[String, Dict[String, GV
   out.push ("reduced-motion", AppVal.U (if reduced then 1 else 0))
   out
 
-def lockdown_from d:Dict[String, Dict[String, GV]] -> Array[(String, bool)]
+pub def lockdown_from d:Dict[String, Dict[String, GV]] -> Array[(String, bool)]
   lk = "org.gnome.desktop.lockdown"
   pv = "org.gnome.desktop.privacy"
   [("disable-printing", dconf_bool d lk "disable-printing" false), ("disable-save-to-disk", dconf_bool d lk "disable-save-to-disk" false), ("disable-application-handlers", dconf_bool d lk "disable-application-handlers" false), ("disable-location", not (dconf_bool d "org.gnome.system.location" "enabled" true)), ("disable-camera", dconf_bool d pv "disable-camera" false), ("disable-microphone", dconf_bool d pv "disable-microphone" false), ("disable-sound-output", dconf_bool d pv "disable-sound-output" false)]
 
-def core_namespaces core:Core -> Dict[String, Dict[String, zvariant.Value]]
+pub def core_namespaces core:Core -> Dict[String, Dict[String, zvariant.Value]]
   mut out: Dict[String, Dict[String, zvariant.Value]] = Dict {}
   st = core.state.with_lock (fn (x:Dict[String, json.Json]) = x)
   dc = core.dconf.with_lock (fn (x:Dict[String, Dict[String, GV]]) = x)
@@ -331,10 +331,10 @@ def core_namespaces core:Core -> Dict[String, Dict[String, zvariant.Value]]
     out[ns] = m
   out
 
-def setting_changed core:Core ns:String key:String value:zvariant.Value -> ()
+pub def setting_changed core:Core ns:String key:String value:zvariant.Value -> ()
   _ = zdbus.emit_signal core.raw PATH "$IMPL Settings" "SettingChanged" [zvariant.Value.Str ns, zvariant.Value.Str key, zvariant.Value.Value value]
 
-def wanted ns:String patterns:Array[String] -> bool
+pub def wanted ns:String patterns:Array[String] -> bool
   if patterns.is_empty
     return true
   for p in patterns
@@ -344,13 +344,13 @@ def wanted ns:String patterns:Array[String] -> bool
       return true
   false
 
-def send_reply raw:i64 ptr:i64 vals:Array[zvariant.Value] -> ()
+pub def send_reply raw:i64 ptr:i64 vals:Array[zvariant.Value] -> ()
   _ = zdbus.send_reply_values raw ptr vals
 
-def send_err raw:i64 ptr:i64 name:String msg:String -> ()
+pub def send_err raw:i64 ptr:i64 name:String msg:String -> ()
   _ = dbus.raw_send_error raw ptr name msg
 
-def ui_send core:Core method:String vals:Array[zvariant.Value] -> bool
+pub def ui_send core:Core method:String vals:Array[zvariant.Value] -> bool
   owner = core.ui_owner.with_lock (fn (x:String) = x)
   if owner.is_empty
     return false
@@ -363,10 +363,10 @@ def ui_send core:Core method:String vals:Array[zvariant.Value] -> bool
   it.free
   dbus.raw_send_new_msg core.raw msg
 
-def ui_dismiss core:Core rid:i64 -> ()
+pub def ui_dismiss core:Core rid:i64 -> ()
   _ = ui_send core "Dismiss" [zvariant.Value.I32 (trunc_i32 rid)]
 
-def ask_ui core:Core handle:String kind:String payload:Dict[String, json.Json] -> Option[(bool, Dict[String, json.Json])]
+pub def ask_ui core:Core handle:String kind:String payload:Dict[String, json.Json] -> Option[(bool, Dict[String, json.Json])]
   owner = core.ui_owner.with_lock (fn (x:String) = x)
   if owner.is_empty
     return None
@@ -407,7 +407,7 @@ def ask_ui core:Core handle:String kind:String payload:Dict[String, json.Json] -
             result = Some (true, ans)
   result
 
-def icon_from_serialized v:json.Json cache_dir:Path -> String
+pub def icon_from_serialized v:json.Json cache_dir:Path -> String
   if let Some(s) = v.as_str
     return s
   if let Some(a) = v.as_array
@@ -443,26 +443,26 @@ def icon_from_serialized v:json.Json cache_dir:Path -> String
           return p.to_string
   ""
 
-def _hex2 v:i64 -> String
+pub def _hex2 v:i64 -> String
   digits = "0123456789abcdef"
   r0 = str_byte_at digits ((v >> 4) & 15)
   r1 = str_byte_at digits (v & 15)
   str_from_byte r0 + str_from_byte r1
 
-def portal_runtime_dir part:String -> Path
+pub def portal_runtime_dir part:String -> Path
   base = match hearth_common.env "XDG_RUNTIME_DIR"
     Some(p) -> Path p
     None -> Path "/tmp"
   (base.join "hearth-portal").join part
 
-def type_name ctype:String -> String
+pub def type_name ctype:String -> String
   if ctype.is_empty
     return ""
   if ctype.starts_with "x-scheme-handler/"
     return "${ctype[19:]} link"
   gio.content_type_description ctype
 
-def target_name target:String -> String
+pub def target_name target:String -> String
   if target.is_empty
     return ""
   (scheme, netloc, path) = gio.urlsplit target
@@ -474,7 +474,7 @@ def target_name target:String -> String
     p2 = p2[0:(p2.length - 1)]
   (p2.rsplit "/").next ?? ""
 
-def choice_list choices:Array[String] -> Array[json.Json]
+pub def choice_list choices:Array[String] -> Array[json.Json]
   mut out: Array[json.Json] = []
   for c in choices
     match gio.app_info c
@@ -499,7 +499,7 @@ def choice_list choices:Array[String] -> Array[json.Json]
       a["comment"] = json.empty_obj (if c.is_empty then id else "$c · $id")
   out
 
-def user_info -> User
+pub def user_info -> User
   uid = passwd.uid
   pw_opt = passwd.by_uid uid
   mut pw_name = ""
@@ -538,7 +538,7 @@ def user_info -> User
     name = pw_name
   User { id: pw_name, name: name, image: image }
 
-def str_list opts:Dict[String, json.Json] k:String -> Array[String]
+pub def str_list opts:Dict[String, json.Json] k:String -> Array[String]
   mut out: Array[String] = []
   if let Some(v) = opts.get k
     if let Some(a) = v.as_array
@@ -546,7 +546,7 @@ def str_list opts:Dict[String, json.Json] k:String -> Array[String]
         out.push (py.str x)
   out
 
-def mailto_uri o:Dict[String, json.Json] -> String
+pub def mailto_uri o:Dict[String, json.Json] -> String
   mut to = str_list o "addresses"
   if let Some(a) = o.get "address"
     if json_truth a
@@ -571,7 +571,7 @@ def mailto_uri o:Dict[String, json.Json] -> String
     uri += "?" + (params.join "&")
   uri
 
-def open_mailto uri:String -> bool
+pub def open_mailto uri:String -> bool
   (default_app, apps_list) = apps.apps_for "x-scheme-handler/mailto"
   mut chosen = ""
   for a in apps_list
@@ -591,10 +591,10 @@ def open_mailto uri:String -> bool
       log "launch: $e"
       false
 
-def ev_remove pending:Mutex[Dict[i64, Channel[Ev]]] rid:i64 -> ()
+pub def ev_remove pending:Mutex[Dict[i64, Channel[Ev]]] rid:i64 -> ()
   pending.with_lock (fn (m:Dict[i64, Channel[Ev]]) = m.remove rid)
 
-def do_notify core:Core app_id:String id:String n:Dict[String, json.Json] -> Result[(), String]
+pub def do_notify core:Core app_id:String id:String n:Dict[String, json.Json] -> Result[(), String]
   mut actions: Array[String] = []
   mut keys: Dict[String, (String, Option[json.Json])] = Dict {}
   if let Some(a) = n.get "default-action"
@@ -678,7 +678,7 @@ def do_notify core:Core app_id:String id:String n:Dict[String, json.Json] -> Res
   core.notes_back.with_lock (fn (m:Dict[u64, NoteBack]) = m.insert fid (NoteBack { app_id: app_id, nid: id, keys: keys }))
   Ok ()
 
-def note_action core:Core fid:u64 key:String -> ()
+pub def note_action core:Core fid:u64 key:String -> ()
   mut back: Option[NoteBack] = core.notes_back.with_lock (fn (m:Dict[u64, NoteBack]) = m.get fid)
   if back.is_none
     return ()
@@ -698,7 +698,7 @@ def note_action core:Core fid:u64 key:String -> ()
       params.push (zvariant.Value.Value (json_to_zvalue tv))
   _ = zdbus.emit_signal core.raw PATH "$IMPL Notification" "ActionInvoked" [zvariant.Value.Str b.app_id, zvariant.Value.Str b.nid, zvariant.Value.Str action, zvariant.Value.Array (zvariant.Array { sig: "v", items: params })]
 
-def note_closed core:Core fid:u64 -> ()
+pub def note_closed core:Core fid:u64 -> ()
   mut key = ""
   mut found = false
   mtx = core.notes_back
@@ -716,7 +716,7 @@ def note_closed core:Core fid:u64 -> ()
     nm.raw_store ng
     nm.unlock
 
-def watch_fdo core:Core -> ()
+pub def watch_fdo core:Core -> ()
   _ = dbus.add_match 0 "type='signal',sender='org.freedesktop.Notifications',path='/org/freedesktop/Notifications',interface='org.freedesktop.Notifications',member='ActionInvoked'"
   _ = dbus.add_match 0 "type='signal',sender='org.freedesktop.Notifications',path='/org/freedesktop/Notifications',interface='org.freedesktop.Notifications',member='NotificationClosed'"
   while true
@@ -731,7 +731,7 @@ def watch_fdo core:Core -> ()
           note_closed core fid
       None -> ()
 
-def reload_dconf core:Core -> ()
+pub def reload_dconf core:Core -> ()
   new_d = dconf_dump()
   old_d = core.dconf.with_lock (fn (x:Dict[String, Dict[String, GV]]) = x)
   for ns in new_d.keys
@@ -769,7 +769,7 @@ def reload_dconf core:Core -> ()
   mtx.raw_store new_d
   mtx.unlock
 
-def watch_state core:Core -> ()
+pub def watch_state core:Core -> ()
   mut prev_text = match fs.read_text (state_file.to_string)
     Ok(t) -> t
     Err(_) -> ""
@@ -831,7 +831,7 @@ def watch_state core:Core -> ()
       mtx.raw_store new_kd
       mtx.unlock
 
-def watch_ui core:Core -> ()
+pub def watch_ui core:Core -> ()
   raw2 = dbus.raw_connect 0
   if raw2 == 0
     return ()
@@ -864,12 +864,12 @@ def watch_ui core:Core -> ()
                 ch.try_send (Ev.Answer None)
         dbus.raw_msg_unref ptr
 
-def watch_dconf_loop core:Core -> ()
+pub def watch_dconf_loop core:Core -> ()
   while true
     sync.sleep_ms 800
     reload_dconf core
 
-def user_account_dialog core:Core handle:String app_id:String options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
+pub def user_account_dialog core:Core handle:String app_id:String options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
   user = user_info()
   label = if app_id.is_empty then "" else gio.app_label app_id
   icon = gio.app_icon (gio.app_info app_id)
@@ -891,7 +891,7 @@ def user_account_dialog core:Core handle:String app_id:String options:Dict[Strin
   res["image"] = zvariant.Value.Str (if image.is_empty then "" else gio.filename_to_uri image)
   (OK, res)
 
-def access_dialog core:Core handle:String app_id:String title:String subtitle:String body:String options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
+pub def access_dialog core:Core handle:String app_id:String title:String subtitle:String body:String options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
   mut choices: Array[json.Json] = []
   if let Some(cs) = options.get "choices"
     if let Some(carr) = cs.as_array
@@ -935,7 +935,7 @@ def access_dialog core:Core handle:String app_id:String title:String subtitle:St
     res["choices"] = zvariant.Value.Array (zvariant.Array { sig: "(ss)", items: items })
   (OK, res)
 
-def appchooser_dialog core:Core handle:String app_id:String choices:Array[String] options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
+pub def appchooser_dialog core:Core handle:String app_id:String choices:Array[String] options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
   mut ctype = ""
   if let Some(cv) = options.get "content_type"
     ctype = py.str cv
@@ -962,7 +962,7 @@ def appchooser_dialog core:Core handle:String app_id:String choices:Array[String
   res["choice"] = zvariant.Value.Str choice
   (OK, res)
 
-def update_choices core:Core handle:String choices:Array[String] -> ()
+pub def update_choices core:Core handle:String choices:Array[String] -> ()
   rid_opt = core.handles.with_lock (fn (m:Dict[String, i64]) = m.get handle)
   if rid_opt.is_none
     return ()
@@ -970,7 +970,7 @@ def update_choices core:Core handle:String choices:Array[String] -> ()
   payload: Dict[String, json.Json] = Dict { "id": json.empty_obj rid, "type": json.empty_obj "update", "choices": json.empty_obj (choice_list choices) }
   _ = ui_send core "Show" [zvariant.Value.Str (py.dumps (json.empty_obj payload))]
 
-def launcher_prepare core:Core handle:String app_id:String name:String icon_v:json.Json options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
+pub def launcher_prepare core:Core handle:String app_id:String name:String icon_v:json.Json options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
   icon = icon_from_serialized icon_v (portal_runtime_dir "launcher-icons")
   label = if app_id.is_empty then "" else gio.app_label app_id
   mut editable = true
@@ -1001,13 +1001,13 @@ def launcher_prepare core:Core handle:String app_id:String name:String icon_v:js
   res["icon"] = json_to_zvalue icon_v
   (OK, res)
 
-def compose_email options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
+pub def compose_email options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
   uri = mailto_uri options
   if open_mailto uri
     return (OK, Dict {})
   (ENDED, Dict {})
 
-def print_dialog core:Core handle:String title:String settings:Dict[String, json.Json] options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
+pub def print_dialog core:Core handle:String title:String settings:Dict[String, json.Json] options:Dict[String, json.Json] -> (u32, Dict[String, zvariant.Value])
   printers = r_print.list_printers
   mut list: Array[json.Json] = []
   if let Some(a) = printers["printers"].as_array
@@ -1068,11 +1068,11 @@ def print_dialog core:Core handle:String title:String settings:Dict[String, json
   res["token"] = zvariant.Value.U32 (trunc_u32 token)
   (OK, res)
 
-def finish_answer raw:i64 ptr:i64 resp:u32 results:Dict[String, zvariant.Value] -> ()
+pub def finish_answer raw:i64 ptr:i64 resp:u32 results:Dict[String, zvariant.Value] -> ()
   vals: Array[zvariant.Value] = [zvariant.Value.U32 resp, z_dict_raw_sv (results.keys.map (fn (k:String) = (k, results[k])))]
   send_reply raw ptr vals
 
-def handle_call core:Core raw:i64 ptr:i64 -> ()
+pub def handle_call core:Core raw:i64 ptr:i64 -> ()
   path = dbus.raw_msg_path ptr
   iface = dbus.raw_msg_interface ptr
   member = dbus.raw_msg_member ptr
@@ -1327,7 +1327,7 @@ def handle_call core:Core raw:i64 ptr:i64 -> ()
     return ()
   send_err raw ptr "org.freedesktop.DBus.Error.UnknownMethod" "Unknown method $member on $iface at $path"
 
-def serve name:String -> Result[i32, String]
+pub def serve name:String -> Result[i32, String]
   raw = dbus.raw_connect 0
   if raw == 0
     return Err "session D-Bus unavailable"
@@ -1367,12 +1367,12 @@ def serve name:String -> Result[i32, String]
           ()
         spawn spw
 
-def emit_line text:String -> ()
+pub def emit_line text:String -> ()
   mut out = fs.stdout
   if ((out.write_str text).and_then (fn (_) = out.write_str "\n")).and_then (fn (_) = out.flush) .is_err
     process.exit 0
 
-def run_relay backend:String -> Result[i32, String]
+pub def run_relay backend:String -> Result[i32, String]
   raw = dbus.raw_connect 0
   if raw == 0
     return Err "session D-Bus unavailable"

@@ -5,7 +5,7 @@ import libc
 import crypto
 import encoding
 import net
-from net import TcpStream
+pub from net import TcpStream
 
 pub enum IoErrorKind
   WouldBlock
@@ -13,8 +13,8 @@ pub enum IoErrorKind
   Other
 
 pub struct IoError
-  kind: IoErrorKind
-  msg: String
+  pub kind: IoErrorKind
+  pub msg: String
 
 impl IoError
   pub def to_string self -> String = self.msg
@@ -45,28 +45,28 @@ impl Message
   pub def binary bs:Array[u8] -> Message = Message.Binary bs
 
 pub struct Response
-  status: i64
-  headers: Array[(String, String)]
+  pub status: i64
+  pub headers: Array[(String, String)]
 
 pub struct WebSocket[S]
-  stream: S
-  fd: i64
-  buf: Array[u8]
-  frag_op: i64
-  frag_data: Array[u8]
-  closed: bool
+  pub stream: S
+  pub fd: i64
+  pub buf: Array[u8]
+  pub frag_op: i64
+  pub frag_data: Array[u8]
+  pub closed: bool
 
-def io_error_for_msg msg:String -> IoError
+pub def io_error_for_msg msg:String -> IoError
   if msg.contains "WouldBlock" or msg.contains "EAGAIN" or msg.contains "errno 11"
     return IoError { kind: IoErrorKind.WouldBlock, msg: msg }
   if msg.contains "TimedOut" or msg.contains "errno 110"
     return IoError { kind: IoErrorKind.TimedOut, msg: msg }
   IoError { kind: IoErrorKind.Other, msg: msg }
 
-def write_bytes_ws stream:TcpStream bytes:Array[u8] -> Result[(), String]
+pub def write_bytes_ws stream:TcpStream bytes:Array[u8] -> Result[(), String]
   stream.write_all (libc.bytes_to_string bytes)
 
-def mask_bytes payload:Array[u8] key:Array[u8] -> Array[u8]
+pub def mask_bytes payload:Array[u8] key:Array[u8] -> Array[u8]
   mut out: Array[u8] = []
   mut i = 0
   while i < payload.length
@@ -74,7 +74,7 @@ def mask_bytes payload:Array[u8] key:Array[u8] -> Array[u8]
     i += 1
   out
 
-def build_frame opcode:i64 payload:Array[u8] -> Array[u8]
+pub def build_frame opcode:i64 payload:Array[u8] -> Array[u8]
   mut key = (crypto.random_bytes 4) ?? [1, 2, 3, 4]
   mut out: Array[u8] = []
   out.push (128 | (opcode & 15))
@@ -190,7 +190,7 @@ pub def flush inout ws:WebSocket[TcpStream] -> Result[(), String]
 
 pub def get_ref ws:WebSocket[TcpStream] -> TcpStream = ws.stream
 
-def ensure_bytes inout ws:WebSocket[TcpStream] n:i64 -> Result[bool, Error]
+pub def ensure_bytes inout ws:WebSocket[TcpStream] n:i64 -> Result[bool, Error]
   while ws.buf.length < n
     chunk = match ws.stream.read_bytes 4096
       Ok(b) -> b

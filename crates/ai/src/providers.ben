@@ -12,10 +12,10 @@ import util
 import hearth_common.systemd
 import systemd.journal
 import arbiter
-from models import Svc
-from lib import re
+pub from models import Svc
+pub from lib import re
 
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -23,25 +23,25 @@ def _ben_trim_end_matches s:String pat:String -> String
     cur = cur[0:(cur.length - pat.length)]
   cur
 pub struct Cli
-  label: String
-  bin: String
+  pub label: String
+  pub bin: String
 
 pub const CLI: Array[(String, Cli)] = [("claude", Cli "claude"), ("codex", Cli "codex"), ("gemini", Cli "gemini"), ("opencode", Cli "opencode")]
 ## A tool call the model asked for.
 @derive(Debug)
 pub struct Call
-  name: String
-  args: json.Json
-  id: Option[String]
+  pub name: String
+  pub args: json.Json
+  pub id: Option[String]
 
 pub struct RtInfo
-  rt: json.Json
-  port: u16
-  pid: i64
-  proc_: json.Json
-  root: String
-  unit: String
-  flavor: String
+  pub rt: json.Json
+  pub port: u16
+  pub pid: i64
+  pub proc_: json.Json
+  pub root: String
+  pub unit: String
+  pub flavor: String
 
 pub enum Kind
   Ollama
@@ -81,11 +81,11 @@ pub enum Kind
   Runtime(RtInfo)
 
 pub struct Provider
-  id: String
-  label: String
-  url: String
-  models_dir: String
-  kind: Kind
+  pub id: String
+  pub label: String
+  pub url: String
+  pub models_dir: String
+  pub kind: Kind
 
 pub const GGUF_PREFIX: String = "hearth-gguf-"
 ## Model units seen by providers(): a llama-server or proxy in one of them
@@ -96,7 +96,7 @@ pub def model_category name:String caps:Array[json.Json] arch:String -> String
     return "embedding"
   hm.classify name "" arch "llm"
 
-def http_err e:HttpError -> String
+pub def http_err e:HttpError -> String
   error.anyhow e
 
 impl Provider
@@ -237,7 +237,7 @@ impl Provider
       Kind.Runtime(r) -> (self.runtime_state r).0
     Ok match_val
 
-  def ollama_state self -> json.Json
+  pub def ollama_state self -> json.Json
     mut st = Dict { "id": self.id, "label": self.label, "kind": "local", "url": self.url, "running": false, "installed": [], "loaded": [], "error": "" }
     got = (util.http "${self.url}/api/tags" None 2.0 None).and_then fn (t)
       (util.http "${self.url}/api/ps" None 2.0 None).map (fn (p) = (t, p))
@@ -260,7 +260,7 @@ impl Provider
     util.set st "loaded" loaded
     st
 
-  def llamacpp_state self -> json.Json
+  pub def llamacpp_state self -> json.Json
     mut st = Dict { "id": self.id, "label": self.label, "kind": "local", "url": self.url, "running": false, "installed": [], "loaded": [], "error": "", "modelsDir": self.models_dir, "serverAvailable": (util.which "llama-server").is_some, "managed": true }
     mut on_disk = Dict {}
     mut files = util.walk_files self.models_dir (fn (n) = n.ends_with ".gguf")
@@ -301,7 +301,7 @@ impl Provider
     util.set st "loaded" loaded
     st
 
-  def magnitude_state self -> json.Json
+  pub def magnitude_state self -> json.Json
     mut st = Dict { "id": self.id, "label": self.label, "kind": "local", "url": "http://127.0.0.1:10100", "running": false, "installed": [], "loaded": [], "error": "", "available": hm.magnitude_installed }
     if not (st.t "available")
       util.set st "error" "Magnitude isn't installed"
@@ -327,7 +327,7 @@ impl Provider
     util.set st "loaded" loaded_val
     st
 
-  def runtime_ids self -> Result[(Array[String], Array[json.Json]), String]
+  pub def runtime_ids self -> Result[(Array[String], Array[json.Json]), String]
     data = (((rt.models self.url 2.0).map_err http_err)?) ?? ""
     call_res = (data.filter (fn (m) = m.is_object)).map fn (m)
       if m.t "id"
@@ -340,7 +340,7 @@ impl Provider
     Ok (ids, data)
 
   ## The runtime's state, and LM Studio's per-model info (load instances).
-  def runtime_state self r:RtInfo -> (json.Json, Map[String, json.Json])
+  pub def runtime_state self r:RtInfo -> (json.Json, Map[String, json.Json])
     multi = r.rt.t "multi"
     app = r.rt.t "app"
     generic = (r.rt.s "id") == "openai"
@@ -587,7 +587,7 @@ impl Provider
         v.extend ["-p", prompt]
     v
 
-  def cli_chat self model:String messages:Array[json.Json] tools:Array[json.Json] -> Result[(String, Array[Call], json.Json), String]
+  pub def cli_chat self model:String messages:Array[json.Json] tools:Array[json.Json] -> Result[(String, Array[Call], json.Json), String]
     if self.cli_bin.is_none
       return (Err "${self.label} isn't installed")
     call_res = tools.map fn (t:json.Json)
@@ -697,7 +697,7 @@ impl Provider
         return (Err "${self.id} can't download models")
     Ok ()
 
-  def runtime_stop self r:RtInfo -> Result[(), String]
+  pub def runtime_stop self r:RtInfo -> Result[(), String]
     if not r.unit.is_empty
       stop_unit r.unit
     elif (r.pid != 0) and (not (r.rt.t "app"))
@@ -705,10 +705,10 @@ impl Provider
     else
       return (Err "${self.label} manages its own models: unload them there")
 
-  def first_request self model:String -> Result[(), String]
+  pub def first_request self model:String -> Result[(), String]
     rt_post "${self.url}/chat/completions" (Dict { "model": model, "max_tokens": 1, "messages": [Dict { "role": "user", "content": "hi" }] }) 900.0 []
 
-  def runtime_load self r:RtInfo model:String -> Result[(), String]
+  pub def runtime_load self r:RtInfo model:String -> Result[(), String]
     (f, root) = (r.flavor, r.root)
     if (not (r.rt.t "multi")) or (f == "comfyui")
       return Ok ()
@@ -727,7 +727,7 @@ impl Provider
         (self.first_request model)?
     Ok ()
 
-  def runtime_unload self r:RtInfo model:String -> Result[(), String]
+  pub def runtime_unload self r:RtInfo model:String -> Result[(), String]
     (f, root) = (r.flavor, r.root)
     if f == "comfyui"
       return rt_post "$root/free" (Dict { "unload_models": true, "free_memory": true }) 60.0 []
@@ -776,7 +776,7 @@ impl Provider
         ""
 
 
-def rt_post url:String body:json.Json timeout:f64 headers:Array[(String, String)] -> Result[(), String]
+pub def rt_post url:String body:json.Json timeout:f64 headers:Array[(String, String)] -> Result[(), String]
   ((util.post_json url body timeout headers).map (fn (_) = ())).map_err http_err
 
 pub def stop_unit unit:String -> Result[(), String]
@@ -805,7 +805,7 @@ pub def openai_chat url:String model:String messages:Array[json.Json] tools:Arra
   ts_val = msg.s "content"
   Ok ("$ts_val", calls, msg)
 
-def service_port svc:Svc -> u16
+pub def service_port svc:Svc -> u16
   _env_l118 = util.read svc.env
   m = (((re r"(?m)^\w*PORT=(\d+)").captures _env_l118).or_else (fn () = (re "port=\"\\\$\\{\\w+:-(\\d+)\\}\"").captures svc.body)).or_else (fn () = (re r"--port\s+(\d+)").captures svc.body)
   call_res = m.and_then fn (c)
@@ -835,7 +835,7 @@ pub def context_for cfg:json.Json path:String -> i64
     json.Json.Bool(mut b) -> trunc_i64 b
     _ -> 0
 
-static mut CTX_CACHE: Mutex[Dict[(u16, String), i64]] = Mutex.new (Dict {})
+pub static mut CTX_CACHE: Mutex[Dict[(u16, String), i64]] = Mutex.new (Dict {})
 ## The context a running llama-server actually got (its /props), so an
 ## automatic choice shows what it came to.
 pub def served_context port:u16 unit:String -> i64
@@ -855,11 +855,11 @@ pub def served_context port:u16 unit:String -> i64
   n_val
 
 pub struct GgufServer
-  unit: String
-  path: String
-  port: u16
-  pid: i64
-  state: String
+  pub unit: String
+  pub path: String
+  pub port: u16
+  pub pid: i64
+  pub state: String
 
 ## The llama-servers GgufRunner started (its units).
 pub def gguf_running -> Array[GgufServer]
@@ -882,12 +882,12 @@ pub def gguf_running -> Array[GgufServer]
       v.push (GgufServer { unit: unit, path: c[1], port: (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error") ?? 0, pid: ((info.get "MainPID").map util.num_i) ?? 0, state: st })
   v
 
-def active_state unit:String -> String
+pub def active_state unit:String -> String
   (((hm.unit_info unit).get "ActiveState").and_then (fn (x) = x)) ?? ""
 
 ## Start its llama-server with these sizing args; wait until it answers.
 ## Returns the unit.
-def gguf_start exe:String path:String extra:Array[String] -> Result[String, String]
+pub def gguf_start exe:String path:String extra:Array[String] -> Result[String, String]
   used: Set[u16] = gguf_running.map (fn (r:GgufServer) = r.port)
   let Some(port) = (18400..18500).find (fn (p) = (not (used.contains p)) and (not (rt.port_open p))) else
     return Err "no free port for llama-server"
@@ -917,7 +917,7 @@ def gguf_start exe:String path:String extra:Array[String] -> Result[String, Stri
   return (Err "llama-server didn't come up in 15 minutes")
 
 ## The last `n` messages user unit `unit` logged since `since_usec`.
-def journal_tail unit:String since_usec:u64 n:i64 -> String
+pub def journal_tail unit:String since_usec:u64 n:i64 -> String
   let Ok(mut j) = (((systemd.journal.OpenOptions.default_val.current_user true).system false).local_only true).open else
     return ""
   if (j.match_add "_SYSTEMD_USER_UNIT" unit).is_err or j.seek_tail.is_err
@@ -938,11 +938,11 @@ def journal_tail unit:String since_usec:u64 n:i64 -> String
 
 ## Bytes it holds in system RAM through the GPU (GTT): a buffer that didn't
 ## fit in graphics memory.
-def gguf_spill unit:String -> i64
+pub def gguf_spill unit:String -> i64
   sync.sleep_ms (2 * 1000)
   ((hm.gpu_clients.filter (fn (c) = (c.s "unit") == unit)).map (fn (c) = c.i "gtt")).sum
 
-def gguf_load cfg:json.Json path:String -> Result[(), String]
+pub def gguf_load cfg:json.Json path:String -> Result[(), String]
   if gguf_running.any (fn (r:GgufServer) = r.path == path)
     return Ok ()
   exe = hm.pick_llama_server path
@@ -1042,7 +1042,7 @@ def gguf_load cfg:json.Json path:String -> Result[(), String]
   util.log "gguf: $path still spills into system RAM at $ctx context"
   Ok ()
 
-def llama_instances managed_url:String -> Array[Provider]
+pub def llama_instances managed_url:String -> Array[Provider]
   mut out: Array[Provider] = []
   units = SERVICE_UNITS.get
   for pid in hm.pids
@@ -1072,7 +1072,7 @@ def llama_instances managed_url:String -> Array[Provider]
     out.push (Provider.instance pid port (opt ["--alias", "-a"]) (opt ["--model", "-m"]))
   out
 
-def port_of url:String -> u16
+pub def port_of url:String -> u16
   call_res = ((re r":(\d+)(?:/|$)").captures url).and_then fn (c)
     parsed = c[1].parse[u16]
     (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
@@ -1081,7 +1081,7 @@ def port_of url:String -> u16
 ## The other runtimes listening here (runtimes::discover), minus what the
 ## other providers cover: their ports, llama-server processes
 ## (LlamaInstance), model units' processes, and Magnitude.
-def runtime_servers known:Array[Provider] -> Array[Provider]
+pub def runtime_servers known:Array[Provider] -> Array[Provider]
   mut skip: Set[u16] = known.map (fn (p:Provider) = port_of p.url)
   skip.insert 10100
   skip.remove 0
@@ -1097,7 +1097,7 @@ def runtime_servers known:Array[Provider] -> Array[Provider]
 
 ## Every provider, by id, in the order Python's dict had them.
 pub struct Providers
-  _0: Array[Provider]
+  pub _0: Array[Provider]
 
 pub def Providers _0:Array[Provider] -> Providers
   Providers { _0 }
@@ -1109,7 +1109,7 @@ impl Providers
   pub def iter self -> Array[Provider]
     self._0
 
-  def put inout self p:Provider -> ()
+  pub def put inout self p:Provider -> ()
     if let Some(i) = self._0.position (fn (x) = x.id == p.id)
       self._0[i] = p
     else

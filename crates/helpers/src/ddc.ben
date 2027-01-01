@@ -6,7 +6,7 @@ import path
 import libc
 import sync
 
-def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+pub def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
   if val == 0
     mut z = "0"
@@ -24,9 +24,9 @@ def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   while out.length < width
     out = "0$out"
   out
-const DDC_ADDR: u64 = 0x37
-const I2C_SLAVE: u64 = 0x0703
-const BRIGHTNESS: u8 = 0x10
+pub const DDC_ADDR: u64 = 0x37
+pub const I2C_SLAVE: u64 = 0x0703
+pub const BRIGHTNESS: u8 = 0x10
 ## The connected external connectors with their DDC bus and monitor name.
 pub def detect -> Array[json.Json]
   mut out: Array[json.Json] = []
@@ -81,7 +81,7 @@ pub def detect -> Array[json.Json]
   out
 
 ## The monitor name descriptor (tag 0xFC) of an EDID block.
-def edid_name e:Array[u8] -> String
+pub def edid_name e:Array[u8] -> String
   for d in (54..=108).step_by 18
     let Some(mut b) = e.get d..(d + 18) else
       break
@@ -95,7 +95,7 @@ def edid_name e:Array[u8] -> String
       return (String.from_utf8 out) ?? ""
   ""
 
-def open bus:u32 -> Result[fs.File, String]
+pub def open bus:u32 -> Result[fs.File, String]
   f = ((((fs.OpenOptions.new.read true).write true).open "/dev/i2c-$bus").map_err (fn (e) = "/dev/i2c-$bus: $e"))?
   if (libc.ioctl f.as_raw_fd I2C_SLAVE DDC_ADDR) < 0
     return Err "i2c-$bus: ${libc.strerror libc.errno}"
@@ -103,7 +103,7 @@ def open bus:u32 -> Result[fs.File, String]
 
 ## A DDC/CI packet from the host: length byte, payload, checksum (the
 ## destination address 0x6E is part of the sum).
-def packet payload:Array[u8] -> Array[u8]
+pub def packet payload:Array[u8] -> Array[u8]
   mut p = [0x51, 0x80 | (trunc_u8 payload.length)]
   p.extend payload
   mut acc = 0x6e

@@ -14,13 +14,13 @@ import hearth_common.hwids
 import hearth_common.bus
 import zvariant
 import pw_audio
-from hearth_common import emit
-from hearth_common import json
-from hearth_common import Value
-from regex import Regex
-from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
+pub from hearth_common import emit
+pub from hearth_common import json
+pub from hearth_common import Value
+pub from regex import Regex
+pub from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
 
-def _ben_fmt_float val:f64 prec:i64 -> String
+pub def _ben_fmt_float val:f64 prec:i64 -> String
   mut neg = false
   mut v = val
   if v < 0.0
@@ -45,7 +45,7 @@ def _ben_fmt_float val:f64 prec:i64 -> String
   while fs.length < prec
     fs = "0$fs"
   "$sgn$w_out.$fs"
-def _ben_fmt_dec val:i64 width:i64 -> String
+pub def _ben_fmt_dec val:i64 width:i64 -> String
   mut neg = false
   mut v = val
   if v < 0
@@ -58,40 +58,40 @@ def _ben_fmt_dec val:i64 width:i64 -> String
   if neg
     return "-$s"
   s
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def read path:String -> String
+pub def read path:String -> String
   ((fs.read_text path).map (fn (s) = s.trim)) ?? ""
 
-def re p:String -> Regex
+pub def re p:String -> Regex
   (Regex.new p).expect "regex"
 
-def isdigit s:String -> bool
+pub def isdigit s:String -> bool
   (not s.is_empty) and (s.bytes.all (fn (b) = (b >= 48) and (b <= 57)))
 
 ## Python's round(x) (ties to even), as an integer.
-def round_int x:f64 -> i64
+pub def round_int x:f64 -> i64
   trunc_i64 x.round_ties_even
 
 ## Python's round(x, n): the correctly rounded decimal.
-def round_to x:f64 n:i64 -> f64
+pub def round_to x:f64 n:i64 -> f64
   parsed = "${_ben_fmt_float x (n as i64)}".parse[f64]
   (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error") ?? x
 
 ## 1536 -> "2 KB", 1.5e9 (step 1000) -> "1.5 GB".
-def human n:f64 unit:String step:f64 -> String
+pub def human n:f64 unit:String step:f64 -> String
   mut n = n
   for u in ["", "K", "M", "G", "T", "P"]
     if (n < step) or (u == "P")
@@ -99,11 +99,11 @@ def human n:f64 unit:String step:f64 -> String
     n /= step
   panic "unreachable"
 
-struct Uname
-  release: String
-  machine: String
+pub struct Uname
+  pub release: String
+  pub machine: String
 
-def uname -> Uname
+pub def uname -> Uname
   mut rel = ""
   mut mach = ""
   unsafe
@@ -120,10 +120,10 @@ def uname -> Uname
         ffi.free buf
   Uname { release: rel, machine: mach }
 
-def hostname -> String
+pub def hostname -> String
   libc.gethostname
 
-def machine -> json.Json
+pub def machine -> json.Json
   dmi = "/sys/class/dmi/id/"
   vendor = read "${dmi}sys_vendor"
   product = read "${dmi}product_name"
@@ -136,12 +136,12 @@ def machine -> json.Json
     name = board.trim
   Dict { "hostname": hostname, "model": if (name.is_empty) == true then "PC" else name, "board": board.trim, "chassis": read "${dmi}chassis_type" }
 
-def cpu_count -> i64
+pub def cpu_count -> i64
   max_val = libc.sysconf libc._SC_NPROCESSORS_ONLN
   max_val_2 = 0
   trunc_i64 (if (max_val > max_val_2) == true then max_val else max_val_2)
 
-def cpu u:Uname -> json.Json
+pub def cpu u:Uname -> json.Json
   info = read "/proc/cpuinfo"
   call_res = ((str_lines info).find (fn (l:String) = l.starts_with "model name")).and_then fn (l:String)
     split_src = l
@@ -176,7 +176,7 @@ def cpu u:Uname -> json.Json
   Dict { "model": model_val_2, "cores": cores, "threads": threads, "maxGHz": ghz, "arch": u.machine }
 
 ## PCI devices from sysfs: (slot as lspci shows it, class, vendor, device ids).
-def pci_devices -> Array[(String, String, String, String)]
+pub def pci_devices -> Array[(String, String, String, String)]
   mut v: Array[(String, String, String, String)] = (fs.read_dir "/sys/bus/pci/devices").flatten.flatten.map fn (e)
     p = e.path
     slot = _ben_trim_start_matches e.file_name "0000:"
@@ -193,7 +193,7 @@ def pci_devices -> Array[(String, String, String, String)]
   v.sort
   v
 
-def gpus vk:Array[json.Json] db:hwids.PciDb -> Array[json.Json]
+pub def gpus vk:Array[json.Json] db:hwids.PciDb -> Array[json.Json]
   mut out: Array[json.Json] = []
   for (mut slot, mut r_class, mut vid, mut did) in pci_devices
     if not ((_ben_trim_start_matches r_class "0x").starts_with "03")
@@ -256,7 +256,7 @@ def gpus vk:Array[json.Json] db:hwids.PciDb -> Array[json.Json]
   out.sort_by_key (fn (g) = (g["integrated"].as_bool ?? false, -(g["vram"].as_i64 ?? 0)))
   out
 
-def memory -> json.Json
+pub def memory -> json.Json
   mut total = 0
   mut avail = 0
   mut swap = 0
@@ -280,12 +280,12 @@ def memory -> json.Json
 
 ## The kernel and firmware keep some: installed RAM is the next common
 ## module total (61.9 GB visible = 64 GB installed).
-def installed total:i64 -> i64
+pub def installed total:i64 -> i64
   gib = ((trunc_i64 total) as f64) / ((trunc_i64 (1 << 30)) as f64)
   SIZES: Array[i64] = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048]
   ((SIZES.find (fn (g) = ((trunc_i64 g) as f64) >= (gib * 0.999))) ?? (((trunc_i32 gib) as i64) + 1)) << 30
 
-def storage -> Array[json.Json]
+pub def storage -> Array[json.Json]
   mut seen = Set {}
   mut out = []
   for m in hearth_common.mounts ["tmpfs", "devtmpfs", "efivarfs", "overlay", "squashfs", "fuse.portal"]
@@ -309,7 +309,7 @@ def storage -> Array[json.Json]
     out.push (Dict { "device": f[0], "fstype": f[1], "size": size, "used": used, "free": free, "mount": f[5], "label": label, "sizeText": human ((trunc_i64 size) as f64) "B" 1000.0, "freeText": human ((trunc_i64 free) as f64) "B" 1000.0 })
   out
 
-def os_info u:Uname -> json.Json
+pub def os_info u:Uname -> json.Json
   mut rel: Dict[String, String] = Dict {}
   for l in str_lines (read "/etc/os-release")
     split_src = l
@@ -348,7 +348,7 @@ def os_info u:Uname -> json.Json
   Dict { "name": arg_val, "pretty": arg_val_2, "version": arg_val_3, "codename": arg_val_4, "nixos": nixos_version arg_val_5, "kernel": u.release, "arbor": arbor.replace "arbor " "", "hearth": (env.var "HEARTH_VERSION") ?? "development checkout", "uptime": uptime_val }
 
 ## Python truthiness of a JSON value.
-def truthy v:json.Json -> bool
+pub def truthy v:json.Json -> bool
   if v.is_null
     return false
   if let Some(b) = v.as_bool
@@ -363,7 +363,7 @@ def truthy v:json.Json -> bool
     return not o.is_empty
   true
 
-def displays_from data:json.Json -> Array[json.Json]
+pub def displays_from data:json.Json -> Array[json.Json]
   mut out = []
   let Some(mut data) = data.as_object else
     return out
@@ -394,16 +394,16 @@ def displays_from data:json.Json -> Array[json.Json]
     out.push (Dict { "name": name, "make": (o.get "make") ?? "", "model": (o.get "model") ?? "", "width": arg_val, "height": arg_val_2, "refresh": refresh, "scale": (logical.get "scale") ?? json.null_val, "inches": inches })
   out
 
-def displays -> Array[json.Json]
+pub def displays -> Array[json.Json]
   data = (hearth_common.arbor.request (json.empty_obj "Outputs") (4 * 1000)).ok ?? json.empty_obj
   displays_from data
 
-def pci db:hwids.PciDb -> Array[json.Json]
+pub def pci db:hwids.PciDb -> Array[json.Json]
   pci_devices.map (fn (pair) = Dict { "slot": pair.0, "class": db.r_class pair.1, "vendor": db.vendor pair.2, "device": db.device pair.2 pair.3 })
 
 ## USB devices from sysfs, named from usb.ids (else the device's own
 ## strings), root hubs left out: what lsusb listed.
-def usb -> Array[json.Json]
+pub def usb -> Array[json.Json]
   mut rows: Array[(u32, u32, json.Json)] = []
   for e in (fs.read_dir "/sys/bus/usb/devices").flatten.flatten
     p = e.path
@@ -447,7 +447,7 @@ def usb -> Array[json.Json]
   rows.sort_by_key (fn (r) = (r.0, r.1))
   rows.map (fn (r:(u32, u32, json.Json)) = r.2)
 
-def inputs_from text:String -> Array[json.Json]
+pub def inputs_from text:String -> Array[json.Json]
   mut out = []
   mut name: Option[String] = None
   for line in str_lines text
@@ -473,7 +473,7 @@ def inputs_from text:String -> Array[json.Json]
   out
 
 ## NetworkManager's devices: interface -> (type as nmcli says it, connection).
-def nm_devices -> Dict[String, (String, String)]
+pub def nm_devices -> Dict[String, (String, String)]
   mut out: Dict[String, (String, String)] = Dict {}
   match hearth_common.bus.system
     Err(_) -> return out
@@ -545,7 +545,7 @@ def nm_devices -> Dict[String, (String, String)]
     out.insert iface (ty, id)
   out
 
-def _run_out prog:String args:Array[String] -> Option[String]
+pub def _run_out prog:String args:Array[String] -> Option[String]
   mut cmd = process.Command.new prog
   cmd.args args
   cmd.env "LC_ALL" "C"
@@ -564,7 +564,7 @@ def _run_out prog:String args:Array[String] -> Option[String]
 
 ## Interfaces with their MAC, state and global addresses, typed by
 ## NetworkManager: what `ip -j addr` + nmcli gave.
-def network -> Array[json.Json]
+pub def network -> Array[json.Json]
   nm = nm_devices
   mut addrs: Dict[String, Array[String]] = Dict {}
   mut names: Array[String] = []
@@ -603,7 +603,7 @@ def network -> Array[json.Json]
     out.push (json.empty_obj (Dict { "name": name, "mac": arg_val, "state": arg_val_2.to_upper, "type": (n.map (fn (n:(String, String)) = n.0)) ?? "", "connection": (n.map (fn (n) = n.1)) ?? "", "addresses": (addrs.get name) ?? [] }))
   out
 
-def audio -> json.Json
+pub def audio -> json.Json
   let Ok((mut outs, mut ins)) = pw_audio.devices else
     return Dict { "outputs": [], "inputs": [] }
   helper = fn (v:Array[Device])
@@ -621,7 +621,7 @@ def audio -> json.Json
 
 ## The Vulkan devices (llvmpipe left out): deviceName, driverName,
 ## driverInfo, apiVersion, from libvulkan in process.
-def vulkan -> Array[json.Json]
+pub def vulkan -> Array[json.Json]
   _dirs_l122 = (env.var "XDG_DATA_DIRS") ?? ""
   if not (_dirs_l122.contains "/run/opengl-driver/share")
     formatted = if (_dirs_l122.is_empty) == true then "/run/current-system/sw/share" else _dirs_l122
@@ -724,7 +724,7 @@ def vulkan -> Array[json.Json]
     ffi.free inst_box
   out
 
-def firmware -> json.Json
+pub def firmware -> json.Json
   mut secure = json.null_val
   vars = "/sys/firmware/efi/efivars"
   mut sb_opt: Option[String] = None
@@ -758,7 +758,7 @@ def firmware -> json.Json
     read "/sys/class/dmi/id/$f"
   Dict { "biosVendor": arg_val, "biosVersion": arg_val_2, "biosDate": arg_val_3, "board": "$arg_val_4 $arg_val_5".trim, "boardVersion": arg_val_6, "boot": if ((Path "/sys/firmware/efi").is_dir) == true then "UEFI" else "BIOS (legacy)", "secureBoot": secure }
 
-def energy -> Array[json.Json]
+pub def energy -> Array[json.Json]
   base = "/sys/class/power_supply"
   mut names: Array[String] = (fs.read_dir base).flatten.flatten.map (fn (e) = e.file_name)
   names.sort
@@ -849,7 +849,7 @@ pub def main args:Array[String] -> Result[i32, String]
 
 ## What `nixos-version` prints: the system's version file plus the
 ## codename os-release has in parentheses ("26.11.2026... (Zokor)").
-def nixos_version os_version:String -> String
+pub def nixos_version os_version:String -> String
   v = (read "/run/current-system/nixos-version").trim
   if v.is_empty
     return v

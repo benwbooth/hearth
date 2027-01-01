@@ -5,20 +5,20 @@ import env
 import path
 import datetime
 import process
-from hearth_common import emit
-from hearth_common import env
-from hearth_common import env_flag
-from hearth_common import home
-from hearth_common import json
+pub from hearth_common import emit
+pub from hearth_common import env
+pub from hearth_common import env_flag
+pub from hearth_common import home
+pub from hearth_common import json
 
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -52,16 +52,16 @@ pub def main args:Array[String] -> Result[i32, String]
       other = sub
       return (Err "unknown subcommand: $other")
 
-def flag_val args:Array[String] name:String -> Option[String]
+pub def flag_val args:Array[String] name:String -> Option[String]
   ((args.windows 2).find (fn (w) = w[0] == name)).map (fn (w) = w[1].as_str)
 
-struct OsInfo
-  is_benos: bool
-  id: String
-  pretty_name: String
-  version: String
+pub struct OsInfo
+  pub is_benos: bool
+  pub id: String
+  pub pretty_name: String
+  pub version: String
 
-def read_os_release -> OsInfo
+pub def read_os_release -> OsInfo
   mut id = ""
   mut pretty = ""
   mut version = ""
@@ -88,10 +88,10 @@ def read_os_release -> OsInfo
     pretty = "benOS"
   OsInfo { is_benos: is_benos, id: id, pretty_name: pretty, version: version }
 
-def ben_root -> Path
+pub def ben_root -> Path
   ((env "BEN_ROOT").map (fn (_p) = Path _p)) ?? (Path "/ben")
 
-def find_ben_bin -> Option[Path]
+pub def find_ben_bin -> Option[Path]
   for p in ["/ben/profiles/system/sw/bin/ben", "/usr/bin/ben", "/usr/local/bin/ben"]
     pb = Path p
     if pb.is_file
@@ -103,7 +103,7 @@ def find_ben_bin -> Option[Path]
         return Some cand
   None
 
-def find_config_dir override_dir:Option[Path] -> Option[Path]
+pub def find_config_dir override_dir:Option[Path] -> Option[Path]
   mut candidates: Array[Path] = []
   if let Some(d) = override_dir
     candidates.push d.to_path_buf
@@ -116,7 +116,7 @@ def find_config_dir override_dir:Option[Path] -> Option[Path]
       return Some dir
   None
 
-def read_generations root:Path -> (Option[u64], Array[json.Json])
+pub def read_generations root:Path -> (Option[u64], Array[json.Json])
   dir = root.join "profiles"
   current_name = (fs.read_link (dir.join "system")).ok.map (fn (p) = p)
   call_res = current_name.and_then fn (s)
@@ -163,7 +163,7 @@ def read_generations root:Path -> (Option[u64], Array[json.Json])
     Dict { "number": num, "target": short_target, "current": current_num == (Some num), "mtime": mtime, "date": date }
   (current_num, list)
 
-def read_store_stats root:Path -> (i64, u64, bool)
+pub def read_store_stats root:Path -> (i64, u64, bool)
   store_dir = root.join "store"
   let Ok(mut rd) = fs.read_dir store_dir else
     return (0, 0, false)
@@ -193,7 +193,7 @@ def read_store_stats root:Path -> (i64, u64, bool)
       bytes = bytes + (meta.blocks * 512)
   (count, bytes, complete)
 
-def git_status dir:Path -> (String, i64)
+pub def git_status dir:Path -> (String, i64)
   if not (dir.join ".git").exists
     return ("", 0)
   branch = ((((((((process.Command.new "git").arg "-C").arg dir).args ["rev-parse", "--abbrev-ref", "HEAD"]).stdin 2).stderr 2).output.ok.filter (fn (o) = o.status.success)).map (fn (o) = o.stdout.trim)) ?? []
@@ -202,7 +202,7 @@ def git_status dir:Path -> (String, i64)
   dirty = call_res ?? 0
   (branch, dirty)
 
-def cmd_status cfg_override:Option[Path] -> Result[(), String]
+pub def cmd_status cfg_override:Option[Path] -> Result[(), String]
   _os_l42 = read_os_release
   root = ben_root
   kernel = ((fs.read_to_string "/proc/sys/kernel/osrelease").map (fn (s) = s.trim)) ?? ""
@@ -216,10 +216,10 @@ def cmd_status cfg_override:Option[Path] -> Result[(), String]
   emit (Dict { "isBenos": _os_l42.is_benos, "osId": _os_l42.id, "prettyName": _os_l42.pretty_name, "version": _os_l42.version, "kernel": kernel, "benRoot": root, "benAvailable": ben_bin.is_some, "benBin": (ben_bin.map (fn (p:Path) = p)) ?? "", "daemonRunning": daemon_running, "configDir": (config_dir.map (fn (p:Path) = p)) ?? "", "configFile": (config_dir.map (fn (p:Path) = p.join "ben.tsh")) ?? "", "gitBranch": git_branch, "gitDirty": git_dirty, "currentGeneration": current_gen, "generations": generations, "store": Dict { "path": root.join "store", "count": store_count, "bytes": store_bytes, "exact": store_exact } })
   Ok ()
 
-def is_root -> bool
+pub def is_root -> bool
   ((fs.metadata "/proc/self").map (fn (m) = m.uid == 0)) ?? false
 
-def cmd_run action:String dry_run:bool gen_num:Option[u64] cfg_override:Option[Path] -> Result[i32, String]
+pub def cmd_run action:String dry_run:bool gen_num:Option[u64] cfg_override:Option[Path] -> Result[i32, String]
   config_dir = find_config_dir cfg_override
   config_file = (config_dir.map (fn (d:Path) = d.join "ben.tsh")) ?? "ben.tsh"
   match_val = match action

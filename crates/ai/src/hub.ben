@@ -14,12 +14,12 @@ import regex
 import hfdl
 import mcp
 import hearth_common
-from api import API
-from assistant import Assistant
-from sync import AtomicBool
-from sync import Ordering
+pub from api import API
+pub from assistant import Assistant
+pub from sync import AtomicBool
+pub from sync import Ordering
 
-def _ben_powi base:f64 exp:i64 -> f64
+pub def _ben_powi base:f64 exp:i64 -> f64
   mut res: f64 = 1.0
   mut e = if exp < 0 then -exp else exp
   mut i: i64 = 0
@@ -29,12 +29,12 @@ def _ben_powi base:f64 exp:i64 -> f64
   if exp < 0
     return 1.0 / res
   res
-static mut WATCHING: sync.AtomicBool = sync.AtomicBool.new false
-static mut ASST: Assistant = Assistant.default_val
-def watching -> bool
+pub static mut WATCHING: sync.AtomicBool = sync.AtomicBool.new false
+pub static mut ASST: Assistant = Assistant.default_val
+pub def watching -> bool
   WATCHING.load 0
 
-def full_state with_procs:bool -> json.Json
+pub def full_state with_procs:bool -> json.Json
   ARB.snapshot with_procs false
 
 pub def parse_bytes s:String -> Option[i64]
@@ -49,7 +49,7 @@ pub def parse_bytes s:String -> Option[i64]
 ## until that much VRAM is free (a unit's need is its peak VRAM last time,
 ## else its model file plus room for context). Always exits 0: a unit must
 ## still start when nothing can be freed.
-def make_room_cli arg:String -> ()
+pub def make_room_cli arg:String -> ()
   mut key = ""
   need = match parse_bytes arg
     Some(n) -> n
@@ -67,12 +67,12 @@ def make_room_cli arg:String -> ()
   eprint "hearth-ai: ${util.human_bytes ((trunc_i64 free) as f64)} free of ${util.human_bytes ((trunc_i64 (need + reserve)) as f64)} needed (${util.human_bytes ((trunc_i64 need) as f64)} for the model, ${util.human_bytes ((trunc_i64 reserve) as f64)} kept for the desktop)"
   ARB.save true
 
-def bg[F] f:F -> ()
+pub def bg[F] f:F -> ()
   task = fn ()
     f
   spawn task
 
-def find_key key:String -> (Option[String], Option[json.Json])
+pub def find_key key:String -> (Option[String], Option[json.Json])
   for fresh in [false, true]
     st: json.Json = match ARB.last
       Some(mut l) if not fresh -> l
@@ -86,7 +86,7 @@ def find_key key:String -> (Option[String], Option[json.Json])
   (None, None)
 
 ## Load a model, making room first, and remember how long it took.
-def timed_load p:Provider pid:String model:String key:String size:i64 cfg:json.Json -> Result[(), String]
+pub def timed_load p:Provider pid:String model:String key:String size:i64 cfg:json.Json -> Result[(), String]
   need = ARB.need_for key size
   g = (ARB.last.map (fn (l:json.Json) = l.g "gpu")) ?? json.null_val
   if g.is_object and ((g.i "free") < need)
@@ -99,7 +99,7 @@ def timed_load p:Provider pid:String model:String key:String size:i64 cfg:json.J
   ARB.save true
   Ok ()
 
-def keyed req:json.Json -> ()
+pub def keyed req:json.Json -> ()
   ts_val = req.s "cmd"
   cmd = "$ts_val"
   ts_val_2 = req.s "key"
@@ -164,7 +164,7 @@ def keyed req:json.Json -> ()
       _ -> ()
   util.emit (ARB.snapshot watching false)
 
-def pin req:json.Json -> ()
+pub def pin req:json.Json -> ()
   cfg = config.settings
   k = req.g "key"
   mut pins: Array[json.Json] = (cfg.arr "pinned").filter (fn (x) = x != k)
@@ -175,7 +175,7 @@ def pin req:json.Json -> ()
 ## Get More: one section per source, each [{provider, ref, name, ...,
 ## installed}]. The menu draws whatever sections come back, so a new catalog
 ## is a section here and nothing in QML.
-def catalog req:json.Json -> ()
+pub def catalog req:json.Json -> ()
   ts_val = req.s "category"
   cat = "$ts_val"
   query = (req.s "query").trim
@@ -353,7 +353,7 @@ def catalog req:json.Json -> ()
     util.set out "error" "$e"
   util.emit out
 
-def install req:json.Json -> ()
+pub def install req:json.Json -> ()
   ts_val = req.s "provider"
   prov = "$ts_val"
   ts_val_2 = req.s "model"
@@ -403,7 +403,7 @@ def install req:json.Json -> ()
       _ -> ()
   util.emit (ARB.snapshot watching false)
 
-def act req:json.Json -> ()
+pub def act req:json.Json -> ()
   cfg = config.settings
   provs = providers.providers cfg
   ts_val = req.s "provider"
@@ -458,7 +458,7 @@ def act req:json.Json -> ()
       _ -> ()
   util.emit (full_state watching)
 
-def server req:json.Json -> ()
+pub def server req:json.Json -> ()
   pid = if (util.truthy (req.g "provider")) == true then (util.py_str req["provider"]) else "llamacpp"
   mut unit = provider_unit pid
   if unit.is_empty
@@ -474,7 +474,7 @@ def server req:json.Json -> ()
   sync.sleep_ms 1500
   util.emit (full_state watching)
 
-def computer_use_hud req:json.Json -> ()
+pub def computer_use_hud req:json.Json -> ()
   enabled = req.t "enabled"
   util.emit (Dict { "type": "setting", "path": "ai.computerUseHud", "value": enabled })
   let Some(bin) = mcp.ben_computer_bin else
@@ -501,7 +501,7 @@ def computer_use_hud req:json.Json -> ()
   util.emit (Dict { "type": "computerUseHud", "enabled": enabled, "ok": ok, "error": err })
   util.emit (Dict { "type": "done", "cmd": "computerUseHud", "error": err })
 
-def stress_test req:json.Json -> ()
+pub def stress_test req:json.Json -> ()
   app_raw = (req.s "app").trim
   app = if app_raw.is_empty then "all" else app_raw
   ms = req.s "mode"
@@ -578,7 +578,7 @@ def stress_test req:json.Json -> ()
 
 ## The memory manager looks every 5 s (2 s while a UI watches); the shell
 ## gets the state every 30 s unless it watches.
-def poller serve_apps:bool -> ()
+pub def poller serve_apps:bool -> ()
   mut (last, last_emit) = (0.0, 0.0)
   while true
     sync.sleep_ms 500

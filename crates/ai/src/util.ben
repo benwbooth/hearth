@@ -12,9 +12,9 @@ import regex
 import ureq
 import hearth_common
 import serde_json
-from datetime import Local
+pub from datetime import Local
 
-def _ben_fmt_float val:f64 prec:i64 -> String
+pub def _ben_fmt_float val:f64 prec:i64 -> String
   mut neg = false
   mut v = val
   if v < 0.0
@@ -39,7 +39,7 @@ def _ben_fmt_float val:f64 prec:i64 -> String
   while fs.length < prec
     fs = "0$fs"
   "$sgn$w_out.$fs"
-def _ben_fmt_pad s:String width:i64 fill:String align:i64 -> String
+pub def _ben_fmt_pad s:String width:i64 fill:String align:i64 -> String
   if s.length >= width
     return s
   ch = if fill.is_empty == true then " " else fill[0:1]
@@ -71,7 +71,7 @@ def _ben_fmt_pad s:String width:i64 fill:String align:i64 -> String
     rp += ch
     ri += 1
   lp + s + rp
-def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+pub def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
   if val == 0
     mut z = "0"
@@ -89,21 +89,21 @@ def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   while out.length < width
     out = "0$out"
   out
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -122,7 +122,7 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-def _ben_utf8_cp c:String -> i64
+pub def _ben_utf8_cp c:String -> i64
   n = c.length
   if n <= 0
     return 0
@@ -137,7 +137,7 @@ def _ben_utf8_cp c:String -> i64
     return ((b0 & 7) << 18) | ((str_byte_at c 1 & 63) << 12) | ((str_byte_at c 2 & 63) << 6) | (str_byte_at c 3 & 63)
   65533
 
-def go d:String pred:fn (String) -> bool inout out:Array[String] inout seen:Set[Path] depth:i64 -> ()
+pub def go d:String pred:fn (String) -> bool inout out:Array[String] inout seen:Set[Path] depth:i64 -> ()
   if depth > 24
     return ()
   if let Ok(c) = fs.canonicalize d
@@ -242,7 +242,7 @@ pub def realpath p:String -> String
   ()
 
 ## os.path.normpath for absolute paths.
-def normalize p:String -> String
+pub def normalize p:String -> String
   mut out: Array[String] = []
   for c in p.split "/"
     match c
@@ -357,7 +357,7 @@ pub def glob_names d:String pat:String -> Array[String]
   rx = (regex.Regex.new (glob_to_regex pat)).unwrap
   ((listdir d).filter (fn (n:String) = ((pat.starts_with ".") or (not (n.starts_with "."))) and (rx.is_match n))).map (fn (n:String) = join d n)
 
-def glob_to_regex pat:String -> String
+pub def glob_to_regex pat:String -> String
   mut s = "^"
   for c in _ben_utf8_chars pat
     match c
@@ -393,15 +393,15 @@ pub def glob pattern:String -> Array[String]
   cur
 
 pub struct Run
-  code: i32
-  stdout: String
-  stderr: String
-  timed_out: bool
+  pub code: i32
+  pub stdout: String
+  pub stderr: String
+  pub timed_out: bool
 
 pub struct Opts
-  timeout: f64
-  cwd: Option[String]
-  new_session: bool
+  pub timeout: f64
+  pub cwd: Option[String]
+  pub new_session: bool
 
 impl Opts
   pub def default -> Opts
@@ -453,7 +453,7 @@ pub def run_opts argv:Array[String] o:Opts -> Result[Run, String]
   err = join_for t2 (2 * 1000)
   Ok (Run { code: status.code ?? -1, stdout: out, stderr: err, timed_out: timed_out })
 
-def join_for t:Task[Array[u8]] d:i64 -> Array[u8]
+pub def join_for t:Task[Array[u8]] d:i64 -> Array[u8]
   _ = d
   t.join
 
@@ -551,10 +551,10 @@ pub def agent timeout:Option[f64] local:bool -> ureq.Agent
     b = b.proxy None
   b.build
 
-def is_local url:String -> bool
+pub def is_local url:String -> bool
   ((url.starts_with "http://127.0.0.1") or (url.starts_with "http://localhost")) or (url.starts_with "http://[::1]")
 
-def reason_of e:ureq.Error -> String
+pub def reason_of e:ureq.Error -> String
   match e
     ureq.Error.Transport(t) ->
       t.message ?? t.kind
@@ -669,11 +669,11 @@ pub def post_json url:String body:json.Json timeout:f64 headers:Array[(String, S
   Ok ((json.try_parse (if (text.is_empty) == true then "null" else text)) ?? json.null_val)
 
 pub struct Dumps
-  item: String
-  key: String
-  ascii: bool
-  sort: bool
-  indent: Option[i64]
+  pub item: String
+  pub key: String
+  pub ascii: bool
+  pub sort: bool
+  pub indent: Option[i64]
 
 ## json.dumps(obj)
 pub const PY: Dumps = Dumps { item: ", ", key: ": ", ascii: true, sort: false, indent: None }
@@ -688,7 +688,7 @@ pub def dumps v:json.Json o:Dumps -> String
   write_value s v o 0
   s
 
-def write_value inout s:String v:json.Json o:Dumps level:i64 -> ()
+pub def write_value inout s:String v:json.Json o:Dumps level:i64 -> ()
   if v.is_null
     s += "null"
     return ()
@@ -741,13 +741,13 @@ def write_value inout s:String v:json.Json o:Dumps level:i64 -> ()
     return ()
   s += "null"
 
-def newline inout s:String o:Dumps level:i64 -> ()
+pub def newline inout s:String o:Dumps level:i64 -> ()
   if let Some(n) = o.indent
     s += "\n"
     for _ in 0..(n * level)
       s += " "
 
-def py_float f:f64 -> String
+pub def py_float f:f64 -> String
   if (((f == f) and (f < 1.7976931348623157e308) and (f > -1.7976931348623157e308)) and (f == f.trunc)) and ((math_fabs f) < 1.0e16)
     return "${_ben_fmt_float f 1}"
   r = "$f"
@@ -766,7 +766,7 @@ def py_float f:f64 -> String
     return "${m}e$sign$formatted"
   r
 
-def write_str inout s:String x:String ascii:bool -> ()
+pub def write_str inout s:String x:String ascii:bool -> ()
   s += "\""
   for c in _ben_utf8_chars x
     cp = _ben_utf8_cp c
@@ -799,8 +799,8 @@ def write_str inout s:String x:String ascii:bool -> ()
   s += "\""
 
 ## The hub's stdout: one JSON line per event, as Python's emit wrote it.
-static mut OUT: Mutex[i64] = Mutex.new 0
-def _emit_locked v:json.Json -> ()
+pub static mut OUT: Mutex[i64] = Mutex.new 0
+pub def _emit_locked v:json.Json -> ()
   line = dumps v COMPACT
   mut out = fs.stdout
   if ((out.write_str ("$line" + "\n")).and_then (fn (_) = out.flush)).is_err
@@ -821,7 +821,7 @@ pub protocol J
   def arr self k:String -> Array[json.Json]
   def has self k:String -> bool
 
-static mut NULL: json.Json = json.null_val
+pub static mut NULL: json.Json = json.null_val
 impl J for json.Json
   def g self k:String -> json.Json
     (self.get_opt k) ?? NULL

@@ -14,10 +14,10 @@ import hearth_common.hwids
 import hearth_common
 import hearth_common.systemd
 import libc
-from models import Memory
-from lib import re
+pub from models import Memory
+pub from lib import re
 
-def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+pub def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
   if s.is_empty
     return Err "empty"
   mut acc: i64 = 0
@@ -37,25 +37,25 @@ def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
     i += 1
   Ok acc
 
-def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+pub def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u8 r.unwrap)
 
-def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+pub def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u32 r.unwrap)
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -74,9 +74,9 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-static mut GPU_NAMES: Mutex[Dict[String, String]] = Mutex.new (Dict {})
-static mut BUSY_AVG: Mutex[Dict[String, i64]] = Mutex.new (Dict {})
-def gpu_name dev:String -> String
+pub static mut GPU_NAMES: Mutex[Dict[String, String]] = Mutex.new (Dict {})
+pub static mut BUSY_AVG: Mutex[Dict[String, i64]] = Mutex.new (Dict {})
+pub def gpu_name dev:String -> String
   if let Some(n) = GPU_NAMES.with_lock (fn (guard) = guard.get dev)
     return n
   mut name = ""
@@ -101,7 +101,7 @@ def gpu_name dev:String -> String
   GPU_NAMES.with_lock (fn (guard_2) = guard_2.insert dev name)
   name
 
-def read_int p:String -> Option[i64]
+pub def read_int p:String -> Option[i64]
   parsed = (util.read p).trim.parse[i64]
   (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
 
@@ -155,12 +155,12 @@ pub def main_gpu gs:Array[json.Json] -> Option[json.Json]
 pub def unit_active unit:String -> String
   hm.unit_state unit
 
-const HIDDEN_APPS: Array[String] = ["hearth", "arbor (compositor)", "Xwayland"]
+pub const HIDDEN_APPS: Array[String] = ["hearth", "arbor (compositor)", "Xwayland"]
 ## model key -> {app name: last time}
-static mut USERS: Mutex[Dict[String, Array[(String, f64)]]] = Mutex.new (Dict {})
+pub static mut USERS: Mutex[Dict[String, Array[(String, f64)]]] = Mutex.new (Dict {})
 ## an app counts as using a model for this long after its last request
-const USED_WITHIN: f64 = 3600.0
-const GENERIC_EXES: Array[String] = ["python", "python3", "node", "bash", "sh", "zsh", "env", "perl", "ruby", "java", "deno", "bun", "uv", "npx", "systemd-run", "timeout", "nice", "ionice"]
+pub const USED_WITHIN: f64 = 3600.0
+pub const GENERIC_EXES: Array[String] = ["python", "python3", "node", "bash", "sh", "zsh", "env", "perl", "ruby", "java", "deno", "bun", "uv", "npx", "systemd-run", "timeout", "nice", "ionice"]
 pub def note_user key:String app:String -> ()
   if key.is_empty or app.is_empty
     return ()
@@ -195,7 +195,7 @@ pub def users_of key:String since:f64 -> Array[String]
   got.sort_by (fn (a, b) = (Some (if (b < a) == true then -1 else (if (b > a) == true then 1 else 0))).unwrap)
   got.map (fn (pair) = pair.1)
 
-def is_generic name:String -> bool
+pub def is_generic name:String -> bool
   GENERIC_EXES.contains (_ben_trim_end_matches name ".")
 
 ## A process's app name: its executable ("tessera" -> "Tessera"), or for an
@@ -302,7 +302,7 @@ pub def caller_app client_port:u32 server_port:u32 -> String
 
 ## Note the apps connected right now to a model server's port ({port: model
 ## key}), other than hearth-ai and socket proxies.
-def direct_users port_keys:Dict[u32, String] -> ()
+pub def direct_users port_keys:Dict[u32, String] -> ()
   mut socks = tcp_sockets (fn (_, rp) = port_keys.contains_key rp)
   if not socks.is_empty
     for fd in util.listdir "/proc/self/fd"
@@ -323,11 +323,11 @@ def direct_users port_keys:Dict[u32, String] -> ()
       note_user port_keys[socks[inode].1] app
 
 @derive(Default)
-struct Snap
-  prev_engine: Dict[i64, (i64, f64)]
-  ollama_exp: Dict[String, String]
-  present: Set[String]
-  last_evict: f64
+pub struct Snap
+  pub prev_engine: Dict[i64, (i64, f64)]
+  pub ollama_exp: Dict[String, String]
+  pub present: Set[String]
+  pub last_evict: f64
 
 impl Snap
   pub def default -> Snap
@@ -339,15 +339,15 @@ impl Snap
   pub def default_val -> Snap = Snap.default
 
 pub struct Arbiter
-  mem: Mutex[Memory]
-  snap: Mutex[Snap]
-  unloading: Mutex[Dict[String, f64]]
-  inv: Mutex[(f64, Array[json.Json])]
-  last_state: Mutex[Option[json.Json]]
-  notices: Mutex[Array[json.Json]]
+  pub mem: Mutex[Memory]
+  pub snap: Mutex[Snap]
+  pub unloading: Mutex[Dict[String, f64]]
+  pub inv: Mutex[(f64, Array[json.Json])]
+  pub last_state: Mutex[Option[json.Json]]
+  pub notices: Mutex[Array[json.Json]]
 
 pub static mut ARB: Arbiter = Arbiter { mem: Mutex.new Memory.load, snap: Mutex.new Snap.default_val, unloading: Mutex.new (Dict {}), inv: Mutex.new (0.0, []), last_state: Mutex.new None, notices: Mutex.new [] }
-def runner_key r:json.Json -> String
+pub def runner_key r:json.Json -> String
   formatted = r.s "provider"
   formatted_2 = r.s "model"
   "$formatted:$formatted_2"
@@ -371,7 +371,7 @@ impl Arbiter
   pub def reset_inventory self -> ()
     self.inv.set (0.0, [])
 
-  def inventory self cfg:json.Json pstates:Array[(String, json.Json)] force:bool -> Array[json.Json]
+  pub def inventory self cfg:json.Json pstates:Array[(String, json.Json)] force:bool -> Array[json.Json]
     now = util.now
     mut cached: Option[Array[json.Json]] = None
     if not force
@@ -529,7 +529,7 @@ impl Arbiter
       out = self.do_snapshot snap with_procs manage
     out
 
-  def do_snapshot self inout snap:Snap with_procs:bool manage:bool -> json.Json
+  pub def do_snapshot self inout snap:Snap with_procs:bool manage:bool -> json.Json
     cfg = config.settings
     provs = providers.providers cfg
     gs = gpus
@@ -924,7 +924,7 @@ impl Arbiter
       (Some (if (ka < kb) == true then -1 else (if (ka > kb) == true then 1 else 0))) ?? 0
     cands
 
-  def manage self inout snap:Snap cfg:json.Json st:json.Json -> ()
+  pub def manage self inout snap:Snap cfg:json.Json st:json.Json -> ()
     now = util.now
     if gb cfg "autoUnload" true
       for e in st.arr "loaded"
@@ -1053,13 +1053,13 @@ pub def desktop_reserve cfg:json.Json -> i64
     return if b then 1 else 0
   2048
 
-struct EntryCtx
-  by_pid: Dict[i64, json.Json]
-  active: Set[i64]
-  covered: Set[i64]
+pub struct EntryCtx
+  pub by_pid: Dict[i64, json.Json]
+  pub active: Set[i64]
+  pub covered: Set[i64]
 
 ## One loaded model's entry: its processes' memory and GPU use.
-def entry inout cx:EntryCtx key:String name:String cat:String pid_:String s:json.Json pids:Array[i64] vram:Option[i64] extra:json.Json -> json.Json
+pub def entry inout cx:EntryCtx key:String name:String cat:String pid_:String s:json.Json pids:Array[i64] vram:Option[i64] extra:json.Json -> json.Json
   cs: Array[json.Json] = pids.filter_map (fn (x) = cx.by_pid.get x)
   cx.covered.extend (cs.map (fn (c:json.Json) = c.i "pid"))
   helper = fn ()
@@ -1110,7 +1110,7 @@ pub def make_room_for pid:String model:String -> bool
     ARB.make_room need [key] 45.0
   false
 
-static mut MAGNITUDE_UNIT: Mutex[(String, f64)] = Mutex.new ("", 0.0)
+pub static mut MAGNITUDE_UNIT: Mutex[(String, f64)] = Mutex.new ("", 0.0)
 ## The systemd user unit behind a local server, or "" (Ollama runs as a
 ## system service; a llama-server started by hand has no unit).
 pub def provider_unit pid:String -> String

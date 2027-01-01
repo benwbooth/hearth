@@ -10,25 +10,25 @@ import util
 import hearth_common
 import hearth_common.systemd
 import hearth_common.desktop
-from lib import re
-from fs import SeekFrom
-from regex import Regex
+pub from lib import re
+pub from fs import SeekFrom
+pub from regex import Regex
 
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -47,7 +47,7 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+pub def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
   mut out: Array[String] = []
   mut i: i64 = 0
   while i < xs.length and i < k
@@ -55,11 +55,11 @@ def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
     i += 1
   out
 @derive(Default)
-struct E
-  vram: i64
-  gtt: i64
-  engine: i64
-  shared: i64
+pub struct E
+  pub vram: i64
+  pub gtt: i64
+  pub engine: i64
+  pub shared: i64
 
 impl E
   pub def default -> E
@@ -93,7 +93,7 @@ pub const CATEGORIES: Array[(String, String)] = [("llm", "Language"), ("embeddin
 pub def category_label c:String -> String
   ((CATEGORIES.find (fn (pair) = pair.0 == c)).map (fn (pair) = pair.1)) ?? "Other"
 
-def pipeline tag:String -> Option[String]
+pub def pipeline tag:String -> Option[String]
   match_val = match tag
     "text-generation" -> "llm"
     "text2text-generation" -> "llm"
@@ -128,8 +128,8 @@ def pipeline tag:String -> Option[String]
   Some match_val
 
 ## Name patterns, checked in order (most models in caches carry no pipeline tag).
-static mut NAME_RULES: Array[(String, regex.Regex)] = ([("stt", r"whisper|parakeet|canary|wav2vec|\basr\b|-stt\b|moonshine|sensevoice"), ("tts", r"tts|kokoro|piper|chatterbox|voice|bark|xtts|\bf5\b|maya1|s2-pro|orpheus|snac|styletts|melo|dia-"), ("video", r"wan2|wan-ai|\bwan\b|hunyuan.?video|ltx|cogvideo|mochi|-video|video-|t2v|i2v|skyreels"), ("audio", r"musicgen|stable-audio|ace-step|audioldm|riffusion|ecapa|spkrec|accent-id|demucs|audiogen|yue"), ("image", r"sdxl|stable-diffusion|\bsd3|flux|z-image|ip-adapter|controlnet|imaje|qwen-image|hidream|pixart|kolors|lumina|\bvae\b|-vae|lora|playground"), ("embedding", r"embed|\bbge\b|bge-|\be5-|gte-|nomic|minilm|siglip|\bclip\b|colbert|rerank"), ("vision", r"birefnet|\bsam\b|sam2|segment|depth|yolo|detr|florence|rmbg|grounding")].map (fn ((a, b)) = (a, (Regex.new b).unwrap)))
-def gguf_arch a:String -> Option[String]
+pub static mut NAME_RULES: Array[(String, regex.Regex)] = ([("stt", r"whisper|parakeet|canary|wav2vec|\basr\b|-stt\b|moonshine|sensevoice"), ("tts", r"tts|kokoro|piper|chatterbox|voice|bark|xtts|\bf5\b|maya1|s2-pro|orpheus|snac|styletts|melo|dia-"), ("video", r"wan2|wan-ai|\bwan\b|hunyuan.?video|ltx|cogvideo|mochi|-video|video-|t2v|i2v|skyreels"), ("audio", r"musicgen|stable-audio|ace-step|audioldm|riffusion|ecapa|spkrec|accent-id|demucs|audiogen|yue"), ("image", r"sdxl|stable-diffusion|\bsd3|flux|z-image|ip-adapter|controlnet|imaje|qwen-image|hidream|pixart|kolors|lumina|\bvae\b|-vae|lora|playground"), ("embedding", r"embed|\bbge\b|bge-|\be5-|gte-|nomic|minilm|siglip|\bclip\b|colbert|rerank"), ("vision", r"birefnet|\bsam\b|sam2|segment|depth|yolo|detr|florence|rmbg|grounding")].map (fn ((a, b)) = (a, (Regex.new b).unwrap)))
+pub def gguf_arch a:String -> Option[String]
   match_val = match a
     "clip" -> "vision"
     "whisper" -> "stt"
@@ -155,7 +155,7 @@ pub def classify name:String tag:String arch:String default:String -> String
     return "llm"
   default
 
-def gguf_size t:u32 -> Option[u64]
+pub def gguf_size t:u32 -> Option[u64]
   match_val = match t
     0 -> 1
     1 -> 1
@@ -255,7 +255,7 @@ pub def gguf_meta path:String -> Map[String, json.Json]
   helper
   out
 
-def rotational path:String -> bool
+pub def rotational path:String -> bool
   let Ok(mut m) = fs.metadata path else
     return false
   dev = m.dev
@@ -276,8 +276,8 @@ pub def load_speed path:String -> f64
   else
     1.6e9
 
-static mut GGUF_CACHE: Mutex[Dict[(String, u64), Map[String, json.Json]]] = Mutex.new (Dict {})
-def part_split stem:String -> Option[(String, String)]
+pub static mut GGUF_CACHE: Mutex[Dict[(String, u64), Map[String, json.Json]]] = Mutex.new (Dict {})
+pub def part_split stem:String -> Option[(String, String)]
   c = ((re r"-(\d{5})-of-(\d{5})$").captures util.stem)?
   Some ("${stem[:(c.get 0).unwrap.start]}", "${c[1]}")
 
@@ -342,8 +342,8 @@ pub def hf_cache_dir -> String
     return c
   "$hf_home/hub"
 
-static mut HF_CACHE: Mutex[Dict[String, (f64, json.Json)]] = Mutex.new (Dict {})
-def front_matter text:String -> Dict[String, String]
+pub static mut HF_CACHE: Mutex[Dict[String, (f64, json.Json)]] = Mutex.new (Dict {})
+pub def front_matter text:String -> Dict[String, String]
   mut out: Dict[String, String] = Dict {}
   if not (text.starts_with "---")
     return out
@@ -354,7 +354,7 @@ def front_matter text:String -> Dict[String, String]
       out.insert "${c[1]}" "$ts_val"
   out
 
-def arch_of cfg:json.Json -> String
+pub def arch_of cfg:json.Json -> String
   if not cfg.is_object
     return ""
   a_val = ((((cfg.get_opt "architectures").and_then (fn (a:json.Json) = a.as_array)).and_then (fn (a:Array[json.Json]) = a.first)).and_then (fn (v:json.Json) = v.as_str)) ?? ""
@@ -465,8 +465,8 @@ pub def scan_misc -> Array[json.Json]
       add f "stt" "whisper.cpp"
   out
 
-const KNOWN_APPS: Array[(String, String)] = [(r"ollama", "Ollama"), (r"llama-server", "llama.cpp"), (r"magnitude-inference", "Magnitude"), (r"whisperlive|whisper_live|whisper-typer", "Whisper Typer"), (r"whisper", "Whisper"), (r"piper", "Piper"), (r"quickshell", "hearth"), (r"\barbor\b", "arbor (compositor)"), (r"[Xx]wayland", "Xwayland"), (r"comfy", "ComfyUI")]
-static mut KNOWN_RX: Array[(regex.Regex, String)] = KNOWN_APPS.map (fn ((a, b)) = ((Regex.new a).unwrap, b))
+pub const KNOWN_APPS: Array[(String, String)] = [(r"ollama", "Ollama"), (r"llama-server", "llama.cpp"), (r"magnitude-inference", "Magnitude"), (r"whisperlive|whisper_live|whisper-typer", "Whisper Typer"), (r"whisper", "Whisper"), (r"piper", "Piper"), (r"quickshell", "hearth"), (r"\barbor\b", "arbor (compositor)"), (r"[Xx]wayland", "Xwayland"), (r"comfy", "ComfyUI")]
+pub static mut KNOWN_RX: Array[(regex.Regex, String)] = KNOWN_APPS.map (fn ((a, b)) = ((Regex.new a).unwrap, b))
 ## The systemd user unit a process runs in ("" outside user@'s tree).
 pub def unit_of pid:i64 -> String
   cg = util.read "/proc/$pid/cgroup"
@@ -596,7 +596,7 @@ pub def process_models pid:i64 -> Array[String]
   found.sort
   found
 
-def add_model_path p:String hub:String inout found:Array[String] -> ()
+pub def add_model_path p:String hub:String inout found:Array[String] -> ()
   if (p.is_empty or (p.starts_with "[")) or (p.contains " (deleted)")
     return ()
   if let Some(c) = (re r"/models--([^/]+)").captures p
@@ -611,7 +611,7 @@ def add_model_path p:String hub:String inout found:Array[String] -> ()
     if not (found.contains v)
       found.push v
 
-def unit_dirs -> Array[String]
+pub def unit_dirs -> Array[String]
   ["$config_home/systemd/user"]
 
 ## A user unit job (start/stop/restart), waited for like `systemctl`
@@ -625,12 +625,12 @@ pub def unit_state unit:String -> String
 
 @derive(Debug, Default)
 pub struct Svc
-  unit: String
-  desc: String
-  script: String
-  env: String
-  body: String
-  socket: String
+  pub unit: String
+  pub desc: String
+  pub script: String
+  pub env: String
+  pub body: String
+  pub socket: String
 
 impl Svc
   pub def default -> Svc
@@ -643,7 +643,7 @@ impl Svc
       socket: ""
   pub def default_val -> Svc = Svc.default
 
-static mut SVC_CACHE: Mutex[(f64, Array[Svc])] = Mutex.new (0.0, [])
+pub static mut SVC_CACHE: Mutex[(f64, Array[Svc])] = Mutex.new (0.0, [])
 ## The llama-server a model unit runs (its own llama.cpp build beside its
 ## run script, e.g. ~/.local/share/inkling-2-mini/llama.cpp/bin/llama-server).
 pub def service_server_bin svc:Svc -> String
@@ -695,7 +695,7 @@ pub def pick_llama_server path:String -> String
 ## Servers that run one model per process: a user unit running one of them
 ## is a model unit (Load starts it, Unload stops it). Multi-model runtimes
 ## in a unit (LocalAI, LM Studio...) are found by runtimes.rs instead.
-const ONE_MODEL_SERVERS: String = r"llama-server|\bvllm\b|\bsglang\b|koboldcpp|llamafile"
+pub const ONE_MODEL_SERVERS: String = r"llama-server|\bvllm\b|\bsglang\b|koboldcpp|llamafile"
 ## User units that each serve one model: a unit whose ExecStart runs
 ## llama-server (directly or from a run script) or calls itself an
 ## inference server. Units managed by hearth itself are left out.
@@ -741,7 +741,7 @@ pub def services -> Array[Svc]
 
 ## inkling-2-mini.service is started on demand through
 ## inkling-2-mini-proxy.socket: report the socket.
-def proxy_socket unit:String -> String
+pub def proxy_socket unit:String -> String
   lhs_val = unit
   suffix_str = ".service"
   base = (if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None) ?? unit
@@ -873,9 +873,9 @@ pub def magnitude_models -> (Array[json.Json], Array[json.Json])
   (inst, loaded)
 
 pub struct Memory
-  data: json.Json
-  dirty: bool
-  saved: f64
+  pub data: json.Json
+  pub dirty: bool
+  pub saved: f64
 
 impl Memory
   pub def load -> Memory
@@ -935,7 +935,7 @@ impl Memory
 
 ## hearth's picks per category: well known models that run locally. Sizes
 ## are fetched (Ollama registry, Hugging Face API) when the list is shown.
-def make_picks -> Array[json.Json]
+pub def make_picks -> Array[json.Json]
   arg_val = do
     mut c: String = "llm"
     mut pr: String = "ollama"
@@ -1089,7 +1089,7 @@ def make_picks -> Array[json.Json]
   [arg_val, arg_val_2, arg_val_3, arg_val_4, arg_val_5, arg_val_6, arg_val_7, arg_val_8, arg_val_9, arg_val_10, arg_val_11, arg_val_12, arg_val_13, arg_val_14, arg_val_15, arg_val_16, arg_val_17, arg_val_18, arg_val_19, arg_val_20, arg_val_21, arg_val_22, arg_val_23, arg_val_24, arg_val_25]
 pub static mut PICKS: Array[json.Json] = make_picks
 ## Hugging Face pipeline tags searched for each category.
-def category_tags c:String -> Array[String]
+pub def category_tags c:String -> Array[String]
   match c
     "llm" ->
       ["text-generation", "image-text-to-text"]

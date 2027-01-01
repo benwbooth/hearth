@@ -12,28 +12,28 @@ import png
 import hearth_common.arbor
 import electron
 import hearth_common
-from regex import Regex
-from png import Transformations
-from png import Encoder
-from png import ColorType
-from png import BitDepth
-from png import Compression
+pub from regex import Regex
+pub from png import Transformations
+pub from png import Encoder
+pub from png import ColorType
+pub from png import BitDepth
+pub from png import Compression
 
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -52,7 +52,7 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+pub def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
   mut out: Array[String] = []
   mut i: i64 = 0
   while i < xs.length and i < k
@@ -60,14 +60,14 @@ def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
     i += 1
   out
 pub const SCALE: i64 = 3
-static mut MOD_RE: Regex = (Regex.new r"^(?:(?:Ctrl|Shift|Alt|Meta|Super)\+)+[^+\s]+$|^F(?:[1-9]|1[0-2])\+\S+$").unwrap
-static mut KEY_RE: Regex = (Regex.new r"^(?:(?:Ctrl|Shift|Alt|Meta|Super)\+)+\S+$|^F(?:[1-9]|1[0-2])(?:\+\S+)?$|^(?:Del|Delete|Esc|Return|Enter|Backspace|Tab)$").unwrap
+pub static mut MOD_RE: Regex = (Regex.new r"^(?:(?:Ctrl|Shift|Alt|Meta|Super)\+)+[^+\s]+$|^F(?:[1-9]|1[0-2])\+\S+$").unwrap
+pub static mut KEY_RE: Regex = (Regex.new r"^(?:(?:Ctrl|Shift|Alt|Meta|Super)\+)+\S+$|^F(?:[1-9]|1[0-2])(?:\+\S+)?$|^(?:Del|Delete|Esc|Return|Enter|Backspace|Tab)$").unwrap
 ## A grey image: width, height, rows.
 @derive(Eq, Debug)
 pub struct Grey
-  w: i64
-  h: i64
-  rows: Array[Array[u8]]
+  pub w: i64
+  pub h: i64
+  pub rows: Array[Array[u8]]
 
 ## A PNG as grey rows (77 R + 150 G + 29 B) >> 8.
 pub def read_png path:Path -> Result[Grey, String]
@@ -112,8 +112,8 @@ pub def write_grey_png path:Path g:Grey -> Result[(), String]
 ## A white margin around what tesseract reads: text touching the image's
 ## edge, light on dark (a window's top row: ImThemes' "File Edit About",
 ## egui and ImGui bars), came back as nothing or "&" without one.
-const PAD: i64 = 30
-def padded g:Grey m:i64 -> Grey
+pub const PAD: i64 = 30
+pub def padded g:Grey m:i64 -> Grey
   if m == 0
     return g
   w = g.w + (2 * m)
@@ -168,20 +168,20 @@ pub def capture window:i64 path:Path -> bool
 
 @derive(Debug, Eq)
 pub struct Word
-  t: String
-  x0: f64
-  y0: f64
-  x1: f64
-  y1: f64
+  pub t: String
+  pub x0: f64
+  pub y0: f64
+  pub x1: f64
+  pub y1: f64
 
 @derive(Debug, Eq)
 pub struct Row
-  words: Array[Word]
-  x0: f64
-  y0: f64
-  x1: f64
-  y1: f64
-  text: String
+  pub words: Array[Word]
+  pub x0: f64
+  pub y0: f64
+  pub x1: f64
+  pub y1: f64
+  pub text: String
 
 ## Text rows in the image: in the image's own pixels (box: a crop,
 ## coordinates stay the full image's).
@@ -189,7 +189,7 @@ pub def ocr_rows png:Path bx:Option[(i64, i64, i64, i64)] -> Result[Array[Row], 
   g = (read_png png)?
   ocr_rows_of png g bx
 
-def ocr_rows_of png:Path g:Grey bx:Option[(i64, i64, i64, i64)] -> Result[Array[Row], String]
+pub def ocr_rows_of png:Path g:Grey bx:Option[(i64, i64, i64, i64)] -> Result[Array[Row], String]
   ocr_rows_pad png g bx 0
 
 ## A window's drawn menu bar from its top rows: as read, else read again
@@ -202,7 +202,7 @@ pub def drawn_bar png:Path g:Grey bx:(i64, i64, i64, i64) k:f64 max_y:f64 -> Res
     return Ok bar
   Ok (menu_bar ((ocr_rows_pad png g (Some bx) PAD)?) k max_y)
 
-def ocr_rows_pad png:Path g:Grey bx:Option[(i64, i64, i64, i64)] pad:i64 -> Result[Array[Row], String]
+pub def ocr_rows_pad png:Path g:Grey bx:Option[(i64, i64, i64, i64)] pad:i64 -> Result[Array[Row], String]
   big = padded (upscaled g bx) pad
   m = ((trunc_i64 pad) as f64) / ((trunc_i64 SCALE) as f64)
   (ox, oy) = (bx.map (fn (b:(i64, i64, i64, i64)) = (((trunc_i64 b.0) as f64) - m, ((trunc_i64 b.1) as f64) - m))) ?? (-m, -m)
@@ -232,7 +232,7 @@ pub def tesseract_tsv img:Path -> Option[String]
       None
     Err(_) -> None
 
-def _find_tess -> String
+pub def _find_tess -> String
   for n in ["tesseract"]
     if fs.path_exists "/run/current-system/sw/bin/$n"
       return "/run/current-system/sw/bin/$n"
@@ -319,7 +319,7 @@ pub def seq_ratio a:Array[String] b:Array[String] -> f64
     return 1.0
   (2.0 * ((trunc_i64 (matching_size a b)) as f64)) / ((trunc_i64 t) as f64)
 
-def matching_size a:Array[String] b:Array[String] -> i64
+pub def matching_size a:Array[String] b:Array[String] -> i64
   n = b.length
   mut b2j: Dict[String, Array[i64]] = Dict {}
   for (mut j, mut c) in b.enumerate
@@ -515,11 +515,11 @@ pub def fix_key_token t:String -> String
         return "F$n${m[2]}"
   t
 
-def is_key t:String -> bool
+pub def is_key t:String -> bool
   t_val = fix_key_token t
   (KEY_RE.is_match t_val) or (MOD_RE.is_match t_val)
 
-def join_words ws:Array[Word] -> String
+pub def join_words ws:Array[Word] -> String
   (ws.map (fn (d:Word) = d.t)).join " "
 
 ## Shortcuts the first read missed (tesseract skips short "Ctrl+C"s
@@ -617,7 +617,7 @@ pub def items_of rows:Array[Row] -> Array[Found]
     res.push (label, sc, ((x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0))
   res
 
-def longest_run flags:Array[bool] -> (i64, i64)
+pub def longest_run flags:Array[bool] -> (i64, i64)
   mut best = (0, -1, -1)
   mut start: Option[i64] = None
   for i in 0..=flags.length
@@ -757,7 +757,7 @@ pub def changed_box a:Option[Grey] b:Grey -> Option[(i64, i64, i64, i64)]
   Some (if (x0 > pad) == true then (x0 - pad) else 0, if (y0 > pad) == true then (y0 - pad) else 0, if (min_val < w) == true then min_val else w, if (min_val_2 < h) == true then min_val_2 else h)
 
 ## A drawn title's text contrast: around its centre, ±14 by ±5 logical px.
-def title_contrast g:Grey cx:f64 cy:f64 k:f64 -> i32
+pub def title_contrast g:Grey cx:f64 cy:f64 k:f64 -> i32
   max_val = cx - (14.0 * k)
   max_val_2 = 0.0
   min_val = (trunc_i32 (cx + (14.0 * k))) as i64
@@ -773,7 +773,7 @@ def title_contrast g:Grey cx:f64 cy:f64 k:f64 -> i32
     px.extend_from_slice g.rows[y][x0:if (x1 > x0) == true then x1 else x0]
   contrast_of px
 
-def contrast_of px_in:Array[u8] -> i32
+pub def contrast_of px_in:Array[u8] -> i32
   mut px = px_in
   if px.is_empty
     return 0
@@ -786,7 +786,7 @@ def contrast_of px_in:Array[u8] -> i32
 
 ## Greyed out: contrast well under the strongest one's (and that one
 ## strong: a row all faint is no sign of anything).
-protocol PipeGreyed
+pub protocol PipeGreyed
   def pipe_greyed self -> Array[bool]
 
 impl PipeGreyed for Array[i32]
@@ -897,7 +897,7 @@ pub def changed_bounds a:Option[Grey] b:Grey -> Option[(i64, i64, i64, i64)]
   min_val_8 = a_val.h
   if (((x1 > x0) and (y1 > y0))) == true then Some (if (x0 > pad) == true then (x0 - pad) else 0, if (y0 > pad) == true then (y0 - pad) else 0, if (min_val_5 < min_val_6) == true then min_val_5 else min_val_6, if (min_val_7 < min_val_8) == true then min_val_7 else min_val_8) else None
 
-const STD_TITLES: Array[String] = ["file", "edit", "view", "help", "tools", "go", "window", "windows", "options", "settings", "insert", "format", "bookmarks", "history", "search", "project", "preferences"]
+pub const STD_TITLES: Array[String] = ["file", "edit", "view", "help", "tools", "go", "window", "windows", "options", "settings", "insert", "format", "bookmarks", "history", "search", "project", "preferences"]
 ## A drawn menu title: text and centre.
 pub type Title = (String, (f64, f64))
 ## A menu bar drawn in the window (SDL, FLTK, Godot, Tk: no accessible
@@ -915,7 +915,7 @@ pub type Title = (String, (f64, f64))
 ## (Xephem's "’Eile"), and a first letter a mnemonic underline turned into
 ## another (Motif's "Eile", "Yiew"): a standard title but for that letter is
 ## it.
-def fix_title t:String -> String
+pub def fix_title t:String -> String
   t_val = _ben_trim_start_matches t (fn (c:String) = "'’‘`\"“”.,".contains c)
   if ((_ben_utf8_chars t_val).length >= 4) and (not (STD_TITLES.contains t_val.to_lower))
     rest: String = (((_ben_utf8_chars t_val).skip 1).string.join "").to_lower
@@ -1033,7 +1033,7 @@ pub def menu_bar rows:Array[Row] k:f64 top:f64 -> Array[Title]
   []
 
 ## Pixels that differ clearly from their row's commonest value.
-def ink g:Grey top:i64 -> Array[Array[bool]]
+pub def ink g:Grey top:i64 -> Array[Array[bool]]
   mut m = []
   min_val = g.h
   for y in 0..(if (min_val < top) == true then min_val else top)
@@ -1158,13 +1158,13 @@ pub def window_size window:i64 -> Option[(f64, f64)]
 
 ## Captures of one window in a private temp folder (removed when dropped).
 pub struct Session
-  window: i64
-  dir: Path
-  n: i64
-  before_px: Option[Grey]
+  pub window: i64
+  pub dir: Path
+  pub n: i64
+  pub before_px: Option[Grey]
   ## After read_popup: whether each item read looked enabled (its text
   ## as strong as the strongest item's, not greyed out).
-  last_enabled: Array[bool]
+  pub last_enabled: Array[bool]
 
 impl Session
   pub def new window:i64 -> Result[Session, String]
@@ -1388,6 +1388,6 @@ impl Session
 
 
 impl Session
-  def drop inout self -> ()
+  pub def drop inout self -> ()
     fs.remove_dir_all self.dir
 

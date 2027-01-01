@@ -9,22 +9,22 @@ import hearth_common.bus
 import zbus
 import zbus.message
 import zbus.blocking
-from hearth_common import emit
-from hearth_common import json
-from dbus import ZbusConn as Connection
+pub from hearth_common import emit
+pub from hearth_common import json
+pub from dbus import ZbusConn as Connection
 
-type OwnedObjectPath = String
-const NM: String = "org.freedesktop.NetworkManager"
-const NM_PATH: String = "/org/freedesktop/NetworkManager"
+pub type OwnedObjectPath = String
+pub const NM: String = "org.freedesktop.NetworkManager"
+pub const NM_PATH: String = "/org/freedesktop/NetworkManager"
 @derive(Eq)
-struct Vpn
-  name: String
-  kind: String
-  uuid: String
-  path: String
-  active: Option[String]
+pub struct Vpn
+  pub name: String
+  pub kind: String
+  pub uuid: String
+  pub path: String
+  pub active: Option[String]
 
-def e err:Display -> String
+pub def e err:Display -> String
   s = "$err"
   split_src = s
   delim = ": "
@@ -33,7 +33,7 @@ def e err:Display -> String
     Some((mut name, mut rest)) if name.contains "." and not (name.contains " ") -> "$rest"
     _ -> s
 
-def vpns conn:dbus.ZbusConn -> Result[Array[Vpn], String]
+pub def vpns conn:dbus.ZbusConn -> Result[Array[Vpn], String]
   settings = ((hearth_common.proxy conn NM "/org/freedesktop/NetworkManager/Settings" "org.freedesktop.NetworkManager.Settings").map_err e)?
   _paths_j = ((settings.call_json "ListConnections" []).map_err e)?
   mut paths: Array[String] = []
@@ -71,14 +71,14 @@ def vpns conn:dbus.ZbusConn -> Result[Array[Vpn], String]
   out.sort_by (fn (a, b) = if (a.name.to_lower < b.name.to_lower) == true then -1 else (if (a.name.to_lower > b.name.to_lower) == true then 1 else 0))
   Ok out
 
-def _ignore_sigpipe -> ()
+pub def _ignore_sigpipe -> ()
   unsafe
     h = ffi.dlopen ""
     fn_sig = ffi.dlsym h "signal"
     if fn_sig != 0
       _ = ffi.call2 fn_sig 13 1
 
-def emit_vpns list:Array[Vpn] -> bool
+pub def emit_vpns list:Array[Vpn] -> bool
   v = Dict { "vpns": list.map (fn (v:Vpn) = Dict { "name": v.name, "type": v.kind, "uuid": v.uuid, "active": v.active.is_some }) }
   mut out = fs.stdout
   line = json.stringify v
@@ -86,7 +86,7 @@ def emit_vpns list:Array[Vpn] -> bool
     return false
   true
 
-def watch -> Result[i32, String]
+pub def watch -> Result[i32, String]
   _ignore_sigpipe
   conn = hearth_common.bus.system?
   rule = (((zbus.MatchRule.builder.msg_type zbus.message.Type.Signal).sender NM)?).build
@@ -122,7 +122,7 @@ def watch -> Result[i32, String]
       last = now
   Ok 0
 
-def toggle up:bool which:String -> Result[i32, String]
+pub def toggle up:bool which:String -> Result[i32, String]
   conn = hearth_common.bus.system?
   list = ((vpns conn).map_err error.anyhow)?
   call_res = (list.find (fn (v:Vpn) = v.uuid == which)).or_else fn ()

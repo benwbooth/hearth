@@ -10,13 +10,13 @@ import zbus.names
 import zbus
 import hearth_common
 import hearth_common.py as hc_py
-from hearth_common import emit
-from hearth_common import json
-from hearth_common import Value
-from sync import Ordering
-from dbus import serve_at, build, request_name_with_flags, RequestNameFlags, RequestNameReply
+pub from hearth_common import emit
+pub from hearth_common import json
+pub from hearth_common import Value
+pub from sync import Ordering
+pub from dbus import serve_at, build, request_name_with_flags, RequestNameFlags, RequestNameReply
 
-def _ben_fmt_float val:f64 prec:i64 -> String
+pub def _ben_fmt_float val:f64 prec:i64 -> String
   mut neg = false
   mut v = val
   if v < 0.0
@@ -41,7 +41,7 @@ def _ben_fmt_float val:f64 prec:i64 -> String
   while fs.length < prec
     fs = "0$fs"
   "$sgn$w_out.$fs"
-def _ben_fmt_dec val:i64 width:i64 -> String
+pub def _ben_fmt_dec val:i64 width:i64 -> String
   mut neg = false
   mut v = val
   if v < 0
@@ -54,10 +54,10 @@ def _ben_fmt_dec val:i64 width:i64 -> String
   if neg
     return "-$s"
   s
-type ObjectPath = String
-type OwnedObjectPath = String
-const AGENT_PATH: String = "/org/hearth/BtAgent"
-const CAPABILITY: String = "KeyboardDisplay"
+pub type ObjectPath = String
+pub type OwnedObjectPath = String
+pub const AGENT_PATH: String = "/org/hearth/BtAgent"
+pub const CAPABILITY: String = "KeyboardDisplay"
 @derive(Debug)
 pub enum BtError
   ZBus(String)
@@ -66,17 +66,17 @@ pub enum BtError
 
 ## What a request is answered with.
 @derive(Debug, Eq)
-enum Answer
+pub enum Answer
   Done
   Pin(String)
   Passkey(u32)
 
-type Reply = Result[Answer, BtError]
+pub type Reply = Result[Answer, BtError]
 @derive(Default)
-struct Shared
-  ids: sync.AtomicUsize
+pub struct Shared
+  pub ids: sync.AtomicUsize
   ## id -> (type, where its answer goes)
-  pending: Mutex[Dict[u64, (String, Channel[Reply])]]
+  pub pending: Mutex[Dict[u64, (String, Channel[Reply])]]
 
 impl Shared
   pub def default -> Shared
@@ -86,16 +86,16 @@ impl Shared
   pub def default_val -> Shared = Shared.default
 
 impl Shared
-  def next_id self -> u64
+  pub def next_id self -> u64
     (self.ids.fetch_add 1 0) + 1
 
-  def cancel_all self -> ()
+  pub def cancel_all self -> ()
     for entry in self.pending.with_lock (fn (guard) = guard.drain)
       mut tx = (entry.1).1
       tx.try_send (Err (BtError.Canceled "Canceled"))
 
   ## One reply line from the shell.
-  def handle_reply self line:String -> ()
+  pub def handle_reply self line:String -> ()
     let Some(mut rid) = (json.try_parse line).ok.and_then (fn (m) = py_int ((m.get "id")?)) else
       eprint "hearth-bt-agent: bad reply $line"
       return ()
@@ -108,7 +108,7 @@ impl Shared
 
 
 ## The answer a reply gives a request of type `kind`.
-def answer kind:String msg:json.Json -> Reply
+pub def answer kind:String msg:json.Json -> Reply
   if not ((msg.get_opt "accept").is_some_and truthy)
     return Err (BtError.Rejected "Rejected by user")
   value = (msg.get_opt "value") ?? json.null_val
@@ -128,7 +128,7 @@ def answer kind:String msg:json.Json -> Reply
       Ok Answer.Done
 
 ## Python truthiness.
-def truthy v:json.Json -> bool
+pub def truthy v:json.Json -> bool
   match v
     json.Json.Null -> false
     json.Json.Bool(mut b) -> b
@@ -139,7 +139,7 @@ def truthy v:json.Json -> bool
     _ -> panic "non-exhaustive match"
 
 ## Python's int(): numbers (floats truncated), booleans, numeric strings.
-def py_int v:json.Json -> Option[i64]
+pub def py_int v:json.Json -> Option[i64]
   if let Some(b) = v.as_bool
     return Some (if b then 1 else 0)
   if let Some(f) = v.as_f64
@@ -152,17 +152,17 @@ def py_int v:json.Json -> Option[i64]
   None
 
 ## Python's str() of a JSON value.
-def py_str v:json.Json -> String
+pub def py_str v:json.Json -> String
   hc_py.str v
 
-def prop_str all:Dict[String, json.Json] k:String -> Option[String]
+pub def prop_str all:Dict[String, json.Json] k:String -> Option[String]
   if all.contains_key k
     all[k].as_str
   else
     None
 
 ## The device's name, address and icon from BlueZ.
-def device_info conn:dbus.ZbusConn path:String -> Map[String, json.Json]
+pub def device_info conn:dbus.ZbusConn path:String -> Map[String, json.Json]
   mut name = ""
   mut address = ""
   mut icon = ""
@@ -181,12 +181,12 @@ def device_info conn:dbus.ZbusConn path:String -> Map[String, json.Json]
   v["icon"] = json.from_str icon
   v
 
-struct Agent
-  shared: Shared
+pub struct Agent
+  pub shared: Shared
 
 impl Agent
   ## Tell the shell; when `wait`, keep the request pending until its reply.
-  def request self conn:dbus.ZbusConn kind:String device:Option[String] extra:json.Json wait:bool -> Reply
+  pub def request self conn:dbus.ZbusConn kind:String device:Option[String] extra:json.Json wait:bool -> Reply
     rid = self.shared.next_id
     mut msg: Dict[String, json.Json] = Dict {}
     msg.insert "id" (json.empty_obj rid)
@@ -213,52 +213,52 @@ impl Agent
         Ok Answer.Done
 
 
-def done r:Reply -> Result[(), BtError]
+pub def done r:Reply -> Result[(), BtError]
   r.map (fn (_) = ())
 
 impl Agent
-  def release self -> ()
+  pub def release self -> ()
     self.shared.cancel_all
     emit (Dict { "id": self.shared.next_id, "type": "Release" })
 
-  def authorize_service self conn:dbus.ZbusConn device:String uuid:String -> Result[(), BtError]
+  pub def authorize_service self conn:dbus.ZbusConn device:String uuid:String -> Result[(), BtError]
     done (self.request conn "AuthorizeService" (Some device) (Dict { "uuid": uuid }) true)
 
-  def request_pin_code self conn:dbus.ZbusConn device:String -> Result[String, BtError]
+  pub def request_pin_code self conn:dbus.ZbusConn device:String -> Result[String, BtError]
     match (self.request conn "RequestPinCode" (Some device) (Dict {}) true)?
       Answer.Pin(p) ->
         Ok p
       _ ->
         Err (BtError.Rejected "Invalid value")
 
-  def request_passkey self conn:dbus.ZbusConn device:String -> Result[u32, BtError]
+  pub def request_passkey self conn:dbus.ZbusConn device:String -> Result[u32, BtError]
     match (self.request conn "RequestPasskey" (Some device) (Dict {}) true)?
       Answer.Passkey(p) ->
         Ok p
       _ ->
         Err (BtError.Rejected "Invalid value")
 
-  def display_passkey self conn:dbus.ZbusConn device:String passkey:u32 entered:u16 -> ()
+  pub def display_passkey self conn:dbus.ZbusConn device:String passkey:u32 entered:u16 -> ()
     self.request conn "DisplayPasskey" (Some device) (Dict { "passkey": "${_ben_fmt_dec (passkey as i64) 6}", "entered": entered }) false
 
-  def display_pin_code self conn:dbus.ZbusConn device:String pincode:String -> ()
+  pub def display_pin_code self conn:dbus.ZbusConn device:String pincode:String -> ()
     self.request conn "DisplayPinCode" (Some device) (Dict { "pincode": pincode }) false
 
-  def request_confirmation self conn:dbus.ZbusConn device:String passkey:u32 -> Result[(), BtError]
+  pub def request_confirmation self conn:dbus.ZbusConn device:String passkey:u32 -> Result[(), BtError]
     done (self.request conn "RequestConfirmation" (Some device) (Dict { "passkey": "${_ben_fmt_dec (passkey as i64) 6}" }) true)
 
-  def request_authorization self conn:dbus.ZbusConn device:String -> Result[(), BtError]
+  pub def request_authorization self conn:dbus.ZbusConn device:String -> Result[(), BtError]
     done (self.request conn "RequestAuthorization" (Some device) (Dict {}) true)
 
-  def cancel self -> ()
+  pub def cancel self -> ()
     self.shared.cancel_all
     emit (Dict { "id": self.shared.next_id, "type": "Cancel" })
 
 
-def manager conn:dbus.ZbusConn -> Result[dbus.ZbusProxy, String]
+pub def manager conn:dbus.ZbusConn -> Result[dbus.ZbusProxy, String]
   hearth_common.proxy conn "org.bluez" "/org/bluez" "org.bluez.AgentManager1"
 
-def register conn:dbus.ZbusConn make_default:bool -> ()
+pub def register conn:dbus.ZbusConn make_default:bool -> ()
   manager_conn = conn
   r = dbus.call_sig_json manager_conn.bus_type "org.bluez" "/org/bluez" "org.bluez.AgentManager1" "RegisterAgent" "os" [AGENT_PATH, CAPABILITY] 3000
   mut ok_done = false
@@ -278,12 +278,12 @@ def register conn:dbus.ZbusConn make_default:bool -> ()
     extra = if make_default then " (default)" else ""
     eprint "hearth-bt-agent: registered as $un$extra"
 
-def unregister conn:dbus.ZbusConn -> ()
+pub def unregister conn:dbus.ZbusConn -> ()
   _ = dbus.call_sig_json conn.bus_type "org.bluez" "/org/bluez" "org.bluez.AgentManager1" "UnregisterAgent" "o" [AGENT_PATH] 3000
 
 ## (Re)register whenever bluetoothd (re)appears; cancel what's pending when
 ## it goes.
-def watch_bluez conn:dbus.ZbusConn shared:Shared make_default:bool -> Result[(), String]
+pub def watch_bluez conn:dbus.ZbusConn shared:Shared make_default:bool -> Result[(), String]
   mut has_owner = false
   match dbus.call_method_json conn.bus_type "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "NameHasOwner" [json.from_str "org.bluez"] 3000
     Ok(v) -> has_owner = v.as_bool ?? false

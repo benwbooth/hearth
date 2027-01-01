@@ -9,20 +9,20 @@ import zbus
 import zbus.message
 import zbus.blocking
 import zvariant
-from hearth_common import emit
-from hearth_common import json
-from dbus import ZbusConn as Connection
+pub from hearth_common import emit
+pub from hearth_common import json
+pub from dbus import ZbusConn as Connection
 
-type OwnedObjectPath = String
-const UD: String = "org.freedesktop.UDisks2"
-const UD_PATH: String = "/org/freedesktop/UDisks2"
-const BLOCK: String = "org.freedesktop.UDisks2.Block"
-const FS: String = "org.freedesktop.UDisks2.Filesystem"
-const DRIVE: String = "org.freedesktop.UDisks2.Drive"
-const PART: String = "org.freedesktop.UDisks2.Partition"
-type Props = Dict[String, json.Json]
-type Objects = Dict[String, Dict[String, Props]]
-def e err:Display -> String
+pub type OwnedObjectPath = String
+pub const UD: String = "org.freedesktop.UDisks2"
+pub const UD_PATH: String = "/org/freedesktop/UDisks2"
+pub const BLOCK: String = "org.freedesktop.UDisks2.Block"
+pub const FS: String = "org.freedesktop.UDisks2.Filesystem"
+pub const DRIVE: String = "org.freedesktop.UDisks2.Drive"
+pub const PART: String = "org.freedesktop.UDisks2.Partition"
+pub type Props = Dict[String, json.Json]
+pub type Objects = Dict[String, Dict[String, Props]]
+pub def e err:Display -> String
   s = "$err"
   split_src = s
   delim = ": "
@@ -31,13 +31,13 @@ def e err:Display -> String
     Some((mut name, mut rest)) if name.contains "." and not (name.contains " ") -> "$rest"
     _ -> s
 
-def objects conn:dbus.ZbusConn -> Result[Objects, String]
+pub def objects conn:dbus.ZbusConn -> Result[Objects, String]
   p = ((hearth_common.proxy conn UD UD_PATH "org.freedesktop.DBus.ObjectManager").map_err e)?
   j = (p.call_json "GetManagedObjects" []).map_err e?
   mut out: Objects = Dict {}
   if let Some(top) = j.as_object
     for path in top.keys
-      mut props_by_iface: Props = Dict {}
+      mut props_by_iface: Dict[String, Props] = Dict {}
       mut objj = top[path]
       if let Some(ifaces) = objj.as_object
         for iface in ifaces.keys
@@ -50,23 +50,23 @@ def objects conn:dbus.ZbusConn -> Result[Objects, String]
       out[path] = props_by_iface
   Ok out
 
-def prop o:Dict[String, Props] iface:String key:String -> Option[json.Json]
+pub def prop o:Dict[String, Props] iface:String key:String -> Option[json.Json]
   ((o.get iface)?).get key
 
-def text o:Dict[String, Props] iface:String key:String -> String
+pub def text o:Dict[String, Props] iface:String key:String -> String
   ((prop o iface key).and_then (fn (v:json.Json) = v.as_str)) ?? ""
 
-def num o:Dict[String, Props] iface:String key:String -> u64
+pub def num o:Dict[String, Props] iface:String key:String -> u64
   ((prop o iface key).and_then (fn (v:json.Json) = v.as_u64)) ?? 0
 
-def flag o:Dict[String, Props] iface:String key:String -> bool
+pub def flag o:Dict[String, Props] iface:String key:String -> bool
   ((prop o iface key).and_then (fn (v:json.Json) = v.as_bool)) ?? false
 
-def path o:Dict[String, Props] iface:String key:String -> String
+pub def path o:Dict[String, Props] iface:String key:String -> String
   (((prop o iface key).and_then (fn (v:json.Json) = v.as_str))) ?? "/"
 
 ## A NUL-terminated byte string (Block.Device, MountPoints entries).
-def bytes_text v:json.Json -> String
+pub def bytes_text v:json.Json -> String
   mut out: Array[u8] = []
   if let Some(a) = v.as_array
     for x in a
@@ -76,10 +76,10 @@ def bytes_text v:json.Json -> String
       out.push (trunc_u8 n)
   (String.from_utf8 out) ?? ""
 
-def device o:Dict[String, Props] -> String
+pub def device o:Dict[String, Props] -> String
   ((prop o BLOCK "Device").map bytes_text) ?? ""
 
-def mountpoints o:Dict[String, Props] -> Array[String]
+pub def mountpoints o:Dict[String, Props] -> Array[String]
   let Some(v) = prop o FS "MountPoints" else
     return []
   mut out: Array[String] = []
@@ -98,7 +98,7 @@ def mountpoints o:Dict[String, Props] -> Array[String]
   out
 
 ## (used, total) bytes of the filesystem mounted at `mp` (statvfs, as lsblk).
-def usage mp:String -> (u64, u64)
+pub def usage mp:String -> (u64, u64)
   let Ok(mut c) = Ok mp else
     return (0, 0)
   mut st: libc.statvfs = libc.statvfs {}
@@ -108,10 +108,10 @@ def usage mp:String -> (u64, u64)
   free = (trunc_u64 st.f_bfree) * (trunc_u64 st.f_frsize)
   (if (total > free) == true then (total - free) else 0, total)
 
-def basename p:String -> String
+pub def basename p:String -> String
   (p.rsplit "/").next ?? p
 
-def devices objs:Objects -> Array[json.Json]
+pub def devices objs:Objects -> Array[json.Json]
   helper = fn (o:Dict[String, Props]) -> String
     d = path o BLOCK "Drive"
     if d != "/"
@@ -164,7 +164,7 @@ def devices objs:Objects -> Array[json.Json]
   out.sort_by (fn (a, b) = if (a.0 < b.0) == true then -1 else (if (a.0 > b.0) == true then 1 else 0))
   out.map (fn (d:(String, json.Json)) = d.1)
 
-def watch -> Result[i32, String]
+pub def watch -> Result[i32, String]
   conn = hearth_common.bus.system?
   rule = (((zbus.MatchRule.builder.msg_type zbus.message.Type.Signal).sender UD)?).build
   it = (zbus.blocking.MessageIterator.for_match_rule rule conn None)?
@@ -184,19 +184,15 @@ def watch -> Result[i32, String]
   spawn task
   while true
     rto_val = rx.recv_timeout (10 * 1000)
-    match if (rto_val.is_some) == true then Ok (rto_val.unwrap) else Err "timeout"
-      Ok(()) ->
-        mut until = os_monotonic_ms + 400
-        while true
-          rto_val_2 = rx.recv_timeout (if (until > os_monotonic_ms) == true then (until - os_monotonic_ms) else 0)
-          match if (rto_val_2.is_some) == true then Ok (rto_val_2.unwrap) else Err "timeout"
-            Ok(()) -> until = os_monotonic_ms + 400
-            Err(RecvTimeoutError.Timeout) -> break
-            Err(_) -> return Ok 0
-            _ -> ()
-      Err(RecvTimeoutError.Timeout) -> ()
-      Err(_) -> return Ok 0
-      _ -> ()
+    if rto_val.is_some
+      mut until = os_monotonic_ms + 400
+      while true
+        wait_ms = if until > os_monotonic_ms then (until - os_monotonic_ms) else 0
+        rto_val_2 = rx.recv_timeout wait_ms
+        if rto_val_2.is_some
+          until = os_monotonic_ms + 400
+        else
+          break
     now = do
       mut c: dbus.ZbusConn = conn
       ((objects c).map (fn (o:Objects) = devices o)) ?? []
@@ -205,14 +201,14 @@ def watch -> Result[i32, String]
       last = now
   ()
 
-def no_ui -> Dict[String, json.Json]
+pub def no_ui -> Dict[String, json.Json]
   Dict { "auth.no_user_interaction": json.from_bool true }
 
 ## The object whose block device is `dev` (/dev/sdb1).
-def find objs:Objects dev:String -> Option[(String, Dict[String, Props])]
+pub def find objs:Objects dev:String -> Option[(String, Dict[String, Props])]
   objs.find (fn (pair) = (pair.1.contains_key BLOCK) and ((device pair.1) == dev))
 
-def act verb:String dev:String -> Result[(), String]
+pub def act verb:String dev:String -> Result[(), String]
   conn = ((hearth_common.bus.system_timeout (300 * 1000)).map_err e)?
   objs = (objects conn)?
   opt_val = find objs dev

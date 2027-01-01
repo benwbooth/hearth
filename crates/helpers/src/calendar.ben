@@ -7,16 +7,16 @@ import libc
 import process
 import datetime
 import sync
-from sync import RecvTimeoutError
+pub from sync import RecvTimeoutError
 import hearth_common
 import inotify
-from hearth_common import env
-from hearth_common import json
-from hearth_common import Value
-from inotify import EventMask
-from inotify import Inotify
+pub from hearth_common import env
+pub from hearth_common import json
+pub from hearth_common import Value
+pub from inotify import EventMask
+pub from inotify import Inotify
 
-def _ben_fmt_dec val:i64 width:i64 -> String
+pub def _ben_fmt_dec val:i64 width:i64 -> String
   mut neg = false
   mut v = val
   if v < 0
@@ -29,22 +29,22 @@ def _ben_fmt_dec val:i64 width:i64 -> String
   if neg
     return "-$s"
   s
-enum Msg
+pub enum Msg
   Line(String)
   Eof
   Changed
 
-def executable p:Path -> bool
+pub def executable p:Path -> bool
   hearth_common.access p libc.X_OK
 
 ## Ben's PATH `almanac` is a devloop launcher script: running it with
 ## --events would start or raise the app, so queries skip it.
-def is_devloop_wrapper path:Path -> bool
+pub def is_devloop_wrapper path:Path -> bool
   mut head: Array[u8] = (fs.read_bytes path) ?? []
   (head.starts_with [35, 33]) and ((head.windows 7).any (fn (w) = (w == [100, 101, 118, 108, 111, 111, 112])))
 
 ## The almanac program to ask for events (never one that opens a window).
-def query_binary -> Option[Path]
+pub def query_binary -> Option[Path]
   if let Some(e) = env "HEARTH_ALMANAC"
     p = Path e
     return if ((executable p)) == true then Some p else None
@@ -55,17 +55,17 @@ def query_binary -> Option[Path]
 
 ## The almanac to open things with: the desktop's launcher (devloop's
 ## passes arguments on to the running copy, or starts it under devloop).
-def launch_binary -> Option[Path]
+pub def launch_binary -> Option[Path]
   (((env "HEARTH_ALMANAC").map (fn (_p) = Path _p)).or_else (fn () = hearth_common.which "almanac")).or_else query_binary
 
-def _div_euclid a:i64 b:i64 -> i64
+pub def _div_euclid a:i64 b:i64 -> i64
   q = a / b
   r = a % b
   if r != 0 and ((r < 0) != (b < 0))
     return q - 1
   q
 
-def days_from_civil y:i64 m:i64 d:i64 -> i64
+pub def days_from_civil y:i64 m:i64 d:i64 -> i64
   y_val = if (m <= 2) == true then (y - 1) else y
   era = _div_euclid y_val 400
   yoe = y_val - (era * 400)
@@ -73,7 +73,7 @@ def days_from_civil y:i64 m:i64 d:i64 -> i64
   doe = (((yoe * 365) + (yoe / 4)) - (yoe / 100)) + doy
   ((era * 146097) + doe) - 719468
 
-def civil_from_days z:i64 -> (i64, i64, i64)
+pub def civil_from_days z:i64 -> (i64, i64, i64)
   z_val = z + 719468
   era = _div_euclid z_val 146097
   doe = z_val - (era * 146097)
@@ -84,32 +84,32 @@ def civil_from_days z:i64 -> (i64, i64, i64)
   m = if (mp < 10) == true then (mp + 3) else (mp - 9)
   (if (m <= 2) == true then ((yoe + (era * 400)) + 1) else (yoe + (era * 400)), m, d)
 
-def iso days:i64 -> String
+pub def iso days:i64 -> String
   (y, m, d) = civil_from_days days
   "${_ben_fmt_dec (y as i64) 4}-${_ben_fmt_dec (m as i64) 2}-${_ben_fmt_dec (d as i64) 2}"
 
-def today -> (i64, i64, i64)
+pub def today -> (i64, i64, i64)
   now = datetime.Local.now
   (now.year, now.month, now.day)
 
 ## A week before this month to a week after the month after next.
-def default_range arg:(i64, i64, i64) -> (String, String)
+pub def default_range arg:(i64, i64, i64) -> (String, String)
   mut y = arg.0
   mut m = arg.1
   first = days_from_civil y m 1
   (ey, em, _) = civil_from_days (first + 70)
   (iso (first - 7), iso ((days_from_civil ey em 1) + 7))
 
-struct Relay
-  range: (String, String)
-  sample: bool
-  watched: Option[Path]
-  watch: Option[(inotify.Inotify, inotify.WatchDescriptor)]
-  tx: Channel[Msg]
-  last: Option[String]
+pub struct Relay
+  pub range: (String, String)
+  pub sample: bool
+  pub watched: Option[Path]
+  pub watch: Option[(inotify.Inotify, inotify.WatchDescriptor)]
+  pub tx: Channel[Msg]
+  pub last: Option[String]
 
 impl Relay
-  def emit inout self v:json.Json -> ()
+  pub def emit inout self v:json.Json -> ()
     line = (Ok (json.stringify v)) ?? ""
     if self.last != (Some line)
       mut out = fs.stdout
@@ -117,10 +117,10 @@ impl Relay
         process.exit 0
       self.last = Some line
 
-  def unavailable inout self reason:json.Json -> ()
+  pub def unavailable inout self reason:json.Json -> ()
     self.emit (Dict { "available": false, "reason": reason })
 
-  def refresh inout self -> ()
+  pub def refresh inout self -> ()
     let Some(mut binary) = query_binary else
       return self.unavailable "Almanac isn't installed"
     mut cmd = process.Command.new binary
@@ -146,7 +146,7 @@ impl Relay
     self.watch file
     self.emit (json.empty_obj data)
 
-  def watch inout self path:String -> ()
+  pub def watch inout self path:String -> ()
     if (self.sample or path.is_empty) or (self.watched == (Some (Path path)))
       return ()
     path_val = Path path
@@ -178,7 +178,7 @@ impl Relay
     spawn task
     self.watch = Some (ino, wd)
 
-  def command inout self line:String -> ()
+  pub def command inout self line:String -> ()
     parts: Array[String] = line.split_whitespace
     scrutinee = parts.as_slice
     mut matched = false
@@ -212,13 +212,13 @@ impl Relay
 
 ## A second handle on the same inotify instance for the reading thread
 ## (the relay keeps the first to change the watch).
-def dup_inotify ino:inotify.Inotify -> Option[inotify.Inotify]
+pub def dup_inotify ino:inotify.Inotify -> Option[inotify.Inotify]
   fd = libc.dup ino.raw_fd
   if fd < 0
     return None
   Some (Inotify.r_from (OwnedFd.from_raw_fd fd))
 
-def run_error_name e:hearth_common.RunError -> String
+pub def run_error_name e:hearth_common.RunError -> String
   match e
     hearth_common.RunError.Timeout ->
       "TimeoutExpired"
@@ -228,7 +228,7 @@ def run_error_name e:hearth_common.RunError -> String
         ErrorKind.PermissionDenied -> "PermissionError"
         _ -> "OSError"
 
-def launch args:Array[String] -> ()
+pub def launch args:Array[String] -> ()
   let Some(mut binary) = launch_binary else
     return ()
   mut cmd = process.Command.new binary

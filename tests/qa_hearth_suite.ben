@@ -15,18 +15,18 @@
 
 import process
 
-const REPO: String = "/home/ben/src/hearth-ben"
-const BIN: String = "/home/ben/src/hearth-ben/out/hearth_ben"
-const QA_DIR: String = "/tmp/hearth-ben-qa/suite"
-const SAFE_ENV: String = "BEN_NO_CRASH_UI=1 BEN_CRASH_DIR=/tmp/hearth-ben-qa/suite/crashes HEARTH_NO_DDC=1 GSETTINGS_BACKEND=memory HEARTH_POLKIT=0 HEARTH_APPMENU_REGISTRAR=0 HEARTH_SESSION_DRYRUN=1 HEARTH_NOTIFICATIONS=0 HEARTH_KEYRING_PROMPTER=0 HEARTH_PORTAL=0 HEARTH_FPRINT_PROMPT=0 HEARTH_BT_AGENT=0 HEARTH_AI_MANAGE_DRYRUN=1 XDG_CONFIG_HOME=/tmp/hearth-ben-qa/suite/xdg_config XDG_DATA_HOME=/tmp/hearth-ben-qa/suite/xdg_data XDG_CACHE_HOME=/tmp/hearth-ben-qa/suite/xdg_cache XDG_STATE_HOME=/tmp/hearth-ben-qa/suite/xdg_state"
+pub const REPO: String = "/home/ben/src/hearth-ben"
+pub const BIN: String = "/home/ben/src/hearth-ben/out/hearth_ben"
+pub const QA_DIR: String = "/tmp/hearth-ben-qa/suite"
+pub const SAFE_ENV: String = "BEN_NO_CRASH_UI=1 BEN_CRASH_DIR=/tmp/hearth-ben-qa/suite/crashes HEARTH_NO_DDC=1 GSETTINGS_BACKEND=memory HEARTH_POLKIT=0 HEARTH_APPMENU_REGISTRAR=0 HEARTH_SESSION_DRYRUN=1 HEARTH_NOTIFICATIONS=0 HEARTH_KEYRING_PROMPTER=0 HEARTH_PORTAL=0 HEARTH_FPRINT_PROMPT=0 HEARTH_BT_AGENT=0 HEARTH_AI_MANAGE_DRYRUN=1 XDG_CONFIG_HOME=/tmp/hearth-ben-qa/suite/xdg_config XDG_DATA_HOME=/tmp/hearth-ben-qa/suite/xdg_data XDG_CACHE_HOME=/tmp/hearth-ben-qa/suite/xdg_cache XDG_STATE_HOME=/tmp/hearth-ben-qa/suite/xdg_state"
 
-def sh cmd:String -> String
+pub def sh cmd:String -> String
   r = process.run_sh cmd
   if r.is_ok
     return (r.value_or "").trim
   ""
 
-def record counts:Array[i64] name:String ok:bool detail:String -> ()
+pub def record counts:Array[i64] name:String ok:bool detail:String -> ()
   if ok
     counts[0] = counts[0] + 1
     print "  [PASS] $name: $detail"
@@ -34,7 +34,7 @@ def record counts:Array[i64] name:String ok:bool detail:String -> ()
     counts[1] = counts[1] + 1
     print "  [FAIL] $name: $detail"
 
-def has_flag args:Array[String] flag:String -> bool
+pub def has_flag args:Array[String] flag:String -> bool
   mut i = 0
   while i < args.length
     if args[i] == flag
@@ -42,7 +42,7 @@ def has_flag args:Array[String] flag:String -> bool
     i += 1
   false
 
-def test_cli_and_helpers counts:Array[i64] -> ()
+pub def test_cli_and_helpers counts:Array[i64] -> ()
   ## 1. --version
   ver = sh "$SAFE_ENV $BIN --version 2>&1"
   record counts "CLI --version" (ver.contains "hearth 0.1.0") "out='$ver'"
@@ -79,7 +79,7 @@ def test_cli_and_helpers counts:Array[i64] -> ()
   appmenu_rc = sh "($SAFE_ENV timeout 4 $BIN hearth-helpers hearth-appmenu --help >/dev/null 2>&1); rc=\$?; echo \$rc"
   record counts "Regression: hearth-appmenu --help no SIGSEGV" (appmenu_rc == "0" or appmenu_rc == "1" or appmenu_rc == "2") "rc=$appmenu_rc (expected 0/1/2, not 139 SIGSEGV)"
 
-def test_headless_probe counts:Array[i64] -> ()
+pub def test_headless_probe counts:Array[i64] -> ()
   _ = sh "mkdir -p $QA_DIR/probe_shell $QA_DIR/probe_greeter"
   _ = sh "printf 'wait 500\\ndump init\\nshot init\\nquit\\n' > $QA_DIR/probe.script"
 
@@ -98,7 +98,7 @@ def test_headless_probe counts:Array[i64] -> ()
   no_users = sh "grep -c 'No one can log in here yet' $QA_DIR/probe_greeter/init.json 2>/dev/null || true"
   record counts "Regression: Greeter parses hearth-greeter-info & shows user" (greeter_rc == "0" and bad_info == "0" and no_users == "0") "rc=$greeter_rc bad_info=$bad_info no_users_msg=$no_users"
 
-def test_sandbox_window counts:Array[i64] -> ()
+pub def test_sandbox_window counts:Array[i64] -> ()
   mut cfg_path = ""
   ww_sock = sh "python3 -c \"import json,os; d=json.load(open('/run/user/1000/ben-computer-use/warm-window.json')); print(d['arbor_socket'] if os.path.exists(d['arbor_socket']) else '')\" 2>/dev/null || true"
   if not ww_sock.is_empty
@@ -169,7 +169,7 @@ def test_sandbox_window counts:Array[i64] -> ()
   ## Always clean up our spawned hearth_ben PID!
   _ = sh "kill -- -$pid 2>/dev/null || kill $pid 2>/dev/null || true; sleep 0.4; kill -9 -- -$pid 2>/dev/null || true"
 
-def main -> ()
+pub def main -> ()
   _ = sh "mkdir -p $QA_DIR/crashes $QA_DIR/xdg_config/hearth $QA_DIR/xdg_data $QA_DIR/xdg_cache $QA_DIR/xdg_state"
   mut counts: Array[i64] = [0, 0]
   print "=== hearth-ben Pure-BenLang QA & Regression Suite ==="

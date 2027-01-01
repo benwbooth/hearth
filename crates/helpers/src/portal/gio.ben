@@ -6,7 +6,7 @@ import path
 import shlex
 import hearth_common
 
-def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+pub def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
   if val == 0
     mut z = "0"
@@ -24,7 +24,7 @@ def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   while out.length < width
     out = "0$out"
   out
-def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+pub def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
   if s.is_empty
     return Err "empty"
   mut acc: i64 = 0
@@ -44,32 +44,32 @@ def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
     i += 1
   Ok acc
 
-def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+pub def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u8 r.unwrap)
 
-def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+pub def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u32 r.unwrap)
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -88,7 +88,7 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-def walk dir:Path prefix:String id:String -> Option[Path]
+pub def walk dir:Path prefix:String id:String -> Option[Path]
   for e in ((fs.read_dir dir).ok?).flatten
     rel = "$prefix${e.file_name}"
     p = e.path
@@ -118,7 +118,7 @@ pub def language_names -> Array[String]
 
 ## g_get_locale_variants: lang_TERRITORY.CODESET@MODIFIER and every part
 ## left out, in GLib's order.
-def locale_variants locale:String -> Array[String]
+pub def locale_variants locale:String -> Array[String]
   match_val = do
     split_src = locale
     delim = "@"
@@ -179,8 +179,8 @@ pub def data_dirs -> Array[Path]
 ## values unescaped).
 @derive(Debug, Default)
 pub struct AppInfo
-  path: Path
-  keys: Dict[String, String]
+  pub path: Path
+  pub keys: Dict[String, String]
 
 impl AppInfo
   pub def default -> AppInfo
@@ -189,7 +189,7 @@ impl AppInfo
       keys: Dict {}
   pub def default_val -> AppInfo = AppInfo.default
 
-def unescape v:String -> String
+pub def unescape v:String -> String
   mut out = ""
   mut it = _ben_utf8_chars v
   while let Some(c) = it.next
@@ -209,7 +209,7 @@ def unescape v:String -> String
   out
 
 ## The [Desktop Entry] keys when it is the file's first group.
-def read_entry path:Path -> Option[Dict[String, String]]
+pub def read_entry path:Path -> Option[Dict[String, String]]
   text = (fs.read_text path).ok?
   mut keys: Dict[String, String] = Dict {}
   mut group: Option[String] = None
@@ -291,7 +291,7 @@ impl AppInfo
 
   ## g_desktop_app_info_new_from_filename's checks: an Application whose
   ## TryExec and Exec programs exist.
-  def load path:Path -> Option[AppInfo]
+  pub def load path:Path -> Option[AppInfo]
     keys = (read_entry path)?
     info = AppInfo { path: path, keys: keys }
     if (info.get "Type") != (Some "Application")
@@ -306,7 +306,7 @@ impl AppInfo
 
 ## The file a desktop id names under one applications dir: `a-b.desktop`
 ## may be applications/a/b.desktop.
-def find_in apps:Path id:String -> Option[Path]
+pub def find_in apps:Path id:String -> Option[Path]
   direct = apps.join id
   if direct.is_file
     return Some direct
@@ -348,7 +348,7 @@ pub def app_label app_id:String -> String
 pub def app_icon info:Option[AppInfo] -> String
   (info.map (fn (_x) = _x.icon)) ?? ""
 
-def unalias ctype:String -> String
+pub def unalias ctype:String -> String
   for dir in data_dirs
     let Ok(mut text) = fs.read_text (dir.join "mime/aliases") else
       continue
@@ -361,7 +361,7 @@ def unalias ctype:String -> String
           return b.trim
   ctype
 
-def xml_unescape s:String -> String
+pub def xml_unescape s:String -> String
   mut out = ""
   mut rest = s
   while let Some(i) = rest.find "&"
@@ -399,7 +399,7 @@ def xml_unescape s:String -> String
 
 ## The <comment> of a shared-mime-info type file for the best language
 ## (GIO's language_level: earlier language names win, plain is "C").
-def comment_from_xml xml:String langs:Array[String] -> Option[String]
+pub def comment_from_xml xml:String langs:Array[String] -> Option[String]
   helper = fn (lang:String)
     (langs.position (fn (l) = l == lang)).map_or 0 (fn (j) = langs.length - j)
   mut best: Option[(i64, String)] = None
@@ -505,7 +505,7 @@ pub def uri_path uri:String -> Option[String]
     return None
   Some bytes
 
-def percent_decode s:String -> Array[u8]
+pub def percent_decode s:String -> Array[u8]
   b = s.bytes
   mut out: Array[u8] = []
   mut i = 0

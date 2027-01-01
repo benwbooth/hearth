@@ -10,14 +10,14 @@ import hearth_common.py as py
 import regex
 import hearth_common
 import hearth_common.py
-from hearth_common.proc import Ran
-from hearth_common.py import truthy
-from hearth_common import Value
-from hearth_common import emit
-from hearth_common import json
-from regex import Regex
+pub from hearth_common.proc import Ran
+pub from hearth_common.py import truthy
+pub from hearth_common import Value
+pub from hearth_common import emit
+pub from hearth_common import json
+pub from regex import Regex
 
-def _ben_fmt_float val:f64 prec:i64 -> String
+pub def _ben_fmt_float val:f64 prec:i64 -> String
   mut neg = false
   mut v = val
   if v < 0.0
@@ -42,7 +42,7 @@ def _ben_fmt_float val:f64 prec:i64 -> String
   while fs.length < prec
     fs = "0$fs"
   "$sgn$w_out.$fs"
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -61,36 +61,36 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+pub def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
   mut out: Array[String] = []
   mut i: i64 = 0
   while i < xs.length and i < k
     out.push xs[i]
     i += 1
   out
-const POPULAR: Array[String] = ["drive", "onedrive", "dropbox", "iclouddrive", "protondrive", "box", "pcloud", "mega", "s3:AWS", "s3:Cloudflare", "b2", "s3:Wasabi", "sftp", "webdav", "smb", "ftp", "google photos", "koofr", "yandex", "seafile", "jottacloud", "s3:DigitalOcean", "s3:Minio", "internetarchive", "crypt"]
-const SUMMARY_KEYS: Array[String] = ["provider", "host", "user", "username", "url", "endpoint", "region", "remote", "upstreams", "account", "vendor", "apple_id", "email", "drive_type", "scope"]
-static mut SECRET: Regex = (Regex.new r"(?i)pass|secret|token|key|cookie|credential|sas_url|connection_string|otp").unwrap
-def pidfile -> Path
+pub const POPULAR: Array[String] = ["drive", "onedrive", "dropbox", "iclouddrive", "protondrive", "box", "pcloud", "mega", "s3:AWS", "s3:Cloudflare", "b2", "s3:Wasabi", "sftp", "webdav", "smb", "ftp", "google photos", "koofr", "yandex", "seafile", "jottacloud", "s3:DigitalOcean", "s3:Minio", "internetarchive", "crypt"]
+pub const SUMMARY_KEYS: Array[String] = ["provider", "host", "user", "username", "url", "endpoint", "region", "remote", "upstreams", "account", "vendor", "apple_id", "email", "drive_type", "scope"]
+pub static mut SECRET: Regex = (Regex.new r"(?i)pass|secret|token|key|cookie|credential|sas_url|connection_string|otp").unwrap
+pub def pidfile -> Path
   run = (hearth_common.env "XDG_RUNTIME_DIR") ?? "/tmp"
   (Path run).join "hearth-rclone-${libc.getuid}.pid"
 
-def out pairs:Array[(String, json.Json)] -> ()
+pub def out pairs:Array[(String, json.Json)] -> ()
   mut m = Dict {}
   for (mut k, mut v) in pairs
     m.insert k v
   emit (json.empty_obj m)
 
-def r_fail msg:String -> ()
+pub def r_fail msg:String -> ()
   out [("ok", false), ("error", msg)]
   process.exit 1
 
-def have_rclone -> ()
+pub def have_rclone -> ()
   if (hearth_common.which "rclone").is_none
     r_fail "Cloud drives need rclone, which isn't installed."
 
 ## `rclone ARGS`: (code, stdout, stderr), or None when it took too long.
-def try_run args:Array[String] timeout:u64 stdin:Option[String] -> Option[(i32, String, String)]
+pub def try_run args:Array[String] timeout:u64 stdin:Option[String] -> Option[(i32, String, String)]
   mut cmd = ["rclone"]
   cmd.extend_from_slice args
   scrutinee = proc.run cmd (timeout * 1000) (stdin.map (fn (s:String) = s.bytes))
@@ -101,10 +101,10 @@ def try_run args:Array[String] timeout:u64 stdin:Option[String] -> Option[(i32, 
       r = scrutinee
       Some (r.triple "rclone")
 
-def run args:Array[String] timeout:u64 stdin:Option[String] -> (i32, String, String)
+pub def run args:Array[String] timeout:u64 stdin:Option[String] -> (i32, String, String)
   (try_run args timeout stdin) ?? (r_fail "rclone didn't answer in time.")
 
-def last_error stderr:String fallback:String -> String
+pub def last_error stderr:String fallback:String -> String
   lines: Array[String] = (hearth_common.py.splitlines stderr).filter (fn (l) = (not l.trim.is_empty) and (not (l.contains "NOTICE")))
   let Some(mut line) = lines.last else
     return fallback
@@ -114,7 +114,7 @@ def last_error stderr:String fallback:String -> String
     line = r.replace line ""
   (_ben_arr_take_str (_ben_utf8_chars line) (400 as i64)).string.join ""
 
-def all_providers -> Array[json.Json]
+pub def all_providers -> Array[json.Json]
   (code, so, _) = run ["config", "providers"] 60 None
   if code != 0
     r_fail "rclone couldn't list the kinds of drives."
@@ -127,18 +127,18 @@ def all_providers -> Array[json.Json]
   r_fail "rclone couldn't list the kinds of drives."
   []
 
-def short_desc d:String -> String
+pub def short_desc d:String -> String
   RE: Regex = (Regex.new r"^(.*?)(\s+including\b|\s*\(|,)").unwrap
   match RE.captures d
     Some(mut c) if (_ben_utf8_chars c[1]).length > 2 -> "${c[1]}"
     _ -> d
 
-def s v:Option[json.Json] -> String
+pub def s v:Option[json.Json] -> String
   (v.and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
 
 ## The list the wizard picks from: every backend, S3's providers as their
 ## own entries, popular ones first.
-def providers_json all:Array[json.Json] -> Array[json.Json]
+pub def providers_json all:Array[json.Json] -> Array[json.Json]
   mut res: Array[Map[String, json.Json]] = []
   for p in all
     if ((p.get_opt "Hide").map truthy) ?? false
@@ -190,12 +190,12 @@ def providers_json all:Array[json.Json] -> Array[json.Json]
   res.sort_by_key (fn (r) = (r["rank"].as_u64 ?? 999, (s (r.get "title")).to_lower))
   res.map (fn (m:Map[String, json.Json]) = json.empty_obj m)
 
-def cmd_providers -> ()
+pub def cmd_providers -> ()
   have_rclone
   out [("ok", true), ("providers", json.from_array (providers_json all_providers))]
 
 ## rclone's questions for one backend (the ones its configurator shows).
-def options_json p:json.Json -> Array[json.Json]
+pub def options_json p:json.Json -> Array[json.Json]
   KEYS: Array[String] = ["Name", "Help", "Provider", "DefaultStr", "Examples", "Required", "IsPassword", "Advanced", "Exclusive", "Type", "Sensitive"]
   opts = ((p.get_opt "Options").and_then (fn (_jv:json.Json) = _jv.as_array)) ?? []
   call_res = opts.filter fn (o:json.Json)
@@ -203,7 +203,7 @@ def options_json p:json.Json -> Array[json.Json]
   call_res.map fn (o:json.Json)
     json.empty_obj (KEYS.map (fn (k) = ("$k", (o.get_opt k) ?? json.null_val)))
 
-def cmd_options typ:String -> ()
+pub def cmd_options typ:String -> ()
   have_rclone
   for p in all_providers
     if (p["Name"] == typ) or (((p.get_opt "Prefix").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some typ))
@@ -211,7 +211,7 @@ def cmd_options typ:String -> ()
       return ()
   r_fail "rclone doesn't know a drive of kind “$typ”."
 
-def dump -> Map[String, json.Json]
+pub def dump -> Map[String, json.Json]
   (code, so, se) = run ["config", "dump"] 60 None
   if code != 0
     formatted = last_error se "rclone stopped"
@@ -220,7 +220,7 @@ def dump -> Map[String, json.Json]
     Ok(json.Json.Object(mut m)) -> m
     _ -> Dict {}
 
-def drives_json conf:Map[String, json.Json] -> Array[json.Json]
+pub def drives_json conf:Map[String, json.Json] -> Array[json.Json]
   mut names: Array[(String, json.Json)] = conf.keys.map (fn (k:String) = (k, conf[k]))
   names.sort_by_key (fn (pair) = pair.0.to_lower)
   names.map fn ((mut name, mut c))
@@ -228,12 +228,12 @@ def drives_json conf:Map[String, json.Json] -> Array[json.Json]
       ((c.get k).filter (fn (v) = (truthy v) and (not (SECRET.is_match k)))).map (fn (v:json.Json) = py.str v)
     Dict { "name": name, "type": (c.get "type") ?? "", "summary": (_ben_arr_take_str bits (3 as i64)).join " · ", "signedIn": (c.get_opt "token").is_some }
 
-def cmd_drives -> ()
+pub def cmd_drives -> ()
   have_rclone
   out [("ok", true), ("drives", json.from_array (drives_json dump))]
 
 ## A drive's settings without its secrets: (values, names of the secrets).
-def split_secrets conf:Map[String, json.Json] -> (Map[String, json.Json], Array[json.Json])
+pub def split_secrets conf:Map[String, json.Json] -> (Map[String, json.Json], Array[json.Json])
   NOT_SECRET: Array[String] = ["key_file", "key_use_agent", "pubkey_file", "service_account_file", "box_config_file"]
   mut (values, secrets) = (Dict {}, [])
   entries = conf
@@ -248,7 +248,7 @@ def split_secrets conf:Map[String, json.Json] -> (Map[String, json.Json], Array[
       values.insert k v
   (values, secrets)
 
-def cmd_get name:String -> ()
+pub def cmd_get name:String -> ()
   have_rclone
   d = dump
   let Some(json.Json.Object(mut conf)) = d.get name else
@@ -256,10 +256,10 @@ def cmd_get name:String -> ()
   (values, secrets) = split_secrets conf
   out [("ok", true), ("type", (conf.get "type") ?? ""), ("values", json.empty_obj values), ("secrets", json.from_array secrets)]
 
-def valid_name name:String -> bool
+pub def valid_name name:String -> bool
   (((not name.is_empty) and (not (name.contains [":", "/", "\\"]))) and (not (name.starts_with "-"))) and (name == name.trim)
 
-def cmd_delete name:String -> ()
+pub def cmd_delete name:String -> ()
   have_rclone
   (code, _, se) = run ["config", "delete", name] 60 None
   if code != 0
@@ -269,8 +269,8 @@ def cmd_delete name:String -> ()
 
 ## An rclone config file read as Python's configparser (RawConfigParser,
 ## strict=False) reads it: [(section, [(key, value)])], DEFAULT apart.
-type Ini = Array[(String, Array[(String, String)])]
-def parse_ini text:String -> Option[(Array[(String, String)], Ini)]
+pub type Ini = Array[(String, Array[(String, String)])]
+pub def parse_ini text:String -> Option[(Array[(String, String)], Ini)]
   HEADER: Regex = (Regex.new r"^\[(.+)\]").unwrap
   mut secs: Array[(String, Array[(String, Array[String])])] = [("DEFAULT", [])]
   mut cur: Option[i64] = None
@@ -330,7 +330,7 @@ def parse_ini text:String -> Option[(Array[(String, String)], Ini)]
 
 ## The config with section `old` named `new` (rclone writes the file the
 ## same way: no comments kept), or None when `old` isn't there.
-def renamed_ini text:String old:String new:String -> Result[Option[String], ()]
+pub def renamed_ini text:String old:String new:String -> Result[Option[String], ()]
   opt_val = parse_ini text
   (defaults, sections) = (if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err ())?
   if not (sections.any (fn (pair) = pair.0 == old))
@@ -350,7 +350,7 @@ def renamed_ini text:String old:String new:String -> Result[Option[String], ()]
     lines.push ""
   Ok (Some (lines.join "\n"))
 
-def cmd_rename old:String new:String -> ()
+pub def cmd_rename old:String new:String -> ()
   have_rclone
   new_val = new.trim
   if not (valid_name new_val)
@@ -377,7 +377,7 @@ def cmd_rename old:String new:String -> ()
   out [("ok", true), ("name", new_val)]
 
 ## A byte count as people read it ("1.5 GB"), decimal units.
-def human n:f64 -> String
+pub def human n:f64 -> String
   mut n = n
   for unit in ["bytes", "KB", "MB", "GB", "TB", "PB"]
     if ((math_fabs n) < 1000.0) or (unit == "PB")
@@ -385,17 +385,17 @@ def human n:f64 -> String
     n /= 1000.0
   panic "unreachable"
 
-def human_v v:json.Json -> String
+pub def human_v v:json.Json -> String
   human (v.as_f64 ?? 0.0)
 
-def about_summary a:json.Json -> String
+pub def about_summary a:json.Json -> String
   used = (a.get_opt "used").filter (fn (u:json.Json) = not u.is_null)
   match (used, (a.get_opt "total").filter (fn (t:json.Json) = truthy t))
     (Some(mut u), Some(mut t)) -> "Works. ${human_v u} used of ${human_v t}."
     (Some(mut u), None) -> "Works. ${human_v u} used."
     _ -> "Works."
 
-def cmd_test name:String -> ()
+pub def cmd_test name:String -> ()
   have_rclone
   remote = "$name:"
   timeout = fn () = r_fail "It didn't answer within 25 seconds."
@@ -415,14 +415,14 @@ def cmd_test name:String -> ()
   formatted_2 = last_error se "rclone stopped"
   r_fail "It didn't answer: $formatted_2"
 
-def cmd_cancel -> ()
+pub def cmd_cancel -> ()
   if let Ok(t) = fs.read_text pidfile
     parsed = t.trim.parse[i32]
     if let Ok(mut pid) = if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error"
       libc.kill pid libc.SIGTERM
   out [("ok", true)]
 
-def obscure pw:String -> String
+pub def obscure pw:String -> String
   (code, so, _) = run ["obscure", "-"] 20 (Some pw)
   if code != 0
     r_fail "rclone couldn't prepare the password."
@@ -430,7 +430,7 @@ def obscure pw:String -> String
 
 ## Runs a config step; rclone waits here for browser sign-ins (`cancel`
 ## stops it through the pid file).
-def rclone_json args:Array[String] -> json.Json
+pub def rclone_json args:Array[String] -> json.Json
   child = (((((process.Command.new "rclone").args args).stdin 2).stdout 1).stderr 1).spawn
   let Ok(mut child) = child else
     r_fail "Cloud drives need rclone, which isn't installed."
@@ -449,7 +449,7 @@ def rclone_json args:Array[String] -> json.Json
 
 ## The rclone arguments for one wizard step (obscuring passwords on the
 ## way), or Err(()) when an update changes nothing.
-def step_args v:json.Json name:String inout obscure:fn (String) -> String inout exists:fn () -> bool -> Result[Array[String], ()]
+pub def step_args v:json.Json name:String inout obscure:fn (String) -> String inout exists:fn () -> bool -> Result[Array[String], ()]
   typ = (((v.get_opt "type").filter (fn (t:json.Json) = truthy t)).map (fn (v:json.Json) = py.str v)) ?? []
   state = (((v.get_opt "state").filter (fn (t:json.Json) = truthy t)).map (fn (v:json.Json) = py.str v)) ?? []
   mut result = match v.get_opt "result"
@@ -499,7 +499,7 @@ def step_args v:json.Json name:String inout obscure:fn (String) -> String inout 
       args = (["config", "update", name, "--continue", "--state", state, "--result", result, "--non-interactive", "--no-obscure"].map (fn (s) = "$s"))
   Ok args
 
-def cmd_step -> ()
+pub def cmd_step -> ()
   have_rclone
   mut line = ""
   fs.stdin.read_line line

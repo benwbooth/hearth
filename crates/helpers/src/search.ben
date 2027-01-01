@@ -16,16 +16,16 @@ import hearth_common.systemd
 import hearth_common.calc
 import vips
 import video
-from datetime import Duration
-from datetime import Local
-from datetime import NaiveDate
-from hearth_common import emit
-from hearth_common import json
-from hearth_common import Value
-from regex import Regex
-from sync import Ordering
+pub from datetime import Duration
+pub from datetime import Local
+pub from datetime import NaiveDate
+pub from hearth_common import emit
+pub from hearth_common import json
+pub from hearth_common import Value
+pub from regex import Regex
+pub from sync import Ordering
 
-def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+pub def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
   if val == 0
     mut z = "0"
@@ -43,14 +43,14 @@ def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   while out.length < width
     out = "0$out"
   out
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -69,40 +69,40 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+pub def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
   mut out: Array[String] = []
   mut i: i64 = 0
   while i < xs.length and i < k
     out.push xs[i]
     i += 1
   out
-const UNIT: String = "hearth-indexer.service"
-const DEFAULT_FOLDERS: Array[String] = ["~/Desktop", "~/Documents", "~/Downloads", "~/Pictures", "~/Music", "~/Videos"]
-const DEFAULT_EXCLUDES: Array[String] = ["node_modules", ".git", "target", "__pycache__", ".venv", "result", ".direnv", ".cache"]
-def log msg:String -> ()
+pub const UNIT: String = "hearth-indexer.service"
+pub const DEFAULT_FOLDERS: Array[String] = ["~/Desktop", "~/Documents", "~/Downloads", "~/Pictures", "~/Music", "~/Videos"]
+pub const DEFAULT_EXCLUDES: Array[String] = ["node_modules", ".git", "target", "__pycache__", ".venv", "result", ".direnv", ".cache"]
+pub def log msg:String -> ()
   eprint "hearth-search: $msg"
 
-def settings_file -> Path
+pub def settings_file -> Path
   hearth_common.config_home.join "hearth/settings.json"
 
-def confdir -> Path
+pub def confdir -> Path
   ((hearth_common.env "RECOLL_CONFDIR").map (fn (_p) = Path _p)) ?? (hearth_common.config_home.join "hearth/recoll")
 
-def dbdir -> Path
+pub def dbdir -> Path
   hearth_common.cache_home.join "hearth/recoll/xapiandb"
 
-def thumbs -> Path
+pub def thumbs -> Path
   hearth_common.cache_home.join "hearth/search-previews"
 
-struct SearchSettings
-  folders: Array[String]
-  exclude_names: Array[String]
-  exclude_paths: Array[String]
-  contents: bool
-  hidden: bool
+pub struct SearchSettings
+  pub folders: Array[String]
+  pub exclude_names: Array[String]
+  pub exclude_paths: Array[String]
+  pub contents: bool
+  pub hidden: bool
 
 ## Python truthiness of a JSON value.
-def truthy v:json.Json -> bool
+pub def truthy v:json.Json -> bool
   match v
     json.Json.Null -> false
     json.Json.Bool(mut b) -> b
@@ -112,13 +112,13 @@ def truthy v:json.Json -> bool
     json.Json.Object(mut o) -> not o.is_empty
     _ -> panic "non-exhaustive match"
 
-def strings v:json.Json -> Array[String]
+pub def strings v:json.Json -> Array[String]
   call_res = v.as_array.map fn (a:Array[json.Json])
     a.filter_map fn (x:json.Json)
       x.as_str.map (fn (_s) = "$_s")
   call_res ?? []
 
-def search_settings -> SearchSettings
+pub def search_settings -> SearchSettings
   mut s = json.null_val
   if let Ok(t) = fs.read_text settings_file
     if let Ok(v) = json.try_parse t
@@ -160,7 +160,7 @@ def search_settings -> SearchSettings
   SearchSettings { folders: folders, exclude_names: exclude_names, exclude_paths: exclude_paths, contents: contents, hidden: hidden }
 
 ## Python's os.path.abspath(os.path.expanduser(p)).
-def expand p:String -> String
+pub def expand p:String -> String
   home = hearth_common.home
   p_val = do
     if p == "~"
@@ -182,7 +182,7 @@ def expand p:String -> String
   normpath abs
 
 ## os.path.normpath for an absolute path.
-def normpath p:String -> String
+pub def normpath p:String -> String
   mut parts: Array[String] = []
   for c in p.split "/"
     match c
@@ -198,13 +198,13 @@ def normpath p:String -> String
   "/$formatted"
 
 ## recoll.conf lists are space separated; paths with spaces go in quotes.
-def conf_quote p:String -> String
+pub def conf_quote p:String -> String
   if p.contains " "
     "\"$p\""
   else
     p
 
-def config_text s:SearchSettings -> String
+pub def config_text s:SearchSettings -> String
   home = hearth_common.home
   db = dbdir
   mut folders: Array[String] = (s.folders.map (fn (p:String) = expand p)).filter (fn (p:String) = (Path p).is_dir)
@@ -234,7 +234,7 @@ def config_text s:SearchSettings -> String
   (lines.join "\n") + "\n"
 
 ## Write recoll.conf from Settings > Search; true when it changed.
-def write_config -> Result[bool, String]
+pub def write_config -> Result[bool, String]
   s = search_settings
   conf = confdir
   (fs.mkdir_p conf)?
@@ -248,13 +248,13 @@ def write_config -> Result[bool, String]
   (fs.rename tmp path)?
   Ok true
 
-def systemctl args:Array[String] -> ()
+pub def systemctl args:Array[String] -> ()
   if (hearth_common.env "HEARTH_SEARCH_NO_SYSTEMD").is_some
     return ()
   if let (Some(mut verb), Some(mut unit), Ok(mut sd)) = (args.first, args.get 1, hearth_common.systemd.Systemd.user)
     sd.job verb unit (10 * 1000)
 
-def status -> json.Json
+pub def status -> json.Json
   mut indexer = "unknown"
   mut scmd = process.Command.new "systemctl"
   scmd.args ["--user", "is-active", UNIT]
@@ -307,7 +307,7 @@ def status -> json.Json
   folders: Array[String] = search_settings.folders.map (fn (p:String) = expand p)
   Dict { "type": "status", "indexer": indexer, "phase": phase, "files": files, "total": total, "current": current, "hasIndex": has_index, "folders": folders }
 
-def kinds k:String -> Option[Array[String]]
+pub def kinds k:String -> Option[Array[String]]
   match_val = match k
     "pdf" -> ["mime:application/pdf"]
     "image" -> ["mime:image/*"]
@@ -331,7 +331,7 @@ def kinds k:String -> Option[Array[String]]
     _ -> return None
   Some match_val
 
-def kind_filters k:String -> Array[String]
+pub def kind_filters k:String -> Array[String]
   k_val = k.to_lower
   match kinds k_val
     Some(f) ->
@@ -340,7 +340,7 @@ def kind_filters k:String -> Array[String]
       ["ext:$k_val"]
 
 ## 'today', 'yesterday', 'week', 'month', 'year', 'YYYY-MM-DD' -> (start, end) dates.
-def date_range word:String today:NaiveDate -> Option[(NaiveDate, NaiveDate)]
+pub def date_range word:String today:NaiveDate -> Option[(NaiveDate, NaiveDate)]
   w = word.to_lower
   match_val = match w
     "today" -> (today, today)
@@ -364,7 +364,7 @@ def date_range word:String today:NaiveDate -> Option[(NaiveDate, NaiveDate)]
   Some match_val
 
 ## date.fromisoformat: YYYY-MM-DD (also YYYYMMDD).
-def parse_iso_date s:String -> Option[NaiveDate]
+pub def parse_iso_date s:String -> Option[NaiveDate]
   if not s.is_ascii
     return None
   fmt = do
@@ -376,12 +376,12 @@ def parse_iso_date s:String -> Option[NaiveDate]
       return None
   (datetime.NaiveDate.parse_from_str s fmt).ok
 
-def today -> NaiveDate
+pub def today -> NaiveDate
   datetime.Local.now.date_naive
 
-static mut FILTER_TOK: Regex = (Regex.new r"(?i)^(kind|date|modified|created):(.+)$").unwrap
-static mut QUERY_JUNK: Regex = (Regex.new "[\\\\\"():]").unwrap
-def isalnum w:String -> bool
+pub static mut FILTER_TOK: Regex = (Regex.new r"(?i)^(kind|date|modified|created):(.+)$").unwrap
+pub static mut QUERY_JUNK: Regex = (Regex.new "[\\\\\"():]").unwrap
+pub def isalnum w:String -> bool
   (not w.is_empty) and ((_ben_utf8_chars w).all char.is_alphanumeric)
 
 ## Search text -> (recoll query string, words for ranking).
@@ -389,7 +389,7 @@ def isalnum w:String -> bool
 ## kind:pdf / kind:image / kind:folder ..., date:today / date:yesterday /
 ## date:2026-11-20 and modified:... narrow it; the last word is a prefix
 ## (typing "tax" finds "taxes"); every word also matches file names.
-def build_query text:String kind:Option[String] after:Option[String] before:Option[String] folder:Option[String] today:NaiveDate -> (String, Array[String])
+pub def build_query text:String kind:Option[String] after:Option[String] before:Option[String] folder:Option[String] today:NaiveDate -> (String, Array[String])
   mut words: Array[String] = []
   mut filters: Array[String] = []
   for tok in text.split_whitespace
@@ -425,7 +425,7 @@ def build_query text:String kind:Option[String] after:Option[String] before:Opti
   ranked = (words.map (fn (w:String) = _ben_trim_end_matches w.to_lower "*")).string.join ""
   (parts.join " ", ranked)
 
-def kind_of mime:String -> String
+pub def kind_of mime:String -> String
   if mime == "inode/directory"
     return "folder"
   if mime.starts_with "image/"
@@ -441,18 +441,18 @@ def kind_of mime:String -> String
   "other"
 
 ## One result's fields, as recollq prints them (-F, base64 each).
-const FIELDS: Array[String] = ["url", "ipath", "mtype", "mtime", "fmtime", "fbytes", "relevancyrating", "title"]
+pub const FIELDS: Array[String] = ["url", "ipath", "mtype", "mtime", "fmtime", "fbytes", "relevancyrating", "title"]
 @derive(Default, Debug)
-struct Doc
-  url: String
-  ipath: String
-  mtype: String
-  mtime: String
-  fmtime: String
-  fbytes: String
-  relevancyrating: String
-  title: String
-  abstract_: Option[String]
+pub struct Doc
+  pub url: String
+  pub ipath: String
+  pub mtype: String
+  pub mtime: String
+  pub fmtime: String
+  pub fbytes: String
+  pub relevancyrating: String
+  pub title: String
+  pub abstract_: Option[String]
 
 impl Doc
   pub def default -> Doc
@@ -470,7 +470,7 @@ impl Doc
 
 ## A recollq -F line -> its fields; None for the header lines ("Recoll
 ## query: ...", "N results").
-def parse_line line:String with_abstract:bool -> Option[Doc]
+pub def parse_line line:String with_abstract:bool -> Option[Doc]
   n = FIELDS.length + (trunc_i64 with_abstract)
   toks: Array[String] = (_ben_trim_end_matches line ["\n", "\r"]).split " "
   if toks.length < n
@@ -509,7 +509,7 @@ def parse_line line:String with_abstract:bool -> Option[Doc]
   Some (Doc { url: arg_val, ipath: arg_val_2, mtype: arg_val_3, mtime: arg_val_4, fmtime: arg_val_5, fbytes: arg_val_6, relevancyrating: arg_val_7, title: arg_val_8, abstract_: branch_val })
 
 ## urllib.parse.unquote: %XX escapes, decoded as UTF-8 (bad bytes replaced).
-def _hex_digit b:i64 -> i64
+pub def _hex_digit b:i64 -> i64
   if b >= 48 and b <= 57
     return b - 48
   if b >= 65 and b <= 70
@@ -518,7 +518,7 @@ def _hex_digit b:i64 -> i64
     return b - 87
   -1
 
-def unquote s:String -> String
+pub def unquote s:String -> String
   b = s.bytes
   mut out: Array[u8] = []
   mut i = 0
@@ -536,7 +536,7 @@ def unquote s:String -> String
 
 
 ## urllib.parse.quote (safe = "/").
-def quote s:String -> String
+pub def quote s:String -> String
   mut out = ""
   for c in s.bytes
     if (((c >= 48) and (c <= 57)) or ((c >= 65) and (c <= 90)) or ((c >= 97) and (c <= 122))) or ([95, 46, 45, 126, 47].contains c)
@@ -546,22 +546,22 @@ def quote s:String -> String
   out
 
 ## Python's int(float(s)) / int(s), 0 when it isn't a number.
-def num s:String -> f64
+pub def num s:String -> f64
   parsed = s.trim.parse[f64]
   ((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok.filter (fn (f) = (f == f) and (f < 1.7976931348623157e308) and (f > -1.7976931348623157e308))) ?? 0.0
 
-static mut PAGE_MARK: Regex = (Regex.new r"\[(?:L|P)\. \d+\]").unwrap
-static mut TAG: Regex = (Regex.new r"<[^>]+>").unwrap
-static mut SPACES: Regex = (Regex.new r"\s+").unwrap
-static mut ELLIPSIS: Regex = (Regex.new r"\.\.\.(\S)").unwrap
-def snippet ab:String -> String
+pub static mut PAGE_MARK: Regex = (Regex.new r"\[(?:L|P)\. \d+\]").unwrap
+pub static mut TAG: Regex = (Regex.new r"<[^>]+>").unwrap
+pub static mut SPACES: Regex = (Regex.new r"\s+").unwrap
+pub static mut ELLIPSIS: Regex = (Regex.new r"\.\.\.(\S)").unwrap
+pub def snippet ab:String -> String
   ab_val = ELLIPSIS.replace_all ab "... \$1"
   ab_val_2 = PAGE_MARK.replace_all ab_val " "
   ab_val_3 = TAG.replace_all ab_val_2 ""
   ab_val_4 = (((ab_val_3.replace "&lt;" "<").replace "&gt;" ">").replace "&amp;" "&").replace "&quot;" "\""
   (_ben_arr_take_str (_ben_utf8_chars (SPACES.replace_all ab_val_4 " ").trim) (300 as i64)).string.join ""
 
-def doc_item doc:Doc words:Array[String] want_snippet:bool now:f64 -> Option[json.Json]
+pub def doc_item doc:Doc words:Array[String] want_snippet:bool now:f64 -> Option[json.Json]
   text = doc.url
   prefix_str = "file://"
   path = unquote ((if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None)?)
@@ -644,17 +644,17 @@ def doc_item doc:Doc words:Array[String] want_snippet:bool now:f64 -> Option[jso
   Some item
 
 ## os.path.splitext(name)[0] for a bare name.
-def splitext name:String -> String
+pub def splitext name:String -> String
   found_idx = str_rfind name "."
   match if found_idx >= 0 then Some found_idx else None
     Some(mut i) if (_ben_utf8_chars name[:i]).any (fn (c:String) = c != ".") -> name[:i]
     _ -> name
 
-def score_of v:json.Json -> f64
+pub def score_of v:json.Json -> f64
   v["score"].as_f64 ?? 0.0
 
 ## Can the index be queried? (recollq installed, config and index there.)
-def have_index -> bool
+pub def have_index -> bool
   if (hearth_common.which "recollq").is_none or (not (confdir.join "recoll.conf").exists)
     return false
   db = dbdir
@@ -667,7 +667,7 @@ def have_index -> bool
   cond
 
 ## recollq for results [first, first+count): the docs, or recoll's error.
-def recollq qs:String first:i64 count:i64 with_abstract:bool -> Result[Array[Doc], String]
+pub def recollq qs:String first:i64 count:i64 with_abstract:bool -> Result[Array[Doc], String]
   mut fields = FIELDS.join " "
   if (with_abstract and true)
     fields += " abstract"
@@ -678,27 +678,27 @@ def recollq qs:String first:i64 count:i64 with_abstract:bool -> Result[Array[Doc
     return Err line
   Ok ((str_lines out.stdout).filter_map (fn (l:String) = parse_line l with_abstract))
 
-struct Searcher
-  latest: sync.AtomicUsize
-  db_lock: Mutex[()]
+pub struct Searcher
+  pub latest: sync.AtomicUsize
+  pub db_lock: Mutex[()]
 
-struct FileQuery
-  text: String
-  limit: i64
-  kind: Option[String]
-  after: Option[String]
-  before: Option[String]
-  folder: Option[String]
-  stream: bool
+pub struct FileQuery
+  pub text: String
+  pub limit: i64
+  pub kind: Option[String]
+  pub after: Option[String]
+  pub before: Option[String]
+  pub folder: Option[String]
+  pub stream: bool
 
 impl Searcher
-  def new -> Searcher
+  pub def new -> Searcher
     Searcher { latest: sync.AtomicUsize.new 0, db_lock: Mutex.new () }
 
-  def stale self qid:i64 -> bool
+  pub def stale self qid:i64 -> bool
     (qid != 0) and (qid < (self.latest.load 0))
 
-  def files self qid:i64 q:FileQuery -> Array[json.Json]
+  pub def files self qid:i64 q:FileQuery -> Array[json.Json]
     (qs, words) = build_query q.text q.kind q.after q.before q.folder today
     if qs.is_empty
       return []
@@ -747,7 +747,7 @@ impl Searcher
       emit (Dict { "id": qid, "type": "files", "items": [], "done": true, "count": results.length })
     results
 
-  def calc self qid:i64 text:String -> ()
+  pub def calc self qid:i64 text:String -> ()
     let Some(mut value) = calc_value text else
       return ()
     if self.stale qid
@@ -756,7 +756,7 @@ impl Searcher
     kind = if (CONVERSION.is_match t) == true then "conversion" else "calculator"
     emit (Dict { "id": qid, "type": "calc", "items": [Dict { "kind": kind, "expr": t, "result": value }] })
 
-  def web self qid:i64 text:String -> ()
+  pub def web self qid:i64 text:String -> ()
     t = text.trim
     if (_ben_utf8_chars t).length < 2
       return ()
@@ -771,24 +771,24 @@ impl Searcher
     items: Array[json.Json] = (sugg.take 4).map (fn (s:json.Json) = Dict { "text": s })
     emit (Dict { "id": qid, "type": "web", "items": items })
 
-  def preview self qid:i64 path:String mime:String -> ()
+  pub def preview self qid:i64 path:String mime:String -> ()
     emit (preview qid path mime)
 
 
-static mut CALC_HINT: Regex = (Regex.new r"\b(pi|e|sqrt|sin|cos|tan|log)\b").unwrap
-static mut DIGIT: Regex = (Regex.new r"\d").unwrap
-static mut BARE_NUMBER: Regex = (Regex.new r"^[\d\s.,-]+$").unwrap
-static mut SUBTRACTION: Regex = (Regex.new r"\d\s*[-]\s*\d").unwrap
-static mut UNIT_WORD: Regex = (Regex.new r"\s+(?:in|as|->|→)\s+").unwrap
-static mut UNIT_TAIL: Regex = (Regex.new r"^[A-Za-z°$€£¥][\w°/^ ]*$").unwrap
-static mut PERCENT_OF: Regex = (Regex.new r"(\d+(?:\.\d+)?)\s*%\s+of\s+").unwrap
-static mut TEMP: Regex = (Regex.new r"(\d)\s*°?([FCfc])\b").unwrap
-static mut TO_TEMP: Regex = (Regex.new r"\bto\s+°?([FCfc])\s*$").unwrap
-static mut CONVERSION: Regex = (Regex.new r"\s(to|in|as|->)\s|→").unwrap
-static mut WS: Regex = (Regex.new r"\s+").unwrap
+pub static mut CALC_HINT: Regex = (Regex.new r"\b(pi|e|sqrt|sin|cos|tan|log)\b").unwrap
+pub static mut DIGIT: Regex = (Regex.new r"\d").unwrap
+pub static mut BARE_NUMBER: Regex = (Regex.new r"^[\d\s.,-]+$").unwrap
+pub static mut SUBTRACTION: Regex = (Regex.new r"\d\s*[-]\s*\d").unwrap
+pub static mut UNIT_WORD: Regex = (Regex.new r"\s+(?:in|as|->|→)\s+").unwrap
+pub static mut UNIT_TAIL: Regex = (Regex.new r"^[A-Za-z°$€£¥][\w°/^ ]*$").unwrap
+pub static mut PERCENT_OF: Regex = (Regex.new r"(\d+(?:\.\d+)?)\s*%\s+of\s+").unwrap
+pub static mut TEMP: Regex = (Regex.new r"(\d)\s*°?([FCfc])\b").unwrap
+pub static mut TO_TEMP: Regex = (Regex.new r"\bto\s+°?([FCfc])\s*$").unwrap
+pub static mut CONVERSION: Regex = (Regex.new r"\s(to|in|as|->)\s|→").unwrap
+pub static mut WS: Regex = (Regex.new r"\s+").unwrap
 ## re.sub(r"\s+(?:in|as|->|→)\s+(?=<unit>$)", " to ", t): the regex crate
 ## has no lookahead, so each candidate is checked by hand.
-def unit_words_to t:String -> String
+pub def unit_words_to t:String -> String
   mut out = ""
   mut last = 0
   mut pos = 0
@@ -806,7 +806,7 @@ def unit_words_to t:String -> String
   out
 
 ## The qalc expression for what was typed, or None when there's nothing to compute.
-def calc_expr text:String -> Option[String]
+pub def calc_expr text:String -> Option[String]
   t = text.trim
   if t.is_empty or ((not (DIGIT.is_match t)) and (not (CALC_HINT.is_match t)))
     return None
@@ -819,7 +819,7 @@ def calc_expr text:String -> Option[String]
     expr = TO_TEMP.replace_all expr (fn (c:regex.Captures) = "to °${c[1].to_upper}")
   Some expr
 
-def calc_value text:String -> Option[String]
+pub def calc_value text:String -> Option[String]
   t = text.trim
   expr = (calc_expr text)?
   value = (hearth_common.calc.eval expr)?
@@ -836,16 +836,16 @@ def calc_value text:String -> Option[String]
     return None
   Some value
 
-def fetch_json url:String -> Option[json.Json]
+pub def fetch_json url:String -> Option[json.Json]
   agent = ureq.Agent.new
   req = (agent.get url).set "User-Agent" "hearth-search"
   r = req.call.ok?
   (json.try_parse r.body_text).ok
 
-def sha1_hex s:String -> String
+pub def sha1_hex s:String -> String
   (crypto.sha1_bytes s.bytes).map (fn (b) = "${_ben_fmt_hex (b as i64) 2 false}")
 
-def preview qid:i64 path:String mime:String -> json.Json
+pub def preview qid:i64 path:String mime:String -> json.Json
   mut out = Dict { "id": qid, "type": "preview", "path": path }
   let Ok(mut st) = fs.metadata path else
     out["error"] = "missing"
@@ -885,7 +885,7 @@ def preview qid:i64 path:String mime:String -> json.Json
   out
 
 ## int(req.get("id", 0)).
-def int_of v:Option[json.Json] default:i64 -> i64
+pub def int_of v:Option[json.Json] default:i64 -> i64
   x = v?
   if x.is_bool
     return if ((x.as_bool) ?? false) then 1 else 0
@@ -900,10 +900,10 @@ def int_of v:Option[json.Json] default:i64 -> i64
       return trunc_i64 p.unwrap
   default
 
-def str_of req:json.Json k:String -> Option[String]
+pub def str_of req:json.Json k:String -> Option[String]
   (req.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)
 
-def serve -> Result[i32, String]
+pub def serve -> Result[i32, String]
   s = Searcher.new
   if let Err(e) = write_config
     log "can't write recoll config: $e"

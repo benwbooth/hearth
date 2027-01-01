@@ -5,12 +5,12 @@ import path
 import libc
 import dbus
 import hearth_common.bus as bus
-from hearth_common import emit
+pub from hearth_common import emit
 
-const DEV_IFACE: String = "net.reactivated.Fprint.Device"
-const FPRINT: String = "net.reactivated.Fprint"
+pub const DEV_IFACE: String = "net.reactivated.Fprint.Device"
+pub const FPRINT: String = "net.reactivated.Fprint"
 
-def utf8_take s:String n:i64 -> String
+pub def utf8_take s:String n:i64 -> String
   mut out = ""
   mut count = 0
   mut i = 0
@@ -76,7 +76,7 @@ pub def main _args:Array[String] -> Result[i32, String]
           next_check = None
   Ok 0
 
-def start inout active:Option[json.Json] inout next_check:Option[i64] finger:String -> ()
+pub def start inout active:Option[json.Json] inout next_check:Option[i64] finger:String -> ()
   mut who = claimant
   if who.is_object
     who["type"] = json.empty_obj "start"
@@ -87,14 +87,14 @@ def start inout active:Option[json.Json] inout next_check:Option[i64] finger:Str
     next_check = Some (os_monotonic_ms + 500)
 
 ## /proc/PID/stat: (tty_nr, starttime).
-def stat pid:String -> Option[(i64, u64)]
+pub def stat pid:String -> Option[(i64, u64)]
   mut s = ""
   match fs.read_text "/proc/$pid/stat"
     Ok(t) -> s = t
     Err(_) -> return None
   parse_stat s
 
-def parse_stat s:String -> Option[(i64, u64)]
+pub def parse_stat s:String -> Option[(i64, u64)]
   rp = str_rfind s ")"
   if rp < 0 or rp + 2 > s.length
     return None
@@ -107,12 +107,12 @@ def parse_stat s:String -> Option[(i64, u64)]
     return None
   Some (tty_opt.unwrap, start_opt.unwrap)
 
-def comm pid:String -> String
+pub def comm pid:String -> String
   match fs.read_text "/proc/$pid/comm"
     Ok(s) -> s.trim
     Err(_) -> ""
 
-def argv pid:u32 -> Array[String]
+pub def argv pid:u32 -> Array[String]
   mut out: Array[String] = []
   match fs.read_bytes "/proc/$pid/cmdline"
     Ok(b) ->
@@ -123,7 +123,7 @@ def argv pid:u32 -> Array[String]
     Err(_) -> ()
   out
 
-def pids -> Array[String]
+pub def pids -> Array[String]
   mut out: Array[String] = []
   match fs.read_dir "/proc"
     Ok(entries) ->
@@ -136,7 +136,7 @@ def pids -> Array[String]
   out
 
 ## The newest process that runs pam_fprintd: sudo, or polkit's agent helper.
-def claimant -> json.Json
+pub def claimant -> json.Json
   mut best: Option[(i64, u64, u32, String)] = None
   for pid in pids
     c = comm pid
@@ -170,7 +170,7 @@ def claimant -> json.Json
   command = command_of who args
   json.empty_obj (Dict { "who": who, "command": command, "pid": pid_num, "tty": tty != 0 })
 
-def command_of who:String args_in:Array[String] -> String
+pub def command_of who:String args_in:Array[String] -> String
   mut args = args_in
   if who == "sudo"
     TAKES: Array[String] = ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "--user", "--group", "--prompt"]
@@ -186,7 +186,7 @@ def command_of who:String args_in:Array[String] -> String
 
 ## Whether the verify still runs: false when the asking process is gone or
 ## has moved on to its password prompt (sudo starts the askpass helper).
-def check active:Option[json.Json] -> bool
+pub def check active:Option[json.Json] -> bool
   if active.is_none
     return false
   a = active.unwrap

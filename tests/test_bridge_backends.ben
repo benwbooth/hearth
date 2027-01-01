@@ -27,10 +27,10 @@ import ui_controls_basic
 import ui_core
 import ui_js
 
-static mut PASS_COUNT: i64 = 0
-static mut FAIL_COUNT: i64 = 0
+pub static mut PASS_COUNT: i64 = 0
+pub static mut FAIL_COUNT: i64 = 0
 
-def ok_check name:String cond:bool detail:String -> ()
+pub def ok_check name:String cond:bool detail:String -> ()
   if cond
     PASS_COUNT += 1
     print "  PASS: $name ($detail)"
@@ -38,7 +38,7 @@ def ok_check name:String cond:bool detail:String -> ()
     FAIL_COUNT += 1
     print "  FAIL: $name ($detail)"
 
-def _pump_until pred:fn () -> bool timeout_ms:i64 -> bool
+pub def _pump_until pred:fn () -> bool timeout_ms:i64 -> bool
   mut elapsed: i64 = 0
   while elapsed < timeout_ms
     _ = bridge.pump
@@ -49,7 +49,7 @@ def _pump_until pred:fn () -> bool timeout_ms:i64 -> bool
   _ = bridge.pump
   pred ()
 
-def _unix_listen sock_path:String -> i64
+pub def _unix_listen sock_path:String -> i64
   if fs.path_exists sock_path
     _ = fs.remove_file sock_path
   mut fd: i64 = -1
@@ -81,7 +81,7 @@ def _unix_listen sock_path:String -> i64
         return -1
   fd
 
-def _unix_accept lfd:i64 -> i64
+pub def _unix_accept lfd:i64 -> i64
   mut cfd: i64 = -1
   unsafe
     h = ffi.dlopen ""
@@ -90,7 +90,7 @@ def _unix_accept lfd:i64 -> i64
       cfd = ffi.sext_i32 (ffi.call3 fn_acc lfd 0 0)
   cfd
 
-def _set_env_var k:String v:String -> ()
+pub def _set_env_var k:String v:String -> ()
   unsafe
     h = ffi.dlopen ""
     fn_se = ffi.dlsym h "setenv"
@@ -103,22 +103,22 @@ def _set_env_var k:String v:String -> ()
 
 ## ── Test 1: Process.write + Process.signal (interactive `cat`) ──────────────
 
-static mut T1_LINES: Array[String] = []
-static mut T1_EXITED: bool = false
-static mut T1_EXIT_STATUS: i64 = -1
+pub static mut T1_LINES: Array[String] = []
+pub static mut T1_EXITED: bool = false
+pub static mut T1_EXIT_STATUS: i64 = -1
 
-def _t1_on_read args:Array[ui_js.Val] -> ui_js.Val
+pub def _t1_on_read args:Array[ui_js.Val] -> ui_js.Val
   if args.length > 0
     T1_LINES.push (ui_js.to_str args[0])
   ui_js.Val.Undef
 
-def _t1_on_exit args:Array[ui_js.Val] -> ui_js.Val
+pub def _t1_on_exit args:Array[ui_js.Val] -> ui_js.Val
   T1_EXITED = true
   if args.length > 1
     T1_EXIT_STATUS = ui_js.to_i64 args[1]
   ui_js.Val.Undef
 
-def test_process_write_and_signal -> ()
+pub def test_process_write_and_signal -> ()
   print "[1/7] Process.write & Process.signal (interactive cat + SIGTERM)"
   T1_LINES = []
   T1_EXITED = false
@@ -157,19 +157,19 @@ def test_process_write_and_signal -> ()
 
 ## ── Test 2: Socket.write (live local AF_UNIX server roundtrip) ──────────────
 
-static mut T2_CONN_EVENTS: i64 = 0
-static mut T2_LINES: Array[String] = []
+pub static mut T2_CONN_EVENTS: i64 = 0
+pub static mut T2_LINES: Array[String] = []
 
-def _t2_on_conn _args:Array[ui_js.Val] -> ui_js.Val
+pub def _t2_on_conn _args:Array[ui_js.Val] -> ui_js.Val
   T2_CONN_EVENTS += 1
   ui_js.Val.Undef
 
-def _t2_on_read args:Array[ui_js.Val] -> ui_js.Val
+pub def _t2_on_read args:Array[ui_js.Val] -> ui_js.Val
   if args.length > 0
     T2_LINES.push (ui_js.to_str args[0])
   ui_js.Val.Undef
 
-def _t2_echo_server lfd:i64 -> ()
+pub def _t2_echo_server lfd:i64 -> ()
   cfd = _unix_accept lfd
   if cfd >= 0
     raw = net.net_read cfd 4096
@@ -179,7 +179,7 @@ def _t2_echo_server lfd:i64 -> ()
     net.net_close cfd
   net.net_close lfd
 
-def test_socket_write -> ()
+pub def test_socket_write -> ()
   print "[2/7] Socket.write & SplitParser (AF_UNIX roundtrip)"
   T2_CONN_EVENTS = 0
   T2_LINES = []
@@ -215,22 +215,22 @@ def test_socket_write -> ()
 
 ## ── Test 3: Greetd IPC framing + full mock GREETD_SOCK session ──────────────
 
-static mut T3_GOT_AUTH_MSG: bool = false
-static mut T3_AUTH_SECRET: bool = false
-static mut T3_READY: bool = false
+pub static mut T3_GOT_AUTH_MSG: bool = false
+pub static mut T3_AUTH_SECRET: bool = false
+pub static mut T3_READY: bool = false
 
-def _t3_on_auth args:Array[ui_js.Val] -> ui_js.Val
+pub def _t3_on_auth args:Array[ui_js.Val] -> ui_js.Val
   T3_GOT_AUTH_MSG = true
   req_r = if args.length > 2 then (ui_js.truthy args[2]) else false
   echo_r = if args.length > 3 then (ui_js.truthy args[3]) else true
   T3_AUTH_SECRET = req_r and (not echo_r)
   ui_js.Val.Undef
 
-def _t3_on_ready _args:Array[ui_js.Val] -> ui_js.Val
+pub def _t3_on_ready _args:Array[ui_js.Val] -> ui_js.Val
   T3_READY = true
   ui_js.Val.Undef
 
-def _t3_mock_greetd lfd:i64 -> ()
+pub def _t3_mock_greetd lfd:i64 -> ()
   cfd = _unix_accept lfd
   if cfd >= 0
     ## Step 1: expect create_session -> reply auth_message (secret)
@@ -248,7 +248,7 @@ def _t3_mock_greetd lfd:i64 -> ()
     net.net_close cfd
   net.net_close lfd
 
-def test_greetd_ipc -> ()
+pub def test_greetd_ipc -> ()
   print "[3/7] Greetd GREETD_SOCK 4-byte LE JSON protocol"
   T3_GOT_AUTH_MSG = false
   T3_AUTH_SECRET = false
@@ -293,7 +293,7 @@ def test_greetd_ipc -> ()
 
 ## ── Test 4: PamContext libpam.so.0 FFI ──────────────────────────────────────
 
-def test_pam_ffi -> ()
+pub def test_pam_ffi -> ()
   print "[4/7] PamContext libpam.so.0 FFI"
   loaded = sys_io.pam_load_lib
   ok_check "libpam.so.0 loaded via FFI" loaded "pam_start/pam_authenticate/pam_end resolved"
@@ -305,13 +305,13 @@ def test_pam_ffi -> ()
 
 ## ── Test 5: MediaPlayer libmpv.so.2 FFI ─────────────────────────────────────
 
-static mut T5_GOT_ERR: bool = false
+pub static mut T5_GOT_ERR: bool = false
 
-def _t5_on_err _args:Array[ui_js.Val] -> ui_js.Val
+pub def _t5_on_err _args:Array[ui_js.Val] -> ui_js.Val
   T5_GOT_ERR = true
   ui_js.Val.Undef
 
-def test_mediaplayer_mpv -> ()
+pub def test_mediaplayer_mpv -> ()
   print "[5/7] MediaPlayer libmpv.so.2 FFI"
   loaded = sys_io.mpv_load_lib
   ver = sys_io.mpv_api_version
@@ -329,7 +329,7 @@ def test_mediaplayer_mpv -> ()
 
 ## ── Test 6: All 8 Live Polled System Singletons ──────────────────────────────
 
-def test_live_system_singletons -> ()
+pub def test_live_system_singletons -> ()
   print "[6/7] Live System Singletons (UPower, PowerProfiles, Pipewire, Mpris, SystemTray, Bluetooth, Networking, ToplevelManager)"
   up = sys_services.query_upower
   ok_check "UPower reads real sysfs/D-Bus devices" (up.devices.length >= 0) "devices=${up.devices.length} onBattery=${up.on_battery}"
@@ -374,7 +374,7 @@ def test_live_system_singletons -> ()
 
 ## ── Test 7: Desktop/Wayland Services Component Wiring ───────────────────────
 
-def test_wayland_dbus_components -> ()
+pub def test_wayland_dbus_components -> ()
   print "[7/7] NotificationServer, PolkitAgent, WlSessionLock, IdleMonitor, ScreencopyView"
   ns = ui_core.create "NotificationServer" ui_core.root_ctx -1
   pa = ui_core.create "PolkitAgent" ui_core.root_ctx -1
@@ -383,7 +383,7 @@ def test_wayland_dbus_components -> ()
   sv = ui_core.create "ScreencopyView" ui_core.root_ctx -1
   ok_check "All 5 Wayland/D-Bus service components instantiate cleanly" (ns >= 0 and pa >= 0 and sl >= 0 and im >= 0 and sv >= 0) "ns=$ns pa=$pa sl=$sl im=$im sv=$sv"
 
-def main -> ()
+pub def main -> ()
   ui_controls_basic.init
   ## Register non-headless so Process/Socket run real commands, then test everything!
   bridge.register_hearth 1440.0 900.0 false

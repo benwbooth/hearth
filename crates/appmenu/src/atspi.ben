@@ -13,21 +13,21 @@ import zvariant
 import zbus.blocking
 import zbus.message
 import atspi.role as role
-from sync import AtomicBool
-from sync import Ordering
-from dbus import ZbusConn as Connection
-from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
+pub from sync import AtomicBool
+pub from sync import Ordering
+pub from dbus import ZbusConn as Connection
+pub from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
 
-type OwnedObjectPath = String
+pub type OwnedObjectPath = String
 pub const RELATION_LABELLED_BY: u32 = 2
-const COORD_WINDOW: u32 = 1
-const NULL_PATH: String = "/org/a11y/atspi/null"
-const ROOT_PATH: String = "/org/a11y/atspi/accessible/root"
-const ACCESSIBLE: String = "org.a11y.atspi.Accessible"
+pub const COORD_WINDOW: u32 = 1
+pub const NULL_PATH: String = "/org/a11y/atspi/null"
+pub const ROOT_PATH: String = "/org/a11y/atspi/accessible/root"
+pub const ACCESSIBLE: String = "org.a11y.atspi.Accessible"
 ## A set of AT-SPI states.
 @derive(Debug, Default)
 pub struct States
-  _0: u64
+  pub _0: u64
 
 pub def States _0:u64 -> States
   States { _0 }
@@ -46,10 +46,10 @@ impl States
 ## Extents: x, y, width, height.
 @derive(Debug, Default)
 pub struct Rect
-  x: i32
-  y: i32
-  width: i32
-  height: i32
+  pub x: i32
+  pub y: i32
+  pub width: i32
+  pub height: i32
 
 impl Rect
   pub def default -> Rect
@@ -64,30 +64,30 @@ impl Rect
 ## object when both are equal (libatspi hands out one object per pair).
 @derive(Debug, Eq, Hash)
 pub struct Acc
-  bus: String
-  path: String
+  pub bus: String
+  pub path: String
 
-struct Bus
-  conn: dbus.ZbusConn
-  pids: Dict[String, u32]
+pub struct Bus
+  pub conn: dbus.ZbusConn
+  pub pids: Dict[String, u32]
 
-static mut BUS: Option[Bus] = None
-static mut HUNG: Dict[String, i64] = Dict {}
-static mut IN_PLUG: Dict[Acc, bool] = Dict {}
-static mut LISTENER: Option[(Channel[(Acc, i32)], sync.AtomicBool)] = None
+pub static mut BUS: Option[Bus] = None
+pub static mut HUNG: Dict[String, i64] = Dict {}
+pub static mut IN_PLUG: Dict[Acc, bool] = Dict {}
+pub static mut LISTENER: Option[(Channel[(Acc, i32)], sync.AtomicBool)] = None
 
 
 ## How long an app that timed out is left alone. A GTK app blocked in a
 ## synchronous D-Bus call to itself (see `in_own_plug`) stays blocked for
 ## D-Bus's default timeout, 25 s; every call sent meanwhile only queues up
 ## more work for it.
-const HUNG_FOR: i64 = 25 * 1000
+pub const HUNG_FOR: i64 = 25 * 1000
 ## The accessibility bus's address if something answers there, else
 ## None. Asked without auto-start: on a test's private session bus, an
 ## auto-started at-spi-bus-launcher's socket can replace the live session's
 ## ($XDG_RUNTIME_DIR/at-spi/bus_0) and dies with the test. The socket is
 ## checked before use.
-def a11y_bus -> Option[String]
+pub def a11y_bus -> Option[String]
   mut addr = (hearth_common.env "AT_SPI_BUS_ADDRESS") ?? ""
   if addr.is_empty
     helper = fn () -> Result[String, String]
@@ -138,7 +138,7 @@ def a11y_bus -> Option[String]
         _ -> ()
   None
 
-def get_bus -> Result[Bus, String]
+pub def get_bus -> Result[Bus, String]
   callback = (fn (b) = b)
   if let Some(mut b) = callback BUS
     return Ok b
@@ -159,7 +159,7 @@ pub def available -> bool
 pub def desktop -> Acc
   Acc { bus: "org.a11y.atspi.Registry", path: ROOT_PATH }
 
-def call[B] a:Acc iface:String method:String body:B -> Result[json.Json, String]
+pub def call[B] a:Acc iface:String method:String body:B -> Result[json.Json, String]
   b = get_bus?
   callback = fn (h_in)
     mut h = h_in
@@ -182,15 +182,15 @@ def call[B] a:Acc iface:String method:String body:B -> Result[json.Json, String]
         callback_2 HUNG
       Err e
 
-def is_timeout e:String -> bool
+pub def is_timeout e:String -> bool
   low = e.to_lower
   low.contains "timed out" or low.contains "timeout"
 
-def prop a:Acc iface:String name:String -> Result[json.Json, String]
+pub def prop a:Acc iface:String name:String -> Result[json.Json, String]
   v: json.Json = (call a "org.freedesktop.DBus.Properties" "Get" (iface, name))?
   Ok v
 
-def acc_of r:(String, String) -> Option[Acc]
+pub def acc_of r:(String, String) -> Option[Acc]
   if (r.1 == NULL_PATH) or r.0.is_empty
     return None
   Some (Acc { bus: r.0, path: r.1 })
@@ -279,7 +279,7 @@ impl Acc
     b.pids.insert self.bus p_val
     Ok p_val
 
-  def app_root self -> Acc
+  pub def app_root self -> Acc
     Acc { bus: self.bus, path: ROOT_PATH }
 
   pub def toolkit_name self -> Result[String, String]
@@ -305,7 +305,7 @@ impl Acc
   ## parents never reaches the app's root; the top is the socket, a filler
   ## with no parent. Ordinary widgets reach the root. Known answers are
   ## kept for every object on the way.
-  def in_own_plug self -> bool
+  pub def in_own_plug self -> bool
     helper = fn (a:Acc)
       callback = (fn (m) = m.get a)
       callback IN_PLUG
@@ -390,10 +390,10 @@ impl Acc
 ## object:state-changed:showing events, while listened for: (source,
 ## detail1). Read by `drain`, without a main loop.
 pub struct ShowingListener
-  rx: Channel[(Acc, i32)]
-  on: sync.AtomicBool
+  pub rx: Channel[(Acc, i32)]
+  pub on: sync.AtomicBool
 
-const SHOWING_RULE: String = "type='signal',interface='org.a11y.atspi.Event.Object',member='StateChanged',arg0='showing'"
+pub const SHOWING_RULE: String = "type='signal',interface='org.a11y.atspi.Event.Object',member='StateChanged',arg0='showing'"
 impl ShowingListener
   ## Register for "object:state-changed:showing" (the registry tells the
   ## apps to send it) and start collecting.

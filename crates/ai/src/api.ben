@@ -13,19 +13,19 @@ import providers
 import util
 import hearth_common
 import models
-from fmt import Write
-from arbiter import caller_app
-from arbiter import key_of
-from arbiter import make_room_for
-from arbiter import note_user
-from arbiter import ARB
-from net import TcpListener
-from net import TcpStream
-from sync import AtomicBool
-from sync import Ordering
-from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
+pub from fmt import Write
+pub from arbiter import caller_app
+pub from arbiter import key_of
+pub from arbiter import make_room_for
+pub from arbiter import note_user
+pub from arbiter import ARB
+pub from net import TcpListener
+pub from net import TcpStream
+pub from sync import AtomicBool
+pub from sync import Ordering
+pub from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
 
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -41,10 +41,10 @@ pub def api_file -> String
   formatted_2 = (hearth_common.env "XDG_RUNTIME_DIR") ?? "/tmp"
   opt_val ?? "$formatted_2/hearth/ai-api.json"
 
-def token_file -> String
+pub def token_file -> String
   "${models.state_home}/hearth/ai-api-token"
 
-def write_private path:String text:String -> Result[(), String]
+pub def write_private path:String text:String -> Result[(), String]
   mut f = (((((fs.OpenOptions.new.write true).create true).truncate true).mode 0o600).open path)?
   f.write_all text.bytes
 
@@ -61,8 +61,8 @@ pub def api_token -> String
 
 ## providers() looks at every process: reuse it for a while, so typing in an
 ## app (a request per keystroke pause) stays quick.
-static mut API_PROVS: Mutex[(f64, String, Option[Providers])] = Mutex.new (0.0, "", None)
-def api_providers cfg:json.Json fresh:bool -> Providers
+pub static mut API_PROVS: Mutex[(f64, String, Option[Providers])] = Mutex.new (0.0, "", None)
+pub def api_providers cfg:json.Json fresh:bool -> Providers
   sig = util.dumps cfg SORTED
   lock = API_PROVS
   mut c = lock.raw_lock
@@ -76,7 +76,7 @@ def api_providers cfg:json.Json fresh:bool -> Providers
   c.2.unwrap
 
 ## (provider, model) behind "default" / "fast": Settings > AI > Apps, else the assistant's.
-def api_alias cfg:json.Json name:String -> (String, String)
+pub def api_alias cfg:json.Json name:String -> (String, String)
   mut f = json.null_val
   if name == "fast"
     f = cfg.g "appsFast"
@@ -86,7 +86,7 @@ def api_alias cfg:json.Json name:String -> (String, String)
     f = cfg.g "assistant"
   (gs f "provider" "", gs f "model" "")
 
-def api_resolve cfg:json.Json name:String -> (String, String)
+pub def api_resolve cfg:json.Json name:String -> (String, String)
   if ["", "default", "hearth", "fast"].contains name
     return api_alias cfg name
   split_src = name
@@ -96,7 +96,7 @@ def api_resolve cfg:json.Json name:String -> (String, String)
     return (a, b)
   ("", name)
 
-def api_label p:Option[Provider] pid:String model:String -> String
+pub def api_label p:Option[Provider] pid:String model:String -> String
   let Some(mut p) = p else
     return "${if (model.is_empty) == true then pid else model} (turned off)"
   if pid.starts_with "service:"
@@ -145,7 +145,7 @@ pub def api_models cfg:json.Json -> Array[json.Json]
 
 ## (provider, model) of a runner whose model or file is called `name` (one
 ## already loaded first), else ("", name).
-def api_find cfg:json.Json name:String -> (String, String)
+pub def api_find cfg:json.Json name:String -> (String, String)
   provs = api_providers cfg false
   st = ARB.last_or_snapshot
   loaded: Set[String] = (st.arr "loaded").map fn (e)
@@ -169,7 +169,7 @@ def api_find cfg:json.Json name:String -> (String, String)
   (hits[0].1, hits[0].2)
 
 ## A cloud CLI: the conversation as one prompt, its answer as the reply.
-def api_cli_reply p:Provider model:String messages:Array[json.Json] -> Result[String, String]
+pub def api_cli_reply p:Provider model:String messages:Array[json.Json] -> Result[String, String]
   helper = fn (c:json.Json) -> String
     match c
       json.Json.Array(mut a) ->
@@ -205,7 +205,7 @@ def api_cli_reply p:Provider model:String messages:Array[json.Json] -> Result[St
   Ok out
 
 ## Where the model's server takes OpenAI chat, starting it when hearth starts it.
-def api_chat_url p:Provider model:String -> Result[String, String]
+pub def api_chat_url p:Provider model:String -> Result[String, String]
   match p.kind
     Kind.Ollama -> Ok "${p.url}/v1/chat/completions"
     Kind.Gguf(_) ->
@@ -218,10 +218,10 @@ def api_chat_url p:Provider model:String -> Result[String, String]
     _ -> p.chat_url
 
 pub struct Request
-  method: String
-  path: String
-  headers: Array[(String, String)]
-  body: Array[u8]
+  pub method: String
+  pub path: String
+  pub headers: Array[(String, String)]
+  pub body: Array[u8]
 
 impl Request
   pub def r_header self name:String -> Option[String]
@@ -275,10 +275,10 @@ pub def reply inout w:TcpStream code:u16 obj:json.Json -> Result[(), String]
   (w.write_all data.bytes)?
   w.flush
 
-def error inout w:TcpStream code:u16 msg:String kind:String -> Result[(), String]
+pub def error inout w:TcpStream code:u16 msg:String kind:String -> Result[(), String]
   reply w code (Dict { "error": Dict { "message": msg, "type": kind, "code": code } })
 
-def ct_eq a:Array[u8] b:Array[u8] -> bool
+pub def ct_eq a:Array[u8] b:Array[u8] -> bool
   mut d: i64 = a.length ^ b.length
   max_val = a.length
   max_val_2 = b.length
@@ -286,7 +286,7 @@ def ct_eq a:Array[u8] b:Array[u8] -> bool
     d = (d | (trunc_i64 (((a.get i) ?? 0) ^ ((b.get i) ?? 1))))
   d == 0
 
-def handle s_in:TcpStream token:String server_port:u16 -> ()
+pub def handle s_in:TcpStream token:String server_port:u16 -> ()
   mut s = s_in
   s.set_read_timeout (Some (60 * 1000))
   let Ok(mut req) = read_request s else
@@ -311,7 +311,7 @@ def handle s_in:TcpStream token:String server_port:u16 -> ()
       m = scrutinee
       s.write_all "HTTP/1.0 501 Unsupported method ('$m')\r\nServer: hearth-ai\r\nContent-Type: text/html;charset=utf-8\r\n\r\n".bytes
 
-def post inout s:TcpStream req:Request path:String cfg:json.Json client_port:u16 server_port:u16 -> ()
+pub def post inout s:TcpStream req:Request path:String cfg:json.Json client_port:u16 server_port:u16 -> ()
   chat = (path == "/v1/chat/completions") or (path == "/chat/completions")
   if ((not chat) and (path != "/v1/completions")) and (path != "/completions")
     error s 404 "Not found: POST $path" "hearth_error"
@@ -392,7 +392,7 @@ def post inout s:TcpStream req:Request path:String cfg:json.Json client_port:u16
 
 ## The upstream server's reply as it comes (streamed or not), its status
 ## included.
-def relay inout s:TcpStream url:String body:json.Json -> Result[(), String]
+pub def relay inout s:TcpStream url:String body:json.Json -> Result[(), String]
   data = util.dumps body PY
   mut r = (util.send "POST" url (Some data.bytes) [("Content-Type", "application/json")] None)?
   status = trunc_u16 r.status_code
@@ -412,7 +412,7 @@ def relay inout s:TcpStream url:String body:json.Json -> Result[(), String]
     s.flush?
   Ok ()
 
-def send_text inout s:TcpStream text:String model:String stream:bool -> Result[(), String]
+pub def send_text inout s:TcpStream text:String model:String stream:bool -> Result[(), String]
   now = trunc_i64 util.now
   rid = "chatcmpl-hearth-$now"
   if not stream
@@ -427,10 +427,10 @@ def send_text inout s:TcpStream text:String model:String stream:bool -> Result[(
 ## Runs while ai.api.enabled is on (checked as settings change).
 @derive(Default)
 pub struct ApiServer
-  stop: Option[sync.AtomicBool]
-  thread: Option[Task[()]]
-  port: u16
-  failed_port: u16
+  pub stop: Option[sync.AtomicBool]
+  pub thread: Option[Task[()]]
+  pub port: u16
+  pub failed_port: u16
 
 impl ApiServer
   pub def default -> ApiServer
@@ -443,7 +443,7 @@ impl ApiServer
 
 pub static mut API: Mutex[ApiServer] = Mutex.new (ApiServer.default_val)
 impl ApiServer
-  def wanted cfg:json.Json -> u16
+  pub def wanted cfg:json.Json -> u16
     api = cfg.g "api"
     if ((hearth_common.env "HEARTH_AI_API") == (Some "0")) or ((api.get "enabled") == (Some (json.from_bool false)))
       return 0

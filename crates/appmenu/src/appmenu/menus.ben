@@ -1,5 +1,5 @@
 import rc as Rc
-from rc import Weak
+pub from rc import Weak
 ## Auto-ported from menus.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
 import json
 import datetime
@@ -10,20 +10,20 @@ import util
 import zvariant
 import zbus
 import appmenu.rt as rt
-from appmenu.rt import Rule
-from appmenu import X11Window
-from util import err
-from util import gtk_accel_text
-from util import item
-from util import out
-from util import separator
-from util import set
-from util import strip_mnemonic
-from util import submenu
-from util import upper_if_one
-from regex import Regex
-from json import Json as J
-from zbus import Error
+pub from appmenu.rt import Rule
+pub from appmenu import X11Window
+pub from util import err
+pub from util import gtk_accel_text
+pub from util import item
+pub from util import out
+pub from util import separator
+pub from util import set
+pub from util import strip_mnemonic
+pub from util import submenu
+pub from util import upper_if_one
+pub from regex import Regex
+pub from json import Json as J
+pub from zbus import Error
 
 pub const DBUSMENU: String = "com.canonical.dbusmenu"
 pub const GTK_MENUS: String = "org.gtk.Menus"
@@ -54,7 +54,7 @@ pub def v_int v:json.Json -> Option[i64]
   None
 
 ## A (uu) pair (GMenuModel's section and submenu links).
-def uu v:json.Json -> Option[(u32, u32)]
+pub def uu v:json.Json -> Option[(u32, u32)]
   uv = unv v
   if let Some(a) = uv.as_array
     if a.length >= 2
@@ -64,13 +64,13 @@ def uu v:json.Json -> Option[(u32, u32)]
         return Some (trunc_u32 i0.unwrap, trunc_u32 i1.unwrap)
   None
 
-def dict_pairs v:json.Json -> Dict[String, json.Json]
+pub def dict_pairs v:json.Json -> Dict[String, json.Json]
   (unv v).as_object ?? Dict {}
 
 pub def json_of v:json.Json -> J
   unv v
 
-def keyname k:String -> String
+pub def keyname k:String -> String
   match k
     "Control" ->
       "Ctrl"
@@ -80,7 +80,7 @@ def keyname k:String -> String
       k
 
 ## [["Control", "S"]] -> "Ctrl+S" (Electron sends "n" for N).
-def shortcut_text v:Option[json.Json] -> String
+pub def shortcut_text v:Option[json.Json] -> String
   let Some(Json.Array(mut combos)) = v.map unv else
     return ""
   mut out = []
@@ -159,7 +159,7 @@ pub def convert_layout node:json.Json -> Option[J]
   Some it
 
 ## The layout node of a GetLayout reply.
-def layout_of m:Message -> Option[json.Json]
+pub def layout_of m:Message -> Option[json.Json]
   if m.body.items.is_empty
     return None
   v = m.body.items[0]
@@ -167,7 +167,7 @@ def layout_of m:Message -> Option[json.Json]
     return Some v.as_array.unwrap[1]
   Some v
 
-def layout_children l:json.Json -> Option[Array[json.Json]]
+pub def layout_children l:json.Json -> Option[Array[json.Json]]
   uv = unv l
   if let Some(a) = uv.as_array
     if a.length >= 3
@@ -178,15 +178,15 @@ def layout_children l:json.Json -> Option[Array[json.Json]]
 
 ## com.canonical.dbusmenu at (service, path).
 pub struct DbusMenu
-  key: String
-  service: String
-  path: String
-  dest: String
-  subs: Array[u64]
-  pending: bool
-  alive: bool
-  wrap: bool
-  tops: Array[String]
+  pub key: String
+  pub service: String
+  pub path: String
+  pub dest: String
+  pub subs: Array[u64]
+  pub pending: bool
+  pub alive: bool
+  pub wrap: bool
+  pub tops: Array[String]
 
 ## Tray menus: the whole menu under one item, the bold app menu.
 pub const WRAP: i64 = -50
@@ -268,7 +268,7 @@ impl DbusMenu
             err e
       ()
 
-  def about_to_show me:DbusMenu ids:Array[i64] then:Option[fn () -> ()] -> ()
+  pub def about_to_show me:DbusMenu ids:Array[i64] then:Option[fn () -> ()] -> ()
     if ids.is_empty
       if let Some(f) = then
         f
@@ -293,7 +293,7 @@ impl DbusMenu
         else
           ()
 
-  def event self nid:i64 name:String -> ()
+  pub def event self nid:i64 name:String -> ()
     nid_val = if (nid == WRAP) == true then 0 else nid
     ts = trunc_u32 ((((Ok (datetime.now_utc.timestamp_millis - 0)).map (fn (d) = d / 1000)) ?? 0) & 0xFFFFFFFF)
     rt.call_report self.dest self.path DBUSMENU "Event" (trunc_i32 nid_val, name, json.empty_obj 0, ts)
@@ -315,7 +315,7 @@ impl DbusMenu
     self.event nid "clicked"
 
 
-def after_root w:Weak[DbusMenu] -> ()
+pub def after_root w:Weak[DbusMenu] -> ()
   let Some(mut me) = w.upgrade else
     return ()
   block_val = do
@@ -356,12 +356,12 @@ pub def has_menu service:String path:String -> bool
 
 ## One action: enabled, parameter signature, state (empty: stateless).
 pub struct Action
-  enabled: bool
-  sig: String
-  state: Array[json.Json]
+  pub enabled: bool
+  pub sig: String
+  pub state: Array[json.Json]
 
-type Described = Dict[String, (bool, Signature, Array[json.Json])]
-def action_of v:(bool, Signature, Array[json.Json]) -> Action
+pub type Described = Dict[String, (bool, Signature, Array[json.Json])]
+pub def action_of v:(bool, Signature, Array[json.Json]) -> Action
   Action { enabled: v.0, sig: "${v.1}", state: v.2 }
 
 ## Something that owns action groups and redraws when they change.
@@ -371,11 +371,11 @@ pub protocol GroupOwner
 
 ## One org.gtk.Actions object: name -> action.
 pub struct ActionGroup
-  dest: String
-  path: String
-  actions: Dict[String, Action]
-  ready: bool
-  sub: u64
+  pub dest: String
+  pub path: String
+  pub actions: Dict[String, Action]
+  pub ready: bool
+  pub sub: u64
 
 impl ActionGroup
   pub def new[O: GroupOwner] owner:O key:String bus:String path:String -> Result[ActionGroup, String]
@@ -461,7 +461,7 @@ impl ActionGroup
 
 
 ## 'themed' GIcons ('themed', ['name', ...]) or a plain name.
-def gtk_icon v:Option[json.Json] -> String
+pub def gtk_icon v:Option[json.Json] -> String
   if v.is_none
     return ""
   uv = unv v.unwrap
@@ -477,18 +477,18 @@ def gtk_icon v:Option[json.Json] -> String
           return v_str a[0]
   ""
 
-type Attrs = Dict[String, json.Json]
+pub type Attrs = Dict[String, json.Json]
 ## The org.gtk.Menus object at a path: subscribed groups -> menus.
 pub struct GtkModel
-  which: String
-  path: String
-  menus: Dict[(u32, u32), Array[Attrs]]
-  subscribed: Set[u32]
-  waiting: i32
-  ready: bool
-  sub: u64
+  pub which: String
+  pub path: String
+  pub menus: Dict[(u32, u32), Array[Attrs]]
+  pub subscribed: Set[u32]
+  pub waiting: i32
+  pub ready: bool
+  pub sub: u64
 
-def links items:Array[Attrs] -> Set[u32]
+pub def links items:Array[Attrs] -> Set[u32]
   mut gs = Set {}
   for a in items
     for k in [":section", ":submenu"]
@@ -497,27 +497,27 @@ def links items:Array[Attrs] -> Set[u32]
         gs.insert g
   gs
 
-struct ItemInfo
-  action: String
-  target: Option[json.Json]
-  submenu_action: String
+pub struct ItemInfo
+  pub action: String
+  pub target: Option[json.Json]
+  pub submenu_action: String
 
 ## A GMenuModel menu bar (org.gtk.Menus) and its actions (org.gtk.Actions).
 pub struct GtkMenu
-  key: String
-  bus: String
-  dest: String
-  menubar: String
-  appmenu: String
-  app: String
-  win: String
-  alive: bool
-  pending: bool
-  models: Array[GtkModel]
-  groups: Dict[String, ActionGroup]
-  ids: Dict[(String, u32, u32, i64), i64]
-  by_id: Dict[i64, ItemInfo]
-  next_id: i64
+  pub key: String
+  pub bus: String
+  pub dest: String
+  pub menubar: String
+  pub appmenu: String
+  pub app: String
+  pub win: String
+  pub alive: bool
+  pub pending: bool
+  pub models: Array[GtkModel]
+  pub groups: Dict[String, ActionGroup]
+  pub ids: Dict[(String, u32, u32, i64), i64]
+  pub by_id: Dict[i64, ItemInfo]
+  pub next_id: i64
 
 impl GroupOwner for GtkMenu
   def group inout self key:String -> Option[ActionGroup]
@@ -596,7 +596,7 @@ impl GtkMenu
       me.groups.insert p g
     Ok me
 
-  def subscribe me:GtkMenu which:String groups:Array[u32] -> ()
+  pub def subscribe me:GtkMenu which:String groups:Array[u32] -> ()
     block_val = do
       mut b = me
       dest = b.dest
@@ -656,7 +656,7 @@ impl GtkMenu
       g.stop
 
   ## The group holding `prefix.name`.
-  def group_for self prefix:String name:String -> Option[ActionGroup]
+  pub def group_for self prefix:String name:String -> Option[ActionGroup]
     mut order: Array[String] = match prefix
       "app" -> [self.app]
       "win" -> [self.win]
@@ -664,7 +664,7 @@ impl GtkMenu
     order.extend [self.menubar, self.win, self.app]
     (order.filter_map (fn (p:String) = self.groups.get p)).find (fn (g:ActionGroup) = g.actions.contains_key name)
 
-  def lookup self action:String -> Option[(ActionGroup, String)]
+  pub def lookup self action:String -> Option[(ActionGroup, String)]
     split_src = action
     delim = "."
     split_idx = str_index_of split_src delim
@@ -683,7 +683,7 @@ impl GtkMenu
       else
         ()
 
-  def emit inout self -> ()
+  pub def emit inout self -> ()
     self.pending = false
     if ((not self.alive) or (self.models.any (fn (m:GtkModel) = not m.ready))) or (self.groups.values.any (fn (g) = not g.ready))
       return ()
@@ -702,7 +702,7 @@ impl GtkMenu
     self.models = models
     out (Dict { "type": "menu", "key": self.key, "source": "gtk", "menu": root })
 
-  def nid inout self k:(String, u32, u32, i64) -> i64
+  pub def nid inout self k:(String, u32, u32, i64) -> i64
     if let Some(id) = self.ids.get k
       return id
     id_val = self.next_id
@@ -711,7 +711,7 @@ impl GtkMenu
     id_val
 
   ## Items of menu `gm` (group, menu), with sections flattened.
-  def convert inout self model:GtkModel gm:(u32, u32) depth:u32 -> Array[J]
+  pub def convert inout self model:GtkModel gm:(u32, u32) depth:u32 -> Array[J]
     if depth > 12
       return []
     mut sections: Array[Array[J]] = []
@@ -737,7 +737,7 @@ impl GtkMenu
       res.extend s
     res
 
-  def convert_item inout self model:GtkModel gm:(u32, u32) idx:i64 attrs:Attrs depth:u32 -> Option[J]
+  pub def convert_item inout self model:GtkModel gm:(u32, u32) idx:i64 attrs:Attrs depth:u32 -> Option[J]
     nid = self.nid (model.which, gm.0, gm.1, trunc_i64 idx)
     helper = fn (k:String)
       ((attrs.get k).map (fn (v) = v_str v)) ?? ""
@@ -800,7 +800,7 @@ impl GtkMenu
     if let Some(info) = (self.by_id.get nid).filter (fn (i:ItemInfo) = not i.submenu_action.is_empty)
       self.set_state info.submenu_action false
 
-  def set_state self action:String value:bool -> ()
+  pub def set_state self action:String value:bool -> ()
     if let Some((mut g, mut name)) = self.lookup action
       g.set_state name value
 
@@ -819,16 +819,16 @@ impl GtkMenu
 ## Shortcuts, Help. Activated over D-Bus, not by clicking the app.
 ## About, New Window and Quit are hearth's own items already.
 pub struct AppActions
-  key: String
-  alive: bool
-  ids: Dict[i64, (String, String)]
-  sent: Option[J]
-  menus_sent: Option[J]
-  sink: Option[Weak[X11Window]]
-  groups: Dict[String, ActionGroup]
+  pub key: String
+  pub alive: bool
+  pub ids: Dict[i64, (String, String)]
+  pub sent: Option[J]
+  pub menus_sent: Option[J]
+  pub sink: Option[Weak[X11Window]]
+  pub groups: Dict[String, ActionGroup]
 
-const KNOWN: Array[(String, String, String)] = [("app", "preferences", "Settings…"), ("app", "settings", "Settings…"), ("app", "prefs", "Settings…"), ("app", "shortcuts", "Keyboard Shortcuts"), ("win", "show-help-overlay", "Keyboard Shortcuts"), ("app", "show-help-overlay", "Keyboard Shortcuts"), ("app", "help", "Help")]
-const AA_FIRST_ID: i64 = -3000
+pub const KNOWN: Array[(String, String, String)] = [("app", "preferences", "Settings…"), ("app", "settings", "Settings…"), ("app", "prefs", "Settings…"), ("app", "shortcuts", "Keyboard Shortcuts"), ("win", "show-help-overlay", "Keyboard Shortcuts"), ("app", "show-help-overlay", "Keyboard Shortcuts"), ("app", "help", "Help")]
+pub const AA_FIRST_ID: i64 = -3000
 impl GroupOwner for AppActions
   def group inout self key:String -> Option[ActionGroup]
     self.groups.get_mut key
@@ -887,7 +887,7 @@ impl AppActions
   ## with no menus and no shortcuts window): labels from the action
   ## names, stateful booleans as checkmarks, folded into File / Edit /
   ## View / Actions.
-  def action_menus inout self -> Array[J]
+  pub def action_menus inout self -> Array[J]
     SKIP: Regex = (Regex.new r"(^|[-_.])(inspector|debug|show-help-overlay|shortcuts|about|preferences|settings|prefs|help|quit|new-window|activate|startup|dbus|test)([-_.]|$)").unwrap
     SPLIT: Regex = (Regex.new r"[-_.]+").unwrap
     FOLD: Array[(String, Array[String])] = [("File", ["new", "open", "save", "close", "print", "export", "import", "tab", "window", "file", "document", "reload", "rename"]), ("Edit", ["undo", "redo", "cut", "copy", "paste", "delete", "select", "find", "search", "replace", "edit", "clear"]), ("View", ["zoom", "fullscreen", "show", "hide", "toggle", "view", "sidebar", "panel", "sort", "mode", "theme", "layout"])]

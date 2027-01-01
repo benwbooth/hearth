@@ -9,26 +9,26 @@ import hearth_common
 import zbus.blocking.fdo
 import dbus
 import zbus.names
-from hearth_common import emit
-from hearth_common import env
-from hearth_common import json
-from hearth_common import Value
+pub from hearth_common import emit
+pub from hearth_common import env
+pub from hearth_common import json
+pub from hearth_common import Value
 
-const NOLOGIN: Array[String] = ["nologin", "false", "shutdown", "halt", "sync"]
-const ICON_DIR: String = "/var/lib/AccountsService/icons"
+pub const NOLOGIN: Array[String] = ["nologin", "false", "shutdown", "halt", "sync"]
+pub const ICON_DIR: String = "/var/lib/AccountsService/icons"
 pub def main _args:Array[String] -> Result[i32, String]
   users = users
   sessions = sessions
   emit (Dict { "users": users, "sessions": sessions })
   Ok 0
 
-struct Account
-  real_name: String
-  icon: String
-  hidden: bool
+pub struct Account
+  pub real_name: String
+  pub icon: String
+  pub hidden: bool
 
 ## { name: account } from org.freedesktop.Accounts.
-def accounts_service all:Array[passwd.Entry] -> Dict[String, Account]
+pub def accounts_service all:Array[passwd.Entry] -> Dict[String, Account]
   mut out = Dict {}
   let Ok(mut conn) = bus.system_timeout (3 * 1000) else
     return out
@@ -59,16 +59,16 @@ def accounts_service all:Array[passwd.Entry] -> Dict[String, Account]
       out.insert p.name acc
   out
 
-def usable p:passwd.Entry -> bool
+pub def usable p:passwd.Entry -> bool
   if not ((p.uid >= 1000) and (p.uid < 60000))
     return false
   shell = ((Path p.shell).file_name.map (fn (s) = s)) ?? ""
   (not shell.is_empty) and (not (NOLOGIN.contains shell))
 
-def readable_image path:Path -> bool
+pub def readable_image path:Path -> bool
   ((not path.as_os_str.is_empty) and (((fs.metadata path).map (fn (m) = m.is_file and (m.length > 0))) ?? false)) and (hearth_common.access path libc.R_OK)
 
-def users -> Array[json.Json]
+pub def users -> Array[json.Json]
   mut all = passwd.all
   acc = accounts_service all
   pics = avatars
@@ -91,7 +91,7 @@ def users -> Array[json.Json]
 
 ## zlib's crc32 (the built-in picture for a name must stay the one the
 ## Python helper picked).
-def crc32 data:Array[u8] -> u32
+pub def crc32 data:Array[u8] -> u32
   mut crc = ~0
   for b in data
     crc = (crc ^ (trunc_u32 b))
@@ -100,7 +100,7 @@ def crc32 data:Array[u8] -> u32
   not crc
 
 ## Files in `dir` matching `*<suffix>` (no hidden ones, like glob), sorted.
-def glob_sorted dir:Path suffix:String -> Array[Path]
+pub def glob_sorted dir:Path suffix:String -> Array[Path]
   call_res = (fs.read_dir dir).map fn (d)
     call_res_2 = d.flatten.filter fn (e)
       n = e.file_name
@@ -110,7 +110,7 @@ def glob_sorted dir:Path suffix:String -> Array[Path]
   out.sort
   out
 
-def sessions -> Array[json.Json]
+pub def sessions -> Array[json.Json]
   mut res = []
   mut seen = Set {}
   mut _dirs_l17: Array[String] = ((((env "HEARTH_GREETER_SESSIONS") ?? "").split ":").filter (fn (d) = not d.is_empty)).map (fn (_x) = "$_x")
@@ -171,7 +171,7 @@ def sessions -> Array[json.Json]
 ## `#`/`;` comment lines, indented lines continue the previous value, the
 ## last of a repeated key wins. None when configparser would refuse the file
 ## (a key before any group, a line that is no key) or the group is missing.
-def desktop_entry text:String -> Option[Dict[String, String]]
+pub def desktop_entry text:String -> Option[Dict[String, String]]
   mut values: Dict[String, String] = Dict {}
   mut group = ""
   mut found = false
@@ -223,7 +223,7 @@ def desktop_entry text:String -> Option[Dict[String, String]]
   Some values
 
 ## The built-in pictures, in index.json order (else every image there).
-def avatars -> Array[String]
+pub def avatars -> Array[String]
   let Some(mut d) = env "HEARTH_AVATAR_DIR" else
     return []
   d_val = Path d

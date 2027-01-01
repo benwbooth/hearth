@@ -31,30 +31,30 @@ import string
 import ui_core
 import ui_js
 
-const BIN: String = "/home/ben/src/hearth-ben/out/hearth_ben"
+pub const BIN: String = "/home/ben/src/hearth-ben/out/hearth_ben"
 
-struct CmdOut
-  rc: i64
-  out: String
+pub struct CmdOut
+  pub rc: i64
+  pub out: String
 
-struct ProbeOut
-  rc: i64
-  out: String
-  td: String
-  probe_out: String
+pub struct ProbeOut
+  pub rc: i64
+  pub out: String
+  pub td: String
+  pub probe_out: String
 
-struct NodeRec
-  path: String
-  node: ui_js.Val
+pub struct NodeRec
+  pub path: String
+  pub node: ui_js.Val
 
-struct BoxRec
-  label: String
-  x: f64
-  y: f64
-  w: f64
-  h: f64
+pub struct BoxRec
+  pub label: String
+  pub x: f64
+  pub y: f64
+  pub w: f64
+  pub h: f64
 
-def _make_isolated_env_prefix td:String extra:String -> String
+pub def _make_isolated_env_prefix td:String extra:String -> String
   cfg = "$td/config"
   data = "$td/data"
   cache = "$td/cache"
@@ -68,7 +68,7 @@ def _make_isolated_env_prefix td:String extra:String -> String
     pfx = "$pfx $extra"
   pfx
 
-def _run_bin td:String args:String extra_env:String timeout_sec:i64 -> CmdOut
+pub def _run_bin td:String args:String extra_env:String timeout_sec:i64 -> CmdOut
   out_file = "$td/cmd.out"
   rc_file = "$td/cmd.rc"
   pfx = _make_isolated_env_prefix td extra_env
@@ -79,7 +79,7 @@ def _run_bin td:String args:String extra_env:String timeout_sec:i64 -> CmdOut
   rc = string.parse_i64 rc_txt 1
   CmdOut { rc, out: out_txt }
 
-def _run_probe args:String script_lines:Array[String] timeout_sec:i64 -> ProbeOut
+pub def _run_probe args:String script_lines:Array[String] timeout_sec:i64 -> ProbeOut
   td = (fs.mkdtemp "hearth-ben-test-").value_or "/tmp/hearth-ben-test-fallback"
   probe_out = "$td/probe_out"
   _ = fs.mkdir_p probe_out
@@ -88,11 +88,11 @@ def _run_probe args:String script_lines:Array[String] timeout_sec:i64 -> ProbeOu
   res = _run_bin td args "UIPROBE_SCRIPT='$script_path' UIPROBE_OUT='$probe_out'" timeout_sec
   ProbeOut { rc: res.rc, out: res.out, td, probe_out }
 
-def _cleanup_dir td:String -> ()
+pub def _cleanup_dir td:String -> ()
   if td.starts_with "/tmp/"
     _ = fs.remove_tree td
 
-def _png_dims path:String -> (bool, i64, i64)
+pub def _png_dims path:String -> (bool, i64, i64)
   match fs.read_bytes path
     Err _ -> (false, 0, 0)
     Ok bs ->
@@ -106,7 +106,7 @@ def _png_dims path:String -> (bool, i64, i64)
       h = ((bs[20] as i64) << 24) | ((bs[21] as i64) << 16) | ((bs[22] as i64) << 8) | (bs[23] as i64)
       (true, w, h)
 
-def _load_json_file path:String -> ui_js.Val
+pub def _load_json_file path:String -> ui_js.Val
   match fs.read_text path
     Err _ -> ui_js.Val.Undef
     Ok txt ->
@@ -116,7 +116,7 @@ def _load_json_file path:String -> ui_js.Val
         return ui_js.Val.Undef
       v
 
-def _jstr v:ui_js.Val key:String -> String
+pub def _jstr v:ui_js.Val key:String -> String
   if ui_js.is_nullish v
     return ""
   f = ui_js.get v key
@@ -124,7 +124,7 @@ def _jstr v:ui_js.Val key:String -> String
     return ui_js.raw_str f
   ""
 
-def _jnum v:ui_js.Val key:String -> f64
+pub def _jnum v:ui_js.Val key:String -> f64
   if ui_js.is_nullish v
     return 0.0
   f = ui_js.get v key
@@ -132,7 +132,7 @@ def _jnum v:ui_js.Val key:String -> f64
     return ui_js.raw_num f
   0.0
 
-def _walk_nodes node:ui_js.Val prefix:String inout out:Array[NodeRec] -> ()
+pub def _walk_nodes node:ui_js.Val prefix:String inout out:Array[NodeRec] -> ()
   if not (ui_js.is_obj node)
     return
   t = _jstr node "t"
@@ -144,7 +144,7 @@ def _walk_nodes node:ui_js.Val prefix:String inout out:Array[NodeRec] -> ()
     for ch in ui_js.items cs
       _walk_nodes ch cur out
 
-def _has_hh_mm s:String -> bool
+pub def _has_hh_mm s:String -> bool
   n = s.length
   if n < 5
     return false
@@ -155,13 +155,13 @@ def _has_hh_mm s:String -> bool
     i += 1
   false
 
-def _rects_overlap a:BoxRec b:BoxRec -> bool
+pub def _rects_overlap a:BoxRec b:BoxRec -> bool
   eps = 0.5
   if a.w <= 0.0 or a.h <= 0.0 or b.w <= 0.0 or b.h <= 0.0
     return false
   (a.x + a.w > b.x + eps) and (b.x + b.w > a.x + eps) and (a.y + a.h > b.y + eps) and (b.y + b.h > a.y + eps)
 
-def _find_overlaps boxes:Array[BoxRec] -> Array[String]
+pub def _find_overlaps boxes:Array[BoxRec] -> Array[String]
   mut ov: Array[String] = []
   mut i: i64 = 0
   while i < boxes.length
@@ -173,7 +173,7 @@ def _find_overlaps boxes:Array[BoxRec] -> Array[String]
     i += 1
   ov
 
-def _record counts:Array[i64] title:String ok:bool detail:String -> ()
+pub def _record counts:Array[i64] title:String ok:bool detail:String -> ()
   if ok
     counts[0] = counts[0] + 1
     print "  [PASS] $title: $detail"
@@ -183,14 +183,14 @@ def _record counts:Array[i64] title:String ok:bool detail:String -> ()
 
 ## ── Tests 1-7: Ported from tests/test_features.py ───────────────────────────
 
-def test_cli_version counts:Array[i64] -> ()
+pub def test_cli_version counts:Array[i64] -> ()
   td = (fs.mkdtemp "hearth-ver-").value_or "/tmp/hearth-ver-fb"
   r = _run_bin td "--version" "" 30
   _cleanup_dir td
   ok = r.rc == 0 and (r.out.contains "hearth 0.1.0")
   _record counts "CLI --version" ok r.out.trim
 
-def test_cli_help counts:Array[i64] -> ()
+pub def test_cli_help counts:Array[i64] -> ()
   td = (fs.mkdtemp "hearth-help-").value_or "/tmp/hearth-help-fb"
   r = _run_bin td "--help" "" 30
   _cleanup_dir td
@@ -201,7 +201,7 @@ def test_cli_help counts:Array[i64] -> ()
   nlines = (r.out.split "\n").length
   _record counts "CLI --help" ok "$nlines lines with all expected flags"
 
-def test_helpers_list counts:Array[i64] -> ()
+pub def test_helpers_list counts:Array[i64] -> ()
   td = (fs.mkdtemp "hearth-helpers-").value_or "/tmp/hearth-helpers-fb"
   r = _run_bin td "hearth-helpers --list" "" 30
   mut helpers: Array[String] = []
@@ -224,7 +224,7 @@ def test_helpers_list counts:Array[i64] -> ()
     ok = false
   _record counts "Multicall hearth-helpers --list & error handling" ok "${helpers.length} helpers listed; unknown helper exits ${r_bad.rc}"
 
-def test_sysinfo_once counts:Array[i64] -> ()
+pub def test_sysinfo_once counts:Array[i64] -> ()
   td = (fs.mkdtemp "hearth-sysinfo-").value_or "/tmp/hearth-sysinfo-fb"
   r = _run_bin td "hearth-helpers hearth-sysinfo --once" "" 30
   _cleanup_dir td
@@ -249,7 +249,7 @@ def test_sysinfo_once counts:Array[i64] -> ()
       detail = "host=$host, cores=${cores as i64}, kernel=$kernel"
   _record counts "hearth-sysinfo --once live telemetry JSON" ok detail
 
-def test_menubar_and_dock_layout counts:Array[i64] -> ()
+pub def test_menubar_and_dock_layout counts:Array[i64] -> ()
   p = _run_probe "--with-dock" ["wait 600", "dump initial", "clickables initial_click", "shot initial", "quit"] 45
   mut ok = p.rc == 0
   mut err = ""
@@ -365,7 +365,7 @@ def test_menubar_and_dock_layout counts:Array[i64] -> ()
   _cleanup_dir p.td
   _record counts "Headless shell MenuBar + Sparklines + Clock + 25-icon Dock (0 overlaps)" ok (if ok then detail else err)
 
-def _find_center nodes:Array[NodeRec] kind:String -> (bool, i64, i64)
+pub def _find_center nodes:Array[NodeRec] kind:String -> (bool, i64, i64)
   for nr in nodes
     nw = _jnum nr.node "w"
     nh = _jnum nr.node "h"
@@ -397,7 +397,7 @@ def _find_center nodes:Array[NodeRec] kind:String -> (bool, i64, i64)
       return (true, cx, cy)
   (false, 0, 0)
 
-def test_menubar_and_dock_interactions counts:Array[i64] -> ()
+pub def test_menubar_and_dock_interactions counts:Array[i64] -> ()
   p0 = _run_probe "--with-dock" ["wait 400", "dump init", "quit"] 45
   mut ok = p0.rc == 0
   mut err = ""
@@ -463,7 +463,7 @@ def test_menubar_and_dock_interactions counts:Array[i64] -> ()
   detail = if ok then "clicked ${targets.length} targets cleanly (${targets.join ", "}) with 0 crashes" else err
   _record counts "Interactive MenuBar indicators / Search / ControlCenter / SystemMenu / Dock clicks" ok detail
 
-def test_greeter_mode counts:Array[i64] -> ()
+pub def test_greeter_mode counts:Array[i64] -> ()
   p = _run_probe "--greeter" ["wait 400", "dump greeter", "shot greeter", "quit"] 45
   mut ok = p.rc == 0
   mut err = ""
@@ -503,7 +503,7 @@ def test_greeter_mode counts:Array[i64] -> ()
 
 ## ── Tests 8-11: Pure-BenLang JS-module ports ────────────────────────────────
 
-def test_account_setups_module counts:Array[i64] -> ()
+pub def test_account_setups_module counts:Array[i64] -> ()
   g_steps = account_setups.steps "google" "my-proj"
   ms_steps = account_setups.steps "microsoft" ""
   yh_steps = account_setups.steps "yahoo" ""
@@ -540,7 +540,7 @@ def test_account_setups_module counts:Array[i64] -> ()
   ok = g_len == 9 and (g_step1_url.ends_with "?project=my-proj") and ms_len == 3 and yh_len == 2 and aol_len == 2 and db_len == 3 and bx_len == 2 and unk_len == 0 and (ui_js.items g_fields).length == 2 and (ui_js.items ms_fields).length == 2 and (ui_js.items db_fields).length == 2 and v_g_ok and (not v_g_bad) and v_ms_ok and (not v_ms_bad) and v_db_ok and (not v_db_bad) and core_ok
   _record counts "Pure-BenLang AccountSetups (src/account_setups.ben)" ok "google=9, ms=3, yahoo=2, aol=2, dropbox=3, box=2; valid() & Setups singleton OK"
 
-def test_cloud_icons_module counts:Array[i64] -> ()
+pub def test_cloud_icons_module counts:Array[i64] -> ()
   icons = cloud_icons.icons_val
   cnt = (ui_js.obj_ptr icons).keys.length
   d_icon = _jstr icons "drive"
@@ -557,7 +557,7 @@ def test_cloud_icons_module counts:Array[i64] -> ()
   ok = cnt == 40 and d_icon == "papirus:google-drive" and m_icon == "si:minio" and f1 == "s3_Cloudflare.svg" and f2 == "google_photos.svg" and f3 == "drive.svg" and ci_gcs == "si:googlecloud" and ci_file == "google_cloud_storage.svg"
   _record counts "Pure-BenLang CloudIcons (src/cloud_icons.ben)" ok "$cnt icon mappings; file() & CloudIcons singleton OK"
 
-def test_rclone_guides_module counts:Array[i64] -> ()
+pub def test_rclone_guides_module counts:Array[i64] -> ()
   g_ref = ui_core.lookup ui_core.root_ctx -1 "Guides"
   guides = ui_js.get g_ref "guides"
   not_throwing = not ui_js.throwing
@@ -576,9 +576,9 @@ def test_rclone_guides_module counts:Array[i64] -> ()
   ok = not_throwing and cnt == 128 and cnt == rclone_guides.guide_count and drv_title == "Google Drive" and drv_steps == 7 and drv_allow == "Continue" and (not s3_cf_title.is_empty) and s3_other_title == "Other S3-compatible storage" and s3_root_title == "S3 storage"
   _record counts "Pure-BenLang RcloneGuides (src/rclone_guides.ben)" ok "$cnt/128 provider guides parsed cleanly; Guides singleton OK"
 
-static mut G_WORKER_EVENTS: Array[ui_js.Val] = []
+pub static mut G_WORKER_EVENTS: Array[ui_js.Val] = []
 
-def _test_ws_send r:ui_js.HostReq -> ui_js.Val
+pub def _test_ws_send r:ui_js.HostReq -> ui_js.Val
   ws_src = ui_core.peek_str r.h "source"
   if ws_src == "emoji-worker"
     resp = emoji_worker.handle_message (ui_js.arg r.args 0)
@@ -586,11 +586,11 @@ def _test_ws_send r:ui_js.HostReq -> ui_js.Val
       ui_core.emit r.h "message" [resp]
   ui_js.Val.Undef
 
-def _test_ws_recv args:Array[ui_js.Val] -> ui_js.Val
+pub def _test_ws_recv args:Array[ui_js.Val] -> ui_js.Val
   G_WORKER_EVENTS.push (ui_js.arg args 0)
   ui_js.Val.Undef
 
-def test_emoji_worker_module counts:Array[i64] -> ()
+pub def test_emoji_worker_module counts:Array[i64] -> ()
   tests_txt = "# group: Smileys & Emotion\n1F600 ; fully-qualified # 😀 E1.0 grinning face\n1F602 ; fully-qualified # 😂 E0.6 face with tears of joy\n1F44D ; fully-qualified # 👍 E0.6 thumbs up\n1F44D 1F3FD ; fully-qualified # 👍🏽 E1.0 thumbs up: medium skin tone\n2764 FE0F ; fully-qualified # ❤️ E0.6 red heart\n2764 ; unqualified # ❤ E0.6 red heart\n"
   names_xml = "<ldml><annotations><annotation cp=\"😀\">face | grin | grinning face</annotation><annotation cp=\"😂\">face | joy | laugh | tear</annotation><annotation cp=\"😂\" type=\"tts\">face with tears of joy</annotation><annotation cp=\"👍\">+1 | hand | thumb | up</annotation><annotation cp=\"❤\">heart | love</annotation></annotations></ldml>"
 
@@ -648,7 +648,7 @@ def test_emoji_worker_module counts:Array[i64] -> ()
     detail = "loaded=$loaded_cnt, laugh=😂($laugh_ok), recent_first=❤️($empty_ok), skin=👍🏽($skin_ok), fe0f_fallback=❤️($love_ok)"
   _record counts "Pure-BenLang EmojiWorker (src/emoji_worker.ben)" ok detail
 
-def main -> ()
+pub def main -> ()
   if not (fs.path_exists BIN)
     eprint "FAIL: binary not found at $BIN"
     process.exit 1

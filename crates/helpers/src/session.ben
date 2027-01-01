@@ -12,19 +12,19 @@ import hearth_common.systemd.login
 import hearth_common.arbor
 import hearth_common.passwd
 
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def dry -> bool
+pub def dry -> bool
   ((env.var "HEARTH_SESSION_DRYRUN").map (fn (v:String) = v == "1")) ?? false
 
 ## Runs the command in place of this process (bash's `exec`); with
 ## HEARTH_SESSION_DRYRUN=1 only says what it would run.
-def run cmd:Array[String] -> i32
+pub def run cmd:Array[String] -> i32
   if (dry and true)
     line = cmd.join " "
     eprint "hearth-session: dry run: $line"
@@ -33,7 +33,7 @@ def run cmd:Array[String] -> i32
     return 0
   exec cmd
 
-def exec cmd:Array[String] -> i32
+pub def exec cmd:Array[String] -> i32
   e = ((process.Command.new cmd[0]).args cmd[1:]).exec
   eprint "hearth-session: exec: ${cmd[0]}: $e"
   if e.kind == "NotFound"
@@ -41,11 +41,11 @@ def exec cmd:Array[String] -> i32
   else
     126
 
-def quiet cmd:Array[String] -> bool
+pub def quiet cmd:Array[String] -> bool
   ((((((process.Command.new cmd[0]).args cmd[1:]).stdin 2).stdout 2).stderr 2).status.map (fn (s) = s.success)) ?? false
 
 ## share/hearth: the folder above the helpers'.
-def here -> Path
+pub def here -> Path
   call_res = hearth_common.helpers_dir.or_else fn ()
     env.current_exe.ok.and_then fn (e)
       (Some (e.parent)).map (fn (p) = p.to_path_buf)
@@ -55,7 +55,7 @@ def here -> Path
 
 ## wlogout's margins centring five bw x bh buttons (gap apart) on a w x h
 ## screen: (left/right, top/bottom).
-def margins w:i64 h:i64 -> (i64, i64)
+pub def margins w:i64 h:i64 -> (i64, i64)
   (bw, bh, gap) = (200, 220, 20)
   max_val = ((w - (5 * bw)) - (4 * gap)) / 2
   max_val_2 = 0
@@ -160,7 +160,7 @@ pub def main args:Array[String] -> Result[i32, String]
   Ok match_val
 
 ## The focused output's logical size, from arbor's socket.
-def arbor_focused_size -> Option[(i64, i64)]
+pub def arbor_focused_size -> Option[(i64, i64)]
   o = (hearth_common.arbor.request "FocusedOutput" (2 * 1000)).ok?
   l = (o.get "logical")?
   Some (((l.get "width")?).as_i64?, ((l.get "height")?).as_i64?)

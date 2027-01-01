@@ -16,15 +16,15 @@ import hearth_common.apps
 import hearth_common.desktop
 import hearth_common.calc
 import arbiter
-from arbiter import make_room_for
-from arbiter import note_user
-from arbiter import ARB
-from mcp import COMPUTER
-from mcp import TURBINE
-from lib import re
+pub from arbiter import make_room_for
+pub from arbiter import note_user
+pub from arbiter import ARB
+pub from mcp import COMPUTER
+pub from mcp import TURBINE
+pub from lib import re
 import hearth_common.desktop.mpris as mpris
 
-def _ben_fmt_float val:f64 prec:i64 -> String
+pub def _ben_fmt_float val:f64 prec:i64 -> String
   mut neg = false
   mut v = val
   if v < 0.0
@@ -49,7 +49,7 @@ def _ben_fmt_float val:f64 prec:i64 -> String
   while fs.length < prec
     fs = "0$fs"
   "$sgn$w_out.$fs"
-def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+pub def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
   if val == 0
     mut z = "0"
@@ -67,21 +67,21 @@ def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   while out.length < width
     out = "0$out"
   out
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -100,37 +100,37 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+pub def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
   mut out: Array[String] = []
   mut i: i64 = 0
   while i < xs.length and i < k
     out.push xs[i]
     i += 1
   out
-def tool name:String desc:String props:json.Json required:Array[String] -> json.Json
+pub def tool name:String desc:String props:json.Json required:Array[String] -> json.Json
   Dict { "type": "function", "function": Dict { "name": name, "description": desc, "parameters": Dict { "type": "object", "properties": if (props.is_null) == true then (Dict {}) else props, "required": required } } }
 
-def s desc:String -> json.Json
+pub def s desc:String -> json.Json
   Dict { "type": "string", "description": desc }
 
-def make_tools -> Array[json.Json]
+pub def make_tools -> Array[json.Json]
   st = Dict { "type": "string" }
   [tool "search_files" "Search the user's files and folders (names and contents). Dates are YYYY-MM-DD." (Dict { "query": s "words to look for, e.g. 'taxes'", "kind": s "optional: pdf, image, folder, document, music, video, spreadsheet, presentation", "modified_after": s "optional YYYY-MM-DD", "modified_before": s "optional YYYY-MM-DD" }) ["query"], tool "open_file" "Open a file or folder with its default app." (Dict { "path": st }) ["path"], tool "reveal_file" "Show a file in the file manager." (Dict { "path": st }) ["path"], tool "launch_app" "Open an application by name, e.g. 'Kog', 'Firefox', 'Terminal'." (Dict { "name": st }) ["name"], tool "set_volume" "Set the speaker volume in percent (0-150)." (Dict { "percent": Dict { "type": "number" } }) ["percent"], tool "change_volume" "Turn the volume up or down by percent points (negative for down)." (Dict { "delta": Dict { "type": "number" } }) ["delta"], tool "mute" "Mute or unmute the speakers." (Dict { "muted": Dict { "type": "boolean" } }) ["muted"], tool "media" "Play, pause or skip music and videos (Spotify, browsers, any MPRIS player). play resumes the player's last music and starts the player if it isn't running (no launch_app needed). For any music request call this first, with nothing before it; never click in a music app." (Dict { "action": Dict { "type": "string", "enum": ["play", "pause", "toggle", "next", "previous", "now_playing"] }, "player": s "optional, e.g. 'spotify'; default: the one playing or last used" }) ["action"], tool "desktop_action" "Run a desktop action." (Dict { "action": Dict { "type": "string", "enum": ["lock_screen", "sleep", "dark_mode_on", "dark_mode_off", "do_not_disturb_on", "do_not_disturb_off", "screenshot", "show_desktop", "show_all_windows", "next_wallpaper", "set_brightness", "open_settings"] }, "value": s "set_brightness: percent; open_settings: a pane such as wallpaper, displays, dock, sound" }) ["action"], tool "get_weather" "Current weather and today's forecast for the user's place." json.null_val [], tool "calculate" "Calculate or convert units/currency, e.g. '5 ft to m'." (Dict { "expression": st }) ["expression"], tool "web_search" "Open a web search in the browser." (Dict { "query": st }) ["query"], tool "open_url" "Open a web address in the browser." (Dict { "url": st }) ["url"]]
 pub static mut TOOLS: Array[json.Json] = make_tools
-const SHELL_TOOLS: Array[String] = ["launch_app", "desktop_action", "get_weather"]
-static mut HAND_OFF: json.Json = tool "hand_off" "Pass this request to the larger, smarter model. Call it right away (instead of answering) when the request needs reasoning, planning, writing, several steps in apps, or when you're not sure what to do." (Dict { "why": s "a few words on why" }) []
-const FAST_NOTE: String = "You are the quick assistant: answer simple requests yourself with the tools. For anything that needs reasoning, writing, several steps in apps, or that you're unsure about, call hand_off at once. "
-static mut RUN_COMMAND: json.Json = tool "run_command" "Run a shell command (bash) on the user's computer and get its output and exit code. The user is asked to allow each command first. Use it for what no other tool does." (Dict { "command": Dict { "type": "string" }, "why": s "one short sentence for the user saying what the command does" }) ["command"]
+pub const SHELL_TOOLS: Array[String] = ["launch_app", "desktop_action", "get_weather"]
+pub static mut HAND_OFF: json.Json = tool "hand_off" "Pass this request to the larger, smarter model. Call it right away (instead of answering) when the request needs reasoning, planning, writing, several steps in apps, or when you're not sure what to do." (Dict { "why": s "a few words on why" }) []
+pub const FAST_NOTE: String = "You are the quick assistant: answer simple requests yourself with the tools. For anything that needs reasoning, writing, several steps in apps, or that you're unsure about, call hand_off at once. "
+pub static mut RUN_COMMAND: json.Json = tool "run_command" "Run a shell command (bash) on the user's computer and get its output and exit code. The user is asked to allow each command first. Use it for what no other tool does." (Dict { "command": Dict { "type": "string" }, "why": s "one short sentence for the user saying what the command does" }) ["command"]
 ## server url -> whether its model takes images, as last answered
-static mut VISION: Mutex[Dict[String, bool]] = Mutex.new (Dict {})
+pub static mut VISION: Mutex[Dict[String, bool]] = Mutex.new (Dict {})
 ## Whether a llama.cpp-style server's model takes images (/props). The last
 ## answer stands in when the server can't say right now (still starting): it
 ## decides whether the screenshot tool is in the prompt, and a different tool
 ## list misses the saved prompt.
-def _remember_vision url:String vis:bool -> ()
+pub def _remember_vision url:String vis:bool -> ()
   VISION.with_lock (fn (m:Dict[String, bool]) = m.insert url vis)
   ()
-def model_vision p:Provider -> bool
+pub def model_vision p:Provider -> bool
   if p.url.is_empty
     return false
   match util.http "${p.url}/props" None 3.0 None
@@ -164,7 +164,7 @@ pub def run_command command:String timeout:f64 -> String
   formatted_2 = if (o.is_empty) == true then "(no output)" else o
   "Exit code ${r.code}.\n$formatted_2"
 
-def cut60 t:String -> String
+pub def cut60 t:String -> String
   c: Array[String] = _ben_utf8_chars t
   if c.length > 60
     formatted = c[:60].string.join ""
@@ -301,10 +301,10 @@ pub def user_message text:String ctx:json.Json -> json.Json
       ""
   Dict { "role": "user", "content": "[$when$place] $text" }
 
-def dry -> bool
+pub def dry -> bool
   (hearth_common.env "HEARTH_AI_DRYRUN").is_some
 
-def title s:String -> String
+pub def title s:String -> String
   mut out = ""
   mut start = true
   for c in _ben_utf8_chars s
@@ -407,25 +407,25 @@ pub def media action:String player:String -> String
 
 ## Commands Claude may run itself as the assistant (Bash prefixes): what
 ## hearth's own tools do, by hand. Everything else needs runCommands "allow".
-const CLAUDE_COMMANDS: Array[String] = ["playerctl", "wpctl", "qalc", "xdg-open", "gtk-launch", "hearth-search", "date", "busctl --user call org.freedesktop.FileManager1"]
-const CLAUDE_NOTE: String = "Tools: the Arbor-native computer-use tools (list_apps, list_windows, focused_window, launch_app, click_window, send_keys, type_text, resize_window, window_state, screenshot, diff_screenshots, set_thought, stress_test_app; or legacy get_app_state/click/press_key) read and work the user's apps. Call set_thought(task, thought) before actions so the live Skydive HUD shows what you're working on and thinking. With Bash you can run: playerctl (music and videos over MPRIS: playerctl -p spotify play, pause, next, metadata; use it for plain play/pause/skip), xdg-open 'spotify:search:<words>' (Spotify's search; then click a result), wpctl (volume: wpctl set-volume @DEFAULT_AUDIO_SINK@ 50%%), gtk-launch <desktop id> or xdg-open to open apps, files and URLs, hearth-search --once '{\"q\": \"words\"}' to find files, qalc to calculate. The user is waiting for a spoken answer, so don't waste steps, but when they ask you to find, browse, scroll or choose something in an app, do it in the app: scroll and click as a person would. "
+pub const CLAUDE_COMMANDS: Array[String] = ["playerctl", "wpctl", "qalc", "xdg-open", "gtk-launch", "hearth-search", "date", "busctl --user call org.freedesktop.FileManager1"]
+pub const CLAUDE_NOTE: String = "Tools: the Arbor-native computer-use tools (list_apps, list_windows, focused_window, launch_app, click_window, send_keys, type_text, resize_window, window_state, screenshot, diff_screenshots, set_thought, stress_test_app; or legacy get_app_state/click/press_key) read and work the user's apps. Call set_thought(task, thought) before actions so the live Skydive HUD shows what you're working on and thinking. With Bash you can run: playerctl (music and videos over MPRIS: playerctl -p spotify play, pause, next, metadata; use it for plain play/pause/skip), xdg-open 'spotify:search:<words>' (Spotify's search; then click a result), wpctl (volume: wpctl set-volume @DEFAULT_AUDIO_SINK@ 50%%), gtk-launch <desktop id> or xdg-open to open apps, files and URLs, hearth-search --once '{\"q\": \"words\"}' to find files, qalc to calculate. The user is waiting for a spoken answer, so don't waste steps, but when they ask you to find, browse, scroll or choose something in an app, do it in the app: scroll and click as a person would. "
 pub struct Setup
-  tools: Array[json.Json]
-  computer: bool
-  commands: bool
-  vision: bool
-  turbine: bool
-  system: json.Json
+  pub tools: Array[json.Json]
+  pub computer: bool
+  pub commands: bool
+  pub vision: bool
+  pub turbine: bool
+  pub system: json.Json
 
 ## What the fast model did before handing off.
 pub struct HandOff
-  why: String
-  done: Array[String]
+  pub why: String
+  pub done: Array[String]
 
 pub struct Assistant
-  pending: Mutex[Dict[(i64, i64), Channel[String]]]
-  cancelled: Mutex[Set[i64]]
-  warming: sync.AtomicBool
+  pub pending: Mutex[Dict[(i64, i64), Channel[String]]]
+  pub cancelled: Mutex[Set[i64]]
+  pub warming: sync.AtomicBool
 
 impl Assistant
   pub def default -> Assistant
@@ -433,14 +433,14 @@ impl Assistant
 
   pub def default_val -> Assistant = Assistant.default
 
-def reply rid:i64 text:String error:bool -> ()
+pub def reply rid:i64 text:String error:bool -> ()
   if (error and true)
     util.emit (Dict { "type": "reply", "id": rid, "done": true, "error": true, "text": text })
   else
     util.emit (Dict { "type": "reply", "id": rid, "done": true, "text": text })
 
 impl Assistant
-  def is_cancelled self rid:i64 -> bool
+  pub def is_cancelled self rid:i64 -> bool
     self.cancelled.with_lock (fn (guard) = guard.contains rid)
 
   pub def run_local_tool self name:String args:json.Json -> Result[String, String]
@@ -573,7 +573,7 @@ impl Assistant
   ## Claude Code as the assistant: one `claude -p` run with its own agent
   ## loop (much quicker than a CLI start per step), the computer-use MCP
   ## server and a few commands; its tool calls stream to the card as steps.
-  def run_claude self rid:i64 req:json.Json cfg:json.Json model:String p:Provider -> ()
+  pub def run_claude self rid:i64 req:json.Json cfg:json.Json model:String p:Provider -> ()
     ctx = req.g "context"
     computer = ((gs cfg "computerUse" "ask") != "off") and COMPUTER.available
     commands = (gs cfg "runCommands" "ask") == "allow"
@@ -688,7 +688,7 @@ impl Assistant
     else
       reply rid (if (answer.is_empty) == true then "Done." else answer) false
 
-  def wait_answer self rid:i64 call:i64 ev:json.Json timeout:f64 -> Option[String]
+  pub def wait_answer self rid:i64 call:i64 ev:json.Json timeout:f64 -> Option[String]
     chan = make_chan[String] 0
     (tx, rx) = (chan, chan)
     self.pending.with_lock (fn (guard) = guard.insert (rid, call) tx)
@@ -698,11 +698,11 @@ impl Assistant
     self.pending.with_lock (fn (guard_2) = (fn (_rk) = (fn (_rv) = (fn (_) = _rv) (guard_2.remove _rk)) (guard_2.get _rk)) (rid, call))
     got
 
-  def shell_tool self rid:i64 call:i64 name:String args:json.Json -> String
+  pub def shell_tool self rid:i64 call:i64 name:String args:json.Json -> String
     (self.wait_answer rid call (Dict { "type": "tool", "id": rid, "call": call, "name": name, "args": args }) 15.0) ?? "The desktop didn't answer."
 
   ## Ask the user (an Allow/Deny card in the shell). True when allowed.
-  def approve self rid:i64 call:i64 kind:String title:String detail:String -> bool
+  pub def approve self rid:i64 call:i64 kind:String title:String detail:String -> bool
     got = self.wait_answer rid call (Dict { "type": "approve", "id": rid, "call": call, "kind": kind, "title": title, "detail": detail }) 300.0
     util.emit (Dict { "type": "approved", "id": rid, "call": call })
     got == (Some "allow")
@@ -713,7 +713,7 @@ impl Assistant
 
   ## The tools and system prompt of a request. The same for every request
   ## with the same settings, so a server's prompt cache can reuse them.
-  def setup self cfg:json.Json p:Provider fast:bool -> Setup
+  pub def setup self cfg:json.Json p:Provider fast:bool -> Setup
     mut tools: Array[json.Json] = TOOLS
     mut (computer, commands, vision, turbine) = (false, false, false, false)
     if not p.is_cli
@@ -735,7 +735,7 @@ impl Assistant
       content = "$FAST_NOTE$content"
     Setup { tools: tools, computer: computer, commands: commands, vision: vision, turbine: turbine, system: Dict { "role": "system", "content": content } }
 
-  def feature cfg:json.Json req:json.Json -> json.Json
+  pub def feature cfg:json.Json req:json.Json -> json.Json
     f = cfg.g (if (req.has "feature") == true then (req.s "feature") else "assistant")
     if util.truthy f
       f
@@ -782,7 +782,7 @@ impl Assistant
 
   ## A model that just loaded: restore its saved assistant prompt, or read
   ## it once and save it for next time.
-  def prime self p:Provider model:String tools:Array[json.Json] system:json.Json cfg:json.Json -> Result[(), String]
+  pub def prime self p:Provider model:String tools:Array[json.Json] system:json.Json cfg:json.Json -> Result[(), String]
     if (prompt_slot p model tools system "restore")?
       return Ok ()
     (p.chat model [system, user_message "" json.null_val] tools (keep_minutes cfg) (reasoning cfg) (Some 1))?
@@ -818,7 +818,7 @@ impl Assistant
 
   ## The small model to try first (provider, model), or None: only while the assistant's own model isn't loaded (once it is,
   ## it's the quicker one).
-  def fast_route self cfg:json.Json pid:String model:String -> Option[(String, String)]
+  pub def fast_route self cfg:json.Json pid:String model:String -> Option[(String, String)]
     f = cfg.g "fastAssistant"
     if (not (f.t "enabled")) or (not (f.t "model"))
       return None
@@ -841,7 +841,7 @@ impl Assistant
 
   ## One model's tool loop. Replies itself and returns None, or (the small
   ## model) returns what it did to hand off.
-  def run self rid:i64 req:json.Json cfg:json.Json pid:String model:String p:Provider fast:bool -> Option[HandOff]
+  pub def run self rid:i64 req:json.Json cfg:json.Json pid:String model:String p:Provider fast:bool -> Option[HandOff]
     note_user (arbiter.key_of pid model) (if (fast) == true then "Quick assistant" else "Assistant")
     if (p.is_cli and (p.id == "claude")) and (not fast)
       self.run_claude rid req cfg model p
@@ -977,7 +977,7 @@ impl Assistant
         None
 
 
-def reasoning cfg:json.Json -> Option[String]
+pub def reasoning cfg:json.Json -> Option[String]
   r = gs cfg "assistantReasoning" "low"
   if r.is_empty
     None

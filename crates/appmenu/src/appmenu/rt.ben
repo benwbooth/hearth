@@ -5,8 +5,8 @@ import sync
 import util
 import zbus.blocking
 import zbus.message
-from zbus.message import Message
-from dbus import ZbusConn as Connection
+pub from zbus.message import Message
+pub from dbus import ZbusConn as Connection
 
 pub enum Ev
   Stdin(Option[String])
@@ -16,11 +16,11 @@ pub enum Ev
 
 @derive(Default)
 pub struct Rule
-  sender: Option[String]
-  path: Option[String]
-  iface: String
-  member: String
-  arg0: Option[String]
+  pub sender: Option[String]
+  pub path: Option[String]
+  pub iface: String
+  pub member: String
+  pub arg0: Option[String]
 
 impl Rule
   pub def default -> Rule
@@ -33,7 +33,7 @@ impl Rule
   pub def default_val -> Rule = Rule.default
   pub def new iface:String member:String -> Rule
     Rule { sender: None, path: None, iface: iface, member: member, arg0: None }
-  def text self -> String
+  pub def text self -> String
     mut s = "type='signal'"
     if self.sender.is_some
       s += ",sender='${self.sender.unwrap}'"
@@ -47,16 +47,16 @@ impl Rule
       s += ",arg0='${self.arg0.unwrap}'"
     s
 
-type Callback = fn (Message) -> ()
+pub type Callback = fn (Message) -> ()
 
-static mut RT_CONN: Mutex[Option[dbus.ZbusConn]] = Mutex.new None
-static mut RT_TX: Mutex[Option[Channel[Ev]]] = Mutex.new None
-static mut RT_NEXT: Mutex[u64] = Mutex.new 1
-static mut RT_TIMERS: Mutex[Array[(i64, u64, fn () -> ())]] = Mutex.new []
-static mut RT_SUBS: Mutex[Array[(u64, Rule, Callback)]] = Mutex.new []
-static mut QUIT_FLAG: Mutex[bool] = Mutex.new false
+pub static mut RT_CONN: Mutex[Option[dbus.ZbusConn]] = Mutex.new None
+pub static mut RT_TX: Mutex[Option[Channel[Ev]]] = Mutex.new None
+pub static mut RT_NEXT: Mutex[u64] = Mutex.new 1
+pub static mut RT_TIMERS: Mutex[Array[(i64, u64, fn () -> ())]] = Mutex.new []
+pub static mut RT_SUBS: Mutex[Array[(u64, Rule, Callback)]] = Mutex.new []
+pub static mut QUIT_FLAG: Mutex[bool] = Mutex.new false
 
-def next_id -> u64
+pub def next_id -> u64
   id = RT_NEXT.get
   RT_NEXT.set (id + 1)
   id
@@ -100,14 +100,14 @@ pub def later ms:u64 f:fn () -> () -> ()
   RT_TIMERS.raw_store ts
   RT_TIMERS.unlock
 
-pub def spawn[T] work:fn () -> T then:fn (T) -> () -> ()
+pub def spawn_then[T] work:fn () -> T then:fn (T) -> () -> ()
   _wk = fn ()
     v = work ()
     then v
     ()
   spawn _wk
 
-def raw_call conn:dbus.ZbusConn dest:String path:String iface:String method:String body_val:Any -> Result[Message, String]
+pub def raw_call conn:dbus.ZbusConn dest:String path:String iface:String method:String body_val:Any -> Result[Message, String]
   r = conn.call_method (Some dest) path (Some iface) method body_val
   match r
     Ok(rep) ->
@@ -189,7 +189,7 @@ pub def unsubscribe id:u64 -> ()
 pub def guarded f:fn () -> () -> ()
   f ()
 
-def dispatch_signal m:Message -> ()
+pub def dispatch_signal m:Message -> ()
   h = m.r_header
   mut arg0_opt: Option[String] = None
   if not m.body.items.is_empty

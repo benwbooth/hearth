@@ -4,10 +4,10 @@ import json
 import pty
 import dbus
 import zvariant
-from zvariant import Dict
-from zvariant import Array
+pub from zvariant import Dict
+pub from zvariant import Array
 
-def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+pub def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
   if s.is_empty
     return Err "empty"
   mut acc: i64 = 0
@@ -27,18 +27,18 @@ def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
     i += 1
   Ok acc
 
-def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+pub def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u8 r.unwrap)
 
-def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+pub def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u32 r.unwrap)
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -96,7 +96,7 @@ impl Ty
         "m${t.string}"
 
   ## Parses one complete type from the front of `s`.
-  def parse_one s:Array[u8] inout i:i64 -> Option[Ty]
+  pub def parse_one s:Array[u8] inout i:i64 -> Option[Ty]
     c = ((s.get i)?) as String
     i += 1
     match_val = match c
@@ -212,7 +212,7 @@ impl GV
         Some (GV.A (Ty.Entry kty vty) elems)
       _ -> None
 
-  def get_ty self -> Ty
+  pub def get_ty self -> Ty
     match self
       GV.B(_) -> Ty.Basic "b"
       GV.Y(_) -> Ty.Basic "y"
@@ -367,12 +367,12 @@ impl GV
       None -> None
 
 
-def sig s:String -> Option[Signature]
+pub def sig s:String -> Option[Signature]
   (Signature.try_from s).ok
 
 ## The D-Bus signature a value of GVariant type `t` is sent as (maybes as
 ## their value's type).
-def dbus_ty t:Ty -> String
+pub def dbus_ty t:Ty -> String
   match t
     Ty.M(inner) ->
       dbus_ty inner
@@ -389,7 +389,7 @@ def dbus_ty t:Ty -> String
 
 ## What the text says before types are settled.
 @derive(Debug)
-enum Ast
+pub enum Ast
   Bool(bool)
   ## a number literal: its text, whether it looks like a float
   Num(String, bool)
@@ -404,13 +404,13 @@ enum Ast
   Nothing
   Just(Ast)
 
-struct P
-  s: Array[u8]
-  i: i64
+pub struct P
+  pub s: Array[u8]
+  pub i: i64
 
-const KEYWORDS: Array[(String, String)] = [("boolean", "b"), ("byte", "y"), ("int16", "n"), ("uint16", "q"), ("int32", "i"), ("uint32", "u"), ("int64", "x"), ("uint64", "t"), ("handle", "h"), ("double", "d"), ("string", "s"), ("objectpath", "o"), ("signature", "g")]
+pub const KEYWORDS: Array[(String, String)] = [("boolean", "b"), ("byte", "y"), ("int16", "n"), ("uint16", "q"), ("int32", "i"), ("uint32", "u"), ("int64", "x"), ("uint64", "t"), ("handle", "h"), ("double", "d"), ("string", "s"), ("objectpath", "o"), ("signature", "g")]
 impl P
-  def ws inout self -> ()
+  pub def ws inout self -> ()
     while true
       mut cond = (self.i < self.s.length)
       if cond
@@ -420,18 +420,18 @@ impl P
         break
       self.i += 1
 
-  def peek inout self -> Option[u8]
+  pub def peek inout self -> Option[u8]
     self.ws
     self.s.get self.i
 
-  def eat inout self c:u8 -> bool
+  pub def eat inout self c:u8 -> bool
     if self.peek == (Some c)
       self.i += 1
       true
     else
       false
 
-  def word inout self -> String
+  pub def word inout self -> String
     self.ws
     st = self.i
     while true
@@ -444,7 +444,7 @@ impl P
       self.i += 1
     (Ok self.s[st:self.i]) ?? ""
 
-  def value inout self -> Option[Ast]
+  pub def value inout self -> Option[Ast]
     c = self.peek?
     scrutinee = c
     mut matched = false
@@ -578,7 +578,7 @@ impl P
       match_result = Some (None)
     match_result.unwrap
 
-  def number inout self -> Option[Ast]
+  pub def number inout self -> Option[Ast]
     self.ws
     st = self.i
     while true
@@ -598,10 +598,10 @@ impl P
     float = (not hex) and (((body.contains [".", "e", "E"]) or (body == "inf")) or (body == "nan"))
     Some (Ast.Num t float)
 
-  def string_bytes inout self -> Option[Array[u8]]
+  pub def string_bytes inout self -> Option[Array[u8]]
     Some (self.string?).into_bytes
 
-  def string inout self -> Option[String]
+  pub def string inout self -> Option[String]
     q = self.s[self.i]
     self.i += 1
     mut out = ""
@@ -669,7 +669,7 @@ impl P
 
 ## A type pattern while inferring: number literals fit any number type.
 @derive(Debug, Eq)
-enum Pat
+pub enum Pat
   Any
   Int
   Float
@@ -680,7 +680,7 @@ enum Pat
   Entry(Pat, Pat)
   M(Pat)
 
-def pat_of_ty t:Ty -> Pat
+pub def pat_of_ty t:Ty -> Pat
   match t
     Ty.A(x) ->
       Pat.A (pat_of_ty x)
@@ -694,10 +694,10 @@ def pat_of_ty t:Ty -> Pat
       other = t
       Pat.T other
 
-def is_int c:String -> bool
+pub def is_int c:String -> bool
   (c == "y") or (c == "n") or (c == "q") or (c == "i") or (c == "u") or (c == "x") or (c == "t") or (c == "h")
 
-def unify a:Pat b:Pat -> Option[Pat]
+pub def unify a:Pat b:Pat -> Option[Pat]
   match_val = match (a, b)
     (Pat.Any, mut x) -> x
     (mut x, Pat.Any) -> x
@@ -725,7 +725,7 @@ def unify a:Pat b:Pat -> Option[Pat]
     _ -> return None
   Some match_val
 
-def infer a:Ast -> Option[Pat]
+pub def infer a:Ast -> Option[Pat]
   match_val = match a
     Ast.Bool(_) -> Pat.T (Ty.Basic "b")
     Ast.Num(_, f) -> if (f) == true then Pat.Float else Pat.Int
@@ -753,7 +753,7 @@ def infer a:Ast -> Option[Pat]
   Some match_val
 
 ## The concrete type a fully inferred pattern defaults to.
-def settle p:Pat -> Option[Ty]
+pub def settle p:Pat -> Option[Ty]
   match_val = match p
     Pat.Any -> return None
     Pat.Int -> Ty.Basic "i"
@@ -766,7 +766,7 @@ def settle p:Pat -> Option[Ty]
     Pat.M(x) -> Ty.M ((settle x)?)
   Some match_val
 
-def parse_int t:String -> Option[i64]
+pub def parse_int t:String -> Option[i64]
   match_val = match t.bytes.first
     Some(45) -> (true, t[1:])
     Some(43) -> (false, t[1:])
@@ -788,7 +788,7 @@ def parse_int t:String -> Option[i64]
       (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok?
   Some (if (neg) == true then (-n) else n)
 
-def build a:Ast t:Ty -> Option[GV]
+pub def build a:Ast t:Ty -> Option[GV]
   match_val = match (a, t)
     (Ast.Typed(_, inner), mut t) -> (build inner t)?
     (Ast.Bool(b), Ty.Basic("b")) -> GV.B b
@@ -831,7 +831,7 @@ def build a:Ast t:Ty -> Option[GV]
     _ -> return None
   Some match_val
 
-def parse_ast a:Ast -> Option[GV]
+pub def parse_ast a:Ast -> Option[GV]
   t = (settle ((infer a)?))?
   build a t
 

@@ -28,10 +28,10 @@ import ui_core
 import ui_items
 import ui_js
 
-static mut PASS_N: i64 = 0
-static mut FAIL_N: i64 = 0
+pub static mut PASS_N: i64 = 0
+pub static mut FAIL_N: i64 = 0
 
-def check name:String ok:bool detail:String -> ()
+pub def check name:String ok:bool detail:String -> ()
   if ok
     PASS_N += 1
     print "  PASS: $name ($detail)"
@@ -39,7 +39,7 @@ def check name:String ok:bool detail:String -> ()
     FAIL_N += 1
     print "  FAIL: $name ($detail)"
 
-def _set_env k:String v:String -> ()
+pub def _set_env k:String v:String -> ()
   unsafe
     h = ffi.dlopen ""
     f = ffi.dlsym h "setenv"
@@ -50,7 +50,7 @@ def _set_env k:String v:String -> ()
       ffi.free cv
       ffi.free ck
 
-def _pump_until pred:fn () -> bool timeout_ms:i64 -> bool
+pub def _pump_until pred:fn () -> bool timeout_ms:i64 -> bool
   mut elapsed: i64 = 0
   while elapsed < timeout_ms
     _ = bridge.pump
@@ -63,7 +63,7 @@ def _pump_until pred:fn () -> bool timeout_ms:i64 -> bool
 
 ## ── 1. Qt.md5 & Qt.formatDate ───────────────────────────────────────────────
 
-def test_qt_md5_and_dates -> ()
+pub def test_qt_md5_and_dates -> ()
   print "[1/7] Qt.md5 & Qt.formatDate"
   qt = ui_js.global "Qt"
   m0 = ui_js.to_str (ui_js.call_method qt "md5" [(ui_js.str "")])
@@ -83,23 +83,23 @@ def test_qt_md5_and_dates -> ()
 
 ## ── 2. IpcHandler Server + Client Roundtrip ─────────────────────────────────
 
-static mut IPC_LAST_ARG: String = ""
-static mut IPC_LAST_BOOL: bool = false
+pub static mut IPC_LAST_ARG: String = ""
+pub static mut IPC_LAST_BOOL: bool = false
 
-def _ipc_echo c:ui_js.Call -> ui_js.Val
+pub def _ipc_echo c:ui_js.Call -> ui_js.Val
   IPC_LAST_ARG = ui_js.to_str (ui_js.arg c.args 0)
   ui_js.str "echo:$IPC_LAST_ARG"
 
-def _ipc_set_flag c:ui_js.Call -> ui_js.Val
+pub def _ipc_set_flag c:ui_js.Call -> ui_js.Val
   IPC_LAST_BOOL = ui_js.truthy (ui_js.arg c.args 0)
   ui_js.bool IPC_LAST_BOOL
 
-def _ipc_add c:ui_js.Call -> ui_js.Val
+pub def _ipc_add c:ui_js.Call -> ui_js.Val
   a = ui_js.to_num (ui_js.arg c.args 0)
   b = ui_js.to_num (ui_js.arg c.args 1)
   ui_js.num (a + b)
 
-def test_ipc_server_and_client -> ()
+pub def test_ipc_server_and_client -> ()
   print "[2/7] IpcHandler server + client"
   sock = "/tmp/hearth-ipc-test-${process.id}.sock"
   _set_env "HEARTH_IPC_SOCKET" sock
@@ -152,18 +152,18 @@ def test_ipc_server_and_client -> ()
 
 ## ── 3. FileView.watchChanges (inotify atomic rename) ────────────────────────
 
-static mut FV_CHANGED_N: i64 = 0
-static mut FV_LOADED_N: i64 = 0
+pub static mut FV_CHANGED_N: i64 = 0
+pub static mut FV_LOADED_N: i64 = 0
 
-def _fv_on_changed _a:Array[ui_js.Val] -> ui_js.Val
+pub def _fv_on_changed _a:Array[ui_js.Val] -> ui_js.Val
   FV_CHANGED_N += 1
   ui_js.Val.Undef
 
-def _fv_on_loaded _a:Array[ui_js.Val] -> ui_js.Val
+pub def _fv_on_loaded _a:Array[ui_js.Val] -> ui_js.Val
   FV_LOADED_N += 1
   ui_js.Val.Undef
 
-def test_fileview_watch_changes -> ()
+pub def test_fileview_watch_changes -> ()
   print "[3/7] FileView.watchChanges (inotify atomic write)"
   FV_CHANGED_N = 0
   FV_LOADED_N = 0
@@ -193,17 +193,17 @@ def test_fileview_watch_changes -> ()
 
 ## ── 4. DayOfWeekRow & MonthGrid ─────────────────────────────────────────────
 
-def _dow_comp_build req:ui_core.BuildReq -> i64
+pub def _dow_comp_build req:ui_core.BuildReq -> i64
   o = ui_core.create "Item" req.ctx req.parent
   _ = ui_core.declare o "shortName" "string" (ui_js.str "")
   o
 
-def _mg_comp_build req:ui_core.BuildReq -> i64
+pub def _mg_comp_build req:ui_core.BuildReq -> i64
   o = ui_core.create "Item" req.ctx req.parent
   _ = ui_core.declare o "model" "var" ui_js.Val.Null
   o
 
-def test_calendar_grid -> ()
+pub def test_calendar_grid -> ()
   print "[4/7] DayOfWeekRow & MonthGrid"
   qt = ui_js.global "Qt"
   loc = ui_js.call_method qt "locale" [(ui_js.str "en_GB")]
@@ -242,13 +242,13 @@ def test_calendar_grid -> ()
 
 ## ── 5. Process stdinEnabled=false (/dev/null EOF) ───────────────────────────
 
-static mut P_EOF_EXITED: bool = false
+pub static mut P_EOF_EXITED: bool = false
 
-def _p_eof_exit _a:Array[ui_js.Val] -> ui_js.Val
+pub def _p_eof_exit _a:Array[ui_js.Val] -> ui_js.Val
   P_EOF_EXITED = true
   ui_js.Val.Undef
 
-def test_process_stdin_disabled -> ()
+pub def test_process_stdin_disabled -> ()
   print "[5/7] Process stdinEnabled=false"
   P_EOF_EXITED = false
   pr = ui_core.create "Process" ui_core.root_ctx -1
@@ -261,7 +261,7 @@ def test_process_stdin_disabled -> ()
 
 ## ── 6. crash_reporter JSON parse & diagnosis ────────────────────────────────
 
-def test_crash_reporter -> ()
+pub def test_crash_reporter -> ()
   print "[6/7] crash_reporter parse + heuristic diagnosis"
   cpath = "/tmp/hearth-crash-test-${process.id}.json"
   sample = "{\"app\":\"hearth-test\",\"exe\":\"/usr/bin/hearth-test\",\"timestamp\":\"2026-12-31T12:00:00Z\",\"signal\":\"SIGSEGV\",\"message\":\"null pointer dereference\",\"frames\":[\"#0 my_func (foo.ben:42)\",\"#1 main\"]}"
@@ -276,7 +276,7 @@ def test_crash_reporter -> ()
 
 ## ── 7. Summary ──────────────────────────────────────────────────────────────
 
-def main -> ()
+pub def main -> ()
   ui_controls_basic.init
   bridge.register_hearth 1440.0 900.0 false
   test_qt_md5_and_dates

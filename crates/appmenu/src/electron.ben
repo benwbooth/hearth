@@ -7,27 +7,27 @@ import regex.bytes
 import libc
 import util
 import fancy_regex
-from regex import Regex
-from fs import SeekFrom
-from fancy_regex import Regex
+pub from regex import Regex
+pub from fs import SeekFrom
+pub from fancy_regex import Regex
 
-type BRegex = regex.bytes.Regex
+pub type BRegex = regex.bytes.Regex
 
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -46,7 +46,7 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-def flat d:json.Json prefix:String inout out:Dict[String, String] -> ()
+pub def flat d:json.Json prefix:String inout out:Dict[String, String] -> ()
   let json.Json.Object(mut m) = d else
     return ()
   for (mut k, mut v) in m
@@ -62,7 +62,7 @@ def flat d:json.Json prefix:String inout out:Dict[String, String] -> ()
         flat v key out
 
 
-def e x:Entry -> json.Json
+pub def e x:Entry -> json.Json
   match x
     Entry.Separator ->
       json.empty_obj "separator"
@@ -82,10 +82,10 @@ pub enum Entry
 ## One top-level menu: {"title", "items"}.
 @derive(Debug, Eq)
 pub struct Menu
-  title: String
-  items: Array[Entry]
+  pub title: String
+  pub items: Array[Entry]
 
-def role_keys r:String -> Option[(String, String)]
+pub def role_keys r:String -> Option[(String, String)]
   match_val = match r
     "undo" -> ("Undo", "Ctrl+Z")
     "redo" -> ("Redo", "Ctrl+Shift+Z")
@@ -108,7 +108,7 @@ def role_keys r:String -> Option[(String, String)]
     _ -> return None
   Some match_val
 
-def role_menu r:String -> Option[(String, Array[Option[String]])]
+pub def role_menu r:String -> Option[(String, Array[Option[String]])]
   EDIT: Array[Option[String]] = [Some "undo", Some "redo", None, Some "cut", Some "copy", Some "paste", Some "pasteandmatchstyle", Some "delete", Some "selectall"]
   VIEW: Array[Option[String]] = [Some "reload", Some "forcereload", Some "toggledevtools", None, Some "resetzoom", Some "zoomin", Some "zoomout", None, Some "togglefullscreen"]
   WINDOW: Array[Option[String]] = [Some "minimize", Some "close"]
@@ -121,7 +121,7 @@ def role_menu r:String -> Option[(String, Array[Option[String]])]
     _ -> return None
   Some match_val
 
-def role_entries roles:Array[Option[String]] -> Array[Entry]
+pub def role_entries roles:Array[Option[String]] -> Array[Entry]
   roles.map fn (r:Option[String])
     match r
       Some(r) ->
@@ -129,7 +129,7 @@ def role_entries roles:Array[Option[String]] -> Array[Entry]
         Entry.Item l k
       None -> Entry.Separator
 
-const MAX_JS: u64 = (30 * 1024) * 1024
+pub const MAX_JS: u64 = (30 * 1024) * 1024
 pub protocol Files
   def names self -> Array[String]
   def size self name:String -> u64
@@ -138,10 +138,10 @@ pub protocol Files
     self.names.any (fn (n) = n == name)
 
 pub struct AsarFiles
-  path: Path
-  base: u64
-  names: Array[String]
-  files: Dict[String, (u64, u64)]
+  pub path: Path
+  pub base: u64
+  pub names: Array[String]
+  pub files: Dict[String, (u64, u64)]
 
 impl AsarFiles
   pub def open path:Path -> Result[AsarFiles, String]
@@ -159,7 +159,7 @@ impl AsarFiles
     me.walk index ""
     Ok me
 
-  def walk inout self node:json.Json path:String -> ()
+  pub def walk inout self node:json.Json path:String -> ()
     let Some(mut files) = (node.get_opt "files").and_then (fn (_jv:json.Json) = _jv.as_object) else
       return ()
     entries = files
@@ -191,8 +191,8 @@ impl Files for AsarFiles
     Some (String.from_utf8_lossy buf)
 
 pub struct DirFiles
-  root: Path
-  names: Array[String]
+  pub root: Path
+  pub names: Array[String]
 
 impl DirFiles
   pub def open root:Path -> DirFiles
@@ -238,11 +238,11 @@ pub def open_app path:String -> Option[dyn Files]
     return Some (DirFiles.open p)
   None
 
-def dirname p:String -> String
+pub def dirname p:String -> String
   found_idx = str_rfind p "/"
   ((if found_idx >= 0 then Some found_idx else None).map (fn (i) = p[:i])) ?? ""
 
-def str_or a:Option[json.Json] b:Option[json.Json] -> Option[json.Json]
+pub def str_or a:Option[json.Json] b:Option[json.Json] -> Option[json.Json]
   if util.truthy a
     a
   else
@@ -280,7 +280,7 @@ pub def translations files:dyn Files -> Dict[String, String]
     flat data "" out
   out
 
-def skip_string t:Array[u8] i_in:i64 -> i64
+pub def skip_string t:Array[u8] i_in:i64 -> i64
   mut i = i_in
   q = t[i]
   i += 1
@@ -308,7 +308,7 @@ def skip_string t:Array[u8] i_in:i64 -> i64
     i += 1
   i
 
-def closer c:u8 -> Option[u8]
+pub def closer c:u8 -> Option[u8]
   match c
     123 ->
       Some 125
@@ -320,7 +320,7 @@ def closer c:u8 -> Option[u8]
       None
 
 ## Index after the bracket that closes t[i].
-def match_close t:Array[u8] i_in:i64 -> i64
+pub def match_close t:Array[u8] i_in:i64 -> i64
   mut i = i_in
   mut stack = [(closer t[i]) ?? 125]
   i += 1
@@ -338,7 +338,7 @@ def match_close t:Array[u8] i_in:i64 -> i64
     i += 1
   i
 
-def strip_bytes b:Array[u8] -> Array[u8]
+pub def strip_bytes b:Array[u8] -> Array[u8]
   mut s = 0
   while s < b.length
     c = b[s]
@@ -354,7 +354,7 @@ def strip_bytes b:Array[u8] -> Array[u8]
   b[s:e]
 
 ## Top-level `key: value` pairs of an object literal's source.
-def top_props obj:Array[u8] -> Dict[String, String]
+pub def top_props obj:Array[u8] -> Dict[String, String]
   KEY: BRegex = (BRegex.new "^\\s*(?:,\\s*)?([A-Za-z_\$][\\w\$]*|\"[^\"]*\"|'[^']*')\\s*:").unwrap
   mut props = Dict {}
   lhs_val = obj.length
@@ -404,7 +404,7 @@ def top_props obj:Array[u8] -> Dict[String, String]
   props
 
 ## Object literals directly in an array literal's source.
-def elements arr:Array[u8] -> Array[Array[u8]]
+pub def elements arr:Array[u8] -> Array[Array[u8]]
   mut out = []
   lhs_val = arr.length
   lhs_val_2 = 1
@@ -426,7 +426,7 @@ def elements arr:Array[u8] -> Array[Array[u8]]
   out
 
 ## A string literal's text (quotes off, escapes as written), or None.
-def literal v:String -> Option[String]
+pub def literal v:String -> Option[String]
   v_val = v.trim
   b = v_val.bytes
   if b.length < 2
@@ -445,7 +445,7 @@ def literal v:String -> Option[String]
     Some s
 
 ## A label expression: literal, translation call, or None.
-def label_of v:Option[String] tr:Dict[String, String] -> Option[String]
+pub def label_of v:Option[String] tr:Dict[String, String] -> Option[String]
   CALL: fancy_regex.Regex = (Regex.new "[\\w\$.]+\\(\\s*([\"'`])([^\"'`]+)\\1").unwrap
   TAGGED: regex.Regex = (Regex.new r"\.t\s*`([^`$]+)`").unwrap
   TERNARY: regex.Regex = (Regex.new "(?s)^.+\\?\\s*(.+?)\\s*:\\s*([\"'`][^\"'`]*[\"'`])\\s*\$").unwrap
@@ -466,10 +466,10 @@ def label_of v:Option[String] tr:Dict[String, String] -> Option[String]
     return literal m[2]
   None
 
-def is_word c:String -> bool
+pub def is_word c:String -> bool
   c.is_alphanumeric or (c == "_")
 
-def clean label:String -> String
+pub def clean label:String -> String
   chars: Array[String] = _ben_utf8_chars label
   mut s = ""
   for (mut i, mut c) in chars.enumerate
@@ -485,7 +485,7 @@ def clean label:String -> String
 pub def py_space c:String -> bool
   c.is_whitespace or ((c >= "\u{1c}") and (c <= "\u{1f}"))
 
-def keys_of accel:String -> String
+pub def keys_of accel:String -> String
   if accel.is_empty
     return ""
   call_res = (accel.split "+").map fn (p)
@@ -520,10 +520,10 @@ def keys_of accel:String -> String
     m
   call_res.join "+"
 
-def lit_prop props:Dict[String, String] k:String -> Option[String]
+pub def lit_prop props:Dict[String, String] k:String -> Option[String]
   literal (((props.get k).map (fn (_x) = _x)) ?? "")
 
-def item_of obj:Array[u8] tr:Dict[String, String] depth:u32 -> Option[Entry]
+pub def item_of obj:Array[u8] tr:Dict[String, String] depth:u32 -> Option[Entry]
   props = top_props obj
   if (lit_prop props "type") == (Some "separator")
     return Some Entry.Separator
@@ -552,7 +552,7 @@ def item_of obj:Array[u8] tr:Dict[String, String] depth:u32 -> Option[Entry]
     Some(mut l) if not keys.is_empty -> Some (Entry.Item (clean l) keys)
     _ -> None
 
-def tidy items:Array[Entry] -> Array[Entry]
+pub def tidy items:Array[Entry] -> Array[Entry]
   mut out: Array[Entry] = []
   mut seen: Dict[String, i64] = Dict {}
   for it in items
@@ -570,13 +570,13 @@ def tidy items:Array[Entry] -> Array[Entry]
     out.pop_opt
   out
 
-def score menus:Array[(String, Array[Entry])] -> i64
+pub def score menus:Array[(String, Array[Entry])] -> i64
   (menus.map (fn (m:(String, Array[Entry])) = m.1.length)).sum
 
-def is_script n:String -> bool
+pub def is_script n:String -> bool
   ((n.ends_with ".js") or (n.ends_with ".cjs")) or (n.ends_with ".mjs")
 
-static mut SUBMENU: BRegex = (BRegex.new r"submenu\s*:\s*\[").unwrap
+pub static mut SUBMENU: BRegex = (BRegex.new r"submenu\s*:\s*\[").unwrap
 ## The app's menus: [{"title", "items": [{"label", "keys"} | "separator"]}].
 pub def menus_for path:String -> Array[Menu]
   m = menus_in path
@@ -599,7 +599,7 @@ pub def menus_for path:String -> Array[Menu]
 ## Whether the app's own scripts set the app's menu (a window's own
 ## setMenu(null), Stretchly's break windows, or a tray menu from
 ## buildFromTemplate leaves the default in place).
-def uses_menu_api path:String -> bool
+pub def uses_menu_api path:String -> bool
   let Some(mut files) = open_app path else
     return true
   files.names.any fn (n)
@@ -611,14 +611,14 @@ def uses_menu_api path:String -> bool
 
 ## Electron's own menu for an app that sets none (its Linux default:
 ## lib/browser/default-menu.ts), with the items hearth can run.
-def default_menu -> Array[Menu]
+pub def default_menu -> Array[Menu]
   file: Array[Option[String]] = [Some "quit"]
   edit: Array[Option[String]] = [Some "undo", Some "redo", None, Some "cut", Some "copy", Some "paste", Some "delete", None, Some "selectall"]
   view: Array[Option[String]] = [Some "reload", Some "forcereload", Some "toggledevtools", None, Some "resetzoom", Some "zoomin", Some "zoomout", None, Some "togglefullscreen"]
   window: Array[Option[String]] = [Some "minimize", Some "close"]
   ([("File", file), ("Edit", edit), ("View", view), ("Window", window)].map (fn ((a, b)) = Menu { title: a, items: role_entries b }))
 
-def menus_in path:String -> Array[Menu]
+pub def menus_in path:String -> Array[Menu]
   let Some(mut files) = open_app path else
     return []
   tr = translations files
@@ -683,7 +683,7 @@ def menus_in path:String -> Array[Menu]
 ## Teams for Linux exports one): every labelled object with a submenu that
 ## isn't inside another, with at least one item hearth can run; at most
 ## eight.
-def loose files:dyn Files tr:Dict[String, String] -> Array[(String, Array[Entry])]
+pub def loose files:dyn Files tr:Dict[String, String] -> Array[(String, Array[Entry])]
   mut found = []
   for n in files.names
     if ((not (is_script n)) or (n.contains "node_modules")) or ((files.size n) > MAX_JS)

@@ -12,12 +12,12 @@ import hearth_common.passwd as passwd
 import hearth_common
 import hearth_common.py as py
 import serde_json
-from hearth_common import emit
-from hearth_common import env
-from hearth_common import json
-from hearth_common import Value
+pub from hearth_common import emit
+pub from hearth_common import env
+pub from hearth_common import json
+pub from hearth_common import Value
 
-def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+pub def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
   if val == 0
     mut z = "0"
@@ -35,38 +35,38 @@ def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   while out.length < width
     out = "0$out"
   out
-const ICON_DIR: String = "/var/lib/AccountsService/icons"
-const USER_IFACE: String = "org.freedesktop.Accounts.User"
-struct Ctx
-  user: String
-  home: Path
-  mock: Option[Path]
+pub const ICON_DIR: String = "/var/lib/AccountsService/icons"
+pub const USER_IFACE: String = "org.freedesktop.Accounts.User"
+pub struct Ctx
+  pub user: String
+  pub home: Path
+  pub mock: Option[Path]
 
 ## A refused change, in plain language.
-struct Refused
-  _0: String
+pub struct Refused
+  pub _0: String
 
-def Refused _0:String -> Refused
+pub def Refused _0:String -> Refused
   Refused { _0 }
 
-def gecos_name user:String -> String
+pub def gecos_name user:String -> String
   ((passwd.by_name user).map (fn (p) = (p.gecos.split ",").next ?? "")) ?? ""
 
-def first_readable paths:Array[Path] -> String
+pub def first_readable paths:Array[Path] -> String
   call_res = paths.find fn (p:Path)
     (((fs.metadata p).map (fn (m) = m.length > 0)) ?? false) and (hearth_common.access p libc.R_OK)
   (call_res.map (fn (p:Path) = p)) ?? ""
 
-enum Backend
+pub enum Backend
   Mock(dir: Path)
   Accounts(conn: Option[dbus.ZbusConn], path: Option[String], error: String)
 
 impl Backend
-  def mock dir:Path -> Backend
+  pub def mock dir:Path -> Backend
     fs.mkdir_p (dir.join "icons")
     Backend.Mock dir
 
-  def accounts ctx:Ctx -> Backend
+  pub def accounts ctx:Ctx -> Backend
     helper = fn () -> Result[(dbus.ZbusConn, String), String]
       conn = (bus.system_timeout (5 * 1000))?
       _pj = (dbus.call_method_json conn.bus_type "org.freedesktop.Accounts" "/org/freedesktop/Accounts" "org.freedesktop.Accounts" "FindUserByName" [json.from_str ctx.user] 5000)?
@@ -77,14 +77,14 @@ impl Backend
       Err(e) -> Backend.Accounts None None (explain e)
       _ -> panic "non-exhaustive match"
 
-  def face_dir self ctx:Ctx -> Path
+  pub def face_dir self ctx:Ctx -> Path
     match self
       Backend.Mock(dir) ->
         dir
       Backend.Accounts(_, _, _) ->
         ctx.home
 
-  def mock_state dir:Path ctx:Ctx -> Map[String, json.Json]
+  pub def mock_state dir:Path ctx:Ctx -> Map[String, json.Json]
     match fs.read_text (dir.join "account.json")
       Ok(s) ->
         match json.try_parse s
@@ -96,11 +96,11 @@ impl Backend
       Err(_) -> ()
     Dict { "realName": gecos_name ctx.user, "icon": "" }
 
-  def mock_save dir:Path st:Map[String, json.Json] -> Result[(), Refused]
+  pub def mock_save dir:Path st:Map[String, json.Json] -> Result[(), Refused]
     (fs.write_text (dir.join "account.json") (py_json (json.empty_obj st))).map_err (fn (e) = Refused e)
 
   ## (realName, icon); values the mock file holds are passed on as they are.
-  def info self ctx:Ctx -> (json.Json, json.Json)
+  pub def info self ctx:Ctx -> (json.Json, json.Json)
     match self
       Backend.Mock(dir) ->
         st_val = Backend.mock_state dir ctx
@@ -127,14 +127,14 @@ impl Backend
         (gecos_name ctx.user, first_readable paths)
       _ -> panic "non-exhaustive match"
 
-  def mock_fail -> Result[(), Refused]
+  pub def mock_fail -> Result[(), Refused]
     match env "HEARTH_USER_MOCK_FAIL"
       Some(r) ->
         Err (Refused r)
       None ->
         Ok ()
 
-  def call self method:String arg:String -> Result[(), Refused]
+  pub def call self method:String arg:String -> Result[(), Refused]
     let Backend.Accounts(mut conn, mut path, mut error) = self else
       panic "unreachable"
     let (Some(_), Some(mut path)) = (conn, path) else
@@ -146,7 +146,7 @@ impl Backend
     r = helper
     r.map_err (fn (e) = Refused (explain e))
 
-  def set_icon self ctx:Ctx src:Path -> Result[(), Refused]
+  pub def set_icon self ctx:Ctx src:Path -> Result[(), Refused]
     match self
       Backend.Mock(dir) ->
         Backend.mock_fail?
@@ -158,7 +158,7 @@ impl Backend
       _ ->
         self.call "SetIconFile" src
 
-  def set_name self ctx:Ctx name:String -> Result[(), Refused]
+  pub def set_name self ctx:Ctx name:String -> Result[(), Refused]
     match self
       Backend.Mock(dir) ->
         Backend.mock_fail?
@@ -170,10 +170,10 @@ impl Backend
 
 
 ## json.dump's spacing (the mock file is written the way the Python helper did).
-def py_json v:json.Json -> String
+pub def py_json v:json.Json -> String
   py.dumps v
 ## A D-Bus failure in plain language.
-def explain e:String -> String
+pub def explain e:String -> String
   mut name = ""
   mut msg = e
   if e.contains ": "
@@ -189,7 +189,7 @@ def explain e:String -> String
   "The accounts service refused: ${if (msg.is_empty) == true then name else msg}"
 
 ## io::Error's strerror text, without Rust's " (os error N)".
-def strerror e:String -> String
+pub def strerror e:String -> String
   s = e
   found_idx = str_rfind s " (os error "
   match if found_idx >= 0 then Some found_idx else None
@@ -199,7 +199,7 @@ def strerror e:String -> String
       s
 
 ## ~/.face (and an existing ~/.face.icon) for apps that read those.
-def write_face ctx:Ctx src:Path face_dir:Path -> Result[Path, String]
+pub def write_face ctx:Ctx src:Path face_dir:Path -> Result[Path, String]
   is_home = face_dir == ctx.home
   face = face_dir.join (if (is_home) == true then ".face" else "face")
   tmp = (tempfile_in face_dir)?
@@ -221,7 +221,7 @@ def write_face ctx:Ctx src:Path face_dir:Path -> Result[Path, String]
   Ok face
 
 ## A new empty file `.face.XXXXXXXX` in `dir` (like mkstemp).
-def tempfile_in dir:Path -> Result[Path, String]
+pub def tempfile_in dir:Path -> Result[Path, String]
   for _ in 0..100
     mut b = [0; 4]
     if let Ok(mut f) = fs.File.open "/dev/urandom"
@@ -235,7 +235,7 @@ def tempfile_in dir:Path -> Result[Path, String]
   Err "AlreadyExists"
 
 ## Python's os.path.abspath: absolute and normalised, symlinks kept.
-def abspath p:String -> Path
+pub def abspath p:String -> Path
   p_val = Path p
   full = do
     if p_val.is_absolute
@@ -257,7 +257,7 @@ def abspath p:String -> Path
     out = "/$out"
   Path out
 
-def r_fail msg:String -> Result[i32, String]
+pub def r_fail msg:String -> Result[i32, String]
   emit (Dict { "ok": false, "error": msg })
   Ok 1
 

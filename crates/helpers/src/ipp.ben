@@ -5,9 +5,9 @@ import ureq
 import net
 import hearth_common.passwd
 import hearth_common
-from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
+pub from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
 
-def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+pub def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
   if val == 0
     mut z = "0"
@@ -25,7 +25,7 @@ def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   while out.length < width
     out = "0$out"
   out
-def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+pub def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
   if s.is_empty
     return Err "empty"
   mut acc: i64 = 0
@@ -45,21 +45,21 @@ def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
     i += 1
   Ok acc
 
-def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+pub def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u8 r.unwrap)
 
-def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+pub def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u32 r.unwrap)
-const OPERATION: u8 = 0x01
-const JOB: u8 = 0x02
-const END: u8 = 0x03
-const PRINTER: u8 = 0x04
+pub const OPERATION: u8 = 0x01
+pub const JOB: u8 = 0x02
+pub const END: u8 = 0x03
+pub const PRINTER: u8 = 0x04
 pub const INTEGER: u8 = 0x21
 pub const BOOLEAN: u8 = 0x22
 pub const ENUM: u8 = 0x23
@@ -108,9 +108,9 @@ pub def text g:Group name:String -> String
 ## A request being built: operation attributes first (charset, language
 ## and the user filled in), then any other groups.
 pub struct Request
-  op: u16
-  buf: Array[u8]
-  group: u8
+  pub op: u16
+  pub buf: Array[u8]
+  pub group: u8
 
 impl Request
   pub def new op:u16 -> Request
@@ -132,7 +132,7 @@ impl Request
   pub def job_group inout self -> Request
     self.group JOB
 
-  def raw inout self tag:u8 name:String value:Array[u8] -> Request
+  pub def raw inout self tag:u8 name:String value:Array[u8] -> Request
     self.buf.push tag
     self.buf.extend (trunc_u16 name.length).to_be_bytes
     self.buf.extend name.bytes
@@ -160,7 +160,7 @@ impl Request
     self.group OPERATION
     self.add NAME "requesting-user-name" u
 
-  def bytes self -> Array[u8]
+  pub def bytes self -> Array[u8]
     mut b = [2, 0]
     b.extend self.op.to_be_bytes
     b.extend 1.to_be_bytes
@@ -173,9 +173,9 @@ impl Request
 ## follows the attributes (CUPS-Get-PPD's file).
 @derive(Debug, Default)
 pub struct Response
-  status: u16
-  groups: Array[(u8, Group)]
-  data: Array[u8]
+  pub status: u16
+  pub groups: Array[(u8, Group)]
+  pub data: Array[u8]
 
 impl Response
   pub def default -> Response
@@ -312,7 +312,7 @@ pub def parse b:Array[u8] -> (Response, bool)
 
 ## Where cupsd listens: CUPS_SERVER, else ServerName in client.conf, else
 ## its socket.
-def server -> String
+pub def server -> String
   if let Some(s) = hearth_common.env "CUPS_SERVER"
     return s
   for f in [hearth_common.home.join ".cups/client.conf", "/etc/cups/client.conf"]
@@ -324,15 +324,15 @@ def server -> String
           return v.trim
   "/run/cups/cups.sock"
 
-struct IppConn
-  fd: i64
+pub struct IppConn
+  pub fd: i64
 
 impl IppConn
-  def write_all self data:Array[u8] -> Result[(), String]
+  pub def write_all self data:Array[u8] -> Result[(), String]
     mut f = fs.File.from_raw_fd self.fd
     f.write_all data
 
-  def read_line self inout out:String -> Result[i64, String]
+  pub def read_line self inout out:String -> Result[i64, String]
     mut total: i64 = 0
     mut buf = [0; 1]
     while true
@@ -346,7 +346,7 @@ impl IppConn
         break
     Ok total
 
-  def read_exact self inout buf:Array[u8] -> Result[(), String]
+  pub def read_exact self inout buf:Array[u8] -> Result[(), String]
     mut got: i64 = 0
     while got < buf.length
       chunk = libc.read_bytes self.fd (buf.length - got)
@@ -359,7 +359,7 @@ impl IppConn
       got += chunk.length
     Ok ()
 
-  def read_to_end self inout buf:Array[u8] -> Result[i64, String]
+  pub def read_to_end self inout buf:Array[u8] -> Result[i64, String]
     mut total: i64 = 0
     while true
       chunk = libc.read_bytes self.fd 4096
@@ -370,7 +370,7 @@ impl IppConn
       total += chunk.length
     Ok total
 
-def connect timeout:i64 -> Result[IppConn, String]
+pub def connect timeout:i64 -> Result[IppConn, String]
   s = server
   unreachable = fn (e:String) = "CUPS isn't running ($s: $e)"
   if s.starts_with "/"
@@ -394,7 +394,7 @@ pub def cups_stream path:String req:Request doc:Array[u8] timeout:i64 progress_i
       cups_once path req doc timeout (Some "PeerCred $user") progress
     mut r -> r
 
-def cups_once path:String req:Request doc:Array[u8] timeout:i64 auth:Option[String] inout progress:fn (Response) -> () -> Result[Response, String]
+pub def cups_once path:String req:Request doc:Array[u8] timeout:i64 auth:Option[String] inout progress:fn (Response) -> () -> Result[Response, String]
   mut c = (connect timeout)?
   body = req.bytes
   auth_val = (auth.map (fn (a:String) = "Authorization: $a\r\n")) ?? ""
@@ -491,7 +491,7 @@ pub def printer uri:String req:Request timeout:i64 -> Result[Response, String]
   Ok (parse b).0
 
 ## host[:port]/path with IPP's default port 631 filled in.
-def with_port rest:String -> String
+pub def with_port rest:String -> String
   split_src = rest
   delim = "/"
   split_idx = str_index_of split_src delim

@@ -54,10 +54,10 @@ import hearth_ai
 import hearth_appmenu.appmenu
 import hearth_appmenu.atspi_menu
 
-const W: f64 = 1440.0
-const H: f64 = 900.0
+pub const W: f64 = 1440.0
+pub const H: f64 = 900.0
 
-def has_arg args:Array[String] name:String -> bool
+pub def has_arg args:Array[String] name:String -> bool
   mut i = 0
   while i < args.length
     if args[i] == name
@@ -65,7 +65,7 @@ def has_arg args:Array[String] name:String -> bool
     i += 1
   false
 
-def get_arg_val args:Array[String] name:String -> String
+pub def get_arg_val args:Array[String] name:String -> String
   mut i = 0
   while i + 1 < args.length
     if args[i] == name
@@ -73,15 +73,15 @@ def get_arg_val args:Array[String] name:String -> String
     i += 1
   ""
 
-def _sext32 v:i64 -> i64
+pub def _sext32 v:i64 -> i64
   u = v & 4294967295
   if u >= 2147483648
     return u - 4294967296
   u
 
-static mut G_LOCK_FD: i64 = -1
+pub static mut G_LOCK_FD: i64 = -1
 
-def _acquire_instance_lock -> i32
+pub def _acquire_instance_lock -> i32
   rdir = sys_io.ipc_runtime_dir
   _ = fs.mkdir_p rdir
   key = sys_io.ipc_sanitize sys_io.ipc_display_key
@@ -129,7 +129,7 @@ def _acquire_instance_lock -> i32
   _ = fs.write_text pidf "${process.id}\n"
   -1
 
-def helper_names -> Array[String]
+pub def helper_names -> Array[String]
   [
     "hearth-accounts",
     "hearth-ai",
@@ -173,14 +173,14 @@ def helper_names -> Array[String]
     "hearth-benos"
   ]
 
-def print_helpers_list -> ()
+pub def print_helpers_list -> ()
   for nm in helper_names
     print nm
 
-def print_version -> ()
+pub def print_version -> ()
   print "hearth 0.1.0"
 
-def print_help -> ()
+pub def print_help -> ()
   print "hearth — desktop shell built with BenLang + BenUI"
   print "usage: hearth [--version] [--help] [--shell] [--greeter] [--bar] [--dock] [--with-dock] [--panel]"
   print "              [--settings] [--search] [--launchpad] [--lock] [--popup NAME] [--no-lock]"
@@ -191,14 +191,14 @@ def print_help -> ()
   print "components: bar, dock, desktop background, popup windows, lock screen, greeter"
   print "multicall helpers: hearth-helpers --list (hearth-accounts, hearth-sysinfo, hearth-ai, ...)"
 
-def helper_done name:String r:Result[i32, String] -> i32
+pub def helper_done name:String r:Result[i32, String] -> i32
   match r
     Ok(code) -> code
     Err(e) ->
       eprint "$name: $e"
       1
 
-def run_compiled_helper name:String args:Array[String] -> i32
+pub def run_compiled_helper name:String args:Array[String] -> i32
   if name == "hearth-open"
     return helper_done name (h_open.main args)
   if name == "hearth-indexer"
@@ -281,7 +281,7 @@ def run_compiled_helper name:String args:Array[String] -> i32
     return helper_done name (h_sysinfo.main args)
   -2
 
-def compiled_helper_argv0 argv0:String -> String
+pub def compiled_helper_argv0 argv0:String -> String
   name = fs.basename argv0
   if name == "open" or name == "xdg-open"
     return "hearth-open"
@@ -292,7 +292,7 @@ def compiled_helper_argv0 argv0:String -> String
 
 ## Both the installed hearth-helpers link and the shell subcommand accept
 ## NAME followed by helper arguments. Never fall through to shell startup.
-def run_helpers_cli args:Array[String] -> i32
+pub def run_helpers_cli args:Array[String] -> i32
   if args.is_empty or args[0] == "--list"
     print_helpers_list
     return if args.is_empty then 2 else 0
@@ -309,7 +309,7 @@ def run_helpers_cli args:Array[String] -> i32
     return 127
   code
 
-def run_shell_cli args:Array[String] -> i32
+pub def run_shell_cli args:Array[String] -> i32
   argv_all = env.args
   if not argv_all.is_empty
     a0 = argv_all[0]
@@ -342,7 +342,7 @@ def run_shell_cli args:Array[String] -> i32
     return run_helpers_cli args[1:]
   return -1
 
-def _find_child_by_type root_obj:i64 type_name:String -> i64
+pub def _find_child_by_type root_obj:i64 type_name:String -> i64
   if root_obj < 0 or not (ui_core.alive root_obj)
     return -1
   if ui_core.inherits root_obj type_name
@@ -358,7 +358,7 @@ def _find_child_by_type root_obj:i64 type_name:String -> i64
         return found
   -1
 
-def _trace_mem tag:String -> ()
+pub def _trace_mem tag:String -> ()
   if (env.get "HEARTH_MEM_TRACE" ?? "").is_empty
     return ()
   mut rss_kb = ""
@@ -378,14 +378,40 @@ def _trace_mem tag:String -> ()
       if tc[k] >= 250
         eprint "  TYPE[$tag] $k: ${tc[k]}"
 
-def _call_singleton_method name:String meth:String args:Array[ui_js.Val] -> bool
+pub def _singleton_obj name:String -> i64
+  if ui_core.SINGLETONS.contains name
+    sh = ui_core.SINGLETONS[name]
+    if sh >= 0 and ui_core.alive sh
+      return sh
   sv = ui_core.lookup ui_core.root_ctx -1 name
   if ui_js.is_ref sv
-    _ = ui_js.call_method sv meth args
+    sh2 = ui_js.raw_ref sv
+    if sh2 >= 0 and ui_core.alive sh2
+      return sh2
+  -1
+
+pub def _call_singleton_method name:String meth:String args:Array[ui_js.Val] -> bool
+  sh = _singleton_obj name
+  if sh >= 0
+    _ = ui_js.call_method (ui_js.ref sh) meth args
     return true
   false
 
-def _open_named_popup win:i64 raw_name:String -> ()
+pub def _set_singleton_prop name:String prop:String val:ui_js.Val -> bool
+  sh = _singleton_obj name
+  if sh >= 0
+    ui_core.set_value sh prop val
+    return true
+  false
+
+pub def _emit_singleton_signal name:String sig:String args:Array[ui_js.Val] -> bool
+  sh = _singleton_obj name
+  if sh >= 0
+    ui_core.emit sh sig args
+    return true
+  false
+
+pub def _open_named_popup win:i64 raw_name:String -> ()
   nm = raw_name.trim.to_lower
   if nm.is_empty
     return ()
@@ -394,28 +420,28 @@ def _open_named_popup win:i64 raw_name:String -> ()
     if sw_obj >= 0
       ui_core.set_value sw_obj "open" (ui_js.bool true)
     else
-      _ = _call_singleton_method "Settings" "open" []
+      _ = _emit_singleton_signal "Settings" "openRequested" [(ui_js.str "")]
     return ()
   if nm == "search"
-    _ = _call_singleton_method "Search" "open" []
+    _ = _set_singleton_prop "Search" "open" (ui_js.bool true)
     return ()
   if nm == "launchpad"
-    _ = _call_singleton_method "Launchpad" "open" []
+    _ = _call_singleton_method "Launchpad" "show" []
     return ()
   if nm == "clipboard"
-    _ = _call_singleton_method "Clipboard" "open" []
+    _ = _emit_singleton_signal "Clipboard" "openRequested" []
     return ()
   if nm == "notifications"
-    _ = _call_singleton_method "Notifications" "open" []
+    _ = _call_singleton_method "Notifications" "openCenter" []
     return ()
   if nm == "session"
-    _ = _call_singleton_method "Session" "open" []
+    _ = _call_singleton_method "Session" "menu" []
     return ()
   if nm == "help"
     _ = _call_singleton_method "Help" "shortcuts" []
     return ()
   if nm == "about"
-    _ = _call_singleton_method "About" "open" []
+    _ = _emit_singleton_signal "About" "openRequested" []
     return ()
   if nm == "lock"
     _ = _call_singleton_method "Lock" "lock" [(ui_js.str "cli")]
@@ -443,7 +469,24 @@ def _open_named_popup win:i64 raw_name:String -> ()
         return ()
     i += 1
 
-def main -> ()
+pub def _validate_shell_cli cli:Array[String] -> i32
+  mut i: i64 = 0
+  while i < cli.length
+    a = cli[i]
+    if a == "--shell" or a == "--greeter" or a == "--bar" or a == "--dock" or a == "--with-dock" or a == "--panel" or a == "--settings" or a == "--search" or a == "--launchpad" or a == "--lock" or a == "--no-lock" or a == "--version" or a == "-V" or a == "--help" or a == "-h"
+      i += 1
+      continue
+    if a == "--popup" or a == "--crash-report"
+      if i + 1 >= cli.length
+        eprint "hearth: missing value for $a"
+        return 2
+      i += 2
+      continue
+    eprint "hearth: unknown argument: $a"
+    return 2
+  0
+
+pub def main -> ()
   args = env.args
   mut cli: Array[String] = []
   mut ai = 1
@@ -453,6 +496,10 @@ def main -> ()
   code = run_shell_cli cli
   if code >= 0
     process.exit (code as i32)
+
+  vrc = _validate_shell_cli cli
+  if vrc != 0
+    process.exit (vrc as i32)
 
   shot = env.get "BENUI_SCREENSHOT" ?? ""
   is_probe = not (env.get "UIPROBE_SCRIPT" ?? "").is_empty
@@ -530,16 +577,20 @@ def main -> ()
       ui_core.set_value dock_b "visible" (ui_js.bool false)
 
   if has_arg cli "--dock"
+    bridge.set_force_dock_visible true
     bar_d = _find_child_by_type win "Bar"
     if bar_d >= 0
       ui_core.set_value bar_d "visible" (ui_js.bool false)
     dock_d = _find_child_by_type win "Dock"
     if dock_d >= 0
+      ui_core.set_value dock_d "autohide" (ui_js.bool false)
       ui_core.set_value dock_d "held" (ui_js.bool true)
 
   if has_arg cli "--with-dock"
+    bridge.set_force_dock_visible true
     dock_obj = _find_child_by_type win "Dock"
     if dock_obj >= 0
+      ui_core.set_value dock_obj "autohide" (ui_js.bool false)
       ui_core.set_value dock_obj "held" (ui_js.bool true)
 
   if has_arg cli "--settings"

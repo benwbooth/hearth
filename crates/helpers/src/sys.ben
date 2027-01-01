@@ -28,14 +28,14 @@ import hearth_common.systemd
 import hearth_common.systemd.login as login
 import hearth_common.systemd.notify as notify
 import hearth_common.systemd.timedate as timedate
-from hearth_common.systemd import Systemd
-from hearth_common import emit
-from hearth_common import json
-from pw_audio import Playback
-from regex import Regex
-from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
+pub from hearth_common.systemd import Systemd
+pub from hearth_common import emit
+pub from hearth_common import json
+pub from pw_audio import Playback
+pub from regex import Regex
+pub from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
 
-def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+pub def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
   if s.is_empty
     return Err "empty"
   mut acc: i64 = 0
@@ -55,32 +55,32 @@ def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
     i += 1
   Ok acc
 
-def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+pub def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u8 r.unwrap)
 
-def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+pub def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u32 r.unwrap)
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -99,9 +99,9 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-type V = zvariant.Value
+pub type V = zvariant.Value
 
-def walk v:json.Json browser:String icon:String inout out:Array[json.Json] -> ()
+pub def walk v:json.Json browser:String icon:String inout out:Array[json.Json] -> ()
   mut matched = false
   if not matched
     if (v.as_object.is_some)
@@ -453,16 +453,16 @@ pub def main args:Array[String] -> Result[i32, String]
       Ok 1
     _ -> panic "non-exhaustive match"
 
-def usage -> Result[i32, String]
+pub def usage -> Result[i32, String]
   eprint "hearth-sys: unknown verb or missing argument (see helpers/src/sys.rs)"
   Ok 2
 
-def take_flag inout a:Array[String] flag:String -> bool
+pub def take_flag inout a:Array[String] flag:String -> bool
   n = a.length
   a.retain (fn (x) = x != flag)
   a.length != n
 
-def unit system:bool a:Array[String] -> Result[(), String]
+pub def unit system:bool a:Array[String] -> Result[(), String]
   extracted = a
   if not (((extracted.length >= 2)))
     return Err "unit VERB UNIT"
@@ -489,7 +489,7 @@ def unit system:bool a:Array[String] -> Result[(), String]
       v = verb
       s.job v unit (300 * 1000)
 
-def notify_send a:Array[String] -> Result[(), String]
+pub def notify_send a:Array[String] -> Result[(), String]
   mut app = "hearth"
   mut icon = ""
   mut expire: i64 = -1
@@ -557,16 +557,16 @@ def notify_send a:Array[String] -> Result[(), String]
     print "$id"
   Ok ()
 
-def flush -> ()
+pub def flush -> ()
   fs.stdout.flush
 
-def conn system:bool -> Result[dbus.ZbusConn, String]
+pub def conn system:bool -> Result[dbus.ZbusConn, String]
   (if (system) == true then bus.system else bus.session).map_err (fn (e) = e)
 
 ## busctl-style arguments: a signature, then one word per value (an array
 ## is a count, then its items). Basic types and arrays of them only.
 
-def call system:bool a:Array[String] -> Result[(), String]
+pub def call system:bool a:Array[String] -> Result[(), String]
   if a.length < 4
     return Err "call DEST PATH IFACE METHOD [SIG ARG...]"
   dest = a[0]
@@ -582,14 +582,18 @@ def call system:bool a:Array[String] -> Result[(), String]
   reply = (dbus.call_sig_json bt dest path iface method sig words 3000)?
   mut data: Array[json.Json] = []
   match reply.as_array
-    Some(items) -> data = items
+    Some(items) ->
+      if items.length > 0 and (items[0].as_array.is_some)
+        data = [reply]
+      else
+        data = items
     None ->
       if not reply.is_null
         data = [reply]
   emit (Dict { "data": data })
   Ok ()
 
-def get_property system:bool a:Array[String] -> Result[(), String]
+pub def get_property system:bool a:Array[String] -> Result[(), String]
   if a.length < 4
     return Err "get-property DEST PATH IFACE PROP"
   dest = a[0]
@@ -603,7 +607,7 @@ def get_property system:bool a:Array[String] -> Result[(), String]
 
 ## This user's processes from /proc: pid, lifetime CPU % (what `ps -o pcpu`
 ## shows), resident KiB, command name. Busiest first.
-def ps -> Array[json.Json]
+pub def ps -> Array[json.Json]
   uid = hearth_common.passwd.uid
   max_val = libc.sysconf libc._SC_CLK_TCK
   max_val_2 = 1
@@ -674,7 +678,7 @@ def ps -> Array[json.Json]
   rows.sort_by (fn (a, b) = (Some (if (b.0 < a.0) == true then -1 else (if (b.0 > a.0) == true then 1 else 0))) ?? 0)
   rows.map (fn (r:(f64, json.Json)) = r.1)
 
-def kill a:Array[String] -> Result[(), String]
+pub def kill a:Array[String] -> Result[(), String]
   mut sig = libc.SIGTERM
   mut failed: Array[String] = []
   for x in a
@@ -695,7 +699,7 @@ def kill a:Array[String] -> Result[(), String]
   else
     Err (failed.join "\n")
 
-def signal_number s:String -> Option[i32]
+pub def signal_number s:String -> Option[i32]
   parsed = s.parse[i64]
   if let Ok(mut n) = if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error"
     return Some n
@@ -712,12 +716,12 @@ def signal_number s:String -> Option[i32]
     _ -> return None
   Some match_val
 
-def parent path:String -> Result[(), String]
+pub def parent path:String -> Result[(), String]
   match Some ((Path path).parent)
     Some(mut d) if not d.as_os_str.is_empty -> (fs.mkdir_p d).map_err (fn (e) = "${d.display}: $e")
     _ -> Ok ()
 
-def files verb:String paths:Array[String] private:bool -> Result[(), String]
+pub def files verb:String paths:Array[String] private:bool -> Result[(), String]
   for p in paths
     if verb == "mkdir"
       (parent p)?
@@ -741,11 +745,11 @@ def files verb:String paths:Array[String] private:bool -> Result[(), String]
       return Err "$p: ${r.unwrap_err}"
   Ok ()
 
-def write_atomic path:String text:String -> Result[(), String]
+pub def write_atomic path:String text:String -> Result[(), String]
   write_file path text false
 
 ## Writes `text` to `path` through a temp file + rename; `private` = 0600.
-def write_file path:String text:String private:bool -> Result[(), String]
+pub def write_file path:String text:String private:bool -> Result[(), String]
   (parent path)?
   tmp = "$path.tmp${process.id}"
   call_res = (((((fs.OpenOptions.new.create true).write true).truncate true).mode (if (private) == true then 0o600 else 0o666)).open tmp).and_then fn (f_in)
@@ -756,13 +760,13 @@ def write_file path:String text:String private:bool -> Result[(), String]
     fs.remove_file tmp
     "$path: $e"
 
-def symlink target:String link:String -> Result[(), String]
+pub def symlink target:String link:String -> Result[(), String]
   (parent link)?
   tmp = "$link.tmp${process.id}"
   fs.remove_file tmp
   ((fs.symlink target tmp).and_then (fn (_) = fs.rename tmp link)).map_err (fn (e) = "$link: $e")
 
-def check items:Array[String] -> json.Json
+pub def check items:Array[String] -> json.Json
   mut out = Dict {}
   user = None
   for it in items
@@ -784,7 +788,7 @@ def check items:Array[String] -> json.Json
 ## TCP sockets process `pid` holds (what `ss -tanp` shows for it): state
 ## ("LISTEN", "ESTAB", ...), local and peer "addr:port" (IPv6 bracketed,
 ## IPv4-mapped IPv6 shown as plain IPv4).
-def tcp_sockets pid:u32 -> Array[json.Json]
+pub def tcp_sockets pid:u32 -> Array[json.Json]
   mut inodes = Set {}
   if let Ok(fds) = fs.read_dir "/proc/$pid/fd"
     for fd in fds.flatten
@@ -824,7 +828,7 @@ def tcp_sockets pid:u32 -> Array[json.Json]
       out.push (Dict { "state": state, "local": l, "peer": r })
   out
 
-def hex_addr s:String v6:bool -> Option[String]
+pub def hex_addr s:String v6:bool -> Option[String]
   sep = str_index_of s ":"
   if sep < 0
     return None
@@ -859,7 +863,7 @@ def hex_addr s:String v6:bool -> Option[String]
 
 ## Plays an Ogg Vorbis file (the freedesktop sound theme's .oga) to the
 ## default output, mixed down to mono, waiting until it has played.
-def play a:Array[String] -> Result[(), String]
+pub def play a:Array[String] -> Result[(), String]
   mut volume: f32 = 1.0
   mut file = None
   mut it = a
@@ -956,7 +960,7 @@ def play a:Array[String] -> Result[(), String]
   out.finish (fn () = false)
   Ok ()
 
-def cursor theme:String size:String -> Result[(), String]
+pub def cursor theme:String size:String -> Result[(), String]
   parsed = size.parse[i64]
   size_n: i32 = trunc_i32 (((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").map_err (fn (_) = "$size isn't a size"))?)
   mut errs: Array[String] = []
@@ -991,7 +995,7 @@ def cursor theme:String size:String -> Result[(), String]
     Err (errs.join "\n")
 
 ## `xrdb -merge` for a few resources through the native xrdb tool.
-def xrdb_merge set:Array[(String, String)] -> Result[(), String]
+pub def xrdb_merge set:Array[(String, String)] -> Result[(), String]
   mut query = process.Command.new "xrdb"
   query.arg "-query"
   query.env "LC_ALL" "C"
@@ -1044,7 +1048,7 @@ def xrdb_merge set:Array[(String, String)] -> Result[(), String]
 ## SIGTERM this user's processes whose command line (args joined by
 ## spaces) matches `re` and whose environment has our value of `var`
 ## (another session's or test rig's copy is left alone).
-def kill_procs re:String var:String -> Result[(), String]
+pub def kill_procs re:String var:String -> Result[(), String]
   re_val = ((regex.Regex.new re).map_err (fn (e) = e))?
   formatted = (env.var var) ?? ""
   want = "$var=$formatted"
@@ -1071,14 +1075,14 @@ def kill_procs re:String var:String -> Result[(), String]
       libc.kill (trunc_i32 pid) libc.SIGTERM
   Ok ()
 
-def data_dirs -> Array[Path]
+pub def data_dirs -> Array[Path]
   mut _dirs_l251 = [hearth_common.data_home]
   sys = (hearth_common.env "XDG_DATA_DIRS") ?? "/run/current-system/sw/share"
   _dirs_l251.extend (((sys.split ":").filter (fn (s) = not s.is_empty)).map (fn (_p) = Path _p))
   _dirs_l251
 
 ## An app's .desktop file by id ("org.kde.dolphin"; "a-b" also as "a/b.desktop").
-def desktop_file id:String -> Option[Path]
+pub def desktop_file id:String -> Option[Path]
   if id.is_empty or (id.contains "..")
     return None
   for d in data_dirs
@@ -1089,7 +1093,7 @@ def desktop_file id:String -> Option[Path]
         return Some f
   None
 
-def autostart on:bool id:String -> Result[(), String]
+pub def autostart on:bool id:String -> Result[(), String]
   dir = hearth_common.config_home.join "autostart"
   dest = dir.join "$id.desktop"
   if not on
@@ -1105,7 +1109,7 @@ def autostart on:bool id:String -> Result[(), String]
 ## Writes an arbor config piece when it changed, only if `arbor validate`
 ## (arbor's own check; skipped where arbor isn't installed) accepts it.
 ## Exit 1 + arbor's message when it doesn't, 3 when it can't be written.
-def arbor_config_write path:String text:String -> Result[(), String]
+pub def arbor_config_write path:String text:String -> Result[(), String]
   formatted = _ben_trim_end_matches text "\n"
   text_val = "$formatted\n"
   if (fs.read_text path).is_ok_and (fn (cur) = (_ben_trim_end_matches cur "\n") == (_ben_trim_end_matches text_val "\n"))
@@ -1142,7 +1146,7 @@ def arbor_config_write path:String text:String -> Result[(), String]
 ## Copies an arbor config piece into the greeter's folder (colour profiles
 ## in a home folder left out: the greeter user can't read them), or removes
 ## it there. Nothing when that folder is missing or not writable.
-def greeter_mirror dir:String src:String removed:bool -> Result[(), String]
+pub def greeter_mirror dir:String src:String removed:bool -> Result[(), String]
   d = Path dir
   if (not d.is_dir) or (not (hearth_common.access d libc.W_OK))
     return Ok ()
@@ -1159,7 +1163,7 @@ def greeter_mirror dir:String src:String removed:bool -> Result[(), String]
         _ -> Ok ()
     Err(_) -> Ok ()
 
-def lock_probe pam:String -> ()
+pub def lock_probe pam:String -> ()
   d = Path pam
   pw = (["hearth-lock", "kde", "login"].find (fn (s) = (d.join s).exists)) ?? ""
   fp_ok = (hearth_common.which "fprintd-list").is_some or (hearth_common.env "HEARTH_LOCK_PAM_DIR").is_some
@@ -1178,7 +1182,7 @@ def lock_probe pam:String -> ()
   av = (call_res.map (fn (f) = f)) ?? ""
   print "$pw\n$fp\n$name\n$av"
 
-def desktop_file_local id:String -> Result[String, String]
+pub def desktop_file_local id:String -> Result[String, String]
   dir = hearth_common.data_home.join "applications"
   dest = dir.join "$id.desktop"
   if not dest.is_file
@@ -1190,12 +1194,12 @@ def desktop_file_local id:String -> Result[String, String]
     ((fs.set_permissions dest (fs.from_mode mode)).map_err (fn (e) = e))?
   Ok dest
 
-def read_trim p:Path -> String
+pub def read_trim p:Path -> String
   ((fs.read_text p).map (fn (s) = s.trim)) ?? ""
 
 ## GPUs (amdgpu's gpu_busy_percent: the ones treetop shows), the CPU's
 ## temperature sensor, the physical network interfaces.
-def hw -> json.Json
+pub def hw -> json.Json
   mut gpus = []
   for c in (glob.glob "/sys/class/drm/card[0-9]*").flatten.flatten
     name = c.file_name ?? ""
@@ -1228,10 +1232,10 @@ def hw -> json.Json
   Dict { "gpus": gpus, "cpuTemp": cpu, "net": _net_l282 }
 
 ## What `df -B1 --output=source,used,size,target -x tmpfs ...` listed.
-def df -> Array[json.Json]
+pub def df -> Array[json.Json]
   (hearth_common.mounts ["tmpfs", "devtmpfs", "overlay", "squashfs", "efivarfs", "ramfs", "autofs", "fuse.portal"]).map (fn (m) = Dict { "source": m.source, "used": m.used, "size": m.size, "target": m.target })
 
-def bookmarks a:Array[String] -> Array[json.Json]
+pub def bookmarks a:Array[String] -> Array[json.Json]
   mut out = []
   for t in a.chunks 3
     let [mut browser, mut file, mut icon] = t else
@@ -1243,7 +1247,7 @@ def bookmarks a:Array[String] -> Array[json.Json]
     walk v browser icon out
   out
 
-def scripts dir:String -> Array[json.Json]
+pub def scripts dir:String -> Array[json.Json]
   re = (Regex.new r"(@raycast\.title|title:)[ \t]*(.*)").unwrap
   call_res = ((fs.read_dir dir).flatten.flatten.map (fn (e) = e.path)).filter fn (p)
     not (p.file_name.is_some_and (fn (n) = n.starts_with "."))
@@ -1263,7 +1267,7 @@ def scripts dir:String -> Array[json.Json]
 
 ## The kernel's uevents (what `udevadm monitor --kernel` shows) for the hid
 ## subsystem, read from a NETLINK_KOBJECT_UEVENT socket.
-def hid_watch -> Result[(), String]
+pub def hid_watch -> Result[(), String]
   fd = libc.socket 16 (libc.SOCK_DGRAM | 524288) 15
   if fd < 0
     return Err "${libc.strerror libc.errno}"
@@ -1333,7 +1337,7 @@ def hid_watch -> Result[(), String]
       emit (json.empty_obj (Dict { "action": name }))
   ()
 
-def save_image src:String out:String fmt:String q:u32 auto:bool -> Result[String, String]
+pub def save_image src:String out:String fmt:String q:u32 auto:bool -> Result[String, String]
   (parent out)?
   mut out = out
   if auto and (Path out).exists
@@ -1359,7 +1363,7 @@ def save_image src:String out:String fmt:String q:u32 auto:bool -> Result[String
 ## The first data dir with Breeze and Breeze Dark: for each icon name its
 ## first category and which of the 16/22/24/32 px sizes each theme has
 ## (what IconIndex.qml's find + awk produced).
-def icon_index -> ()
+pub def icon_index -> ()
   _dirs_l325 = (env.var "XDG_DATA_DIRS") ?? "/run/current-system/sw/share"
   for d in (_dirs_l325.split ":").filter (fn (d) = not d.is_empty)
     base = (Path d).join "icons"

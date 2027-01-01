@@ -9,29 +9,29 @@ import regex
 import shlex
 import hearth_common.py
 import hearth_common
-from hearth_common import Value
-from hearth_common import emit
-from hearth_common import json
-from regex import Regex
-from ipp import Request
-from net import ToSocketAddrs
-from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
+pub from hearth_common import Value
+pub from hearth_common import emit
+pub from hearth_common import json
+pub from regex import Regex
+pub from ipp import Request
+pub from net import ToSocketAddrs
+pub from net import IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UnixStream, UnixListener, TcpStream, TcpListener
 
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -50,30 +50,30 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+pub def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
   mut out: Array[String] = []
   mut i: i64 = 0
   while i < xs.length and i < k
     out.push xs[i]
     i += 1
   out
-def _ben_arr_concat_str a:Array[String] b:Array[String] -> Array[String]
+pub def _ben_arr_concat_str a:Array[String] b:Array[String] -> Array[String]
   mut out: Array[String] = []
   for x in a
     out.push x
   for y in b
     out.push y
   out
-const USAGE: String = "hearth-printers: Settings > Printers (shell/popups/settings/PrintersPane.qml).\n\nEverything is IPP spoken in process, to whichever cupsd CUPS_SERVER names\n(the system one by default; tests use a scratch one). Admin actions need\nCUPS rights: members of CUPS's SystemGroup (root, wheel, lpadmin on NixOS)\nget them over the local socket without a password.\n\n  hearth-printers list                 {\"default\", \"printers\": [...]}\n  hearth-printers discover [SECONDS]   one JSON line per printer found\n                                       (network: IPP Everywhere / AirPrint\n                                       through DNS-SD; USB), then {\"done\": true}\n  hearth-printers probe ADDRESS        {\"uri\", \"make\", \"driverless\"} for an IP\n                                       or host name, or {\"error\"}\n  hearth-printers drivers              [{\"model\", \"name\"}] (CUPS's PPDs)\n  hearth-printers options NAME         [{\"key\", \"label\", \"choices\", \"default\"}]\n  hearth-printers add URI [MODEL [INFO [LOCATION]]]\n                                       add a queue (MODEL defaults to\n                                       \"everywhere\": driverless); {\"ok\", \"name\"}\n  hearth-printers default|pause|resume|remove|testpage NAME\n  hearth-printers cancel JOB           JOB is printer-id, or \"all:NAME\"\n  hearth-printers setopt NAME KEY VALUE   a printer default (lpadmin -o)\n  hearth-printers completed            \"printer-id\" of each completed job, one per line\n\nActions print {\"ok\": true, ...} or {\"ok\": false, \"error\": \"...\"}.\n"
-def re s:String -> Regex
+pub const USAGE: String = "hearth-printers: Settings > Printers (shell/popups/settings/PrintersPane.qml).\n\nEverything is IPP spoken in process, to whichever cupsd CUPS_SERVER names\n(the system one by default; tests use a scratch one). Admin actions need\nCUPS rights: members of CUPS's SystemGroup (root, wheel, lpadmin on NixOS)\nget them over the local socket without a password.\n\n  hearth-printers list                 {\"default\", \"printers\": [...]}\n  hearth-printers discover [SECONDS]   one JSON line per printer found\n                                       (network: IPP Everywhere / AirPrint\n                                       through DNS-SD; USB), then {\"done\": true}\n  hearth-printers probe ADDRESS        {\"uri\", \"make\", \"driverless\"} for an IP\n                                       or host name, or {\"error\"}\n  hearth-printers drivers              [{\"model\", \"name\"}] (CUPS's PPDs)\n  hearth-printers options NAME         [{\"key\", \"label\", \"choices\", \"default\"}]\n  hearth-printers add URI [MODEL [INFO [LOCATION]]]\n                                       add a queue (MODEL defaults to\n                                       \"everywhere\": driverless); {\"ok\", \"name\"}\n  hearth-printers default|pause|resume|remove|testpage NAME\n  hearth-printers cancel JOB           JOB is printer-id, or \"all:NAME\"\n  hearth-printers setopt NAME KEY VALUE   a printer default (lpadmin -o)\n  hearth-printers completed            \"printer-id\" of each completed job, one per line\n\nActions print {\"ok\": true, ...} or {\"ok\": false, \"error\": \"...\"}.\n"
+pub def re s:String -> Regex
   (Regex.new s).unwrap
 
 ## The last line of a (stripped) text, as Python's `.splitlines()[-1]`.
-def last_line s:String -> String
+pub def last_line s:String -> String
   (hearth_common.py.splitlines s).last ?? ""
 
 ## Sends an admin-ish request to cupsd and prints {"ok": ...}.
-def action path:String req:ipp.Request doc:Array[u8] timeout:u64 extra:Array[(String, json.Json)] -> i32
+pub def action path:String req:ipp.Request doc:Array[u8] timeout:u64 extra:Array[(String, json.Json)] -> i32
   r = ipp.cups_doc path req doc (timeout * 1000)
   err = match r
     Ok(mut r) if r.ok ->
@@ -94,22 +94,22 @@ def action path:String req:ipp.Request doc:Array[u8] timeout:u64 extra:Array[(St
   1
 
 ## A request about printer `name`.
-def for_printer op:u16 name:String -> ipp.Request
+pub def for_printer op:u16 name:String -> ipp.Request
   mut r = Request.new op
   (r.add ipp.URI "printer-uri" (ipp.printer_uri name)).user
   r
 
-const PRINTER_ATTRS: Array[String] = ["printer-name", "printer-info", "printer-location", "printer-make-and-model", "device-uri", "printer-state", "printer-state-reasons", "printer-state-message", "printer-is-accepting-jobs", "printer-is-shared", "media-default"]
+pub const PRINTER_ATTRS: Array[String] = ["printer-name", "printer-info", "printer-location", "printer-make-and-model", "device-uri", "printer-state", "printer-state-reasons", "printer-state-message", "printer-is-accepting-jobs", "printer-is-shared", "media-default"]
 ## An IPP group as the key=value words lpoptions printed.
-def group_attrs g:ipp.Group -> Attrs
+pub def group_attrs g:ipp.Group -> Attrs
   g.map (fn (pair) = (pair.0, ipp.text g pair.0))
 
 pub type Attrs = Array[(String, String)]
-def get a:Attrs k:String -> Option[String]
+pub def get a:Attrs k:String -> Option[String]
   (a.rev.find (fn (pair) = pair.0 == k)).map (fn (pair) = pair.1)
 
 ## "key=value ..." words as lpoptions prints them (shell-quoted).
-def parse_attrs text:String -> Attrs
+pub def parse_attrs text:String -> Attrs
   helper = fn ()
     text.split_whitespace.map (fn (_s) = "$_s")
   words = (shlex.split text) ?? (text.split_whitespace.map (fn (_s) = "$_s"))
@@ -132,7 +132,7 @@ pub def attrs name:String -> Attrs
 
 ## Queued jobs per printer (Get-Jobs, not completed), as lpq listed them:
 ## rank ("active" or 1st, 2nd...), owner, id, file, size.
-def all_jobs -> Dict[String, Array[json.Json]]
+pub def all_jobs -> Dict[String, Array[json.Json]]
   mut r = Request.new 0x000a
   ((r.add ipp.URI "printer-uri" "ipp://localhost/").user.add ipp.KEYWORD "which-jobs" "not-completed").list ipp.KEYWORD "requested-attributes" ["job-id", "job-name", "job-originating-user-name", "job-k-octets", "job-state", "job-printer-uri"]
   mut out: Dict[String, Array[json.Json]] = Dict {}
@@ -165,7 +165,7 @@ def all_jobs -> Dict[String, Array[json.Json]]
     list.push j
   out
 
-def state_of a:Attrs -> (String, Array[String])
+pub def state_of a:Attrs -> (String, Array[String])
   st = (get a "printer-state") ?? "3"
   reasons: Array[String] = ((((get a "printer-state-reasons") ?? "none").split ",").filter (fn (r) = (not r.is_empty) and (r != "none"))).filter (fn (r) = (not (r.starts_with "cups-ipp-")) and (not (r.starts_with "cups-missing-filter-warning")))
   errors: Array[String] = reasons.filter (fn (r:String) = ((r.ends_with "-error") or (r == "offline-report")) or (r == "cups-insecure-filter"))
@@ -188,7 +188,7 @@ def state_of a:Attrs -> (String, Array[String])
 
 ## [(queue, its attributes)] from CUPS-Get-Printers; Err when CUPS can't
 ## be reached.
-def queues_full -> Result[Array[(String, Attrs)], String]
+pub def queues_full -> Result[Array[(String, Attrs)], String]
   mut r = Request.new 0x4002
   r.user.list ipp.KEYWORD "requested-attributes" PRINTER_ATTRS
   resp = (ipp.cups "/" r (10 * 1000))?
@@ -196,7 +196,7 @@ def queues_full -> Result[Array[(String, Attrs)], String]
     return Err resp.message
   Ok ((resp.printers.map (fn (g) = (ipp.text g "printer-name", group_attrs g))).filter (fn (pair) = not pair.0.is_empty))
 
-def queues -> (Array[(String, String)], String)
+pub def queues -> (Array[(String, String)], String)
   match queues_full
     Ok(q) ->
       call_res = q.map fn ((mut n, mut a))
@@ -206,7 +206,7 @@ def queues -> (Array[(String, String)], String)
     Err(e) ->
       ([], e)
 
-def default_printer -> String
+pub def default_printer -> String
   mut r = Request.new 0x4001
   r.user.list ipp.KEYWORD "requested-attributes" ["printer-name"]
   call_res = (ipp.cups "/" r (10 * 1000)).ok.and_then fn (resp)
@@ -228,12 +228,12 @@ pub def list_json -> json.Json
     printer_json name message a (rem_val ?? []) default
   Dict { "default": default, "printers": printers }
 
-def cmd_list -> i32
+pub def cmd_list -> i32
   emit list_json
   0
 
 ## "printer-id" of each completed job (what `lpstat -W completed -o` listed first).
-def cmd_completed -> i32
+pub def cmd_completed -> i32
   mut r = Request.new 0x000a
   ((r.add ipp.URI "printer-uri" "ipp://localhost/").user.add ipp.KEYWORD "which-jobs" "completed").list ipp.KEYWORD "requested-attributes" ["job-id", "job-printer-uri"]
   if let Ok(resp) = ipp.cups "/" r (10 * 1000)
@@ -243,7 +243,7 @@ def cmd_completed -> i32
       print "$formatted-$formatted_2"
   0
 
-def printer_json name:String message:String a:Attrs jobs:Array[json.Json] default:String -> json.Json
+pub def printer_json name:String message:String a:Attrs jobs:Array[json.Json] default:String -> json.Json
   (state, reasons) = state_of a
   DRIVERLESS: Regex = re r"(?i)IPP Everywhere|driverless"
   make = (get a "printer-make-and-model") ?? ""
@@ -252,7 +252,7 @@ def printer_json name:String message:String a:Attrs jobs:Array[json.Json] defaul
 ## One `lpinfo -l -v` device ("Device: uri = ..." then "key = value"
 ## lines) as the pane's JSON, or None for a bare scheme name ("ipp",
 ## "socket": just "this backend exists").
-def device_json dev:Array[(String, String)] -> Option[json.Json]
+pub def device_json dev:Array[(String, String)] -> Option[json.Json]
   helper = fn (k:String)
     ((dev.rev.find (fn (pair) = pair.0 == k)).map (fn (pair) = pair.1)) ?? ""
   uri = do
@@ -286,7 +286,7 @@ def device_json dev:Array[(String, String)] -> Option[json.Json]
 ## CUPS-Get-Devices asks every backend: dnssd (IPP Everywhere / AirPrint
 ## through Avahi), usb, snmp (older network printers on port 9100). Each
 ## device is printed as soon as cupsd sends it.
-def cmd_discover seconds:i64 -> i32
+pub def cmd_discover seconds:i64 -> i32
   mut r = Request.new 0x400b
   (r.user.int ipp.INTEGER "timeout" (trunc_i32 seconds)).list ipp.NAME "include-schemes" ["dnssd", "usb", "snmp", "ipp", "ipps", "socket", "lpd"]
   mut sent = 0
@@ -327,7 +327,7 @@ def cmd_discover seconds:i64 -> i32
   0
 
 ## The printer's own answer to Get-Printer-Attributes at `uri`.
-def ipp_attrs uri:String -> Option[Array[(String, String)]]
+pub def ipp_attrs uri:String -> Option[Array[(String, String)]]
   mut r = Request.new 0x000b
   (r.add ipp.URI "printer-uri" uri).user.list ipp.KEYWORD "requested-attributes" ["printer-make-and-model", "printer-info", "printer-name", "printer-location", "document-format-supported"]
   resp = ((ipp.printer uri r (5 * 1000)).ok.filter (fn (r) = r.ok))?
@@ -338,7 +338,7 @@ def ipp_attrs uri:String -> Option[Array[(String, String)]]
   else
     Some res
 
-def port_open host:String port:u16 -> bool
+pub def port_open host:String port:u16 -> bool
   addr = match net.resolve_host_port host (port as i64)
     Ok(a) -> a
     Err(_) -> return false
@@ -346,7 +346,7 @@ def port_open host:String port:u16 -> bool
 
 ## What the user typed as a printer's address: the host[:port] part, or
 ## None when it can't be one.
-def probe_address addr:String -> Option[String]
+pub def probe_address addr:String -> Option[String]
   SCHEME: Regex = re r"^[a-z]+://"
   OK: Regex = re r"^[\w.:\[\]-]+$"
   addr_val = ((SCHEME.replace addr.trim "").split "/").next ?? ""
@@ -355,7 +355,7 @@ def probe_address addr:String -> Option[String]
   else
     Some addr_val
 
-def cmd_probe addr:String -> i32
+pub def cmd_probe addr:String -> i32
   let Some(mut addr) = probe_address addr else
     emit (Dict { "error": "That doesn't look like an IP address or host name." })
     return 1
@@ -409,7 +409,7 @@ def cmd_probe addr:String -> i32
   emit (Dict { "error": "No printer answered at $addr. Check the address, and that the printer is on and on this network." })
   1
 
-def parse_drivers text:String -> Array[json.Json]
+pub def parse_drivers text:String -> Array[json.Json]
   mut res: Array[(String, String)] = []
   for line in hearth_common.py.splitlines text
     split_src = line
@@ -422,7 +422,7 @@ def parse_drivers text:String -> Array[json.Json]
   res.sort_by_key (fn (pair) = pair.1.to_lower)
   res.map (fn ((a, b)) = Dict { "model": a, "name": b })
 
-def cmd_drivers -> i32
+pub def cmd_drivers -> i32
   mut r = Request.new 0x400c
   r.user.list ipp.KEYWORD "requested-attributes" ["ppd-name", "ppd-make-and-model"]
   call_res = (ipp.cups "/" r (60 * 1000)).map fn (resp)
@@ -435,7 +435,7 @@ def cmd_drivers -> i32
   emit (json.from_array (parse_drivers text))
   0
 
-def parse_options text:String -> Array[json.Json]
+pub def parse_options text:String -> Array[json.Json]
   LINE: Regex = re r"^([^/:]+)/([^:]*):\s*(.*)"
   mut res = []
   for line in hearth_common.py.splitlines text
@@ -457,14 +457,14 @@ def parse_options text:String -> Array[json.Json]
   res
 
 ## The queue's PPD (CUPS-Get-PPD), or None.
-def ppd name:String -> Option[String]
+pub def ppd name:String -> Option[String]
   mut r = Request.new 0x400f
   (r.add ipp.URI "printer-uri" (ipp.printer_uri name)).user
   resp = ((ipp.cups "/" r (15 * 1000)).ok.filter (fn (r) = r.ok))?
   Some resp.data
 
 ## The user's own defaults for a queue (~/.cups/lpoptions "Dest NAME k=v").
-def user_options name:String -> Array[(String, String)]
+pub def user_options name:String -> Array[(String, String)]
   t = (fs.read_text (hearth_common.home.join ".cups/lpoptions")) ?? ""
   for l in str_lines t
     mut w = l.split_whitespace
@@ -477,7 +477,7 @@ def user_options name:String -> Array[(String, String)]
   []
 
 ## `lpoptions -l` from the PPD: "Key/Label: choice *default ..." lines.
-def ppd_options ppd:String user:Array[(String, String)] -> String
+pub def ppd_options ppd:String user:Array[(String, String)] -> String
   mut out = []
   mut cur: Option[(String, String, Array[String])] = None
   mut defaults: Dict[String, String] = Dict {}
@@ -556,13 +556,13 @@ def ppd_options ppd:String user:Array[(String, String)] -> String
     "$k/$label: $formatted"
   call_res_2.join "\n"
 
-def cmd_options name:String -> i32
+pub def cmd_options name:String -> i32
   text = ((ppd name).map (fn (p:String) = ppd_options p (user_options name))) ?? ""
   emit (json.from_array (parse_options text))
   0
 
 ## CUPS's DataDir (the test page lives there).
-def datadir -> String
+pub def datadir -> String
   if let Ok(t) = fs.read_text "/etc/cups/cups-files.conf"
     for line in str_lines t
       text = line
@@ -574,7 +574,7 @@ def datadir -> String
       return d
   ""
 
-def queue_name text:String taken:Array[String] -> String
+pub def queue_name text:String taken:Array[String] -> String
   BAD: Regex = re r"[^A-Za-z0-9_-]+"
   cleaned = BAD.replace_all text "_"
   mut base: String = (_ben_arr_take_str (_ben_utf8_chars (_ben_trim_end_matches (_ben_trim_start_matches cleaned "_") "_")) (100 as i64)).string.join ""
@@ -587,12 +587,12 @@ def queue_name text:String taken:Array[String] -> String
   name
 
 ## The queue's label when the user gave none: the address ("192.168.1.50").
-def uri_host uri:String -> String
+pub def uri_host uri:String -> String
   SCHEME: Regex = re r"^\w+://"
   rest = SCHEME.replace uri ""
   (((rest.split "/").next ?? "").split ":").next ?? ""
 
-def cmd_add uri:String model:String info:String location:String -> i32
+pub def cmd_add uri:String model:String info:String location:String -> i32
   taken: Array[String] = queues.0.map (fn (pair) = pair.0.to_lower)
   label = if (info.is_empty) == true then (uri_host uri) else info
   name = queue_name label taken
@@ -608,7 +608,7 @@ def cmd_add uri:String model:String info:String location:String -> i32
 ## `lpadmin -p NAME -o KEY=VALUE`: the "KEY-default" attribute, and for a
 ## PPD option its *DefaultKEY line in the queue's PPD (sent back with the
 ## request, as lpadmin does).
-def cmd_setopt name:String key:String value:String -> i32
+pub def cmd_setopt name:String key:String value:String -> i32
   mut r = for_printer 0x4003 name
   r.printer_group.add ipp.NAME "$key-default" value
   mut doc: Array[u8] = []

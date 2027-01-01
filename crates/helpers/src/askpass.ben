@@ -15,28 +15,28 @@ import cbc
 import hearth_common
 import hearth_common.bus
 import hearth_common.secrets
-from num_bigint import BigUint
-from regex import Regex
+pub from num_bigint import BigUint
+pub from regex import Regex
 
-type ObjectPath = String
-const PROMPTER: String = "org.gnome.keyring.SystemPrompter"
-const PROMPTER_PATH: String = "/org/gnome/keyring/Prompter"
-const PROMPTER_IFACE: String = "org.gnome.keyring.internal.Prompter"
-const GENERIC: String = "org.freedesktop.Secret.Generic"
-const DH_PRIME_HEX: String = "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74" + "020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437" + "4FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED" + "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF05" + "98DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB" + "9ED529077096966D670C354E4ABC9804F1746C08CA237327FFFFFFFFFFFFFFFF"
-const DH_BYTES: i64 = 192
-const PROTOCOL: String = "[sx-aes-1]\n"
-static mut DH_PRIME: BigUint = (BigUint.parse_bytes DH_PRIME_HEX.bytes 16).unwrap
-static mut KEY_PROMPT: Regex = (Regex.new r"^(Bad passphrase, try again for|Enter passphrase for)( key)? '?([^']+)'?: *$").unwrap
-type Secret = String
+pub type ObjectPath = String
+pub const PROMPTER: String = "org.gnome.keyring.SystemPrompter"
+pub const PROMPTER_PATH: String = "/org/gnome/keyring/Prompter"
+pub const PROMPTER_IFACE: String = "org.gnome.keyring.internal.Prompter"
+pub const GENERIC: String = "org.freedesktop.Secret.Generic"
+pub const DH_PRIME_HEX: String = "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74" + "020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437" + "4FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED" + "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF05" + "98DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB" + "9ED529077096966D670C354E4ABC9804F1746C08CA237327FFFFFFFFFFFFFFFF"
+pub const DH_BYTES: i64 = 192
+pub const PROTOCOL: String = "[sx-aes-1]\n"
+pub static mut DH_PRIME: BigUint = (BigUint.parse_bytes DH_PRIME_HEX.bytes 16).unwrap
+pub static mut KEY_PROMPT: Regex = (Regex.new r"^(Bad passphrase, try again for|Enter passphrase for)( key)? '?([^']+)'?: *$").unwrap
+pub type Secret = String
 
-def exit code:i32 -> ()
+pub def exit code:i32 -> ()
   fs.stdout.flush
   process.exit code
 
-static mut TTY_RESTORE: Mutex[Option[(i64, libc.termios)]] = Mutex.new None
+pub static mut TTY_RESTORE: Mutex[Option[(i64, libc.termios)]] = Mutex.new None
 
-def on_interrupt sig:i64 -> ()
+pub def on_interrupt sig:i64 -> ()
   g = TTY_RESTORE.get
   if g.is_some
     pair = g.unwrap
@@ -48,7 +48,7 @@ def on_interrupt sig:i64 -> ()
   libc.raise sig
 
 ## The fallback: no hearth to ask through.
-def ask_tty prompt:String echo:bool -> Secret
+pub def ask_tty prompt:String echo:bool -> Secret
   mut tty: fs.File = fs.File { fd: -1 }
   match ((fs.OpenOptions.new.read true).write true).open "/dev/tty"
     Ok(t) -> tty = t
@@ -87,10 +87,10 @@ def ask_tty prompt:String echo:bool -> Secret
     s = s[0:(s.length - 1)]
   s
 
-def uuid_conn -> ()
+pub def uuid_conn -> ()
   ()
 
-def session_bus -> Option[dbus.ZbusConn]
+pub def session_bus -> Option[dbus.ZbusConn]
   mut use_fallback = false
   if (hearth_common.env "DBUS_SESSION_BUS_ADDRESS").is_none
     run = (hearth_common.env "XDG_RUNTIME_DIR") ?? "/run/user/${libc.getuid}"
@@ -111,17 +111,17 @@ def session_bus -> Option[dbus.ZbusConn]
     Err(_) -> ()
   if has then Some conn else None
 
-def to_bytes n:BigUint -> Array[u8]
+pub def to_bytes n:BigUint -> Array[u8]
   n.to_bytes_be
 
-def hkdf_sha256 ikm:Array[u8] length:i64 -> Array[u8]
+pub def hkdf_sha256 ikm:Array[u8] length:i64 -> Array[u8]
   okm = ((hkdf.Hkdf.new None ikm).expand [] length)
   match okm
     Ok(b) -> b
     Err(_) -> [0; length]
 
 ## "[sx-aes-1]\nkey=base64..." lines, decoded.
-def parse_exchange text:String -> Dict[String, Array[u8]]
+pub def parse_exchange text:String -> Dict[String, Array[u8]]
   mut out: Dict[String, Array[u8]] = Dict {}
   if not text.starts_with PROTOCOL
     return out
@@ -145,7 +145,7 @@ def parse_exchange text:String -> Dict[String, Array[u8]]
   out
 
 ## Our half of the key exchange: (private, public).
-def dh_keypair -> (BigUint, BigUint)
+pub def dh_keypair -> (BigUint, BigUint)
   mut bits: Array[u8] = [0; 192]
   fd = libc.open "/dev/urandom" libc.O_RDONLY 0
   if fd >= 0
@@ -161,7 +161,7 @@ def dh_keypair -> (BigUint, BigUint)
   (private, public)
 
 ## The AES key both sides derive from the peer's public number.
-def shared_key private:BigUint peer:Array[u8] -> Array[u8]
+pub def shared_key private:BigUint peer:Array[u8] -> Array[u8]
   shared = (BigUint.from_bytes_be peer).modpow private DH_PRIME
   mut bytes: Array[u8] = [0; DH_BYTES]
   mut raw = shared.to_bytes_be
@@ -175,7 +175,7 @@ def shared_key private:BigUint peer:Array[u8] -> Array[u8]
     i += 1
   hkdf_sha256 bytes 16
 
-def decrypt key:Array[u8] iv:Array[u8] data:Array[u8] -> Result[Secret, String]
+pub def decrypt key:Array[u8] iv:Array[u8] data:Array[u8] -> Result[Secret, String]
   dec = match cbc.Decryptor.new_from_slices key iv
     Ok(d) -> d
     Err(_) -> return Err "bad key or iv"
@@ -187,11 +187,11 @@ def decrypt key:Array[u8] iv:Array[u8] data:Array[u8] -> Result[Secret, String]
     Err(_) -> return Err "Invalid padding bytes."
   Ok (libc.bytes_to_string plain)
 
-enum Prop
+pub enum Prop
   S(String)
   B(bool)
 
-def variant_truth v:json.Json -> bool
+pub def variant_truth v:json.Json -> bool
   if v.is_null
     return false
   if let Some(b) = v.as_bool
@@ -208,7 +208,7 @@ def variant_truth v:json.Json -> bool
     return not o.keys.is_empty
   true
 
-def wait_ready raw:i64 timeout_ms:i64 -> Option[(String, Dict[String, json.Json], String)]
+pub def wait_ready raw:i64 timeout_ms:i64 -> Option[(String, Dict[String, json.Json], String)]
   deadline = os_monotonic_ms + timeout_ms
   while true
     rem = deadline - os_monotonic_ms
@@ -247,7 +247,7 @@ def wait_ready raw:i64 timeout_ms:i64 -> Option[(String, Dict[String, json.Json]
         dbus.raw_msg_unref ptr
 
 ## One prompt in hearth's dialog. Returns (accepted, secret or None, choice).
-def system_prompt bus:dbus.ZbusConn kind:String ptype:String props:Array[(String, Prop)] -> Result[(bool, Option[Secret], bool), String]
+pub def system_prompt bus:dbus.ZbusConn kind:String ptype:String props:Array[(String, Prop)] -> Result[(bool, Option[Secret], bool), String]
   raw = dbus.raw_connect bus.bus_type
   if raw == 0
     return Err "session D-Bus unavailable"
@@ -307,16 +307,16 @@ def system_prompt bus:dbus.ZbusConn kind:String ptype:String props:Array[(String
   plain = (decrypt key iv_opt.unwrap sec_opt.unwrap)?
   Ok (true, Some plain, choice)
 
-def keyring_find bus:dbus.ZbusConn attrs:Dict[String, String] -> Option[Secret]
+pub def keyring_find bus:dbus.ZbusConn attrs:Dict[String, String] -> Option[Secret]
   hearth_common.secrets.lookup bus attrs false
 
-def keyring_forget bus:dbus.ZbusConn attrs:Dict[String, String] -> ()
+pub def keyring_forget bus:dbus.ZbusConn attrs:Dict[String, String] -> ()
   _ = hearth_common.secrets.clear bus attrs
 
-def keyring_save bus:dbus.ZbusConn label:String attrs:Dict[String, String] value:String -> ()
+pub def keyring_save bus:dbus.ZbusConn label:String attrs:Dict[String, String] value:String -> ()
   _ = hearth_common.secrets.store bus label attrs value false
 
-def proc_cmdline pid:i32 -> Array[String]
+pub def proc_cmdline pid:i32 -> Array[String]
   match fs.read_bytes "/proc/$pid/cmdline"
     Ok(b) ->
       s = libc.bytes_to_string b
@@ -327,12 +327,12 @@ def proc_cmdline pid:i32 -> Array[String]
       out
     Err(_) -> []
 
-def proc_comm pid:i32 -> String
+pub def proc_comm pid:i32 -> String
   match fs.read_bytes "/proc/$pid/comm"
     Ok(b) -> (libc.bytes_to_string b).trim
     Err(_) -> ""
 
-def proc_ppid pid:i32 -> i32
+pub def proc_ppid pid:i32 -> i32
   stat = match fs.read_text "/proc/$pid/stat"
     Ok(s) -> s
     Err(_) -> return 0
@@ -348,7 +348,7 @@ def proc_ppid pid:i32 -> i32
     None -> 0
 
 ## What sudo was asked to run (its arguments), without sudo's own options.
-def sudo_command args:Array[String] -> String
+pub def sudo_command args:Array[String] -> String
   WITH_VALUE: Array[String] = ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U", "--user", "--group", "--chdir", "--host", "--prompt", "--role", "--type", "--command-timeout", "--other-user"]
   mut i = 0
   while i < args.length and args[i].starts_with "-" and args[i] != "--"
@@ -365,7 +365,7 @@ def sudo_command args:Array[String] -> String
   else
     cmd[0:297] + "…"
 
-def ask_sudo bus:Option[dbus.ZbusConn] prompt:String -> Result[Secret, String]
+pub def ask_sudo bus:Option[dbus.ZbusConn] prompt:String -> Result[Secret, String]
   sudo = trunc_i32 (libc.getppid)
   cmd = if (proc_comm sudo) == "sudo" then (sudo_command (proc_cmdline sudo)[1:]) else ""
   starter = if cmd.is_empty then "" else (proc_comm (proc_ppid sudo))
@@ -395,7 +395,7 @@ def ask_sudo bus:Option[dbus.ZbusConn] prompt:String -> Result[Secret, String]
   _ = fs.File.create mark.as_str
   Ok (secret ?? "")
 
-def ask_ssh_key bus:Option[dbus.ZbusConn] key:String bad:bool -> Result[Secret, String]
+pub def ask_ssh_key bus:Option[dbus.ZbusConn] key:String bad:bool -> Result[Secret, String]
   name = (key.rsplit "/").next ?? key
   unique = "ssh-store:$key"
   gcr: Dict[String, String] = Dict { "xdg:schema": GENERIC, "unique": unique }
@@ -421,7 +421,7 @@ def ask_ssh_key bus:Option[dbus.ZbusConn] key:String bad:bool -> Result[Secret, 
     keyring_save conn "Unlock password for: $name" gcr val
   Ok val
 
-def ask_confirm bus:Option[dbus.ZbusConn] prompt:String -> Result[bool, String]
+pub def ask_confirm bus:Option[dbus.ZbusConn] prompt:String -> Result[bool, String]
   if bus.is_none
     a = (ask_tty (if prompt.is_empty then "Allow? [yes/no] " else "$prompt [yes/no] ") true).trim.to_lower
     return Ok (a == "y" or a == "yes")
@@ -429,7 +429,7 @@ def ask_confirm bus:Option[dbus.ZbusConn] prompt:String -> Result[bool, String]
   (ok, _, _) = (system_prompt conn "ssh" "confirm" [("title", Prop.S "SSH"), ("message", Prop.S prompt), ("description", Prop.S ""), ("continue-label", Prop.S "Allow"), ("cancel-label", Prop.S "Deny")])?
   Ok ok
 
-def ask_ssh_other bus:Option[dbus.ZbusConn] prompt:String -> Result[Secret, String]
+pub def ask_ssh_other bus:Option[dbus.ZbusConn] prompt:String -> Result[Secret, String]
   HOST_KEY: Regex = (Regex.new r"\(yes/no(/\[fingerprint\])?\)\?").unwrap
   if HOST_KEY.is_match prompt
     if bus.is_none
@@ -449,7 +449,7 @@ def ask_ssh_other bus:Option[dbus.ZbusConn] prompt:String -> Result[Secret, Stri
   Ok (secret ?? "")
 
 ## `os.path.expanduser`: a leading ~ or ~user.
-def expanduser p:String -> String
+pub def expanduser p:String -> String
   if not p.starts_with "~"
     return p
   rest = p[1:]
@@ -473,7 +473,7 @@ def expanduser p:String -> String
   out = "$home$tail"
   if out.is_empty then "/" else out
 
-def passwd_home user:Option[String] -> Option[String]
+pub def passwd_home user:Option[String] -> Option[String]
   mut text = ""
   match fs.read_text "/etc/passwd"
     Err(_) -> return None

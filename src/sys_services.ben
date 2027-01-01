@@ -19,40 +19,40 @@ import ui_core
 import ui_js
 import wayland
 
-def P name:String t:String d:ui_js.Val -> ui_core.PropDef = ui_core.prop name t d
-def S v:String -> ui_js.Val = ui_js.str v
-def N v:f64 -> ui_js.Val = ui_js.num v
-def B v:bool -> ui_js.Val = ui_js.bool v
-def NL -> ui_js.Val = ui_js.Val.Null
-def U -> ui_js.Val = ui_js.Val.Undef
+pub def P name:String t:String d:ui_js.Val -> ui_core.PropDef = ui_core.prop name t d
+pub def S v:String -> ui_js.Val = ui_js.str v
+pub def N v:f64 -> ui_js.Val = ui_js.num v
+pub def B v:bool -> ui_js.Val = ui_js.bool v
+pub def NL -> ui_js.Val = ui_js.Val.Null
+pub def U -> ui_js.Val = ui_js.Val.Undef
 
 ## ── Small pure helpers ──────────────────────────────────────────────────────
 
-def _j_str j:json.Json defv:String -> String
+pub def _j_str j:json.Json defv:String -> String
   j.as_str ?? defv
 
-def _j_i64 j:json.Json defv:i64 -> i64
+pub def _j_i64 j:json.Json defv:i64 -> i64
   j.as_i64 ?? defv
 
-def _j_bool j:json.Json defv:bool -> bool
+pub def _j_bool j:json.Json defv:bool -> bool
   j.as_bool ?? defv
 
-def _m_str m:Dict[String, json.Json] k:String defv:String -> String
+pub def _m_str m:Dict[String, json.Json] k:String defv:String -> String
   if m.contains k
     return _j_str m[k] defv
   defv
 
-def _m_i64 m:Dict[String, json.Json] k:String defv:i64 -> i64
+pub def _m_i64 m:Dict[String, json.Json] k:String defv:i64 -> i64
   if m.contains k
     return _j_i64 m[k] defv
   defv
 
-def _m_bool m:Dict[String, json.Json] k:String defv:bool -> bool
+pub def _m_bool m:Dict[String, json.Json] k:String defv:bool -> bool
   if m.contains k
     return _j_bool m[k] defv
   defv
 
-def _bytes_json_to_str j:json.Json -> String
+pub def _bytes_json_to_str j:json.Json -> String
   match j.as_array
     Some arr ->
       mut out = ""
@@ -64,7 +64,7 @@ def _bytes_json_to_str j:json.Json -> String
     None ->
       _j_str j ""
 
-def _run_out prog:String args:Array[String] -> Option[String]
+pub def _run_out prog:String args:Array[String] -> Option[String]
   mut c = process.Command.new prog
   c = c.args args
   c = c.env "LC_ALL" "C"
@@ -75,7 +75,7 @@ def _run_out prog:String args:Array[String] -> Option[String]
       None
     Err _ -> None
 
-def _dbus_set_prop_str bus_type:i64 dest:String path:String iface:String prop:String val:String -> bool
+pub def _dbus_set_prop_str bus_type:i64 dest:String path:String iface:String prop:String val:String -> bool
   conn = dbus.connect bus_type
   if conn == 0
     return false
@@ -96,7 +96,7 @@ def _dbus_set_prop_str bus_type:i64 dest:String path:String iface:String prop:St
       true
     Err _ -> false
 
-def _dbus_set_prop_bool bus_type:i64 dest:String path:String iface:String prop:String val:bool -> bool
+pub def _dbus_set_prop_bool bus_type:i64 dest:String path:String iface:String prop:String val:bool -> bool
   conn = dbus.connect bus_type
   if conn == 0
     return false
@@ -119,7 +119,7 @@ def _dbus_set_prop_bool bus_type:i64 dest:String path:String iface:String prop:S
       true
     Err _ -> false
 
-def _dbus_get_prop_f64 bus_type:i64 dest:String path:String iface:String prop:String defv:f64 -> f64
+pub def _dbus_get_prop_f64 bus_type:i64 dest:String path:String iface:String prop:String defv:f64 -> f64
   conn = dbus.connect bus_type
   if conn == 0
     return defv
@@ -157,26 +157,26 @@ def _dbus_get_prop_f64 bus_type:i64 dest:String path:String iface:String prop:St
 ## ═══════════════════════════════════════════════════════════════════════════
 
 pub struct UPowerDevData
-  model: String
-  icon_name: String
-  dev_type: i64
-  state: i64
-  percentage: f64
-  is_present: bool
-  is_laptop: bool
-  time_to_empty: f64
-  time_to_full: f64
-  change_rate: f64
-  energy: f64
-  energy_cap: f64
-  health_pct: f64
+  pub model: String
+  pub icon_name: String
+  pub dev_type: i64
+  pub state: i64
+  pub percentage: f64
+  pub is_present: bool
+  pub is_laptop: bool
+  pub time_to_empty: f64
+  pub time_to_full: f64
+  pub change_rate: f64
+  pub energy: f64
+  pub energy_cap: f64
+  pub health_pct: f64
 
 pub struct UPowerSnap
-  on_battery: bool
-  display: UPowerDevData
-  devices: Array[UPowerDevData]
+  pub on_battery: bool
+  pub display: UPowerDevData
+  pub devices: Array[UPowerDevData]
 
-def _default_upower_dev -> UPowerDevData
+pub def _default_upower_dev -> UPowerDevData
   UPowerDevData {
     model: "",
     icon_name: "battery",
@@ -193,10 +193,10 @@ def _default_upower_dev -> UPowerDevData
     health_pct: 100.0
   }
 
-def _sysfs_read p:String -> String
+pub def _sysfs_read p:String -> String
   ((fs.read_text p).value_or "").trim
 
-def _sysfs_battery_icon pct:f64 charging:bool -> String
+pub def _sysfs_battery_icon pct:f64 charging:bool -> String
   p100 = (pct * 100.0) as i64
   mut step: i64 = 10
   if p100 >= 95
@@ -213,7 +213,7 @@ def _sysfs_battery_icon pct:f64 charging:bool -> String
     return "battery-level-$step-charging-symbolic"
   "battery-level-$step-symbolic"
 
-def _sysfs_status_code st:String -> i64
+pub def _sysfs_status_code st:String -> i64
   if st == "Charging"
     return 1
   if st == "Discharging"
@@ -226,7 +226,7 @@ def _sysfs_status_code st:String -> i64
     return 5
   0
 
-def _sysfs_guess_type name:String model:String -> i64
+pub def _sysfs_guess_type name:String model:String -> i64
   lo = (name + " " + model).to_lower
   if lo.contains "trackpad" or lo.contains "touchpad"
     return 14
@@ -378,25 +378,25 @@ pub def query_upower -> UPowerSnap
 ## ═══════════════════════════════════════════════════════════════════════════
 
 pub struct PowerProfilesSnap
-  profile: i64
-  has_performance: bool
-  degradation: i64
+  pub profile: i64
+  pub has_performance: bool
+  pub degradation: i64
 
-def _profile_str_to_int s:String -> i64
+pub def _profile_str_to_int s:String -> i64
   if s == "power-saver"
     return 0
   if s == "performance"
     return 2
   1
 
-def _profile_int_to_str p:i64 -> String
+pub def _profile_int_to_str p:i64 -> String
   if p == 0
     return "power-saver"
   if p == 2
     return "performance"
   "balanced"
 
-def _degrad_str_to_int s:String -> i64
+pub def _degrad_str_to_int s:String -> i64
   if s == "lap-detected"
     return 1
   if s == "high-operating-temperature"
@@ -437,25 +437,25 @@ pub def set_power_profile p:i64 -> bool
 ## ═══════════════════════════════════════════════════════════════════════════
 
 pub struct PwNodeData
-  id: i64
-  name: String
-  description: String
-  nickname: String
-  is_sink: bool
-  is_stream: bool
-  node_type: i64
-  volume: f64
-  muted: bool
-  is_default: bool
-  app_name: String
-  media_name: String
+  pub id: i64
+  pub name: String
+  pub description: String
+  pub nickname: String
+  pub is_sink: bool
+  pub is_stream: bool
+  pub node_type: i64
+  pub volume: f64
+  pub muted: bool
+  pub is_default: bool
+  pub app_name: String
+  pub media_name: String
 
 pub struct PipewireSnap
-  nodes: Array[PwNodeData]
-  default_sink_id: i64
-  default_source_id: i64
+  pub nodes: Array[PwNodeData]
+  pub default_sink_id: i64
+  pub default_source_id: i64
 
-def _parse_wpctl_vol txt:String -> (f64, bool)
+pub def _parse_wpctl_vol txt:String -> (f64, bool)
   mut vol = 0.0
   mut muted = false
   for ln in txt.split "\n"
@@ -476,7 +476,7 @@ def _parse_wpctl_vol txt:String -> (f64, bool)
         vol = v
   (vol, muted)
 
-def _parse_inline_vol line:String -> (f64, bool)
+pub def _parse_inline_vol line:String -> (f64, bool)
   mut vol = 1.0
   mut muted = line.contains "MUTED"
   idx = str_index_of line "[vol:"
@@ -605,24 +605,24 @@ pub def query_pipewire -> PipewireSnap
 ## ═══════════════════════════════════════════════════════════════════════════
 
 pub struct MprisPlayerData
-  bus_name: String
-  identity: String
-  desktop_entry: String
-  playback_state: i64
-  is_playing: bool
-  track_title: String
-  track_artist: String
-  track_album: String
-  track_art_url: String
-  length_s: f64
-  position_s: f64
-  can_control: bool
-  can_play: bool
-  can_pause: bool
-  can_next: bool
-  can_prev: bool
-  can_seek: bool
-  volume: f64
+  pub bus_name: String
+  pub identity: String
+  pub desktop_entry: String
+  pub playback_state: i64
+  pub is_playing: bool
+  pub track_title: String
+  pub track_artist: String
+  pub track_album: String
+  pub track_art_url: String
+  pub length_s: f64
+  pub position_s: f64
+  pub can_control: bool
+  pub can_play: bool
+  pub can_pause: bool
+  pub can_next: bool
+  pub can_prev: bool
+  pub can_seek: bool
+  pub volume: f64
 
 pub def query_mpris -> Array[MprisPlayerData]
   mut out: Array[MprisPlayerData] = []
@@ -716,17 +716,17 @@ pub def query_mpris -> Array[MprisPlayerData]
 ## ═══════════════════════════════════════════════════════════════════════════
 
 pub struct TrayItemData
-  bus_name: String
-  obj_path: String
-  id: String
-  title: String
-  icon: String
-  tooltip_title: String
-  tooltip_desc: String
-  status: i64
-  only_menu: bool
-  has_menu: bool
-  menu_path: String
+  pub bus_name: String
+  pub obj_path: String
+  pub id: String
+  pub title: String
+  pub icon: String
+  pub tooltip_title: String
+  pub tooltip_desc: String
+  pub status: i64
+  pub only_menu: bool
+  pub has_menu: bool
+  pub menu_path: String
 
 pub def query_system_tray -> Array[TrayItemData]
   mut out: Array[TrayItemData] = []
@@ -803,27 +803,27 @@ pub def query_system_tray -> Array[TrayItemData]
 ## ═══════════════════════════════════════════════════════════════════════════
 
 pub struct BtDevData
-  path: String
-  address: String
-  name: String
-  icon: String
-  paired: bool
-  bonded: bool
-  trusted: bool
-  connected: bool
-  state: i64
-  battery_avail: bool
-  battery: f64
+  pub path: String
+  pub address: String
+  pub name: String
+  pub icon: String
+  pub paired: bool
+  pub bonded: bool
+  pub trusted: bool
+  pub connected: bool
+  pub state: i64
+  pub battery_avail: bool
+  pub battery: f64
 
 pub struct BtSnap
-  has_adapter: bool
-  adapter_path: String
-  adapter_name: String
-  adapter_addr: String
-  enabled: bool
-  discovering: bool
-  state: i64
-  devices: Array[BtDevData]
+  pub has_adapter: bool
+  pub adapter_path: String
+  pub adapter_name: String
+  pub adapter_addr: String
+  pub enabled: bool
+  pub discovering: bool
+  pub state: i64
+  pub devices: Array[BtDevData]
 
 pub def query_bluetooth -> BtSnap
   mut has_ad = false
@@ -892,35 +892,35 @@ pub def query_bluetooth -> BtSnap
 ## ═══════════════════════════════════════════════════════════════════════════
 
 pub struct WifiNetData
-  ap_path: String
-  dev_path: String
-  ifname: String
-  name: String
-  signal_strength: f64
-  security: i64
-  connected: bool
-  known: bool
+  pub ap_path: String
+  pub dev_path: String
+  pub ifname: String
+  pub name: String
+  pub signal_strength: f64
+  pub security: i64
+  pub connected: bool
+  pub known: bool
 
 pub struct NetDevData
-  path: String
-  name: String
-  dev_type: i64
-  state: i64
-  connected: bool
-  has_link: bool
-  link_speed: i64
-  address: String
-  nm_managed: bool
-  networks: Array[WifiNetData]
+  pub path: String
+  pub name: String
+  pub dev_type: i64
+  pub state: i64
+  pub connected: bool
+  pub has_link: bool
+  pub link_speed: i64
+  pub address: String
+  pub nm_managed: bool
+  pub networks: Array[WifiNetData]
 
 pub struct NetSnap
-  backend: i64
-  connectivity: i64
-  wifi_enabled: bool
-  wifi_hw_enabled: bool
-  devices: Array[NetDevData]
+  pub backend: i64
+  pub connectivity: i64
+  pub wifi_enabled: bool
+  pub wifi_hw_enabled: bool
+  pub devices: Array[NetDevData]
 
-def _nm_state_to_conn_state s:i64 -> i64
+pub def _nm_state_to_conn_state s:i64 -> i64
   if s == 100
     return 2
   if s >= 40 and s <= 90
@@ -929,7 +929,7 @@ def _nm_state_to_conn_state s:i64 -> i64
     return 3
   0
 
-def _wifi_sec_type flags:i64 wpa:i64 rsn:i64 -> i64
+pub def _wifi_sec_type flags:i64 wpa:i64 rsn:i64 -> i64
   ## WifiSecurityType: Unknown=0, Open=1, Owe=2, StaticWep=3, WpaPsk=4, Wpa2Psk=5, Sae=6
   if flags == 0 and wpa == 0 and rsn == 0
     return 1
@@ -943,7 +943,7 @@ def _wifi_sec_type flags:i64 wpa:i64 rsn:i64 -> i64
     return 3
   1
 
-def _ip4_u32_to_str v:i64 -> String
+pub def _ip4_u32_to_str v:i64 -> String
   if v == 0
     return ""
   b0 = v & 255
@@ -1069,21 +1069,21 @@ pub def query_networking -> NetSnap
 ## ═══════════════════════════════════════════════════════════════════════════
 
 pub struct ToplevelData
-  id: i64
-  app_id: String
-  title: String
-  activated: bool
-  minimized: bool
-  maximized: bool
-  fullscreen: bool
+  pub id: i64
+  pub app_id: String
+  pub title: String
+  pub activated: bool
+  pub minimized: bool
+  pub maximized: bool
+  pub fullscreen: bool
 
-def _arbor_socket_path -> String
+pub def _arbor_socket_path -> String
   s1 = env.get "ARBOR_SOCKET" ?? ""
   if not s1.is_empty
     return s1
   env.get "NIRI_SOCKET" ?? ""
 
-def _arbor_ipc_once req_line:String -> String
+pub def _arbor_ipc_once req_line:String -> String
   sock = _arbor_socket_path
   if sock.is_empty or not (fs.path_exists sock)
     return ""
@@ -1145,29 +1145,29 @@ pub def query_toplevels -> Array[ToplevelData]
 ## 9. NotificationServer (`org.freedesktop.Notifications` D-Bus service)
 ## ═══════════════════════════════════════════════════════════════════════════
 
-struct NotifEvent
+pub struct NotifEvent
   ## 1=notify, 2=close
-  kind: i64
-  id: i64
-  replaces_id: i64
-  app_name: String
-  app_icon: String
-  summary: String
-  body: String
-  urgency: i64
-  desktop_entry: String
-  category: String
-  image_path: String
-  expire_timeout: i64
-  actions: Array[String]
+  pub kind: i64
+  pub id: i64
+  pub replaces_id: i64
+  pub app_name: String
+  pub app_icon: String
+  pub summary: String
+  pub body: String
+  pub urgency: i64
+  pub desktop_entry: String
+  pub category: String
+  pub image_path: String
+  pub expire_timeout: i64
+  pub actions: Array[String]
 
-static mut G_NOTIF_SERVERS: Array[i64] = []
-static mut G_NOTIF_EV_CH: Option[Channel[NotifEvent]] = None
-static mut G_NOTIF_STARTED: bool = false
-static mut G_NOTIF_NEXT_ID: i64 = 1
-static mut G_NOTIF_OBJS: Dict[i64, i64] = Dict.new
+pub static mut G_NOTIF_SERVERS: Array[i64] = []
+pub static mut G_NOTIF_EV_CH: Option[Channel[NotifEvent]] = None
+pub static mut G_NOTIF_STARTED: bool = false
+pub static mut G_NOTIF_NEXT_ID: i64 = 1
+pub static mut G_NOTIF_OBJS: Dict[i64, i64] = Dict.new
 
-def _notif_dbus_worker ev_ch:Channel[NotifEvent] -> ()
+pub def _notif_dbus_worker ev_ch:Channel[NotifEvent] -> ()
   raw = dbus.raw_connect dbus.BUS_SESSION
   if raw == 0
     return ()
@@ -1251,7 +1251,7 @@ def _notif_dbus_worker ev_ch:Channel[NotifEvent] -> ()
                 })
         dbus.raw_msg_unref mp
 
-def _rebuild_tracked_notifications -> ()
+pub def _rebuild_tracked_notifications -> ()
   mut arr: Array[ui_js.Val] = []
   for nid in G_NOTIF_OBJS.keys
     nh = G_NOTIF_OBJS[nid]
@@ -1262,55 +1262,55 @@ def _rebuild_tracked_notifications -> ()
     if ui_core.alive srv
       ui_core.set_value srv "trackedNotifications" v
 
-def _emit_action_invoked_bg akey:String -> ()
+pub def _emit_action_invoked_bg akey:String -> ()
   _ = dbus.emit_signal_one_string dbus.BUS_SESSION "/org/freedesktop/Notifications" "org.freedesktop.Notifications" "ActionInvoked" akey
   ()
 
-def _run_out_bg prog:String args:Array[String] -> ()
+pub def _run_out_bg prog:String args:Array[String] -> ()
   _ = _run_out prog args
   ()
 
-def _dbus_set_bool_bg bus_type:i64 dest:String path:String iface:String prop:String val:bool -> ()
+pub def _dbus_set_bool_bg bus_type:i64 dest:String path:String iface:String prop:String val:bool -> ()
   _ = _dbus_set_prop_bool bus_type dest path iface prop val
   ()
 
-def _dbus_call_bg bus_type:i64 dest:String path:String iface:String member:String -> ()
+pub def _dbus_call_bg bus_type:i64 dest:String path:String iface:String member:String -> ()
   _ = dbus.call_method bus_type dest path iface member [] 3000
   ()
 
-def _dbus_sig_bg bus_type:i64 dest:String path:String iface:String member:String sig:String words:Array[String] -> ()
+pub def _dbus_sig_bg bus_type:i64 dest:String path:String iface:String member:String sig:String words:Array[String] -> ()
   _ = dbus.call_sig_json bus_type dest path iface member sig words 2000
   ()
 
-def _arbor_bg req_line:String -> ()
+pub def _arbor_bg req_line:String -> ()
   _ = _arbor_ipc_once req_line
   ()
 
-def _set_profile_bg p:i64 -> ()
+pub def _set_profile_bg p:i64 -> ()
   _ = set_power_profile p
   ()
 
-def _set_wifi_bg en:bool -> ()
+pub def _set_wifi_bg en:bool -> ()
   if not (_dbus_set_prop_bool dbus.BUS_SYSTEM "org.freedesktop.NetworkManager" "/org/freedesktop/NetworkManager" "org.freedesktop.NetworkManager" "WirelessEnabled" en)
     _ = _run_out "nmcli" ["radio", "wifi", (if en then "on" else "off")]
   ()
 
-def _notif_closed_bg nid:i64 reason:i64 -> ()
+pub def _notif_closed_bg nid:i64 reason:i64 -> ()
   _ = dbus.emit_signal_two_i32 dbus.BUS_SESSION "/org/freedesktop/Notifications" "org.freedesktop.Notifications" "NotificationClosed" nid reason
   ()
 
-def _notif_replied_bg txt:String -> ()
+pub def _notif_replied_bg txt:String -> ()
   _ = dbus.emit_signal_one_string dbus.BUS_SESSION "/org/freedesktop/Notifications" "org.freedesktop.Notifications" "NotificationReplied" txt
   ()
 
-def _invoke_action_cb akey:String -> ui_js.Val
+pub def _invoke_action_cb akey:String -> ui_js.Val
   _ = spawn (fn () -> () = _emit_action_invoked_bg akey)
   U
 
-def _make_action_inv_fn akey:String -> ui_js.Val
+pub def _make_action_inv_fn akey:String -> ui_js.Val
   ui_js.fun "invoke" (fn (_c:ui_js.Call) -> ui_js.Val = _invoke_action_cb akey)
 
-def _deliver_notif_ev ne:NotifEvent -> ()
+pub def _deliver_notif_ev ne:NotifEvent -> ()
   if ne.kind == 2
     if G_NOTIF_OBJS.contains ne.id
       nh = G_NOTIF_OBJS[ne.id]
@@ -1374,22 +1374,22 @@ pub def notif_server_attach obj:i64 headless:bool -> ()
 ## 10. PolkitAgent (`org.freedesktop.PolicyKit1.AuthenticationAgent`)
 ## ═══════════════════════════════════════════════════════════════════════════
 
-struct PolkitEvent
+pub struct PolkitEvent
   ## 1=begin, 2=cancel, 3=prompt, 4=info, 5=failed, 6=completed
-  kind: i64
-  action_id: String
-  message: String
-  icon_name: String
-  cookie: String
-  identities: Array[String]
-  text: String
+  pub kind: i64
+  pub action_id: String
+  pub message: String
+  pub icon_name: String
+  pub cookie: String
+  pub identities: Array[String]
+  pub text: String
 
-static mut G_POLKIT_AGENTS: Array[i64] = []
-static mut G_POLKIT_EV_CH: Option[Channel[PolkitEvent]] = None
-static mut G_POLKIT_STARTED: bool = false
-static mut G_POLKIT_ACTIVE_FLOW: i64 = -1
+pub static mut G_POLKIT_AGENTS: Array[i64] = []
+pub static mut G_POLKIT_EV_CH: Option[Channel[PolkitEvent]] = None
+pub static mut G_POLKIT_STARTED: bool = false
+pub static mut G_POLKIT_ACTIVE_FLOW: i64 = -1
 
-def _polkit_register_and_listen obj_path:String ev_ch:Channel[PolkitEvent] -> ()
+pub def _polkit_register_and_listen obj_path:String ev_ch:Channel[PolkitEvent] -> ()
   raw = dbus.raw_connect dbus.BUS_SYSTEM
   if raw == 0
     return ()
@@ -1437,7 +1437,7 @@ def _polkit_register_and_listen obj_path:String ev_ch:Channel[PolkitEvent] -> ()
             _ = dbus.raw_send_reply raw mp []
         dbus.raw_msg_unref mp
 
-def _polkit_run_helper user:String cookie:String password:String ev_ch:Channel[PolkitEvent] -> ()
+pub def _polkit_run_helper user:String cookie:String password:String ev_ch:Channel[PolkitEvent] -> ()
   mut helper = ""
   for cand in [
     "/run/wrappers/bin/polkit-agent-helper-1",
@@ -1474,7 +1474,7 @@ def _polkit_run_helper user:String cookie:String password:String ev_ch:Channel[P
         Err e ->
           ev_ch.send (PolkitEvent { kind: 5, action_id: "", message: "", icon_name: "", cookie, identities: [], text: e })
 
-def _deliver_polkit_ev pe:PolkitEvent -> ()
+pub def _deliver_polkit_ev pe:PolkitEvent -> ()
   if pe.kind == 1
     fl = ui_core.create "PolkitFlow" ui_core.root_ctx -1
     ui_core.set_value fl "actionId" (S pe.action_id)
@@ -1522,7 +1522,7 @@ pub def polkit_agent_attach obj:i64 headless:bool -> ()
 ## 11 & 12. Wayland Protocol Helpers (`ext_session_lock_v1`, `ext_idle_notifier_v1`)
 ## ═══════════════════════════════════════════════════════════════════════════
 
-def _wl_socket_path -> String
+pub def _wl_socket_path -> String
   disp = env.get "WAYLAND_DISPLAY" ?? ""
   if disp.is_empty
     return ""
@@ -1533,7 +1533,7 @@ def _wl_socket_path -> String
     return ""
   "$rdir/$disp"
 
-def _wl_send_words fd:i64 words:Array[i64] -> bool
+pub def _wl_send_words fd:i64 words:Array[i64] -> bool
   if fd < 0 or words.is_empty
     return false
   n = words.length * 4
@@ -1558,7 +1558,7 @@ def _wl_send_words fd:i64 words:Array[i64] -> bool
       ffi.free buf
   ok
 
-def _wl_push_str inout words:Array[i64] s:String -> ()
+pub def _wl_push_str inout words:Array[i64] s:String -> ()
   slen = s.length + 1
   words.push slen
   nwords = (slen + 3) / 4
@@ -1574,14 +1574,14 @@ def _wl_push_str inout words:Array[i64] s:String -> ()
     words.push w
     wi += 1
 
-def _wl_msg obj:i64 opcode:i64 body:Array[i64] -> Array[i64]
+pub def _wl_msg obj:i64 opcode:i64 body:Array[i64] -> Array[i64]
   size_bytes = (2 + body.length) * 4
   mut out: Array[i64] = [obj, (size_bytes << 16) | (opcode & 65535)]
   for w in body
     out.push w
   out
 
-def _wl_read_u32_buf buf:i64 off:i64 -> i64
+pub def _wl_read_u32_buf buf:i64 off:i64 -> i64
   mut v: i64 = 0
   unsafe
     b0 = ffi.read_u8 buf off
@@ -1591,7 +1591,7 @@ def _wl_read_u32_buf buf:i64 off:i64 -> i64
     v = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
   v
 
-def _wl_read_str_buf buf:i64 off:i64 max_len:i64 -> String
+pub def _wl_read_str_buf buf:i64 off:i64 max_len:i64 -> String
   if max_len <= 0
     return ""
   mut out = ""
@@ -1605,12 +1605,12 @@ def _wl_read_str_buf buf:i64 off:i64 max_len:i64 -> String
       i += 1
   out
 
-struct WlGlobal
-  name: i64
-  iface: String
-  version: i64
+pub struct WlGlobal
+  pub name: i64
+  pub iface: String
+  pub version: i64
 
-def _wl_discover_globals fd:i64 -> Array[WlGlobal]
+pub def _wl_discover_globals fd:i64 -> Array[WlGlobal]
   mut globals: Array[WlGlobal] = []
   ## wl_display(1).get_registry(op 1) -> id 2; wl_display(1).sync(op 0) -> id 3
   _ = _wl_send_words fd (_wl_msg 1 1 [2])
@@ -1657,7 +1657,7 @@ def _wl_discover_globals fd:i64 -> Array[WlGlobal]
       ffi.free buf
   globals
 
-def _wl_bind_global fd:i64 g:WlGlobal new_id:i64 want_ver:i64 -> bool
+pub def _wl_bind_global fd:i64 g:WlGlobal new_id:i64 want_ver:i64 -> bool
   ver = if g.version < want_ver then g.version else want_ver
   mut body: Array[i64] = [g.name]
   _wl_push_str body g.iface
@@ -1667,7 +1667,7 @@ def _wl_bind_global fd:i64 g:WlGlobal new_id:i64 want_ver:i64 -> bool
 
 ## ── 11. WlSessionLock (`ext_session_lock_manager_v1` via main Wayland conn) ─
 
-static mut G_LOCK_OBJS: Dict[i64, bool] = Dict.new
+pub static mut G_LOCK_OBJS: Dict[i64, bool] = Dict.new
 
 pub def session_lock_set obj:i64 locked:bool headless:bool -> ()
   if obj < 0 or not (ui_core.alive obj)
@@ -1705,14 +1705,14 @@ pub def session_lock_set obj:i64 locked:bool headless:bool -> ()
 
 ## ── 12. IdleMonitor (`ext_idle_notifier_v1`) ────────────────────────────────
 
-struct IdleEvent
-  obj: i64
-  is_idle: bool
+pub struct IdleEvent
+  pub obj: i64
+  pub is_idle: bool
 
-static mut G_IDLE_EV_CH: Option[Channel[IdleEvent]] = None
-static mut G_IDLE_STOP: Dict[i64, AtomicI64] = Dict.new
+pub static mut G_IDLE_EV_CH: Option[Channel[IdleEvent]] = None
+pub static mut G_IDLE_STOP: Dict[i64, AtomicI64] = Dict.new
 
-def _idle_monitor_worker obj:i64 timeout_ms:i64 respect_inhib:bool stop_atom:AtomicI64 ev_ch:Channel[IdleEvent] -> ()
+pub def _idle_monitor_worker obj:i64 timeout_ms:i64 respect_inhib:bool stop_atom:AtomicI64 ev_ch:Channel[IdleEvent] -> ()
   sock = _wl_socket_path
   if sock.is_empty
     return ()
@@ -1784,15 +1784,15 @@ pub def idle_monitor_sync obj:i64 headless:bool -> ()
 
 ## ── 13. ScreencopyView (`zwlr_screencopy_manager_v1` / `ext_image_copy_capture`) ──
 
-struct ScreencopyEvent
-  obj: i64
-  has_content: bool
-  img_path: String
+pub struct ScreencopyEvent
+  pub obj: i64
+  pub has_content: bool
+  pub img_path: String
 
-static mut G_SC_EV_CH: Option[Channel[ScreencopyEvent]] = None
-static mut G_SC_STOP: Dict[i64, AtomicI64] = Dict.new
+pub static mut G_SC_EV_CH: Option[Channel[ScreencopyEvent]] = None
+pub static mut G_SC_STOP: Dict[i64, AtomicI64] = Dict.new
 
-def _screencopy_worker obj:i64 stop_atom:AtomicI64 ev_ch:Channel[ScreencopyEvent] -> ()
+pub def _screencopy_worker obj:i64 stop_atom:AtomicI64 ev_ch:Channel[ScreencopyEvent] -> ()
   sock = _wl_socket_path
   mut has_proto = false
   if not sock.is_empty
@@ -1836,42 +1836,42 @@ pub def screencopy_sync obj:i64 headless:bool -> ()
 ## Background Poller & UI Application for All Singletons
 ## ═══════════════════════════════════════════════════════════════════════════
 
-struct SysSnapshot
-  upower: UPowerSnap
-  profiles: PowerProfilesSnap
-  pipewire: PipewireSnap
-  mpris: Array[MprisPlayerData]
-  tray: Array[TrayItemData]
-  bt: BtSnap
-  net: NetSnap
-  toplevels: Array[ToplevelData]
+pub struct SysSnapshot
+  pub upower: UPowerSnap
+  pub profiles: PowerProfilesSnap
+  pub pipewire: PipewireSnap
+  pub mpris: Array[MprisPlayerData]
+  pub tray: Array[TrayItemData]
+  pub bt: BtSnap
+  pub net: NetSnap
+  pub toplevels: Array[ToplevelData]
 
-static mut G_UPOWER_OBJ: i64 = -1
-static mut G_PROFILES_OBJ: i64 = -1
-static mut G_PIPEWIRE_OBJ: i64 = -1
-static mut G_MPRIS_OBJ: i64 = -1
-static mut G_TRAY_OBJ: i64 = -1
-static mut G_BT_OBJ: i64 = -1
-static mut G_NET_OBJ: i64 = -1
-static mut G_TOPLEVEL_OBJ: i64 = -1
+pub static mut G_UPOWER_OBJ: i64 = -1
+pub static mut G_PROFILES_OBJ: i64 = -1
+pub static mut G_PIPEWIRE_OBJ: i64 = -1
+pub static mut G_MPRIS_OBJ: i64 = -1
+pub static mut G_TRAY_OBJ: i64 = -1
+pub static mut G_BT_OBJ: i64 = -1
+pub static mut G_NET_OBJ: i64 = -1
+pub static mut G_TOPLEVEL_OBJ: i64 = -1
 
-static mut G_SNAP_CH: Option[Channel[SysSnapshot]] = None
-static mut G_POLLER_STARTED: bool = false
-static mut G_APPLYING_SNAP: bool = false
+pub static mut G_SNAP_CH: Option[Channel[SysSnapshot]] = None
+pub static mut G_POLLER_STARTED: bool = false
+pub static mut G_APPLYING_SNAP: bool = false
 
 ## Reactive setter flags & cached live object maps
-static mut G_PW_NODE_IDS: Dict[i64, i64] = Dict.new
-static mut G_PW_AUDIO_TO_NODE: Dict[i64, i64] = Dict.new
-static mut G_BT_ADAPTER_PATHS: Dict[i64, String] = Dict.new
-static mut G_BT_DEV_PATHS: Dict[i64, String] = Dict.new
-static mut G_BT_DEV_ADAPTER: Dict[i64, String] = Dict.new
-static mut G_MPRIS_BUS: Dict[i64, String] = Dict.new
-static mut G_TRAY_BUS: Dict[i64, String] = Dict.new
-static mut G_TRAY_PATH: Dict[i64, String] = Dict.new
-static mut G_NET_WIFI_INFO: Dict[i64, (String, String)] = Dict.new
-static mut G_TOPLEVEL_IDS: Dict[i64, i64] = Dict.new
+pub static mut G_PW_NODE_IDS: Dict[i64, i64] = Dict.new
+pub static mut G_PW_AUDIO_TO_NODE: Dict[i64, i64] = Dict.new
+pub static mut G_BT_ADAPTER_PATHS: Dict[i64, String] = Dict.new
+pub static mut G_BT_DEV_PATHS: Dict[i64, String] = Dict.new
+pub static mut G_BT_DEV_ADAPTER: Dict[i64, String] = Dict.new
+pub static mut G_MPRIS_BUS: Dict[i64, String] = Dict.new
+pub static mut G_TRAY_BUS: Dict[i64, String] = Dict.new
+pub static mut G_TRAY_PATH: Dict[i64, String] = Dict.new
+pub static mut G_NET_WIFI_INFO: Dict[i64, (String, String)] = Dict.new
+pub static mut G_TOPLEVEL_IDS: Dict[i64, i64] = Dict.new
 
-def _upower_dev_to_val d:UPowerDevData -> ui_js.Val
+pub def _upower_dev_to_val d:UPowerDevData -> ui_js.Val
   ui_js.obj_of [
     "ready", "isLaptopBattery", "isPresent", "percentage", "state", "type",
     "model", "iconName", "timeToEmpty", "timeToFull", "changeRate",
@@ -1882,7 +1882,7 @@ def _upower_dev_to_val d:UPowerDevData -> ui_js.Val
     (N d.energy), (N d.energy_cap), (N d.health_pct)
   ]
 
-def _apply_upower snap:UPowerSnap -> ()
+pub def _apply_upower snap:UPowerSnap -> ()
   if G_UPOWER_OBJ < 0 or not (ui_core.alive G_UPOWER_OBJ)
     return ()
   mut dvals: Array[ui_js.Val] = []
@@ -1892,28 +1892,28 @@ def _apply_upower snap:UPowerSnap -> ()
   ui_core.set_value G_UPOWER_OBJ "displayDevice" (_upower_dev_to_val snap.display)
   ui_core.set_value G_UPOWER_OBJ "onBattery" (B snap.on_battery)
 
-def _apply_profiles snap:PowerProfilesSnap -> ()
+pub def _apply_profiles snap:PowerProfilesSnap -> ()
   if G_PROFILES_OBJ < 0 or not (ui_core.alive G_PROFILES_OBJ)
     return ()
   ui_core.set_value G_PROFILES_OBJ "profile" (N (snap.profile as f64))
   ui_core.set_value G_PROFILES_OBJ "hasPerformanceProfile" (B snap.has_performance)
   ui_core.set_value G_PROFILES_OBJ "degradationReason" (N (snap.degradation as f64))
 
-def _on_pw_vol_changed aud:i64 nid:i64 -> ui_js.Val
+pub def _on_pw_vol_changed aud:i64 nid:i64 -> ui_js.Val
   if G_APPLYING_SNAP
     return U
   v = ui_core.peek_num aud "volume"
   _ = spawn (fn () -> () = _run_out_bg "wpctl" ["set-volume", "$nid", "$v"])
   U
 
-def _on_pw_mute_changed aud:i64 nid:i64 -> ui_js.Val
+pub def _on_pw_mute_changed aud:i64 nid:i64 -> ui_js.Val
   if G_APPLYING_SNAP
     return U
   m = ui_js.truthy (ui_core.peek aud "muted")
   _ = spawn (fn () -> () = _run_out_bg "wpctl" ["set-mute", "$nid", (if m then "1" else "0")])
   U
 
-def _make_pw_node_obj nd:PwNodeData -> i64
+pub def _make_pw_node_obj nd:PwNodeData -> i64
   aud = ui_core.create "PwNodeAudio" ui_core.root_ctx -1
   ui_core.write_raw aud "volume" (N nd.volume)
   ui_core.write_raw aud "muted" (B nd.muted)
@@ -1937,7 +1937,7 @@ def _make_pw_node_obj nd:PwNodeData -> i64
   G_PW_NODE_IDS[node] = nd.id
   node
 
-def _apply_pipewire snap:PipewireSnap -> ()
+pub def _apply_pipewire snap:PipewireSnap -> ()
   if G_PIPEWIRE_OBJ < 0 or not (ui_core.alive G_PIPEWIRE_OBJ)
     return ()
   mut nvals: Array[ui_js.Val] = []
@@ -1957,7 +1957,7 @@ def _apply_pipewire snap:PipewireSnap -> ()
   ui_core.set_value G_PIPEWIRE_OBJ "preferredDefaultAudioSink" def_sink_v
   ui_core.set_value G_PIPEWIRE_OBJ "preferredDefaultAudioSource" def_src_v
 
-def _apply_mpris players:Array[MprisPlayerData] -> ()
+pub def _apply_mpris players:Array[MprisPlayerData] -> ()
   if G_MPRIS_OBJ < 0 or not (ui_core.alive G_MPRIS_OBJ)
     return ()
   mut pvals: Array[ui_js.Val] = []
@@ -1989,7 +1989,7 @@ def _apply_mpris players:Array[MprisPlayerData] -> ()
     pvals.push (ui_js.ref po)
   ui_core.set_value G_MPRIS_OBJ "players" (ui_js.obj_of ["values"] [(ui_js.arr pvals)])
 
-def _apply_tray items:Array[TrayItemData] -> ()
+pub def _apply_tray items:Array[TrayItemData] -> ()
   if G_TRAY_OBJ < 0 or not (ui_core.alive G_TRAY_OBJ)
     return ()
   mut ivals: Array[ui_js.Val] = []
@@ -2010,21 +2010,21 @@ def _apply_tray items:Array[TrayItemData] -> ()
     ivals.push (ui_js.ref to)
   ui_core.set_value G_TRAY_OBJ "items" (ui_js.obj_of ["values"] [(ui_js.arr ivals)])
 
-def _on_bt_dev_trusted_changed do_h:i64 dp_cap:String -> ui_js.Val
+pub def _on_bt_dev_trusted_changed do_h:i64 dp_cap:String -> ui_js.Val
   if G_APPLYING_SNAP
     return U
   tv = ui_js.truthy (ui_core.peek do_h "trusted")
   _ = spawn (fn () -> () = _dbus_set_bool_bg dbus.BUS_SYSTEM "org.bluez" dp_cap "org.bluez.Device1" "Trusted" tv)
   U
 
-def _on_bt_adapter_enabled_changed ad:i64 ap_cap:String -> ui_js.Val
+pub def _on_bt_adapter_enabled_changed ad:i64 ap_cap:String -> ui_js.Val
   if G_APPLYING_SNAP
     return U
   ev = ui_js.truthy (ui_core.peek ad "enabled")
   _ = spawn (fn () -> () = _dbus_set_bool_bg dbus.BUS_SYSTEM "org.bluez" ap_cap "org.bluez.Adapter1" "Powered" ev)
   U
 
-def _on_bt_adapter_disc_changed ad:i64 ap_cap:String -> ui_js.Val
+pub def _on_bt_adapter_disc_changed ad:i64 ap_cap:String -> ui_js.Val
   if G_APPLYING_SNAP
     return U
   dv = ui_js.truthy (ui_core.peek ad "discovering")
@@ -2032,14 +2032,14 @@ def _on_bt_adapter_disc_changed ad:i64 ap_cap:String -> ui_js.Val
   _ = spawn (fn () -> () = _dbus_call_bg dbus.BUS_SYSTEM "org.bluez" ap_cap "org.bluez.Adapter1" m)
   U
 
-def _on_wifi_scan_changed do_h:i64 -> ui_js.Val
+pub def _on_wifi_scan_changed do_h:i64 -> ui_js.Val
   if G_APPLYING_SNAP
     return U
   if ui_js.truthy (ui_core.peek do_h "scannerEnabled")
     _ = spawn (fn () -> () = _run_out_bg "nmcli" ["dev", "wifi", "rescan"])
   U
 
-def _apply_bluetooth snap:BtSnap -> ()
+pub def _apply_bluetooth snap:BtSnap -> ()
   if G_BT_OBJ < 0 or not (ui_core.alive G_BT_OBJ)
     return ()
   if not snap.has_adapter
@@ -2079,7 +2079,7 @@ def _apply_bluetooth snap:BtSnap -> ()
   ui_core.set_value G_BT_OBJ "defaultAdapter" (ui_js.ref ad)
   ui_core.set_value G_BT_OBJ "devices" (ui_js.obj_of ["values"] [(ui_js.arr dvals)])
 
-def _apply_networking snap:NetSnap -> ()
+pub def _apply_networking snap:NetSnap -> ()
   if G_NET_OBJ < 0 or not (ui_core.alive G_NET_OBJ)
     return ()
   mut dvals: Array[ui_js.Val] = []
@@ -2116,7 +2116,7 @@ def _apply_networking snap:NetSnap -> ()
   ui_core.set_value G_NET_OBJ "wifiHardwareEnabled" (B snap.wifi_hw_enabled)
   ui_core.set_value G_NET_OBJ "devices" (ui_js.obj_of ["values"] [(ui_js.arr dvals)])
 
-def _apply_toplevels tops:Array[ToplevelData] -> ()
+pub def _apply_toplevels tops:Array[ToplevelData] -> ()
   if G_TOPLEVEL_OBJ < 0 or not (ui_core.alive G_TOPLEVEL_OBJ)
     return ()
   mut tvals: Array[ui_js.Val] = []
@@ -2138,7 +2138,7 @@ def _apply_toplevels tops:Array[ToplevelData] -> ()
   ui_core.set_value G_TOPLEVEL_OBJ "toplevels" (ui_js.obj_of ["values"] [(ui_js.arr tvals)])
   ui_core.set_value G_TOPLEVEL_OBJ "activeToplevel" act_v
 
-def _apply_snapshot snap:SysSnapshot -> ()
+pub def _apply_snapshot snap:SysSnapshot -> ()
   G_APPLYING_SNAP = true
   _apply_upower snap.upower
   _apply_profiles snap.profiles
@@ -2150,7 +2150,7 @@ def _apply_snapshot snap:SysSnapshot -> ()
   _apply_toplevels snap.toplevels
   G_APPLYING_SNAP = false
 
-def _poller_loop ch:Channel[SysSnapshot] -> ()
+pub def _poller_loop ch:Channel[SysSnapshot] -> ()
   while true
     snap = SysSnapshot {
       upower: query_upower,
@@ -2167,41 +2167,41 @@ def _poller_loop ch:Channel[SysSnapshot] -> ()
 
 ## ── Native methods for live QtObjects ───────────────────────────────────────
 
-def _mpris_call_async obj:i64 member:String -> ()
+pub def _mpris_call_async obj:i64 member:String -> ()
   if not (G_MPRIS_BUS.contains obj)
     return ()
   bus = G_MPRIS_BUS[obj]
   _ = spawn (fn () -> () = _dbus_call_bg dbus.BUS_SESSION bus "/org/mpris/MediaPlayer2" "org.mpris.MediaPlayer2.Player" member)
 
-def mpris_play r:ui_js.HostReq -> ui_js.Val
+pub def mpris_play r:ui_js.HostReq -> ui_js.Val
   _mpris_call_async r.h "Play"
   U
 
-def mpris_pause r:ui_js.HostReq -> ui_js.Val
+pub def mpris_pause r:ui_js.HostReq -> ui_js.Val
   _mpris_call_async r.h "Pause"
   U
 
-def mpris_toggle r:ui_js.HostReq -> ui_js.Val
+pub def mpris_toggle r:ui_js.HostReq -> ui_js.Val
   _mpris_call_async r.h "PlayPause"
   U
 
-def mpris_stop r:ui_js.HostReq -> ui_js.Val
+pub def mpris_stop r:ui_js.HostReq -> ui_js.Val
   _mpris_call_async r.h "Stop"
   U
 
-def mpris_next r:ui_js.HostReq -> ui_js.Val
+pub def mpris_next r:ui_js.HostReq -> ui_js.Val
   _mpris_call_async r.h "Next"
   U
 
-def mpris_prev r:ui_js.HostReq -> ui_js.Val
+pub def mpris_prev r:ui_js.HostReq -> ui_js.Val
   _mpris_call_async r.h "Previous"
   U
 
-def mpris_pos_changed r:ui_js.HostReq -> ui_js.Val
+pub def mpris_pos_changed r:ui_js.HostReq -> ui_js.Val
   ui_core.emit r.h "positionChanged" []
   U
 
-def tray_activate r:ui_js.HostReq -> ui_js.Val
+pub def tray_activate r:ui_js.HostReq -> ui_js.Val
   if G_TRAY_BUS.contains r.h and G_TRAY_PATH.contains r.h
     bus = G_TRAY_BUS[r.h]
     op = G_TRAY_PATH[r.h]
@@ -2210,7 +2210,7 @@ def tray_activate r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> () = _dbus_sig_bg dbus.BUS_SESSION bus op "org.kde.StatusNotifierItem" "Activate" "ii" ["$x", "$y"])
   U
 
-def tray_secondary_activate r:ui_js.HostReq -> ui_js.Val
+pub def tray_secondary_activate r:ui_js.HostReq -> ui_js.Val
   if G_TRAY_BUS.contains r.h and G_TRAY_PATH.contains r.h
     bus = G_TRAY_BUS[r.h]
     op = G_TRAY_PATH[r.h]
@@ -2219,7 +2219,7 @@ def tray_secondary_activate r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> () = _dbus_sig_bg dbus.BUS_SESSION bus op "org.kde.StatusNotifierItem" "SecondaryActivate" "ii" ["$x", "$y"])
   U
 
-def tray_scroll r:ui_js.HostReq -> ui_js.Val
+pub def tray_scroll r:ui_js.HostReq -> ui_js.Val
   if G_TRAY_BUS.contains r.h and G_TRAY_PATH.contains r.h
     bus = G_TRAY_BUS[r.h]
     op = G_TRAY_PATH[r.h]
@@ -2229,40 +2229,40 @@ def tray_scroll r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> () = _dbus_sig_bg dbus.BUS_SESSION bus op "org.kde.StatusNotifierItem" "Scroll" "is" ["$delta", orient])
   U
 
-def bt_dev_call obj:i64 member:String -> ()
+pub def bt_dev_call obj:i64 member:String -> ()
   if not (G_BT_DEV_PATHS.contains obj)
     return ()
   dp = G_BT_DEV_PATHS[obj]
   _ = spawn (fn () -> () = _dbus_call_bg dbus.BUS_SYSTEM "org.bluez" dp "org.bluez.Device1" member)
 
-def bt_dev_connect r:ui_js.HostReq -> ui_js.Val
+pub def bt_dev_connect r:ui_js.HostReq -> ui_js.Val
   ui_core.set_value r.h "state" (N 3.0)
   bt_dev_call r.h "Connect"
   U
 
-def bt_dev_disconnect r:ui_js.HostReq -> ui_js.Val
+pub def bt_dev_disconnect r:ui_js.HostReq -> ui_js.Val
   ui_core.set_value r.h "state" (N 2.0)
   bt_dev_call r.h "Disconnect"
   U
 
-def bt_dev_pair r:ui_js.HostReq -> ui_js.Val
+pub def bt_dev_pair r:ui_js.HostReq -> ui_js.Val
   ui_core.set_value r.h "pairing" (B true)
   bt_dev_call r.h "Pair"
   U
 
-def bt_dev_cancel_pair r:ui_js.HostReq -> ui_js.Val
+pub def bt_dev_cancel_pair r:ui_js.HostReq -> ui_js.Val
   ui_core.set_value r.h "pairing" (B false)
   bt_dev_call r.h "CancelPairing"
   U
 
-def bt_dev_forget r:ui_js.HostReq -> ui_js.Val
+pub def bt_dev_forget r:ui_js.HostReq -> ui_js.Val
   if G_BT_DEV_PATHS.contains r.h and G_BT_DEV_ADAPTER.contains r.h
     dp = G_BT_DEV_PATHS[r.h]
     ap = G_BT_DEV_ADAPTER[r.h]
     _ = spawn (fn () -> () = _dbus_sig_bg dbus.BUS_SYSTEM "org.bluez" ap "org.bluez.Adapter1" "RemoveDevice" "o" [dp])
   U
 
-def wifi_net_connect r:ui_js.HostReq -> ui_js.Val
+pub def wifi_net_connect r:ui_js.HostReq -> ui_js.Val
   if G_NET_WIFI_INFO.contains r.h
     (ifn, ssid) = G_NET_WIFI_INFO[r.h]
     psk = if r.args.length > 0 then (ui_js.to_str r.args[0]) else ""
@@ -2276,31 +2276,31 @@ def wifi_net_connect r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> () = _run_out_bg "nmcli" args_ro)
   U
 
-def wifi_net_disconnect r:ui_js.HostReq -> ui_js.Val
+pub def wifi_net_disconnect r:ui_js.HostReq -> ui_js.Val
   if G_NET_WIFI_INFO.contains r.h
     (ifn, _ssid) = G_NET_WIFI_INFO[r.h]
     _ = spawn (fn () -> () = _run_out_bg "nmcli" ["dev", "disconnect", ifn])
   U
 
-def wifi_net_forget r:ui_js.HostReq -> ui_js.Val
+pub def wifi_net_forget r:ui_js.HostReq -> ui_js.Val
   if G_NET_WIFI_INFO.contains r.h
     (_ifn, ssid) = G_NET_WIFI_INFO[r.h]
     _ = spawn (fn () -> () = _run_out_bg "nmcli" ["connection", "delete", ssid])
   U
 
-def toplevel_activate r:ui_js.HostReq -> ui_js.Val
+pub def toplevel_activate r:ui_js.HostReq -> ui_js.Val
   if G_TOPLEVEL_IDS.contains r.h
     wid = G_TOPLEVEL_IDS[r.h]
     _ = spawn (fn () -> () = _arbor_bg "{\"Action\":{\"FocusWindow\":{\"id\":$wid}}}")
   U
 
-def toplevel_close r:ui_js.HostReq -> ui_js.Val
+pub def toplevel_close r:ui_js.HostReq -> ui_js.Val
   if G_TOPLEVEL_IDS.contains r.h
     wid = G_TOPLEVEL_IDS[r.h]
     _ = spawn (fn () -> () = _arbor_bg "{\"Action\":{\"CloseWindow\":{\"id\":$wid}}}")
   U
 
-def notif_dismiss r:ui_js.HostReq -> ui_js.Val
+pub def notif_dismiss r:ui_js.HostReq -> ui_js.Val
   nid = (ui_core.peek_num r.h "id") as i64
   ui_core.set_value r.h "tracked" (B false)
   if G_NOTIF_OBJS.contains nid
@@ -2310,7 +2310,7 @@ def notif_dismiss r:ui_js.HostReq -> ui_js.Val
   _ = spawn (fn () -> () = _notif_closed_bg nid 2)
   U
 
-def notif_expire r:ui_js.HostReq -> ui_js.Val
+pub def notif_expire r:ui_js.HostReq -> ui_js.Val
   nid = (ui_core.peek_num r.h "id") as i64
   ui_core.set_value r.h "tracked" (B false)
   if G_NOTIF_OBJS.contains nid
@@ -2320,12 +2320,12 @@ def notif_expire r:ui_js.HostReq -> ui_js.Val
   _ = spawn (fn () -> () = _notif_closed_bg nid 1)
   U
 
-def notif_inline_reply r:ui_js.HostReq -> ui_js.Val
+pub def notif_inline_reply r:ui_js.HostReq -> ui_js.Val
   txt = if r.args.length > 0 then (ui_js.to_str r.args[0]) else ""
   _ = spawn (fn () -> () = _notif_replied_bg txt)
   U
 
-def polkit_flow_submit r:ui_js.HostReq -> ui_js.Val
+pub def polkit_flow_submit r:ui_js.HostReq -> ui_js.Val
   pw = if r.args.length > 0 then (ui_js.to_str r.args[0]) else ""
   cook = ui_core.peek_str r.h "cookie"
   mut user = env.get "USER" ?? "root"
@@ -2340,7 +2340,7 @@ def polkit_flow_submit r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> () = _polkit_run_helper user_ro cook pw ch)
   U
 
-def polkit_flow_cancel r:ui_js.HostReq -> ui_js.Val
+pub def polkit_flow_cancel r:ui_js.HostReq -> ui_js.Val
   ui_core.set_value r.h "isResponseRequired" (B false)
   ui_core.set_value r.h "isCompleted" (B true)
   for ag in G_POLKIT_AGENTS
@@ -2519,14 +2519,14 @@ pub def register_types -> ()
   ui_core.native_method "PolkitFlow" "submit" polkit_flow_submit
   ui_core.native_method "PolkitFlow" "cancelAuthenticationRequest" polkit_flow_cancel
 
-def _on_profile_changed profiles_obj:i64 -> ui_js.Val
+pub def _on_profile_changed profiles_obj:i64 -> ui_js.Val
   if G_APPLYING_SNAP
     return U
   p = (ui_core.peek_num profiles_obj "profile") as i64
   _ = spawn (fn () -> () = _set_profile_bg p)
   U
 
-def _on_pw_pref_changed pw_obj:i64 prop:String -> ui_js.Val
+pub def _on_pw_pref_changed pw_obj:i64 prop:String -> ui_js.Val
   if G_APPLYING_SNAP
     return U
   v = ui_core.peek pw_obj prop
@@ -2537,14 +2537,14 @@ def _on_pw_pref_changed pw_obj:i64 prop:String -> ui_js.Val
       _ = spawn (fn () -> () = _run_out_bg "wpctl" ["set-default", "$nid"])
   U
 
-def _on_wifi_enabled_changed net_obj:i64 -> ui_js.Val
+pub def _on_wifi_enabled_changed net_obj:i64 -> ui_js.Val
   if G_APPLYING_SNAP
     return U
   en = ui_js.truthy (ui_core.peek net_obj "wifiEnabled")
   _ = spawn (fn () -> () = _set_wifi_bg en)
   U
 
-def _refresh_once_worker ch:Channel[SysSnapshot] -> ()
+pub def _refresh_once_worker ch:Channel[SysSnapshot] -> ()
   snap = SysSnapshot {
     upower: query_upower,
     profiles: query_power_profiles,
@@ -2591,33 +2591,33 @@ pub def refresh_once_async -> ()
 ## ═══════════════════════════════════════════════════════════════════════════
 
 pub struct DbusMenuItem
-  bus_name: String
-  menu_path: String
-  item_id: i64
-  text: String
-  is_separator: bool
-  enabled: bool
-  visible: bool
-  icon: String
-  button_type: i64
-  check_state: i64
-  has_children: bool
+  pub bus_name: String
+  pub menu_path: String
+  pub item_id: i64
+  pub text: String
+  pub is_separator: bool
+  pub enabled: bool
+  pub visible: bool
+  pub icon: String
+  pub button_type: i64
+  pub check_state: i64
+  pub has_children: bool
 
-struct MenuFetchEv
-  obj: i64
-  seq: i64
-  items: Array[DbusMenuItem]
+pub struct MenuFetchEv
+  pub obj: i64
+  pub seq: i64
+  pub items: Array[DbusMenuItem]
 
-static mut G_MENU_EV_CH: Option[Channel[MenuFetchEv]] = None
-static mut G_MENU_SEQ: Dict[i64, i64] = Dict.new
-static mut G_MENU_GEN: i64 = 1
+pub static mut G_MENU_EV_CH: Option[Channel[MenuFetchEv]] = None
+pub static mut G_MENU_SEQ: Dict[i64, i64] = Dict.new
+pub static mut G_MENU_GEN: i64 = 1
 
-def _ensure_menu_ch -> Channel[MenuFetchEv]
+pub def _ensure_menu_ch -> Channel[MenuFetchEv]
   if G_MENU_EV_CH.is_none
     G_MENU_EV_CH = Some (make_chan[MenuFetchEv] 64)
   G_MENU_EV_CH.unwrap
 
-def _dbusmenu_call_about_to_show dest:String mpath:String parent_id:i64 -> ()
+pub def _dbusmenu_call_about_to_show dest:String mpath:String parent_id:i64 -> ()
   conn = dbus.connect dbus.BUS_SESSION
   if conn == 0
     return ()
@@ -2633,7 +2633,7 @@ def _dbusmenu_call_about_to_show dest:String mpath:String parent_id:i64 -> ()
     mut rep = r
     dbus.msg_unref rep
 
-def _dbusmenu_call_get_layout dest:String mpath:String parent_id:i64 -> Option[json.Json]
+pub def _dbusmenu_call_get_layout dest:String mpath:String parent_id:i64 -> Option[json.Json]
   conn = dbus.connect dbus.BUS_SESSION
   if conn == 0
     return None
@@ -2659,7 +2659,7 @@ def _dbusmenu_call_get_layout dest:String mpath:String parent_id:i64 -> Option[j
         return Some args_j[0]
       None
 
-def _dbusmenu_call_event dest:String mpath:String item_id:i64 ev_id:String -> ()
+pub def _dbusmenu_call_event dest:String mpath:String item_id:i64 ev_id:String -> ()
   conn = dbus.connect dbus.BUS_SESSION
   if conn == 0
     return ()
@@ -2678,7 +2678,7 @@ def _dbusmenu_call_event dest:String mpath:String item_id:i64 ev_id:String -> ()
     mut rep = r
     dbus.msg_unref rep
 
-def _dbusmenu_parse_item dest:String mpath:String node:json.Json -> Option[DbusMenuItem]
+pub def _dbusmenu_parse_item dest:String mpath:String node:json.Json -> Option[DbusMenuItem]
   mut cur = node
   ## Unwrap single-element variant wrapper if present
   if let Some(arr0) = cur.as_array
@@ -2732,7 +2732,7 @@ def _dbusmenu_parse_item dest:String mpath:String node:json.Json -> Option[DbusM
     has_children: has_ch
   })
 
-def _dbusmenu_worker obj:i64 seq:i64 dest:String mpath:String parent_id:i64 ev_ch:Channel[MenuFetchEv] -> ()
+pub def _dbusmenu_worker obj:i64 seq:i64 dest:String mpath:String parent_id:i64 ev_ch:Channel[MenuFetchEv] -> ()
   _dbusmenu_call_about_to_show dest mpath parent_id
   mut out: Array[DbusMenuItem] = []
   if let Some(layout) = _dbusmenu_call_get_layout dest mpath parent_id
@@ -2762,7 +2762,7 @@ pub def dbusmenu_trigger bus_name:String menu_path:String item_id:i64 -> ()
     return ()
   _ = spawn (fn () -> () = _dbusmenu_call_event bus_name menu_path item_id "clicked")
 
-def _make_qs_menu_entry mi:DbusMenuItem -> ui_js.Val
+pub def _make_qs_menu_entry mi:DbusMenuItem -> ui_js.Val
   bn = mi.bus_name
   mp = mi.menu_path
   iid = mi.item_id
@@ -2780,7 +2780,7 @@ def _make_qs_menu_entry mi:DbusMenuItem -> ui_js.Val
     (S mi.bus_name), (S mi.menu_path), (N (mi.item_id as f64))
   ]
 
-def _deliver_menu_ev me:MenuFetchEv -> ()
+pub def _deliver_menu_ev me:MenuFetchEv -> ()
   if me.obj < 0 or not (ui_core.alive me.obj)
     return ()
   if G_MENU_SEQ.contains me.obj and G_MENU_SEQ[me.obj] != me.seq

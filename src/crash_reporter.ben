@@ -16,30 +16,30 @@ import ui_js
 import ui_scene
 
 pub struct CrashReport
-  path: String = ""
-  app: String = "Application"
-  exe: String = ""
-  timestamp: String = ""
-  signal: String = "SIGABRT"
-  message: String = "Application terminated unexpectedly"
-  frames: Array[String] = []
-  loaded: bool = false
+  pub path: String = ""
+  pub app: String = "Application"
+  pub exe: String = ""
+  pub timestamp: String = ""
+  pub signal: String = "SIGABRT"
+  pub message: String = "Application terminated unexpectedly"
+  pub frames: Array[String] = []
+  pub loaded: bool = false
 
 pub struct CrashDiagnosis
-  status: String = "idle"
-  provider: String = ""
-  root_cause: String = ""
-  location: String = ""
-  suggested_fix: String = ""
-  raw_text: String = ""
-  saved_path: String = ""
+  pub status: String = "idle"
+  pub provider: String = ""
+  pub root_cause: String = ""
+  pub location: String = ""
+  pub suggested_fix: String = ""
+  pub raw_text: String = ""
+  pub saved_path: String = ""
 
-struct AiApiConfig
-  configured: bool = false
-  provider: String = "openai"
-  url: String = ""
-  api_key: String = ""
-  model: String = "qwen3.5:4b"
+pub struct AiApiConfig
+  pub configured: bool = false
+  pub provider: String = "openai"
+  pub url: String = ""
+  pub api_key: String = ""
+  pub model: String = "qwen3.5:4b"
 
 pub def empty_crash_report -> CrashReport
   CrashReport {
@@ -64,7 +64,7 @@ pub def empty_crash_diagnosis -> CrashDiagnosis
     saved_path: ""
   }
 
-def _parse_json_string_array raw:String -> Array[String]
+pub def _parse_json_string_array raw:String -> Array[String]
   mut out: Array[String] = []
   n = raw.length
   mut i: i64 = 0
@@ -145,16 +145,16 @@ pub def parse_crash_report path:String -> CrashReport
   raw = (fs.read_text path) ?? ""
   parse_crash_report_json raw path
 
-def _sanitize_text s:String -> String
+pub def _sanitize_text s:String -> String
   home = (env.get "HOME") ?? ""
   if home.is_empty or home == "/"
     return s
   s.replace home "~"
 
-def _is_runtime_frame f:String -> bool
+pub def _is_runtime_frame f:String -> bool
   (f.contains "ben_crash_handler") or (f.contains "__libc_start_main") or (f.contains "libc.so") or (f.contains "gsignal") or (f.contains "pthread_kill") or (f.contains "abort (") or (f.contains "__restore_rt")
 
-def _primary_user_frame frames:Array[String] -> String
+pub def _primary_user_frame frames:Array[String] -> String
   for f in frames
     t = f.trim
     if (not t.is_empty) and (not (_is_runtime_frame t))
@@ -163,7 +163,7 @@ def _primary_user_frame frames:Array[String] -> String
     return _sanitize_text frames[0].trim
   "No stack frames captured"
 
-def _load_ai_api_config allow_cloud:bool -> AiApiConfig
+pub def _load_ai_api_config allow_cloud:bool -> AiApiConfig
   mut cfg = AiApiConfig { configured: false, provider: "openai", url: "", api_key: "", model: "qwen3.5:4b" }
   home = (env.get "HOME") ?? "/tmp"
   xdg_state = (env.get "XDG_STATE_HOME") ?? "${home}/.local/state"
@@ -249,7 +249,7 @@ def _load_ai_api_config allow_cloud:bool -> AiApiConfig
 
   cfg
 
-def _build_user_prompt rep:CrashReport -> String
+pub def _build_user_prompt rep:CrashReport -> String
   mut p = "Application: ${rep.app}\n"
   p += "Signal: ${rep.signal}\n"
   p += "Message: ${_sanitize_text rep.message}\n"
@@ -260,10 +260,10 @@ def _build_user_prompt rep:CrashReport -> String
     i += 1
   p
 
-def _system_prompt -> String
+pub def _system_prompt -> String
   "You are a BenOS/BenLang systems crash diagnostician. Respond concisely with exactly 3 labeled lines:\nRoot Cause: <root cause in at most 2 sentences>\nLocation: <exact file and function to check>\nSuggested Fix: <concise actionable fix>"
 
-def _extract_labeled_section text:String prefix:String -> String
+pub def _extract_labeled_section text:String prefix:String -> String
   lines = text.split "\n"
   for line in lines
     t = line.trim
@@ -271,7 +271,7 @@ def _extract_labeled_section text:String prefix:String -> String
       return (t[prefix.length:]).trim
   ""
 
-def _parse_llm_diagnosis text:String provider:String rep:CrashReport -> CrashDiagnosis
+pub def _parse_llm_diagnosis text:String provider:String rep:CrashReport -> CrashDiagnosis
   cleaned = text.trim
   mut rc = _extract_labeled_section cleaned "Root Cause:"
   mut loc = _extract_labeled_section cleaned "Location:"
@@ -304,7 +304,7 @@ def _parse_llm_diagnosis text:String provider:String rep:CrashReport -> CrashDia
     saved_path: ""
   }
 
-def _local_heuristic_diagnosis rep:CrashReport reason:String -> CrashDiagnosis
+pub def _local_heuristic_diagnosis rep:CrashReport reason:String -> CrashDiagnosis
   sig = rep.signal
   msg = _sanitize_text rep.message
   loc = _primary_user_frame rep.frames
@@ -344,7 +344,7 @@ def _local_heuristic_diagnosis rep:CrashReport reason:String -> CrashDiagnosis
     saved_path: ""
   }
 
-def _save_diagnosis_file rep:CrashReport diag:CrashDiagnosis -> String
+pub def _save_diagnosis_file rep:CrashReport diag:CrashDiagnosis -> String
   if rep.path.is_empty
     return ""
   out_path = "${rep.path}.diagnosis.txt"
@@ -458,10 +458,10 @@ pub def format_clipboard_report rep:CrashReport diag:CrashDiagnosis -> String
 
 ## ── Liquid Glass Retained BenUI Crash Dialog (`--crash-report <json_path>`) ─
 
-static mut G_DIAG_CH: Option[Channel[CrashDiagnosis]] = None
-static mut G_CUR_DIAG: CrashDiagnosis = CrashDiagnosis {}
+pub static mut G_DIAG_CH: Option[Channel[CrashDiagnosis]] = None
+pub static mut G_CUR_DIAG: CrashDiagnosis = CrashDiagnosis {}
 
-def _copy_to_clipboard text:String -> ()
+pub def _copy_to_clipboard text:String -> ()
   mut cmd = process.Command.new "wl-copy"
   cmd = cmd.stdin 1
   if let Ok(mut ch) = cmd.spawn
@@ -470,7 +470,7 @@ def _copy_to_clipboard text:String -> ()
       _ = pin.flush
     _ = ch.wait
 
-def _mk_text parent:i64 txt:String x:f64 y:f64 w:f64 col:String pt:f64 bold:bool wrap:bool -> i64
+pub def _mk_text parent:i64 txt:String x:f64 y:f64 w:f64 col:String pt:f64 bold:bool wrap:bool -> i64
   t = ui_core.child "Text" ui_core.root_ctx parent
   ui_core.set_parent_item t parent
   ui_core.write_raw t "x" (ui_js.num x)
@@ -488,7 +488,7 @@ def _mk_text parent:i64 txt:String x:f64 y:f64 w:f64 col:String pt:f64 bold:bool
     ui_core.write_raw t "wrapMode" (ui_js.num 1.0)
   t
 
-def _mk_button parent:i64 label:String x:f64 y:f64 w:f64 h:f64 bg:String fg:String on_click:(fn () -> ()) -> i64
+pub def _mk_button parent:i64 label:String x:f64 y:f64 w:f64 h:f64 bg:String fg:String on_click:(fn () -> ()) -> i64
   btn = ui_core.child "Rectangle" ui_core.root_ctx parent
   ui_core.set_parent_item btn parent
   ui_core.write_raw btn "x" (ui_js.num x)
@@ -519,7 +519,7 @@ pub def present_crash_dialog report_path:String headless:bool -> i32
     eprint "hearth --crash-report: failed to create crash dialog window"
     return 1
   win_w = 640.0
-  win_h = 540.0
+  win_h = 564.0
   ui_core.write_raw win "title" (ui_js.str "${rep.app} Quit Unexpectedly")
   ui_core.write_raw win "width" (ui_js.num win_w)
   ui_core.write_raw win "height" (ui_js.num win_h)
@@ -563,7 +563,7 @@ pub def present_crash_dialog report_path:String headless:bool -> i32
   ui_core.write_raw diag_card "x" (ui_js.num 24.0)
   ui_core.write_raw diag_card "y" (ui_js.num 140.0)
   ui_core.write_raw diag_card "width" (ui_js.num 592.0)
-  ui_core.write_raw diag_card "height" (ui_js.num 172.0)
+  ui_core.write_raw diag_card "height" (ui_js.num 194.0)
   ui_core.write_raw diag_card "radius" (ui_js.num 10.0)
   ui_core.write_raw diag_card "color" (ui_js.color (ui_js.parse_color "#191f2a"))
   diag_hdr = _mk_text diag_card "Diagnosis" 14.0 10.0 564.0 "#7dc4ff" 13.0 true false
@@ -575,7 +575,7 @@ pub def present_crash_dialog report_path:String headless:bool -> i32
   bt_card = ui_core.child "Rectangle" ui_core.root_ctx root
   ui_core.set_parent_item bt_card root
   ui_core.write_raw bt_card "x" (ui_js.num 24.0)
-  ui_core.write_raw bt_card "y" (ui_js.num 324.0)
+  ui_core.write_raw bt_card "y" (ui_js.num 346.0)
   ui_core.write_raw bt_card "width" (ui_js.num 592.0)
   ui_core.write_raw bt_card "height" (ui_js.num 152.0)
   ui_core.write_raw bt_card "radius" (ui_js.num 10.0)
@@ -594,7 +594,7 @@ pub def present_crash_dialog report_path:String headless:bool -> i32
     bt_txt = "(no stack frames captured)"
   _ = _mk_text bt_card bt_txt 14.0 28.0 564.0 "#cbd4e3" 11.0 false false
 
-  status_lbl = _mk_text root "" 24.0 494.0 340.0 "#8da0b8" 12.0 false false
+  status_lbl = _mk_text root "" 24.0 518.0 340.0 "#8da0b8" 12.0 false false
 
   apply_diag = fn (d:CrashDiagnosis) -> ()
     G_CUR_DIAG = d
@@ -629,10 +629,10 @@ pub def present_crash_dialog report_path:String headless:bool -> i32
     _copy_to_clipboard (format_clipboard_report rep_copy G_CUR_DIAG)
     ui_core.write_raw status_lbl "text" (ui_js.str "Copied crash report to clipboard")
     ui_core.mark_layout_dirty
-  _ = _mk_button root "Copy Report" 392.0 488.0 118.0 34.0 "#2a3140" "#eef3fa" copy_fn
+  _ = _mk_button root "Copy Report" 392.0 512.0 118.0 34.0 "#2a3140" "#eef3fa" copy_fn
   close_fn = fn () -> ()
     process.exit 0
-  _ = _mk_button root "Close" 520.0 488.0 96.0 34.0 "#3a7afe" "#ffffff" close_fn
+  _ = _mk_button root "Close" 520.0 512.0 96.0 34.0 "#3a7afe" "#ffffff" close_fn
 
   rc = ui_scene.run win
   rc as i32
