@@ -10,6 +10,25 @@ env -i HOME="$rt" PATH="$PATH" XDG_RUNTIME_DIR="$rt" ARBOR_SOCKET="$rt/arbor.soc
     BEN_NO_CRASH_UI=1 dbus-run-session -- bash -seu -- "$arbor" "$hearth" <<'INNER'
 cd "$HOME"
 ulimit -c 0
+export HEARTH_GREETER_SESSIONS="$HOME/sessions"
+mkdir "$HEARTH_GREETER_SESSIONS"
+ln -s "$2" "$HOME/hearth-greeter-info"
+export PATH="$HOME:$PATH"
+cat >sessions/benos-arbor.desktop <<'SESSION'
+[Desktop Entry]
+Name=benOS (Arbor + Hearth)
+Comment=Pure BenLang Wayland desktop session
+Exec=/ben/store/test/bin/benos-session
+Type=Application
+DesktopNames=arbor;Hearth
+[Desktop Action Another]
+Exec=/other
+SESSION
+printf '[Desktop Entry]\nHidden=true\nExec=/hidden\n' >sessions/hidden.desktop
+printf 'Exec=/broken\n' >sessions/broken.desktop
+info=$(timeout -k 1 6 hearth-greeter-info)
+[[ $info == *'"id":"benos-arbor"'* && $info == *'"exec":"/ben/store/test/bin/benos-session"'* ]]
+[[ $info == *'"desktopNames":["arbor","Hearth"]'* && $info != *'/hidden'* && $info != *'/broken'* ]]
 timeout -k 1 18 "$1" --headless --screenshot "$HOME/frame.png" >arbor.log 2>&1 &
 apid=$!
 cleanup() {
@@ -25,7 +44,7 @@ timeout -k 1 12 "$2" --greeter >hearth.log 2>&1 &
 hpid=$!
 for _ in {1..100}; do [[ -f hearth-greeter-drawn ]] && break; sleep .06; done
 [[ -f hearth-greeter-drawn ]]
-if grep -Eq "qml: (TypeError|ReferenceError|Unable to assign)" hearth.log; then
+if grep -Eq "qml: (TypeError|ReferenceError|Unable to assign|greeter: bad info|SyntaxError)" hearth.log; then
     grep -E "qml: (TypeError|ReferenceError|Unable to assign)" hearth.log >&2
     exit 1
 fi

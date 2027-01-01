@@ -172,57 +172,55 @@ def sessions -> Array[json.Json]
 ## last of a repeated key wins. None when configparser would refuse the file
 ## (a key before any group, a line that is no key) or the group is missing.
 def desktop_entry text:String -> Option[Dict[String, String]]
-  mut groups: Dict[String, Dict[String, Array[String]]] = Dict {}
-  mut cur: Option[String] = None
-  mut last_key: Option[String] = None
+  mut values: Dict[String, String] = Dict {}
+  mut group = ""
+  mut found = false
+  mut last = ""
   mut key_indent = 0
-  mut error = false
-  text_2 = text
-  prefix_str = "\u{feff}"
-  text_val = (if (text_2.starts_with prefix_str) == true then Some text_2[prefix_str.length:] else None) ?? text
-  for raw in str_lines text_val
-    stripped = raw.trim
-    if (stripped.starts_with "#") or (stripped.starts_with ";")
+  mut blanks = 0
+  mut source = text
+  if source.starts_with "\u{feff}"
+    source = source[3:]
+  for raw in source.split "\n"
+    line = raw.trim
+    if (line.starts_with "#") or (line.starts_with ";")
+      continue
+    if line.is_empty
+      blanks += 1
       continue
     indent = raw.length - raw.trim_start.length
-    if stripped.is_empty
-      if let (Some(mut g), Some(mut k)) = (cur, last_key)
-        ((((groups.get_mut g)?).get_mut k)?).push ""
+    if not last.is_empty and indent > key_indent
+      if group == "Desktop Entry"
+        mut value = (values.get last) ?? ""
+        for i in 0..blanks
+          value += "\n"
+        values.insert last (value + "\n" + line)
+      blanks = 0
       continue
-    if let (Some(mut g), Some(mut k)) = (cur, last_key)
-      if indent > key_indent
-        ((((groups.get_mut g)?).get_mut k)?).push stripped
+    blanks = 0
+    if line.starts_with "["
+      end = line.index_of "]"
+      if end > 1
+        group = line[1:end]
+        if group == "Desktop Entry"
+          found = true
+        last = ""
         continue
-    key_indent = indent
-    if stripped.starts_with "["
-      found_idx = str_rfind stripped "]"
-      if let Some(mut r_end) = (if found_idx >= 0 then Some found_idx else None).filter (fn (e) = e > 1)
-        name = stripped[1:r_end]
-        (groups.entry name).or_default
-        cur = Some name
-        last_key = None
-        continue
-    let Some(mut g) = cur else
+    if group.is_empty
       return None
-    match stripped.find ["=", ":"]
-      Some(0) ->
-        error = true
-        last_key = None
-      Some(mut i) ->
-        key = stripped[:i].trim_end
-        val = stripped[i + 1:].trim
-        ((groups.get_mut g)?).insert key [val]
-        last_key = Some key
-      None ->
-        error = true
-        last_key = None
-  if (error and true)
+    mut sep = line.index_of "="
+    colon = line.index_of ":"
+    if colon >= 0 and (sep < 0 or colon < sep)
+      sep = colon
+    if sep <= 0
+      return None
+    last = line[:sep].trim_end
+    key_indent = indent
+    if group == "Desktop Entry"
+      values.insert last line[sep + 1:].trim
+  if not found
     return None
-  rem_key = "Desktop Entry"
-  rem_val = groups.get rem_key
-  _ = groups.remove rem_key
-  g = rem_val?
-  Some (g.map (fn ((a, b)) = (a, (b.join "\n").trim_end)))
+  Some values
 
 ## The built-in pictures, in index.json order (else every image there).
 def avatars -> Array[String]
