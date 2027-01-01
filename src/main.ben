@@ -129,47 +129,53 @@ def _acquire_instance_lock -> i32
   _ = fs.write_text pidf "${process.id}\n"
   -1
 
+def helper_names -> Array[String]
+  [
+    "hearth-accounts",
+    "hearth-ai",
+    "hearth-appmenu",
+    "hearth-clipboard",
+    "hearth-network",
+    "hearth-sysinfo",
+    "hearth-wallpaper",
+    "hearth-atspi-menu",
+    "hearth-badges",
+    "hearth-bt-agent",
+    "hearth-calendar",
+    "hearth-file-chooser",
+    "hearth-fprint-watch",
+    "hearth-greeter-info",
+    "hearth-keyring",
+    "hearth-keyring-prompter",
+    "hearth-kokoro",
+    "hearth-search",
+    "hearth-askpass",
+    "hearth-color-scheme",
+    "hearth-portal",
+    "hearth-printers",
+    "hearth-rclone",
+    "hearth-camera-users",
+    "hearth-tray-pids",
+    "hearth-user",
+    "hearth-indexer",
+    "hearth-llama-server",
+    "hearth-open",
+    "hearth-recover-lock",
+    "hearth-session",
+    "hearth-launch",
+    "hearth-voice",
+    "hearth-sys",
+    "hearth-drives",
+    "hearth-screenshot",
+    "hearth-record",
+    "hearth-gamma",
+    "hearth-idle",
+    "hearth-benos"
+  ]
+
 def print_helpers_list -> ()
-  print "hearth-accounts"
-  print "hearth-ai"
-  print "hearth-appmenu"
-  print "hearth-clipboard"
-  print "hearth-network"
-  print "hearth-sysinfo"
-  print "hearth-wallpaper"
-  print "hearth-atspi-menu"
-  print "hearth-badges"
-  print "hearth-bt-agent"
-  print "hearth-calendar"
-  print "hearth-file-chooser"
-  print "hearth-fprint-watch"
-  print "hearth-greeter-info"
-  print "hearth-keyring"
-  print "hearth-keyring-prompter"
-  print "hearth-kokoro"
-  print "hearth-search"
-  print "hearth-askpass"
-  print "hearth-color-scheme"
-  print "hearth-portal"
-  print "hearth-printers"
-  print "hearth-rclone"
-  print "hearth-camera-users"
-  print "hearth-tray-pids"
-  print "hearth-user"
-  print "hearth-indexer"
-  print "hearth-llama-server"
-  print "hearth-open"
-  print "hearth-recover-lock"
-  print "hearth-session"
-  print "hearth-launch"
-  print "hearth-voice"
-  print "hearth-sys"
-  print "hearth-drives"
-  print "hearth-screenshot"
-  print "hearth-record"
-  print "hearth-gamma"
-  print "hearth-idle"
-  print "hearth-benos"
+  for nm in helper_names
+    print nm
 
 def print_version -> ()
   print "hearth 0.1.0"
@@ -276,15 +282,39 @@ def run_compiled_helper name:String args:Array[String] -> i32
   -2
 
 def compiled_helper_argv0 argv0:String -> String
-  for nm in ["hearth-open", "hearth-indexer", "hearth-recover-lock", "hearth-camera-users", "hearth-calendar", "hearth-color-scheme", "hearth-greeter-info", "hearth-network", "hearth-drives", "hearth-benos", "hearth-session", "hearth-search", "hearth-launch", "hearth-user", "hearth-tray-pids", "hearth-llama-server", "hearth-accounts", "hearth-askpass", "hearth-badges", "hearth-bt-agent", "hearth-clipboard", "hearth-file-chooser", "hearth-fprint-watch", "hearth-keyring", "hearth-keyring-prompter", "hearth-kokoro", "hearth-portal", "hearth-printers", "hearth-rclone", "hearth-voice", "hearth-wallpaper", "hearth-sys", "hearth-screenshot", "hearth-record", "hearth-gamma", "hearth-idle", "hearth-ai", "hearth-appmenu", "hearth-atspi-menu", "hearth-sysinfo"]
-    if argv0 == nm or argv0.ends_with "/$nm"
+  name = fs.basename argv0
+  if name == "open" or name == "xdg-open"
+    return "hearth-open"
+  for nm in helper_names
+    if name == nm
       return nm
   ""
+
+## Both the installed hearth-helpers link and the shell subcommand accept
+## NAME followed by helper arguments. Never fall through to shell startup.
+def run_helpers_cli args:Array[String] -> i32
+  if args.is_empty or args[0] == "--list"
+    print_helpers_list
+    return if args.is_empty then 2 else 0
+  requested = args[0]
+  name = if requested == "xdg-open" then "hearth-open" else if requested.starts_with "hearth-" then requested else "hearth-$requested"
+  mut helper_args: Array[String] = [name]
+  mut i = 1
+  while i < args.length
+    helper_args.push args[i]
+    i += 1
+  code = run_compiled_helper name helper_args
+  if code == -2
+    eprint "hearth-helpers: no helper named $requested"
+    return 127
+  code
 
 def run_shell_cli args:Array[String] -> i32
   argv_all = env.args
   if not argv_all.is_empty
     a0 = argv_all[0]
+    if (fs.basename a0) == "hearth-helpers"
+      return run_helpers_cli args
     if a0 == "hearth-ipc" or a0.ends_with "/hearth-ipc" or a0 == "hearth-ben-ipc" or a0.ends_with "/hearth-ben-ipc"
       mut ipc_a: Array[String] = []
       mut ii = 1
@@ -308,40 +338,8 @@ def run_shell_cli args:Array[String] -> i32
   if not args.is_empty and (args[0] == "--help" or args[0] == "-h")
     print_help
     return 0
-  if not args.is_empty
-    if args[0] == "hearth-helpers"
-      if args.length < 2 or args[1] == "--list"
-        print_helpers_list
-        return if args.length < 2 then 2 else 0
-      h_req = if args[1].starts_with "hearth-" then args[1] else "hearth-${args[1]}"
-      mut h_args: Array[String] = [h_req]
-      mut hi = 2
-      while hi < args.length
-        h_args.push args[hi]
-        hi += 1
-      mut hc = run_compiled_helper args[1] h_args
-      if hc == -2 and h_req != args[1]
-        hc = run_compiled_helper h_req h_args
-      if hc != -2
-        return hc
-      print "hearth-helpers: no helper named ${args[1]}"
-      return 127
-    if args[0].ends_with "hearth-helpers"
-      if args.length >= 2 and args[1] == "--list"
-        print_helpers_list
-        return 0
-      if args.length >= 2
-        h_req2 = if args[1].starts_with "hearth-" then args[1] else "hearth-${args[1]}"
-        mut h_args2: Array[String] = [h_req2]
-        mut hi2 = 2
-        while hi2 < args.length
-          h_args2.push args[hi2]
-          hi2 += 1
-        mut hc2 = run_compiled_helper args[1] h_args2
-        if hc2 == -2 and h_req2 != args[1]
-          hc2 = run_compiled_helper h_req2 h_args2
-        if hc2 != -2
-          return hc2
+  if not args.is_empty and (fs.basename args[0]) == "hearth-helpers"
+    return run_helpers_cli args[1:]
   return -1
 
 def _find_child_by_type root_obj:i64 type_name:String -> i64
