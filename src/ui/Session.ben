@@ -1,118 +1,120 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, truthy, seq, lookup, str
+from ui_values import call_method, undefined, arr, lt, num, invoke, assign, bool
+from ui_values import set, to_num, get, add, le
 
 
-pub def run context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "action" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "action") (dataValue.str "lock"))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Lock") "lock" [(dataValue.str "manual")])
-    return dataValue.undefined
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Quickshell") "execDetached" [(dataValue.arr [(dataValue.str "hearth-session"), (dataValue.lookup context scopeObject locals "action")])])
-  dataValue.undefined
+pub def run context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "action" (arg arguments 0)
+  if truthy (seq (lookup context scopeObject locals "action") (str "lock"))
+    call_method (lookup context scopeObject locals "Lock") "lock" [(str "manual")]
+    return undefined
+  call_method (lookup context scopeObject locals "Quickshell") "execDetached" [(arr [(str "hearth-session"), (lookup context scopeObject locals "action")])]
+  undefined
 
-pub def request context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "action" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lt (dataValue.call_method (dataValue.arr [(dataValue.str "reboot"), (dataValue.str "poweroff"), (dataValue.str "logout"), (dataValue.str "hibernate")]) "indexOf" [(dataValue.lookup context scopeObject locals "action")]) (dataValue.num 0.0))
-    _ = (dataValue.invoke context scopeObject locals "run" [(dataValue.lookup context scopeObject locals "action")])
-    return dataValue.undefined
-  _ = (dataValue.assign context scopeObject locals "asking" (dataValue.lookup context scopeObject locals "action"))
-  _ = (dataValue.assign context scopeObject locals "secondsLeft" (dataValue.num 60.0))
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "countdown") "restart" [])
-  dataValue.undefined
+pub def request context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "action" (arg arguments 0)
+  if truthy (lt (call_method (arr [(str "reboot"), (str "poweroff"), (str "logout"), (str "hibernate")]) "indexOf" [(lookup context scopeObject locals "action")]) (num 0.0))
+    invoke context scopeObject locals "run" [(lookup context scopeObject locals "action")]
+    return undefined
+  assign context scopeObject locals "asking" (lookup context scopeObject locals "action")
+  assign context scopeObject locals "secondsLeft" (num 60.0)
+  call_method (lookup context scopeObject locals "countdown") "restart" []
+  undefined
 
 pub def build_Session buildRequest:ui_core.BuildReq -> i64
   ui.mount "Session" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Singleton"
-    ui.id "root"
-    ui.property "canHibernate" "bool" (dataValue.bool false)
-    ui.property "asking" "string" (dataValue.str "")
-    ui.property "secondsLeft" "int" (dataValue.num 0.0)
+  Singleton
+    @id root
+    @property canHibernate: bool = (bool false)
+    @property asking: string = (str "")
+    @property secondsLeft: int = (num 0.0)
     ui.method "run" run
     ui.method "menu" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "run" [(dataValue.str "menu")])
-      dataValue.undefined
+      locals = rootScope
+      invoke context scopeObject locals "run" [(str "menu")]
+      undefined
     ui.method "request" request
     ui.method "confirm" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "a" (dataValue.lookup context scopeObject locals "asking")
-      _ = (dataValue.invoke context scopeObject locals "cancel" [])
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "a")
-        _ = (dataValue.invoke context scopeObject locals "run" [(dataValue.lookup context scopeObject locals "a")])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "a" (lookup context scopeObject locals "asking")
+      invoke context scopeObject locals "cancel" []
+      if truthy (lookup context scopeObject locals "a")
+        invoke context scopeObject locals "run" [(lookup context scopeObject locals "a")]
+      undefined
     ui.method "cancel" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "countdown") "stop" [])
-      _ = (dataValue.assign context scopeObject locals "asking" (dataValue.str ""))
-      dataValue.undefined
-    ui.flag "canHibernate" false
-    ui.text "asking" ""
-    ui.num "secondsLeft" 0.0
-    ui.Widget "Process"
-      ui.flag "running" true
-      ui.live "command" fn (s:ui.Scope) -> ui.Value
-        (dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "can"), (dataValue.str "CanHibernate")])
+      locals = rootScope
+      call_method (lookup context scopeObject locals "countdown") "stop" []
+      assign context scopeObject locals "asking" (str "")
+      undefined
+    canHibernate: false
+    asking: ""
+    secondsLeft: 0.0
+    Process
+      running: true
+      command:
+        (arr [(str "hearth-sys"), (str "can"), (str "CanHibernate")])
       ui.reference "stdout" 2
-      ui.Widget "StdioCollector"
-        ui.action "streamFinished" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "root") "canHibernate" (dataValue.seq (dataValue.call_method (ui.lookup s "text") "trim" []) (dataValue.str "yes"))))
-    ui.Widget "Timer"
-      ui.id "countdown"
-      ui.num "interval" 1000.0
-      ui.flag "repeat" true
+      StdioCollector
+        ui.action "streamFinished" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "root") "canHibernate" (seq (call_method (ui.lookup s "text") "trim" []) (str "yes"))))
+    Timer
+      @id countdown
+      interval: 1000.0
+      repeat: true
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _q_t2 = (dataValue.lookup context scopeObject locals "root")
-        _q_t0 = dataValue.num (dataValue.to_num (dataValue.get _q_t2 "secondsLeft"))
-        _q_t1 = dataValue.add _q_t0 (dataValue.num -1.0)
-        _ = dataValue.set _q_t2 "secondsLeft" _q_t1
-        if dataValue.truthy (dataValue.le _q_t1 (dataValue.num 0.0))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "confirm" [])
-        dataValue.undefined
-    ui.Widget "IpcHandler"
+        locals = rootScope
+        value2 = (lookup context scopeObject locals "root")
+        value0 = num (to_num (get value2 "secondsLeft"))
+        value1 = add value0 (num -1.0)
+        set value2 "secondsLeft" value1
+        if truthy (le value1 (num 0.0))
+          call_method (lookup context scopeObject locals "root") "confirm" []
+        undefined
+    IpcHandler
       ui.method "open" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "menu" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "menu" []
+        undefined
       ui.method "lock" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "run" [(dataValue.str "lock")])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "run" [(str "lock")]
+        undefined
       ui.method "suspend" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "run" [(dataValue.str "suspend")])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "run" [(str "suspend")]
+        undefined
       ui.method "hibernate" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "run" [(dataValue.str "hibernate")])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "run" [(str "hibernate")]
+        undefined
       ui.method "reboot" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "run" [(dataValue.str "reboot")])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "run" [(str "reboot")]
+        undefined
       ui.method "poweroff" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "run" [(dataValue.str "poweroff")])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "run" [(str "poweroff")]
+        undefined
       ui.method "logout" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "run" [(dataValue.str "logout")])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "run" [(str "logout")]
+        undefined
       ui.method "ask" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "action" (dataValue.arg arguments 0)
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "request" [(dataValue.lookup context scopeObject locals "action")])
-        dataValue.undefined
-      ui.text "target" "session"
+        locals = rootScope
+        obj_put locals "action" (arg arguments 0)
+        call_method (lookup context scopeObject locals "root") "request" [(lookup context scopeObject locals "action")]
+        undefined
+      target: "session"
 
 pub def register -> ()
   ui_items.init
   ui_core.begin_create
-  _q_s = build_Session (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
-  ui_core.register_singleton "Session" _q_s
+  local_s = build_Session (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
+  ui_core.register_singleton "Session" local_s
   ui_core.end_create

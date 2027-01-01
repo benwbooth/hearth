@@ -1,65 +1,63 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Object, Value, childScope, obj_put, get, lookup, truthy, lnot
+from ui_values import str, call_method, num, add, invoke, undefined, color, bool
+from ui_values import sne, rootScope, set, mul
 
 
-pub def img_sourceCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "t" (dataValue.get (dataValue.lookup context scopeObject locals "root") "svg")
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "t"))
-    return (dataValue.str "")
-  dataValue.obj_put locals "c" (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "rgba" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "color") "r"), (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "color") "g"), (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "color") "b"), (dataValue.num 1.0)]) "toString" [])
-  return (dataValue.add (dataValue.str "data:image/svg+xml;charset=utf-8,") (dataValue.invoke context scopeObject locals "encodeURIComponent" [(dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "t") "split" [(dataValue.str "FILL")]) "join" [(dataValue.lookup context scopeObject locals "c")])]))
-  dataValue.undefined
+pub def img_sourceCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "t" (get (lookup context scopeObject locals "root") "svg")
+  if truthy (lnot (lookup context scopeObject locals "t"))
+    return (str "")
+  obj_put locals "c" (call_method (call_method (lookup context scopeObject locals "Qt") "rgba" [(get (get (lookup context scopeObject locals "root") "color") "r"), (get (get (lookup context scopeObject locals "root") "color") "g"), (get (get (lookup context scopeObject locals "root") "color") "b"), (num 1.0)]) "toString" [])
+  return (add (str "data:image/svg+xml;charset=utf-8,") (invoke context scopeObject locals "encodeURIComponent" [(call_method (call_method (lookup context scopeObject locals "t") "split" [(str "FILL")]) "join" [(lookup context scopeObject locals "c")])]))
+  undefined
 
 pub def build_Logo buildRequest:ui_core.BuildReq -> i64
   ui.mount "Logo" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "root"
-    ui.property "name" "string" (dataValue.str "")
-    ui.property "color" "color" (dataValue.color 0)
-    ui.property "size" "int" (dataValue.num 0.0)
-    ui.readonly "wanted" "bool" (dataValue.bool false)
-    ui.property "svg" "string" (dataValue.str "")
-    ui.text "name" "benos"
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fg")
-    ui.num "size" 16.0
-    ui.live "wanted" fn (s:ui.Scope) -> ui.Value
-      mut _q_t0 = (dataValue.sne (ui.lookup s "name") (dataValue.str ""))
-      if dataValue.truthy _q_t0
-        _q_t0 = (dataValue.sne (ui.lookup s "name") (dataValue.str "none"))
-      _q_t0
-    ui.text "svg" ""
-    ui.live "implicitWidth" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "size")
-    ui.live "implicitHeight" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "size")
-    ui.live "visible" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "wanted")
-    ui.Widget "FileView"
-      ui.id "file"
-      ui.live "path" fn (s:ui.Scope) -> ui.Value
-        mut _q_t1 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "root") "wanted")
-          _q_t1 = (dataValue.add (dataValue.add (dataValue.add (dataValue.get (ui.lookup s "Quickshell") "shellDir") (dataValue.str "/assets/")) (dataValue.get (ui.lookup s "root") "name")) (dataValue.str ".svg"))
-        else
-          _q_t1 = (dataValue.str "")
-        _q_t1
-      ui.flag "printErrors" false
+  Item
+    @id root
+    @property name: string = (str "")
+    @property color: color = (color 0)
+    @property size: int = (num 0.0)
+    @readonly wanted: bool = (bool false)
+    @property svg: string = (str "")
+    name: "benos"
+    color: get (ui.lookup s "Theme") "fg"
+    size: 16.0
+    wanted:
+      mut value0 = (sne (ui.lookup s "name") (str ""))
+      if truthy value0
+        value0 = (sne (ui.lookup s "name") (str "none"))
+      value0
+    svg: ""
+    implicitWidth: ui.lookup s "size"
+    implicitHeight: ui.lookup s "size"
+    visible: ui.lookup s "wanted"
+    FileView
+      @id file
+      path:
+        value1 = if truthy (get (ui.lookup s "root") "wanted") then (add (add (add (get (ui.lookup s "Quickshell") "shellDir") (str "/assets/")) (get (ui.lookup s "root") "name")) (str ".svg")) else (str "")
+        value1
+      printErrors: false
       ui.on "loaded" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "svg" (dataValue.invoke context scopeObject locals "text" []))
-        dataValue.undefined
-    ui.Widget "Image"
-      ui.id "img"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "sourceSize" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Qt") "size" [(dataValue.mul (dataValue.get (ui.lookup s "root") "size") (dataValue.num 2.0)), (dataValue.mul (dataValue.get (ui.lookup s "root") "size") (dataValue.num 2.0))])
-      ui.flag "smooth" true
-      ui.flag "mipmap" true
-      ui.live "fillMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Image") "PreserveAspectFit")
+        locals = rootScope
+        set (lookup context scopeObject locals "root") "svg" (invoke context scopeObject locals "text" [])
+        undefined
+    Image
+      @id img
+      anchors.fill: ui.lookup s "parent"
+      sourceSize:
+        (call_method (ui.lookup s "Qt") "size" [(mul (get (ui.lookup s "root") "size") (num 2.0)), (mul (get (ui.lookup s "root") "size") (num 2.0))])
+      smooth: true
+      mipmap: true
+      fillMode: get (ui.lookup s "Image") "PreserveAspectFit"
       ui.bind "source" fn (context:i64, scopeObject:i64) -> ui.Value
-        locals = dataValue.rootScope
+        locals = rootScope
         (img_sourceCallback context scopeObject locals [])
 
 pub def register -> ()

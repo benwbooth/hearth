@@ -1,578 +1,514 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, truthy, lookup, get, str
+from ui_values import call_method, new_obj, set, object, undefined, nullValue, num, add
+from ui_values import seq, to_str, lnot, Object, childScope, new_regexp, arr, Call
+from ui_values import fun, for_of_values, sne, sub, bool, gt
 
 
-pub def tryKeys context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "entry" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "combo" (dataValue.arg arguments 1)
-  mut _q_t0 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "entry")
-    _q_t0 = (dataValue.get (dataValue.lookup context scopeObject locals "entry") "key")
+pub def tryKeys context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "entry" (arg arguments 0)
+  obj_put locals "combo" (arg arguments 1)
+  value0 = if truthy (lookup context scopeObject locals "entry") then (get (lookup context scopeObject locals "entry") "key") else (str "")
+  obj_put locals "other" (call_method (lookup context scopeObject locals "Binds") "conflict" [(lookup context scopeObject locals "combo"), value0])
+  if truthy (lookup context scopeObject locals "other")
+    value1 = new_obj
+    obj_put value1 "entry" (lookup context scopeObject locals "entry")
+    obj_put value1 "combo" (lookup context scopeObject locals "combo")
+    obj_put value1 "other" (lookup context scopeObject locals "other")
+    set (lookup context scopeObject locals "pane") "clash" (object value1)
+    return undefined
+  set (lookup context scopeObject locals "pane") "clash" nullValue
+  if truthy (lookup context scopeObject locals "entry")
+    call_method (lookup context scopeObject locals "Binds") "changeKeys" [(lookup context scopeObject locals "entry"), (lookup context scopeObject locals "combo")]
   else
-    _q_t0 = (dataValue.str "")
-  dataValue.obj_put locals "other" (dataValue.call_method (dataValue.lookup context scopeObject locals "Binds") "conflict" [(dataValue.lookup context scopeObject locals "combo"), _q_t0])
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "other")
-    _q_t1 = dataValue.new_obj
-    dataValue.obj_put _q_t1 "entry" (dataValue.lookup context scopeObject locals "entry")
-    dataValue.obj_put _q_t1 "combo" (dataValue.lookup context scopeObject locals "combo")
-    dataValue.obj_put _q_t1 "other" (dataValue.lookup context scopeObject locals "other")
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "clash" (dataValue.object _q_t1))
-    return dataValue.undefined
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "clash" dataValue.nullValue)
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "entry")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Binds") "changeKeys" [(dataValue.lookup context scopeObject locals "entry"), (dataValue.lookup context scopeObject locals "combo")])
-  else
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "addForm") "combo" (dataValue.lookup context scopeObject locals "combo"))
-  dataValue.undefined
+    set (lookup context scopeObject locals "addForm") "combo" (lookup context scopeObject locals "combo")
+  undefined
 
 pub def buildSettingsRow_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "SettingsRow"
-    ui.id "br"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.live "label" fn (s:ui.Scope) -> ui.Value
-      mut _q_t2 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "modelData") "off")
-        _q_t2 = (dataValue.add (dataValue.get (ui.lookup s "modelData") "title") (dataValue.str " (off)"))
+  SettingsRow
+    @id br
+    @property modelData: var = (undefined)
+    @property index: int = (num 0.0)
+    label:
+      value2 = if truthy (get (ui.lookup s "modelData") "off") then (add (get (ui.lookup s "modelData") "title") (str " (off)")) else (get (ui.lookup s "modelData") "title")
+      value2
+    note:
+      mut value3 = undefined
+      if truthy (seq (get (ui.lookup s "modelData") "source") (str "added"))
+        value3 = (str "Added by you")
       else
-        _q_t2 = (dataValue.get (ui.lookup s "modelData") "title")
-      _q_t2
-    ui.live "note" fn (s:ui.Scope) -> ui.Value
-      mut _q_t3 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "modelData") "source") (dataValue.str "added"))
-        _q_t3 = (dataValue.str "Added by you")
-      else
-        mut _q_t4 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "modelData") "source") (dataValue.str "changed"))
-          mut _q_t5 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "modelData") "off")
-            _q_t5 = (dataValue.str ("Turned off (was " + (dataValue.to_str (dataValue.call_method (ui.lookup s "Binds") "pretty" [(dataValue.get (ui.lookup s "modelData") "key")])) + ")"))
-          else
-            _q_t5 = (dataValue.str "Changed by you")
-          _q_t4 = _q_t5
+        mut value4 = undefined
+        if truthy (seq (get (ui.lookup s "modelData") "source") (str "changed"))
+          value5 = if truthy (get (ui.lookup s "modelData") "off") then (str ("Turned off (was " + (to_str (call_method (ui.lookup s "Binds") "pretty" [(get (ui.lookup s "modelData") "key")])) + ")")) else (str "Changed by you")
+          value4 = value5
         else
-          _q_t4 = (dataValue.str "")
-        _q_t3 = _q_t4
-      _q_t3
-    ui.live "tip" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "action")
-    ui.Widget "Row"
-      ui.num "spacing" 6.0
-      ui.Widget "KeyCapture"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "br") "modelData") "off"))
-        ui.live "keys" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "br") "modelData") "key")
+          value4 = (str "")
+        value3 = value4
+      value3
+    tip: get (ui.lookup s "modelData") "action"
+    Row
+      spacing: 6.0
+      KeyCapture
+        visible:
+          (lnot (get (get (ui.lookup s "br") "modelData") "off"))
+        keys: get (get (ui.lookup s "br") "modelData") "key"
         ui.on "captured" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "c" (dataValue.arg arguments 0)
-          (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "tryKeys" [(dataValue.get (dataValue.lookup context scopeObject locals "br") "modelData"), (dataValue.lookup context scopeObject locals "c")])
-      ui.Widget "PushButton"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "br") "modelData") "off"))
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t6 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "br") "modelData") "source") (dataValue.str "added"))
-            _q_t6 = (dataValue.str "Remove")
-          else
-            _q_t6 = (dataValue.str "Turn Off")
-          _q_t6
-        ui.live "tooltip" fn (s:ui.Scope) -> ui.Value
-          mut _q_t7 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "br") "modelData") "source") (dataValue.str "added"))
-            _q_t7 = (dataValue.str "Delete this shortcut.")
-          else
-            _q_t7 = (dataValue.str "These keys will do nothing (Reset brings it back).")
-          _q_t7
-        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "Binds") "turnOff" [(dataValue.get (ui.lookup s "br") "modelData")]))
-      ui.Widget "PushButton"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "br") "modelData") "source") (dataValue.str "changed"))
-        ui.text "text" "Reset"
-        ui.live "tooltip" fn (s:ui.Scope) -> ui.Value
-          (dataValue.add (dataValue.add (dataValue.str "Back to arbor's default for ") (dataValue.call_method (ui.lookup s "Binds") "pretty" [(dataValue.get (dataValue.get (ui.lookup s "br") "modelData") "key")])) (dataValue.str "."))
-        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "Binds") "resetBind" [(dataValue.get (ui.lookup s "br") "modelData")]))
+          locals = rootScope
+          obj_put locals "c" (arg arguments 0)
+          (call_method (lookup context scopeObject locals "pane") "tryKeys" [(get (lookup context scopeObject locals "br") "modelData"), (lookup context scopeObject locals "c")])
+      PushButton
+        visible:
+          (lnot (get (get (ui.lookup s "br") "modelData") "off"))
+        text:
+          value6 = if truthy (seq (get (get (ui.lookup s "br") "modelData") "source") (str "added")) then (str "Remove") else (str "Turn Off")
+          value6
+        tooltip:
+          value7 = if truthy (seq (get (get (ui.lookup s "br") "modelData") "source") (str "added")) then (str "Delete this shortcut.") else (str "These keys will do nothing (Reset brings it back).")
+          value7
+        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "Binds") "turnOff" [(get (ui.lookup s "br") "modelData")]))
+      PushButton
+        visible:
+          (seq (get (get (ui.lookup s "br") "modelData") "source") (str "changed"))
+        text: "Reset"
+        tooltip:
+          (add (add (str "Back to arbor's default for ") (call_method (ui.lookup s "Binds") "pretty" [(get (get (ui.lookup s "br") "modelData") "key")])) (str "."))
+        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "Binds") "resetBind" [(get (ui.lookup s "br") "modelData")]))
 
 pub def buildColumnLayout_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "ColumnLayout"
-    ui.id "grp"
-    ui.property "modelData" "var" (dataValue.undefined)
+  ColumnLayout
+    @id grp
+    @property modelData: var = (undefined)
     ui.factoryId "br" "SettingsRow" buildSettingsRow_delegate
-    ui.Attached "Layout"
-      ui.flag "fillWidth" true
-    ui.num "spacing" 6.0
-    ui.Widget "Label"
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "grp") "modelData") "name")
-      ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-    ui.Widget "SettingsGroup"
-      ui.Widget "Repeater"
-        ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "grp") "modelData") "items")
+    @attached Layout
+      fillWidth: true
+    spacing: 6.0
+    Label
+      text: get (get (ui.lookup s "grp") "modelData") "name"
+      font.weight: get (ui.lookup s "Font") "DemiBold"
+    SettingsGroup
+      Repeater
+        model: get (get (ui.lookup s "grp") "modelData") "items"
         ui.delegate "delegate" "SettingsRow" buildSettingsRow_delegate
 
 pub def buildSettingsRow_delegate2 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view3
 
 def view3 -> ui.Entry
-  ui.Widget "SettingsRow"
-    ui.id "gr"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.live "label" fn (s:ui.Scope) -> ui.Value
-      mut _q_t9 = (dataValue.get (ui.lookup s "modelData") "description")
-      if not (dataValue.truthy _q_t9)
-        _q_t9 = (dataValue.get (ui.lookup s "modelData") "id")
-      _q_t9
-    ui.live "note" fn (s:ui.Scope) -> ui.Value
-      mut _q_t10 = (dataValue.get (ui.lookup s "modelData") "app_id")
-      if not (dataValue.truthy _q_t10)
-        _q_t10 = (dataValue.str "Unknown app")
-      mut _q_t11 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "modelData") "active")
-        _q_t11 = (dataValue.str "")
-      else
-        _q_t11 = (dataValue.str " · not running")
-      (dataValue.add _q_t10 _q_t11)
-    ui.live "tip" fn (s:ui.Scope) -> ui.Value
-      mut _q_t12 = (dataValue.get (ui.lookup s "modelData") "app_id")
-      if not (dataValue.truthy _q_t12)
-        _q_t12 = (dataValue.str "an app")
-      mut _q_t13 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "modelData") "preferred_trigger")
-        _q_t13 = (dataValue.add (dataValue.add (dataValue.str ". The app suggested ") (dataValue.get (ui.lookup s "modelData") "preferred_trigger")) (dataValue.str "."))
-      else
-        _q_t13 = (dataValue.str ".")
-      (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Shortcut \"") (dataValue.get (ui.lookup s "modelData") "id")) (dataValue.str "\" of ")) _q_t12) _q_t13)
-    ui.Widget "Row"
-      ui.num "spacing" 6.0
-      ui.Widget "KeyCapture"
-        ui.live "keys" fn (s:ui.Scope) -> ui.Value
-          mut _q_t14 = (dataValue.get (dataValue.get (ui.lookup s "gr") "modelData") "trigger")
-          if not (dataValue.truthy _q_t14)
-            _q_t14 = (dataValue.str "")
-          _q_t14
+  SettingsRow
+    @id gr
+    @property modelData: var = (undefined)
+    label:
+      mut value9 = (get (ui.lookup s "modelData") "description")
+      if not (truthy value9)
+        value9 = (get (ui.lookup s "modelData") "id")
+      value9
+    note:
+      value10 = orDefault (get (ui.lookup s "modelData") "app_id") (str "Unknown app")
+      value11 = if truthy (get (ui.lookup s "modelData") "active") then (str "") else (str " · not running")
+      (add value10 value11)
+    tip:
+      value12 = orDefault (get (ui.lookup s "modelData") "app_id") (str "an app")
+      value13 = if truthy (get (ui.lookup s "modelData") "preferred_trigger") then (add (add (str ". The app suggested ") (get (ui.lookup s "modelData") "preferred_trigger")) (str ".")) else (str ".")
+      (add (add (add (add (str "Shortcut \"") (get (ui.lookup s "modelData") "id")) (str "\" of ")) value12) value13)
+    Row
+      spacing: 6.0
+      KeyCapture
+        keys:
+          value14 = orDefault (get (get (ui.lookup s "gr") "modelData") "trigger") (str "")
+          value14
         ui.on "captured" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "c" (dataValue.arg arguments 0)
-          mut _q_t15 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "gr") "modelData") "trigger")
-          if not (dataValue.truthy _q_t15)
-            _q_t15 = (dataValue.str "")
-          dataValue.obj_put locals "other" (dataValue.call_method (dataValue.lookup context scopeObject locals "Binds") "conflict" [(dataValue.lookup context scopeObject locals "c"), _q_t15])
-          if dataValue.truthy (dataValue.lookup context scopeObject locals "other")
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "Binds") "globalError" (dataValue.str ((dataValue.to_str (dataValue.call_method (dataValue.lookup context scopeObject locals "Binds") "pretty" [(dataValue.lookup context scopeObject locals "c")])) + " is already used for “" + (dataValue.to_str (dataValue.get (dataValue.lookup context scopeObject locals "other") "title")) + "”. Pick other keys.")))
+          locals = rootScope
+          obj_put locals "c" (arg arguments 0)
+          value15 = orDefault (get (get (lookup context scopeObject locals "gr") "modelData") "trigger") (str "")
+          obj_put locals "other" (call_method (lookup context scopeObject locals "Binds") "conflict" [(lookup context scopeObject locals "c"), value15])
+          if truthy (lookup context scopeObject locals "other")
+            set (lookup context scopeObject locals "Binds") "globalError" (str ((to_str (call_method (lookup context scopeObject locals "Binds") "pretty" [(lookup context scopeObject locals "c")])) + " is already used for “" + (to_str (get (lookup context scopeObject locals "other") "title")) + "”. Pick other keys."))
           else
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Binds") "setGlobal" [(dataValue.get (dataValue.lookup context scopeObject locals "gr") "modelData"), (dataValue.lookup context scopeObject locals "c")])
-          dataValue.undefined
-      ui.Widget "PushButton"
-        ui.text "text" "Clear"
-        ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-          (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "gr") "modelData") "trigger")))
-        ui.text "tooltip" "Take the keys away from this app shortcut."
-        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "Binds") "setGlobal" [(dataValue.get (ui.lookup s "gr") "modelData"), dataValue.nullValue]))
+            call_method (lookup context scopeObject locals "Binds") "setGlobal" [(get (lookup context scopeObject locals "gr") "modelData"), (lookup context scopeObject locals "c")]
+          undefined
+      PushButton
+        text: "Clear"
+        enabled:
+          (lnot (lnot (get (get (ui.lookup s "gr") "modelData") "trigger")))
+        tooltip: "Take the keys away from this app shortcut."
+        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "Binds") "setGlobal" [(get (ui.lookup s "gr") "modelData"), nullValue]))
 
-pub def _q_fn_30 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "e" (dataValue.arg arguments 0)
-  onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-    callbackScope1 = dataValue.childScope locals
-    dataValue.obj_put callbackScope1 "w" (dataValue.arg inputs1.args 0)
-    (dataValue.call_method (dataValue.call_method (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject callbackScope1 "e") "title") (dataValue.str " ")) (dataValue.call_method (dataValue.lookup context scopeObject callbackScope1 "Binds") "pretty" [(dataValue.get (dataValue.lookup context scopeObject callbackScope1 "e") "key")])) (dataValue.str " ")) (dataValue.get (dataValue.lookup context scopeObject callbackScope1 "e") "key")) (dataValue.str " ")) (dataValue.get (dataValue.lookup context scopeObject callbackScope1 "e") "group")) (dataValue.str " ")) (dataValue.get (dataValue.lookup context scopeObject callbackScope1 "e") "action")) "toLowerCase" []) "includes" [(dataValue.lookup context scopeObject callbackScope1 "w")])
-  (dataValue.call_method (dataValue.lookup context scopeObject locals "words") "every" [(dataValue.fun "" onResult1)])
+pub def pane_shownCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "q" (call_method (call_method (get (lookup context scopeObject locals "pane") "query") "trim" []) "toLowerCase" [])
+  value16 = if truthy (lookup context scopeObject locals "q") then (call_method (lookup context scopeObject locals "q") "split" [(new_regexp "\\s+" "")]) else (arr [])
+  obj_put locals "words" value16
+  onResultStage11 = fn (replyStage11:Call) -> Value
+    replyScopeStage11 = childScope locals
+    obj_put replyScopeStage11 "e" (arg replyStage11.args 0)
+    onResult1 = fn (inputs1:Call) -> Value
+      callbackScope1 = childScope replyScopeStage11
+      obj_put callbackScope1 "w" (arg inputs1.args 0)
+      (call_method (call_method (add (add (add (add (add (add (add (add (get (lookup context scopeObject callbackScope1 "e") "title") (str " ")) (call_method (lookup context scopeObject callbackScope1 "Binds") "pretty" [(get (lookup context scopeObject callbackScope1 "e") "key")])) (str " ")) (get (lookup context scopeObject callbackScope1 "e") "key")) (str " ")) (get (lookup context scopeObject callbackScope1 "e") "group")) (str " ")) (get (lookup context scopeObject callbackScope1 "e") "action")) "toLowerCase" []) "includes" [(lookup context scopeObject callbackScope1 "w")])
+    (call_method (lookup context scopeObject replyScopeStage11 "words") "every" [(fun "" onResult1)])
+  return (call_method (get (lookup context scopeObject locals "Binds") "effective") "filter" [(fun "" onResultStage11)])
+  undefined
 
-pub def pane_shownCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "q" (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "pane") "query") "trim" []) "toLowerCase" [])
-  mut _q_t16 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "q")
-    _q_t16 = (dataValue.call_method (dataValue.lookup context scopeObject locals "q") "split" [(dataValue.new_regexp "\\s+" "")])
-  else
-    _q_t16 = (dataValue.arr [])
-  dataValue.obj_put locals "words" _q_t16
-  return (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "Binds") "effective") "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = _q_fn_30 context scopeObject locals invocation.args))])
-  dataValue.undefined
+pub def pane_groupsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "out" (arr [])
+  for value17 in for_of_values (lookup context scopeObject locals "groupOrder")
+    obj_put locals "g" value17
+    onResult2 = fn (inputs2:Call) -> Value
+      callbackScope2 = childScope locals
+      obj_put callbackScope2 "e" (arg inputs2.args 0)
+      (seq (get (lookup context scopeObject callbackScope2 "e") "group") (lookup context scopeObject callbackScope2 "g"))
+    obj_put locals "items" (call_method (lookup context scopeObject locals "shown") "filter" [(fun "" onResult2)])
+    if truthy (get (lookup context scopeObject locals "items") "length")
+      value18 = new_obj
+      obj_put value18 "name" (lookup context scopeObject locals "g")
+      obj_put value18 "items" (lookup context scopeObject locals "items")
+      call_method (lookup context scopeObject locals "out") "push" [(object value18)]
+  return (lookup context scopeObject locals "out")
+  undefined
 
-pub def pane_groupsCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "out" (dataValue.arr [])
-  for _q_t17 in dataValue.for_of_values (dataValue.lookup context scopeObject locals "groupOrder")
-    dataValue.obj_put locals "g" _q_t17
-    onResult2 = fn (inputs2:dataValue.Call) -> dataValue.Value
-      callbackScope2 = dataValue.childScope locals
-      dataValue.obj_put callbackScope2 "e" (dataValue.arg inputs2.args 0)
-      (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject callbackScope2 "e") "group") (dataValue.lookup context scopeObject callbackScope2 "g"))
-    dataValue.obj_put locals "items" (dataValue.call_method (dataValue.lookup context scopeObject locals "shown") "filter" [(dataValue.fun "" onResult2)])
-    if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "items") "length")
-      _q_t18 = dataValue.new_obj
-      dataValue.obj_put _q_t18 "name" (dataValue.lookup context scopeObject locals "g")
-      dataValue.obj_put _q_t18 "items" (dataValue.lookup context scopeObject locals "items")
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "out") "push" [(dataValue.object _q_t18)])
-  return (dataValue.lookup context scopeObject locals "out")
-  dataValue.undefined
+pub def addForm_finalActionCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "a" (arg arguments 0)
+  (call_method (lookup context scopeObject locals "ArborConfig") "str" [(lookup context scopeObject locals "a")])
 
-pub def addForm_finalActionCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "a" (dataValue.arg arguments 0)
-  (dataValue.call_method (dataValue.lookup context scopeObject locals "ArborConfig") "str" [(dataValue.lookup context scopeObject locals "a")])
+pub def Dropdown_optionsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "a" (arg arguments 0)
+  value37 = new_obj
+  obj_put value37 "value" (get (lookup context scopeObject locals "a") "value")
+  obj_put value37 "label" (get (lookup context scopeObject locals "a") "label")
+  obj_put value37 "note" (get (lookup context scopeObject locals "a") "group")
+  (object value37)
 
-pub def Dropdown_optionsCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "a" (dataValue.arg arguments 0)
-  _q_t37 = dataValue.new_obj
-  dataValue.obj_put _q_t37 "value" (dataValue.get (dataValue.lookup context scopeObject locals "a") "value")
-  dataValue.obj_put _q_t37 "label" (dataValue.get (dataValue.lookup context scopeObject locals "a") "label")
-  dataValue.obj_put _q_t37 "note" (dataValue.get (dataValue.lookup context scopeObject locals "a") "group")
-  (dataValue.object _q_t37)
+pub def Dropdown_optionsCallback3 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "e" (arg arguments 0)
+  value38 = new_obj
+  obj_put value38 "value" (get (lookup context scopeObject locals "e") "id")
+  obj_put value38 "label" (get (lookup context scopeObject locals "e") "name")
+  obj_put value38 "icon" (get (lookup context scopeObject locals "e") "icon")
+  (object value38)
 
-pub def Dropdown_optionsCallback3 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "e" (dataValue.arg arguments 0)
-  _q_t38 = dataValue.new_obj
-  dataValue.obj_put _q_t38 "value" (dataValue.get (dataValue.lookup context scopeObject locals "e") "id")
-  dataValue.obj_put _q_t38 "label" (dataValue.get (dataValue.lookup context scopeObject locals "e") "name")
-  dataValue.obj_put _q_t38 "icon" (dataValue.get (dataValue.lookup context scopeObject locals "e") "icon")
-  (dataValue.object _q_t38)
-
-pub def Dropdown_optionsCallback4 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "a" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "b" (dataValue.arg arguments 1)
-  (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "a") "label") "localeCompare" [(dataValue.get (dataValue.lookup context scopeObject locals "b") "label")])
+pub def Dropdown_optionsCallback4 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "a" (arg arguments 0)
+  obj_put locals "b" (arg arguments 1)
+  (call_method (get (lookup context scopeObject locals "a") "label") "localeCompare" [(get (lookup context scopeObject locals "b") "label")])
 
 pub def build_ShortcutsPane buildRequest:ui_core.BuildReq -> i64
   ui.mount "ShortcutsPane" buildRequest view4
 
 def view4 -> ui.Entry
-  ui.Widget "ColumnLayout"
-    ui.id "pane"
-    ui.property "query" "string" (dataValue.str "")
-    ui.property "clash" "var" (dataValue.undefined)
-    ui.readonly "groupOrder" "var" (dataValue.undefined)
-    ui.readonly "shown" "var" (dataValue.undefined)
-    ui.readonly "groups" "var" (dataValue.undefined)
+  ColumnLayout
+    @id pane
+    @property query: string = (str "")
+    @property clash: var = (undefined)
+    @readonly groupOrder: var = (undefined)
+    @readonly shown: var = (undefined)
+    @readonly groups: var = (undefined)
     ui.method "tryKeys" tryKeys
     ui.factoryId "grp" "ColumnLayout" buildColumnLayout_delegate
     ui.factoryId "gr" "SettingsRow" buildSettingsRow_delegate2
-    ui.text "query" ""
-    ui.value "clash" (dataValue.nullValue)
-    ui.live "groupOrder" fn (s:ui.Scope) -> ui.Value
-      (dataValue.arr [(dataValue.str "Apps & Launcher"), (dataValue.str "Windows"), (dataValue.str "Workspaces & Overview"), (dataValue.str "Screenshots"), (dataValue.str "Sound, Media & Brightness"), (dataValue.str "Accessibility"), (dataValue.str "System")])
+    query: ""
+    ui.value "clash" (nullValue)
+    groupOrder:
+      (arr [(str "Apps & Launcher"), (str "Windows"), (str "Workspaces & Overview"), (str "Screenshots"), (str "Sound, Media & Brightness"), (str "Accessibility"), (str "System")])
     ui.bind "shown" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (pane_shownCallback context scopeObject locals [])
     ui.bind "groups" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (pane_groupsCallback context scopeObject locals [])
-    ui.num "spacing" 14.0
-    ui.action "completed" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "Binds") "refreshGlobals" []))
-    ui.Widget "Label"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "Compositor") "isArbor"))
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.text "text" "Shortcuts can be changed here under the arbor compositor."
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "warn")
-    ui.Widget "Label"
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.text "text" "Click a shortcut's keys, then press the new ones. Changes work right away."
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgDim")
-      ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-    ui.Widget "RowLayout"
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.num "spacing" 10.0
-      ui.Widget "TextBox"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.text "placeholder" "Search shortcuts (name or keys)"
-        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "pane") "query" (ui.lookup s "text")))
-      ui.Widget "PushButton"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t23 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "addForm") "visible")
-            _q_t23 = (dataValue.str "Cancel")
-          else
-            _q_t23 = (dataValue.str "Add Shortcut…")
-          _q_t23
-        ui.text "tooltip" "Make a new shortcut: pick what it does, then press its keys."
+    spacing: 14.0
+    ui.action "completed" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "Binds") "refreshGlobals" []))
+    Label
+      visible: lnot (get (ui.lookup s "Compositor") "isArbor")
+      @attached Layout
+        fillWidth: true
+      text: "Shortcuts can be changed here under the arbor compositor."
+      color: get (ui.lookup s "Theme") "warn"
+    Label
+      @attached Layout
+        fillWidth: true
+      text: "Click a shortcut's keys, then press the new ones. Changes work right away."
+      color: get (ui.lookup s "Theme") "fgDim"
+      wrapMode: get (ui.lookup s "Text") "Wrap"
+      elide: get (ui.lookup s "Text") "ElideNone"
+    RowLayout
+      @attached Layout
+        fillWidth: true
+      spacing: 10.0
+      TextBox
+        @attached Layout
+          fillWidth: true
+        placeholder: "Search shortcuts (name or keys)"
+        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "pane") "query" (ui.lookup s "text")))
+      PushButton
+        text:
+          value23 = if truthy (get (ui.lookup s "addForm") "visible") then (str "Cancel") else (str "Add Shortcut…")
+          value23
+        tooltip: "Make a new shortcut: pick what it does, then press its keys."
         ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "addForm") "visible" (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "addForm") "visible")))
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "addForm") "combo" (dataValue.str ""))
-          dataValue.undefined
-    ui.Widget "Rectangle"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "pane") "clash") dataValue.nullValue)
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.live "implicitHeight" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.get (ui.lookup s "clashCol") "implicitHeight") (dataValue.num 20.0))
-      ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "popupRadius")
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.get (dataValue.get (ui.lookup s "Theme") "warn") "r"), (dataValue.get (dataValue.get (ui.lookup s "Theme") "warn") "g"), (dataValue.get (dataValue.get (ui.lookup s "Theme") "warn") "b"), (dataValue.num 0.15)])
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "warn") "border"
-      ui.Widget "ColumnLayout"
-        ui.id "clashCol"
-        ui.num "x" 12.0
-        ui.num "y" 10.0
-        ui.explicit "width"
-        ui.live "width" fn (s:ui.Scope) -> ui.Value
-          (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 24.0))
-        ui.Widget "Label"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-          ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t26 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "pane") "clash")
-              mut _q_t27 = dataValue.undefined
-              if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "pane") "clash") "other") "kind") (dataValue.str "app"))
-                _q_t27 = (dataValue.str " Your shortcut will win over the app's.")
-              else
-                _q_t27 = (dataValue.str " Using it here turns that one off.")
-              _q_t26 = (dataValue.add (dataValue.str ((dataValue.to_str (dataValue.call_method (ui.lookup s "Binds") "pretty" [(dataValue.get (dataValue.get (ui.lookup s "pane") "clash") "combo")])) + " is already used for “" + (dataValue.to_str (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "pane") "clash") "other") "title")) + "”.")) _q_t27)
+          locals = rootScope
+          set (lookup context scopeObject locals "addForm") "visible" (lnot (get (lookup context scopeObject locals "addForm") "visible"))
+          set (lookup context scopeObject locals "addForm") "combo" (str "")
+          undefined
+    Rectangle
+      visible: sne (get (ui.lookup s "pane") "clash") nullValue
+      @attached Layout
+        fillWidth: true
+      implicitHeight:
+        (add (get (ui.lookup s "clashCol") "implicitHeight") (num 20.0))
+      radius: get (ui.lookup s "Theme") "popupRadius"
+      color:
+        (call_method (ui.lookup s "Qt") "rgba" [(get (get (ui.lookup s "Theme") "warn") "r"), (get (get (ui.lookup s "Theme") "warn") "g"), (get (get (ui.lookup s "Theme") "warn") "b"), (num 0.15)])
+      border.color: get (ui.lookup s "Theme") "warn"
+      ColumnLayout
+        @id clashCol
+        x: 12.0
+        y: 10.0
+        width:
+          (sub (get (ui.lookup s "parent") "width") (num 24.0))
+        Label
+          @attached Layout
+            fillWidth: true
+          wrapMode: get (ui.lookup s "Text") "Wrap"
+          elide: get (ui.lookup s "Text") "ElideNone"
+          text:
+            mut value26 = undefined
+            if truthy (get (ui.lookup s "pane") "clash")
+              value27 = if truthy (seq (get (get (get (ui.lookup s "pane") "clash") "other") "kind") (str "app")) then (str " Your shortcut will win over the app's.") else (str " Using it here turns that one off.")
+              value26 = (add (str ((to_str (call_method (ui.lookup s "Binds") "pretty" [(get (get (ui.lookup s "pane") "clash") "combo")])) + " is already used for “" + (to_str (get (get (get (ui.lookup s "pane") "clash") "other") "title")) + "”.")) value27)
             else
-              _q_t26 = (dataValue.str "")
-            _q_t26
-        ui.Widget "RowLayout"
-          ui.Widget "Item"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-          ui.Widget "PushButton"
-            ui.text "text" "Cancel"
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "pane") "clash" dataValue.nullValue))
-          ui.Widget "PushButton"
-            ui.text "text" "Use It Here"
-            ui.flag "primary" true
-            ui.text "tooltip" "Give these keys to this shortcut."
+              value26 = (str "")
+            value26
+        RowLayout
+          Item
+            @attached Layout
+              fillWidth: true
+          PushButton
+            text: "Cancel"
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "pane") "clash" nullValue))
+          PushButton
+            text: "Use It Here"
+            primary: true
+            tooltip: "Give these keys to this shortcut."
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              dataValue.obj_put locals "c" (dataValue.get (dataValue.lookup context scopeObject locals "pane") "clash")
-              _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "clash" dataValue.nullValue)
-              if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "c") "entry")
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Binds") "changeKeys" [(dataValue.get (dataValue.lookup context scopeObject locals "c") "entry"), (dataValue.get (dataValue.lookup context scopeObject locals "c") "combo")])
+              locals = rootScope
+              obj_put locals "c" (get (lookup context scopeObject locals "pane") "clash")
+              set (lookup context scopeObject locals "pane") "clash" nullValue
+              if truthy (get (lookup context scopeObject locals "c") "entry")
+                call_method (lookup context scopeObject locals "Binds") "changeKeys" [(get (lookup context scopeObject locals "c") "entry"), (get (lookup context scopeObject locals "c") "combo")]
               else
-                _ = (dataValue.set (dataValue.lookup context scopeObject locals "addForm") "combo" (dataValue.get (dataValue.lookup context scopeObject locals "c") "combo"))
-              dataValue.undefined
-    ui.Widget "SettingsGroup"
-      ui.id "addForm"
-      ui.property "combo" "string" (dataValue.str "")
-      ui.property "kind" "string" (dataValue.str "")
-      ui.property "action" "string" (dataValue.str "")
-      ui.property "app" "string" (dataValue.str "")
-      ui.readonly "appEntry" "var" (dataValue.undefined)
-      ui.readonly "finalAction" "string" (dataValue.str "")
-      ui.text "combo" ""
-      ui.text "kind" "action"
-      ui.text "action" ""
-      ui.text "app" ""
+                set (lookup context scopeObject locals "addForm") "combo" (get (lookup context scopeObject locals "c") "combo")
+              undefined
+    SettingsGroup
+      @id addForm
+      @property combo: string = (str "")
+      @property kind: string = (str "")
+      @property action: string = (str "")
+      @property app: string = (str "")
+      @readonly appEntry: var = (undefined)
+      @readonly finalAction: string = (str "")
+      combo: ""
+      kind: "action"
+      action: ""
+      app: ""
       ui.bind "appEntry" fn (context:i64, scopeObject:i64) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t29 = (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "DesktopEntries") "applications") "values") "find" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.seq (dataValue.get (dataValue.arg invocation.args 0) "id") (dataValue.lookup context scopeObject locals "app"))))])
-        if not (dataValue.truthy _q_t29)
-          _q_t29 = dataValue.nullValue
-        _q_t29
+        locals = rootScope
+        value29 = orDefault (call_method (get (get (lookup context scopeObject locals "DesktopEntries") "applications") "values") "find" [(fun "" (fn (invocation:Call) -> Value = (seq (get (arg invocation.args 0) "id") (lookup context scopeObject locals "app"))))]) nullValue
+        value29
       ui.bind "finalAction" fn (context:i64, scopeObject:i64) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t30 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "kind") (dataValue.str "action"))
-          _q_t30 = (dataValue.lookup context scopeObject locals "action")
+        locals = rootScope
+        mut value30 = undefined
+        if truthy (seq (lookup context scopeObject locals "kind") (str "action"))
+          value30 = (lookup context scopeObject locals "action")
         else
-          mut _q_t31 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "kind") (dataValue.str "app"))
-            mut _q_t32 = dataValue.undefined
-            if dataValue.truthy (dataValue.lookup context scopeObject locals "appEntry")
-              _q_t32 = (dataValue.add (dataValue.str "spawn ") (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "appEntry") "command") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = addForm_finalActionCallback context scopeObject locals invocation.args))]) "join" [(dataValue.str " ")]))
-            else
-              _q_t32 = (dataValue.str "")
-            _q_t31 = _q_t32
+          mut value31 = undefined
+          if truthy (seq (lookup context scopeObject locals "kind") (str "app"))
+            value32 = if truthy (lookup context scopeObject locals "appEntry") then (add (str "spawn ") (call_method (call_method (get (lookup context scopeObject locals "appEntry") "command") "map" [(fun "" (fn (invocation:Call) -> Value = addForm_finalActionCallback context scopeObject locals invocation.args))]) "join" [(str " ")])) else (str "")
+            value31 = value32
           else
-            mut _q_t33 = dataValue.undefined
-            if dataValue.truthy (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "cmd") "text") "trim" [])
-              _q_t33 = (dataValue.add (dataValue.str "spawn-sh ") (dataValue.call_method (dataValue.lookup context scopeObject locals "ArborConfig") "str" [(dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "cmd") "text") "trim" [])]))
-            else
-              _q_t33 = (dataValue.str "")
-            _q_t31 = _q_t33
-          _q_t30 = _q_t31
-        _q_t30
-      ui.flag "visible" false
-      ui.Widget "SettingsRow"
-        ui.text "label" "What it does"
-        ui.text "note" "A built-in action, opening an app, or running a command."
-        ui.Widget "Segmented"
-          ui.live "options" fn (s:ui.Scope) -> ui.Value
-            _q_t34 = dataValue.new_obj
-            dataValue.obj_put _q_t34 "value" (dataValue.str "action")
-            dataValue.obj_put _q_t34 "label" (dataValue.str "Action")
-            _q_t35 = dataValue.new_obj
-            dataValue.obj_put _q_t35 "value" (dataValue.str "app")
-            dataValue.obj_put _q_t35 "label" (dataValue.str "Open an app")
-            _q_t36 = dataValue.new_obj
-            dataValue.obj_put _q_t36 "value" (dataValue.str "command")
-            dataValue.obj_put _q_t36 "label" (dataValue.str "Command")
-            (dataValue.arr [(dataValue.object _q_t34), (dataValue.object _q_t35), (dataValue.object _q_t36)])
-          ui.live "value" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "addForm") "kind")
+            value33 = if truthy (call_method (get (lookup context scopeObject locals "cmd") "text") "trim" []) then (add (str "spawn-sh ") (call_method (lookup context scopeObject locals "ArborConfig") "str" [(call_method (get (lookup context scopeObject locals "cmd") "text") "trim" [])])) else (str "")
+            value31 = value33
+          value30 = value31
+        value30
+      visible: false
+      SettingsRow
+        label: "What it does"
+        note: "A built-in action, opening an app, or running a command."
+        Segmented
+          options:
+            value34 = new_obj
+            obj_put value34 "value" (str "action")
+            obj_put value34 "label" (str "Action")
+            value35 = new_obj
+            obj_put value35 "value" (str "app")
+            obj_put value35 "label" (str "Open an app")
+            value36 = new_obj
+            obj_put value36 "value" (str "command")
+            obj_put value36 "label" (str "Command")
+            (arr [(object value34), (object value35), (object value36)])
+          value: get (ui.lookup s "addForm") "kind"
           ui.on "picked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-            (dataValue.set (dataValue.lookup context scopeObject locals "addForm") "kind" (dataValue.lookup context scopeObject locals "v"))
+            locals = rootScope
+            obj_put locals "v" (arg arguments 0)
+            (set (lookup context scopeObject locals "addForm") "kind" (lookup context scopeObject locals "v"))
       ui.leaf "SettingsDivider"
-      ui.Widget "SettingsRow"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.seq (dataValue.get (ui.lookup s "addForm") "kind") (dataValue.str "action"))
-        ui.text "label" "Action"
-        ui.Widget "Dropdown"
-          ui.num "implicitWidth" 300.0
+      SettingsRow
+        visible:
+          (seq (get (ui.lookup s "addForm") "kind") (str "action"))
+        label: "Action"
+        Dropdown
+          implicitWidth: 300.0
           ui.bind "options" fn (context:i64, scopeObject:i64) -> ui.Value
-            locals = dataValue.rootScope
-            (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "Binds") "actionChoices") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = Dropdown_optionsCallback context scopeObject locals invocation.args))])
-          ui.live "value" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "addForm") "action")
-          ui.flag "searchable" true
-          ui.num "listWidth" 360.0
+            locals = rootScope
+            (call_method (get (lookup context scopeObject locals "Binds") "actionChoices") "map" [(fun "" (fn (invocation:Call) -> Value = Dropdown_optionsCallback context scopeObject locals invocation.args))])
+          value: get (ui.lookup s "addForm") "action"
+          searchable: true
+          listWidth: 360.0
           ui.on "picked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-            (dataValue.set (dataValue.lookup context scopeObject locals "addForm") "action" (dataValue.lookup context scopeObject locals "v"))
-      ui.Widget "SettingsRow"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.seq (dataValue.get (ui.lookup s "addForm") "kind") (dataValue.str "app"))
-        ui.text "label" "App"
-        ui.Widget "Dropdown"
-          ui.num "implicitWidth" 300.0
+            locals = rootScope
+            obj_put locals "v" (arg arguments 0)
+            (set (lookup context scopeObject locals "addForm") "action" (lookup context scopeObject locals "v"))
+      SettingsRow
+        visible:
+          (seq (get (ui.lookup s "addForm") "kind") (str "app"))
+        label: "App"
+        Dropdown
+          implicitWidth: 300.0
           ui.bind "options" fn (context:i64, scopeObject:i64) -> ui.Value
-            locals = dataValue.rootScope
-            (dataValue.call_method (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "DesktopEntries") "applications") "values") "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.lnot (dataValue.get (dataValue.arg invocation.args 0) "noDisplay"))))]) "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = Dropdown_optionsCallback3 context scopeObject locals invocation.args))]) "sort" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = Dropdown_optionsCallback4 context scopeObject locals invocation.args))])
-          ui.live "value" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "addForm") "app")
-          ui.flag "searchable" true
-          ui.num "listWidth" 360.0
+            locals = rootScope
+            (call_method (call_method (call_method (get (get (lookup context scopeObject locals "DesktopEntries") "applications") "values") "filter" [(fun "" (fn (invocation:Call) -> Value = (lnot (get (arg invocation.args 0) "noDisplay"))))]) "map" [(fun "" (fn (invocation:Call) -> Value = Dropdown_optionsCallback3 context scopeObject locals invocation.args))]) "sort" [(fun "" (fn (invocation:Call) -> Value = Dropdown_optionsCallback4 context scopeObject locals invocation.args))])
+          value: get (ui.lookup s "addForm") "app"
+          searchable: true
+          listWidth: 360.0
           ui.on "picked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-            (dataValue.set (dataValue.lookup context scopeObject locals "addForm") "app" (dataValue.lookup context scopeObject locals "v"))
-      ui.Widget "SettingsRow"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.seq (dataValue.get (ui.lookup s "addForm") "kind") (dataValue.str "command"))
-        ui.text "label" "Command"
-        ui.text "note" "Run as in a terminal, e.g. notify-send hello"
-        ui.Widget "TextBox"
-          ui.id "cmd"
-          ui.num "implicitWidth" 300.0
-          ui.text "placeholder" "command to run"
+            locals = rootScope
+            obj_put locals "v" (arg arguments 0)
+            (set (lookup context scopeObject locals "addForm") "app" (lookup context scopeObject locals "v"))
+      SettingsRow
+        visible:
+          (seq (get (ui.lookup s "addForm") "kind") (str "command"))
+        label: "Command"
+        note: "Run as in a terminal, e.g. notify-send hello"
+        TextBox
+          @id cmd
+          implicitWidth: 300.0
+          placeholder: "command to run"
       ui.leaf "SettingsDivider"
-      ui.Widget "SettingsRow"
-        ui.text "label" "Name (optional)"
-        ui.text "note" "Shown in Help's shortcut list."
-        ui.Widget "TextBox"
-          ui.id "title"
-          ui.num "implicitWidth" 300.0
-          ui.text "placeholder" "e.g. Open my notes"
+      SettingsRow
+        label: "Name (optional)"
+        note: "Shown in Help's shortcut list."
+        TextBox
+          @id title
+          implicitWidth: 300.0
+          placeholder: "e.g. Open my notes"
       ui.leaf "SettingsDivider"
-      ui.Widget "SettingsRow"
-        ui.text "label" "Keys"
-        ui.Widget "KeyCapture"
-          ui.live "keys" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "addForm") "combo")
-          ui.text "emptyText" "Click to set"
+      SettingsRow
+        label: "Keys"
+        KeyCapture
+          keys: get (ui.lookup s "addForm") "combo"
+          emptyText: "Click to set"
           ui.on "captured" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            dataValue.obj_put locals "c" (dataValue.arg arguments 0)
-            (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "tryKeys" [dataValue.nullValue, (dataValue.lookup context scopeObject locals "c")])
+            locals = rootScope
+            obj_put locals "c" (arg arguments 0)
+            (call_method (lookup context scopeObject locals "pane") "tryKeys" [nullValue, (lookup context scopeObject locals "c")])
       ui.leaf "SettingsDivider"
-      ui.Widget "SettingsRow"
-        ui.text "label" ""
-        ui.Widget "PushButton"
-          ui.text "text" "Add"
-          ui.flag "primary" true
-          ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-            mut _q_t39 = (dataValue.sne (dataValue.get (ui.lookup s "addForm") "combo") (dataValue.str ""))
-            if dataValue.truthy _q_t39
-              _q_t39 = (dataValue.sne (dataValue.get (ui.lookup s "addForm") "finalAction") (dataValue.str ""))
-            _q_t39
+      SettingsRow
+        label: ""
+        PushButton
+          text: "Add"
+          primary: true
+          enabled:
+            mut value39 = (sne (get (ui.lookup s "addForm") "combo") (str ""))
+            if truthy value39
+              value39 = (sne (get (ui.lookup s "addForm") "finalAction") (str ""))
+            value39
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Binds") "addBind" [(dataValue.get (dataValue.lookup context scopeObject locals "addForm") "combo"), (dataValue.get (dataValue.lookup context scopeObject locals "addForm") "finalAction"), (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "title") "text") "trim" [])])
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "addForm") "visible" (dataValue.bool false))
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "addForm") "combo" (dataValue.str ""))
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "title") "text" (dataValue.str ""))
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "cmd") "text" (dataValue.str ""))
-            dataValue.undefined
-    ui.Widget "Repeater"
-      ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "pane") "groups")
+            locals = rootScope
+            call_method (lookup context scopeObject locals "Binds") "addBind" [(get (lookup context scopeObject locals "addForm") "combo"), (get (lookup context scopeObject locals "addForm") "finalAction"), (call_method (get (lookup context scopeObject locals "title") "text") "trim" [])]
+            set (lookup context scopeObject locals "addForm") "visible" (bool false)
+            set (lookup context scopeObject locals "addForm") "combo" (str "")
+            set (lookup context scopeObject locals "title") "text" (str "")
+            set (lookup context scopeObject locals "cmd") "text" (str "")
+            undefined
+    Repeater
+      model: get (ui.lookup s "pane") "groups"
       ui.delegate "delegate" "ColumnLayout" buildColumnLayout_delegate
-    ui.Widget "Label"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t40 = (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "pane") "groups") "length") (dataValue.num 0.0))
-        if dataValue.truthy _q_t40
-          _q_t40 = (dataValue.get (ui.lookup s "Compositor") "isArbor")
-        _q_t40
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t41 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "pane") "query")
-          _q_t41 = (dataValue.add (dataValue.add (dataValue.str "No shortcut matches “") (dataValue.get (ui.lookup s "pane") "query")) (dataValue.str "”."))
-        else
-          _q_t41 = (dataValue.str "Reading arbor's shortcuts…")
-        _q_t41
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgDim")
-    ui.Widget "Label"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Binds") "globalSupported")
-      ui.text "text" "App shortcuts"
-      ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-    ui.Widget "Label"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Binds") "globalSupported")
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t43 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "Binds") "globals") "length")
-          _q_t43 = (dataValue.str "Shortcuts apps asked for. They work everywhere, even when the app isn't in front. The shortcuts above win if both use the same keys.")
-        else
-          _q_t43 = (dataValue.str "No app has asked for a shortcut yet. Apps such as OBS or Discord can, and theirs show up here.")
-        _q_t43
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgDim")
-      ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-    ui.Widget "SettingsGroup"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t44 = (dataValue.get (ui.lookup s "Binds") "globalSupported")
-        if dataValue.truthy _q_t44
-          _q_t44 = (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "Binds") "globals") "length") (dataValue.num 0.0))
-        _q_t44
-      ui.Widget "Repeater"
-        ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Binds") "globals")
+    Label
+      visible:
+        mut value40 = (seq (get (get (ui.lookup s "pane") "groups") "length") (num 0.0))
+        if truthy value40
+          value40 = (get (ui.lookup s "Compositor") "isArbor")
+        value40
+      text:
+        value41 = if truthy (get (ui.lookup s "pane") "query") then (add (add (str "No shortcut matches “") (get (ui.lookup s "pane") "query")) (str "”.")) else (str "Reading arbor's shortcuts…")
+        value41
+      color: get (ui.lookup s "Theme") "fgDim"
+    Label
+      visible: get (ui.lookup s "Binds") "globalSupported"
+      text: "App shortcuts"
+      font.weight: get (ui.lookup s "Font") "DemiBold"
+    Label
+      visible: get (ui.lookup s "Binds") "globalSupported"
+      @attached Layout
+        fillWidth: true
+      text:
+        value43 = if truthy (get (get (ui.lookup s "Binds") "globals") "length") then (str "Shortcuts apps asked for. They work everywhere, even when the app isn't in front. The shortcuts above win if both use the same keys.") else (str "No app has asked for a shortcut yet. Apps such as OBS or Discord can, and theirs show up here.")
+        value43
+      color: get (ui.lookup s "Theme") "fgDim"
+      wrapMode: get (ui.lookup s "Text") "Wrap"
+      elide: get (ui.lookup s "Text") "ElideNone"
+    SettingsGroup
+      visible:
+        mut value44 = (get (ui.lookup s "Binds") "globalSupported")
+        if truthy value44
+          value44 = (gt (get (get (ui.lookup s "Binds") "globals") "length") (num 0.0))
+        value44
+      Repeater
+        model: get (ui.lookup s "Binds") "globals"
         ui.delegate "delegate" "SettingsRow" buildSettingsRow_delegate2
-    ui.Widget "Label"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        (dataValue.sne (dataValue.get (ui.lookup s "Binds") "globalError") (dataValue.str ""))
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Binds") "globalError")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "bad")
-      ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-    ui.Widget "Label"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "Binds") "error") (dataValue.str ""))
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Binds") "error")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "bad")
-      ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-    ui.Widget "RowLayout"
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.Widget "Item"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-      ui.Widget "PushButton"
-        ui.text "text" "Reset All Shortcuts"
-        ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-          (dataValue.gt (dataValue.get (dataValue.call_method (ui.lookup s "Object") "keys" [(dataValue.get (ui.lookup s "Binds") "overrides")]) "length") (dataValue.num 0.0))
-        ui.text "tooltip" "Forget every change made here and use arbor's default shortcuts."
-        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "Binds") "resetAll" []))
+    Label
+      visible:
+        (sne (get (ui.lookup s "Binds") "globalError") (str ""))
+      @attached Layout
+        fillWidth: true
+      text: get (ui.lookup s "Binds") "globalError"
+      color: get (ui.lookup s "Theme") "bad"
+      wrapMode: get (ui.lookup s "Text") "Wrap"
+      elide: get (ui.lookup s "Text") "ElideNone"
+    Label
+      visible: sne (get (ui.lookup s "Binds") "error") (str "")
+      @attached Layout
+        fillWidth: true
+      text: get (ui.lookup s "Binds") "error"
+      color: get (ui.lookup s "Theme") "bad"
+      wrapMode: get (ui.lookup s "Text") "Wrap"
+      elide: get (ui.lookup s "Text") "ElideNone"
+    RowLayout
+      @attached Layout
+        fillWidth: true
+      Item
+        @attached Layout
+          fillWidth: true
+      PushButton
+        text: "Reset All Shortcuts"
+        enabled:
+          (gt (get (call_method (ui.lookup s "Object") "keys" [(get (ui.lookup s "Binds") "overrides")]) "length") (num 0.0))
+        tooltip: "Forget every change made here and use arbor's default shortcuts."
+        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "Binds") "resetAll" []))
 
 pub def register -> ()
   ui_items.init

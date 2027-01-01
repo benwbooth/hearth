@@ -1,90 +1,88 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, truthy, get as readField, lookup, undefined
+from ui_values import assign, bool, arr, str, set, lnot, call_method, Object
+from ui_values import throwing, catch_value, obj_get, nullValue
 
 
-pub def refresh context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "wantFull" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "proc") "running")
-    return dataValue.undefined
-  _ = (dataValue.assign context scopeObject locals "loading" (dataValue.bool true))
-  mut _q_t0 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "wantFull")
-    _q_t0 = (dataValue.arr [(dataValue.str "hearth-sysinfo"), (dataValue.str "--full")])
-  else
-    _q_t0 = (dataValue.arr [(dataValue.str "hearth-sysinfo")])
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "proc") "command" _q_t0)
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "proc") "wantFull" (dataValue.lnot (dataValue.lnot (dataValue.lookup context scopeObject locals "wantFull"))))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "proc") "running" (dataValue.bool true))
-  dataValue.undefined
+pub def refresh context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "wantFull" (arg arguments 0)
+  if truthy (readField (lookup context scopeObject locals "proc") "running")
+    return undefined
+  assign context scopeObject locals "loading" (bool true)
+  value0 = if truthy (lookup context scopeObject locals "wantFull") then (arr [(str "hearth-sysinfo"), (str "--full")]) else (arr [(str "hearth-sysinfo")])
+  set (lookup context scopeObject locals "proc") "command" value0
+  set (lookup context scopeObject locals "proc") "wantFull" (lnot (lnot (lookup context scopeObject locals "wantFull")))
+  set (lookup context scopeObject locals "proc") "running" (bool true)
+  undefined
 
-pub def get context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.get (dataValue.lookup context scopeObject locals "root") "info")])
-  dataValue.undefined
+pub def get context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  return (call_method (lookup context scopeObject locals "JSON") "stringify" [(readField (lookup context scopeObject locals "root") "info")])
+  undefined
 
-pub def handle_streamFinished_4Attempt context:i64 scopeObject:i64 locals:Arc[dataValue.Object] -> dataValue.Value
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "info" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.lookup context scopeObject locals "text")]))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "full" (dataValue.get (dataValue.lookup context scopeObject locals "proc") "wantFull"))
-  dataValue.obj_put locals "@try_ft" (dataValue.bool true)
-  dataValue.undefined
+pub def handle_streamFinished_4Attempt context:i64 scopeObject:i64 locals:Arc[Object] -> Value
+  set (lookup context scopeObject locals "root") "info" (call_method (lookup context scopeObject locals "JSON") "parse" [(lookup context scopeObject locals "text")])
+  set (lookup context scopeObject locals "root") "full" (readField (lookup context scopeObject locals "proc") "wantFull")
+  obj_put locals "@try_ft" (bool true)
+  undefined
 
-pub def StdioCollector_streamFinished context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "@try_ft" (dataValue.bool false)
-  _q_t1 = handle_streamFinished_4Attempt context scopeObject locals
-  mut _q_t2 = false
-  if dataValue.throwing
-    _q_t3 = dataValue.catch_value
-    dataValue.obj_put locals "e" _q_t3
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "console") "warn" [(dataValue.str "hearth-sysinfo:"), (dataValue.lookup context scopeObject locals "e")])
-  elif not (dataValue.truthy (dataValue.obj_get locals "@try_ft"))
-    _q_t2 = true
-  if _q_t2
-    return _q_t1
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "loading" (dataValue.bool false))
-  dataValue.undefined
+pub def StdioCollector_streamFinished context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "@try_ft" (bool false)
+  value1 = handle_streamFinished_4Attempt context scopeObject locals
+  mut value2 = false
+  if throwing
+    value3 = catch_value
+    obj_put locals "e" value3
+    call_method (lookup context scopeObject locals "console") "warn" [(str "hearth-sysinfo:"), (lookup context scopeObject locals "e")]
+  elif not (truthy (obj_get locals "@try_ft"))
+    value2 = true
+  if value2
+    return value1
+  set (lookup context scopeObject locals "root") "loading" (bool false)
+  undefined
 
 pub def build_About buildRequest:ui_core.BuildReq -> i64
   ui.mount "About" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Singleton"
-    ui.id "root"
-    ui.property "info" "var" (dataValue.undefined)
-    ui.property "full" "bool" (dataValue.bool false)
-    ui.property "loading" "bool" (dataValue.bool false)
+  Singleton
+    @id root
+    @property info: var = (undefined)
+    @property full: bool = (bool false)
+    @property loading: bool = (bool false)
     ui.signal "openRequested" []
     ui.signal "moreRequested" []
     ui.method "refresh" refresh
-    ui.value "info" (dataValue.nullValue)
-    ui.flag "full" false
-    ui.flag "loading" false
-    ui.Widget "Process"
-      ui.id "proc"
-      ui.property "wantFull" "bool" (dataValue.bool false)
-      ui.flag "wantFull" false
+    ui.value "info" (nullValue)
+    full: false
+    loading: false
+    Process
+      @id proc
+      @property wantFull: bool = (bool false)
+      wantFull: false
       ui.reference "stdout" 2
-      ui.action "exited" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "root") "loading" (dataValue.bool false)))
-      ui.Widget "StdioCollector"
+      ui.action "exited" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "root") "loading" (bool false)))
+      StdioCollector
         ui.on "streamFinished" StdioCollector_streamFinished
-    ui.Widget "IpcHandler"
+    IpcHandler
       ui.method "open" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "openRequested" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "openRequested" []
+        undefined
       ui.method "more" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "moreRequested" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "moreRequested" []
+        undefined
       ui.method "get" get
-      ui.text "target" "about"
+      target: "about"
 
 pub def register -> ()
   ui_items.init
   ui_core.begin_create
-  _q_s = build_About (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
-  ui_core.register_singleton "About" _q_s
+  local_s = build_About (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
+  ui_core.register_singleton "About" local_s
   ui_core.end_create

@@ -1,1014 +1,913 @@
+from ui_values import objectOrEmpty
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, truthy, lnot, get, lookup
+from ui_values import assign, bool, str, undefined, call_method, num, arr, invoke
+from ui_values import new_obj, object, Call, childScope, set, fun, neg, strict_eq
+from ui_values import add, ge, new_regexp, get_idx, sne, gt, seq, nullValue
+from ui_values import Object, mod, throwing, catch_value, obj_get, for_of_values
 
 
-pub def listen context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "follow" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "cfg") "enabled"))
-    _ = (dataValue.assign context scopeObject locals "replyError" (dataValue.bool true))
-    _ = (dataValue.assign context scopeObject locals "reply" (dataValue.str "The voice assistant is turned off in Settings > Voice."))
-    _ = (dataValue.assign context scopeObject locals "phase" (dataValue.str "answer"))
-    return dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "askId")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Ai") "cancel" [(dataValue.lookup context scopeObject locals "askId")])
-    _ = (dataValue.assign context scopeObject locals "askId" (dataValue.num 0.0))
-  _ = (dataValue.assign context scopeObject locals "heard" (dataValue.str ""))
-  _ = (dataValue.assign context scopeObject locals "reply" (dataValue.str ""))
-  _ = (dataValue.assign context scopeObject locals "replyError" (dataValue.bool false))
-  _ = (dataValue.assign context scopeObject locals "steps" (dataValue.arr []))
-  _ = (dataValue.assign context scopeObject locals "followingUp" (dataValue.lnot (dataValue.lnot (dataValue.lookup context scopeObject locals "follow"))))
-  _ = (dataValue.assign context scopeObject locals "phase" (dataValue.str "connecting"))
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Ai") "warm" [(dataValue.invoke context scopeObject locals "askContext" [])])
-  _ = (dataValue.invoke context scopeObject locals "chime" [(dataValue.str "start")])
-  _q_t0 = dataValue.new_obj
-  dataValue.obj_put _q_t0 "cmd" (dataValue.str "listen")
-  dataValue.obj_put _q_t0 "follow" (dataValue.lookup context scopeObject locals "followingUp")
-  _ = (dataValue.invoke context scopeObject locals "send" [(dataValue.object _q_t0)])
-  dataValue.undefined
+pub def listen context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "follow" (arg arguments 0)
+  if truthy (lnot (get (lookup context scopeObject locals "cfg") "enabled"))
+    assign context scopeObject locals "replyError" (bool true)
+    assign context scopeObject locals "reply" (str "The voice assistant is turned off in Settings > Voice.")
+    assign context scopeObject locals "phase" (str "answer")
+    return undefined
+  if truthy (lookup context scopeObject locals "askId")
+    call_method (lookup context scopeObject locals "Ai") "cancel" [(lookup context scopeObject locals "askId")]
+    assign context scopeObject locals "askId" (num 0.0)
+  assign context scopeObject locals "heard" (str "")
+  assign context scopeObject locals "reply" (str "")
+  assign context scopeObject locals "replyError" (bool false)
+  assign context scopeObject locals "steps" (arr [])
+  assign context scopeObject locals "followingUp" (lnot (lnot (lookup context scopeObject locals "follow")))
+  assign context scopeObject locals "phase" (str "connecting")
+  call_method (lookup context scopeObject locals "Ai") "warm" [(invoke context scopeObject locals "askContext" [])]
+  invoke context scopeObject locals "chime" [(str "start")]
+  value0 = new_obj
+  obj_put value0 "cmd" (str "listen")
+  obj_put value0 "follow" (lookup context scopeObject locals "followingUp")
+  invoke context scopeObject locals "send" [(object value0)]
+  undefined
 
-pub def askContext context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  _q_t4 = dataValue.new_obj
-  mut _q_t5 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "Weather") "hasLocation")
-    _q_t5 = (dataValue.get (dataValue.lookup context scopeObject locals "Weather") "locationName")
-  else
-    _q_t5 = (dataValue.str "")
-  dataValue.obj_put _q_t4 "place" _q_t5
-  return (dataValue.object _q_t4)
-  dataValue.undefined
+pub def askContext context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  value4 = new_obj
+  value5 = if truthy (get (lookup context scopeObject locals "Weather") "hasLocation") then (get (lookup context scopeObject locals "Weather") "locationName") else (str "")
+  obj_put value4 "place" value5
+  return (object value4)
+  undefined
 
-pub def ask context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "text" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "byVoice" (dataValue.arg arguments 1)
-  mut _q_t6 = (dataValue.lookup context scopeObject locals "text")
-  if not (dataValue.truthy _q_t6)
-    _q_t6 = (dataValue.str "")
-  _ = (dataValue.assign context scopeObject locals "text" (dataValue.call_method _q_t6 "trim" []))
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "text"))
-    return dataValue.undefined
-  _ = (dataValue.assign context scopeObject locals "voiceAsk" (dataValue.lnot (dataValue.lnot (dataValue.lookup context scopeObject locals "byVoice"))))
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "askId")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Ai") "cancel" [(dataValue.lookup context scopeObject locals "askId")])
-  _ = (dataValue.assign context scopeObject locals "heard" (dataValue.lookup context scopeObject locals "text"))
-  _ = (dataValue.assign context scopeObject locals "reply" (dataValue.str ""))
-  _ = (dataValue.assign context scopeObject locals "replyError" (dataValue.bool false))
-  _ = (dataValue.assign context scopeObject locals "steps" (dataValue.arr []))
-  _ = (dataValue.assign context scopeObject locals "phase" (dataValue.str "thinking"))
-  dataValue.obj_put locals "ctx" (dataValue.invoke context scopeObject locals "askContext" [])
-  dataValue.obj_put locals "q" (dataValue.lookup context scopeObject locals "text")
-  _q_t7 = dataValue.new_obj
-  dataValue.obj_put _q_t7 "history" (dataValue.get (dataValue.lookup context scopeObject locals "root") "history")
-  onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-    callbackScope1 = dataValue.childScope locals
-    dataValue.obj_put callbackScope1 "name" (dataValue.arg inputs1.args 0)
-    dataValue.obj_put callbackScope1 "args" (dataValue.arg inputs1.args 1)
-    _q_t8 = dataValue.new_obj
-    dataValue.obj_put _q_t8 "name" (dataValue.lookup context scopeObject callbackScope1 "name")
-    dataValue.obj_put _q_t8 "text" (dataValue.call_method (dataValue.lookup context scopeObject callbackScope1 "root") "describe" [(dataValue.lookup context scopeObject callbackScope1 "name"), (dataValue.lookup context scopeObject callbackScope1 "args")])
-    (dataValue.set (dataValue.lookup context scopeObject callbackScope1 "root") "steps" (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject callbackScope1 "root") "steps") "concat" [(dataValue.arr [(dataValue.object _q_t8)])]))
-  dataValue.obj_put _q_t7 "onStep" (dataValue.fun "" onResult1)
-  onResult2 = fn (inputs2:dataValue.Call) -> dataValue.Value
-    callbackScope2 = dataValue.childScope locals
-    dataValue.obj_put callbackScope2 "answer" (dataValue.arg inputs2.args 0)
-    dataValue.obj_put callbackScope2 "err" (dataValue.arg inputs2.args 1)
-    _ = (dataValue.set (dataValue.lookup context scopeObject callbackScope2 "root") "askId" (dataValue.num 0.0))
-    _ = (dataValue.set (dataValue.lookup context scopeObject callbackScope2 "root") "reply" (dataValue.lookup context scopeObject callbackScope2 "answer"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject callbackScope2 "root") "replyError" (dataValue.lookup context scopeObject callbackScope2 "err"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject callbackScope2 "root") "phase" (dataValue.str "answer"))
-    if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject callbackScope2 "err"))
-      _q_t9 = dataValue.new_obj
-      dataValue.obj_put _q_t9 "role" (dataValue.str "user")
-      dataValue.obj_put _q_t9 "content" (dataValue.lookup context scopeObject callbackScope2 "q")
-      _q_t10 = dataValue.new_obj
-      dataValue.obj_put _q_t10 "role" (dataValue.str "assistant")
-      dataValue.obj_put _q_t10 "content" (dataValue.lookup context scopeObject callbackScope2 "answer")
-      _ = (dataValue.set (dataValue.lookup context scopeObject callbackScope2 "root") "history" (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject callbackScope2 "root") "history") "concat" [(dataValue.arr [(dataValue.object _q_t9), (dataValue.object _q_t10)])]) "slice" [(dataValue.neg (dataValue.num 8.0))]))
-    mut _q_t11 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject callbackScope2 "root") "cfg") "speak")
-    if dataValue.truthy _q_t11
-      _q_t11 = (dataValue.lnot (dataValue.lookup context scopeObject callbackScope2 "err"))
-    if dataValue.truthy _q_t11
-      _q_t12 = dataValue.new_obj
-      dataValue.obj_put _q_t12 "cmd" (dataValue.str "speak")
-      dataValue.obj_put _q_t12 "text" (dataValue.lookup context scopeObject callbackScope2 "answer")
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject callbackScope2 "root") "send" [(dataValue.object _q_t12)])
+pub def ask context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "text" (arg arguments 0)
+  obj_put locals "byVoice" (arg arguments 1)
+  value6 = orDefault (lookup context scopeObject locals "text") (str "")
+  assign context scopeObject locals "text" (call_method value6 "trim" [])
+  if truthy (lnot (lookup context scopeObject locals "text"))
+    return undefined
+  assign context scopeObject locals "voiceAsk" (lnot (lnot (lookup context scopeObject locals "byVoice")))
+  if truthy (lookup context scopeObject locals "askId")
+    call_method (lookup context scopeObject locals "Ai") "cancel" [(lookup context scopeObject locals "askId")]
+  assign context scopeObject locals "heard" (lookup context scopeObject locals "text")
+  assign context scopeObject locals "reply" (str "")
+  assign context scopeObject locals "replyError" (bool false)
+  assign context scopeObject locals "steps" (arr [])
+  assign context scopeObject locals "phase" (str "thinking")
+  obj_put locals "ctx" (invoke context scopeObject locals "askContext" [])
+  obj_put locals "q" (lookup context scopeObject locals "text")
+  value7 = new_obj
+  obj_put value7 "history" (get (lookup context scopeObject locals "root") "history")
+  onResult1 = fn (inputs1:Call) -> Value
+    callbackScope1 = childScope locals
+    obj_put callbackScope1 "name" (arg inputs1.args 0)
+    obj_put callbackScope1 "args" (arg inputs1.args 1)
+    value8 = new_obj
+    obj_put value8 "name" (lookup context scopeObject callbackScope1 "name")
+    obj_put value8 "text" (call_method (lookup context scopeObject callbackScope1 "root") "describe" [(lookup context scopeObject callbackScope1 "name"), (lookup context scopeObject callbackScope1 "args")])
+    (set (lookup context scopeObject callbackScope1 "root") "steps" (call_method (get (lookup context scopeObject callbackScope1 "root") "steps") "concat" [(arr [(object value8)])]))
+  obj_put value7 "onStep" (fun "" onResult1)
+  onResult2 = fn (inputs2:Call) -> Value
+    callbackScope2 = childScope locals
+    obj_put callbackScope2 "answer" (arg inputs2.args 0)
+    obj_put callbackScope2 "err" (arg inputs2.args 1)
+    set (lookup context scopeObject callbackScope2 "root") "askId" (num 0.0)
+    set (lookup context scopeObject callbackScope2 "root") "reply" (lookup context scopeObject callbackScope2 "answer")
+    set (lookup context scopeObject callbackScope2 "root") "replyError" (lookup context scopeObject callbackScope2 "err")
+    set (lookup context scopeObject callbackScope2 "root") "phase" (str "answer")
+    if truthy (lnot (lookup context scopeObject callbackScope2 "err"))
+      value9 = new_obj
+      obj_put value9 "role" (str "user")
+      obj_put value9 "content" (lookup context scopeObject callbackScope2 "q")
+      value10 = new_obj
+      obj_put value10 "role" (str "assistant")
+      obj_put value10 "content" (lookup context scopeObject callbackScope2 "answer")
+      set (lookup context scopeObject callbackScope2 "root") "history" (call_method (call_method (get (lookup context scopeObject callbackScope2 "root") "history") "concat" [(arr [(object value9), (object value10)])]) "slice" [(neg (num 8.0))])
+    mut value11 = (get (get (lookup context scopeObject callbackScope2 "root") "cfg") "speak")
+    if truthy value11
+      value11 = (lnot (lookup context scopeObject callbackScope2 "err"))
+    if truthy value11
+      value12 = new_obj
+      obj_put value12 "cmd" (str "speak")
+      obj_put value12 "text" (lookup context scopeObject callbackScope2 "answer")
+      call_method (lookup context scopeObject callbackScope2 "root") "send" [(object value12)]
     else
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject callbackScope2 "root") "followUp" [])
-    dataValue.undefined
-  dataValue.obj_put _q_t7 "onReply" (dataValue.fun "" onResult2)
-  _ = (dataValue.assign context scopeObject locals "askId" (dataValue.call_method (dataValue.lookup context scopeObject locals "Ai") "ask" [(dataValue.lookup context scopeObject locals "text"), (dataValue.lookup context scopeObject locals "ctx"), (dataValue.object _q_t7)]))
-  dataValue.undefined
+      call_method (lookup context scopeObject callbackScope2 "root") "followUp" []
+    undefined
+  obj_put value7 "onReply" (fun "" onResult2)
+  assign context scopeObject locals "askId" (call_method (lookup context scopeObject locals "Ai") "ask" [(lookup context scopeObject locals "text"), (lookup context scopeObject locals "ctx"), (object value7)])
+  undefined
 
-pub def describe context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "name" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "a" (dataValue.arg arguments 1)
-  _q_t16 = (dataValue.lookup context scopeObject locals "name")
-  mut _q_t17: i64 = -1
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "search_files")
-      _q_t17 = 0
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "open_file")
-      _q_t17 = 1
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "reveal_file")
-      _q_t17 = 2
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "launch_app")
-      _q_t17 = 3
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "set_volume")
-      _q_t17 = 4
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "change_volume")
-      _q_t17 = 5
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "mute")
-      _q_t17 = 6
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "get_weather")
-      _q_t17 = 7
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "calculate")
-      _q_t17 = 8
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "web_search")
-      _q_t17 = 9
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "desktop_action")
-      _q_t17 = 10
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "hand_off")
-      _q_t17 = 11
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "run_command")
-      _q_t17 = 12
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "list_windows")
-      _q_t17 = 13
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "focused_window")
-      _q_t17 = 14
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "list_apps")
-      _q_t17 = 15
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "get_app_state")
-      _q_t17 = 16
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "screenshot")
-      _q_t17 = 17
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "activate_window")
-      _q_t17 = 18
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "click")
-      _q_t17 = 19
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "click_window")
-      _q_t17 = 20
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "send_keys")
-      _q_t17 = 21
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "type_text")
-      _q_t17 = 22
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "press_key")
-      _q_t17 = 23
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "resize_window")
-      _q_t17 = 24
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "window_state")
-      _q_t17 = 25
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "diff_screenshots")
-      _q_t17 = 26
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "set_thought")
-      _q_t17 = 27
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "stress_test_app")
-      _q_t17 = 28
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "scroll")
-      _q_t17 = 29
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "set_value")
-      _q_t17 = 30
-  if _q_t17 < 0
-    if dataValue.strict_eq _q_t16 (dataValue.str "perform_action")
-      _q_t17 = 31
-  mut _q_t18 = false
+pub def describe context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "name" (arg arguments 0)
+  obj_put locals "a" (arg arguments 1)
+  value16 = (lookup context scopeObject locals "name")
+  mut value17: i64 = -1
+  if value17 < 0
+    if strict_eq value16 (str "search_files")
+      value17 = 0
+  if value17 < 0
+    if strict_eq value16 (str "open_file")
+      value17 = 1
+  if value17 < 0
+    if strict_eq value16 (str "reveal_file")
+      value17 = 2
+  if value17 < 0
+    if strict_eq value16 (str "launch_app")
+      value17 = 3
+  if value17 < 0
+    if strict_eq value16 (str "set_volume")
+      value17 = 4
+  if value17 < 0
+    if strict_eq value16 (str "change_volume")
+      value17 = 5
+  if value17 < 0
+    if strict_eq value16 (str "mute")
+      value17 = 6
+  if value17 < 0
+    if strict_eq value16 (str "get_weather")
+      value17 = 7
+  if value17 < 0
+    if strict_eq value16 (str "calculate")
+      value17 = 8
+  if value17 < 0
+    if strict_eq value16 (str "web_search")
+      value17 = 9
+  if value17 < 0
+    if strict_eq value16 (str "desktop_action")
+      value17 = 10
+  if value17 < 0
+    if strict_eq value16 (str "hand_off")
+      value17 = 11
+  if value17 < 0
+    if strict_eq value16 (str "run_command")
+      value17 = 12
+  if value17 < 0
+    if strict_eq value16 (str "list_windows")
+      value17 = 13
+  if value17 < 0
+    if strict_eq value16 (str "focused_window")
+      value17 = 14
+  if value17 < 0
+    if strict_eq value16 (str "list_apps")
+      value17 = 15
+  if value17 < 0
+    if strict_eq value16 (str "get_app_state")
+      value17 = 16
+  if value17 < 0
+    if strict_eq value16 (str "screenshot")
+      value17 = 17
+  if value17 < 0
+    if strict_eq value16 (str "activate_window")
+      value17 = 18
+  if value17 < 0
+    if strict_eq value16 (str "click")
+      value17 = 19
+  if value17 < 0
+    if strict_eq value16 (str "click_window")
+      value17 = 20
+  if value17 < 0
+    if strict_eq value16 (str "send_keys")
+      value17 = 21
+  if value17 < 0
+    if strict_eq value16 (str "type_text")
+      value17 = 22
+  if value17 < 0
+    if strict_eq value16 (str "press_key")
+      value17 = 23
+  if value17 < 0
+    if strict_eq value16 (str "resize_window")
+      value17 = 24
+  if value17 < 0
+    if strict_eq value16 (str "window_state")
+      value17 = 25
+  if value17 < 0
+    if strict_eq value16 (str "diff_screenshots")
+      value17 = 26
+  if value17 < 0
+    if strict_eq value16 (str "set_thought")
+      value17 = 27
+  if value17 < 0
+    if strict_eq value16 (str "stress_test_app")
+      value17 = 28
+  if value17 < 0
+    if strict_eq value16 (str "scroll")
+      value17 = 29
+  if value17 < 0
+    if strict_eq value16 (str "set_value")
+      value17 = 30
+  if value17 < 0
+    if strict_eq value16 (str "perform_action")
+      value17 = 31
+  mut value18 = false
   while true
-    if _q_t18 or _q_t17 == 0
-      _q_t18 = true
-      mut _q_t19 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "query")
-      if not (dataValue.truthy _q_t19)
-        _q_t19 = (dataValue.str "")
-      mut _q_t20 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "kind")
-        _q_t20 = (dataValue.add (dataValue.add (dataValue.str " (") (dataValue.get (dataValue.lookup context scopeObject locals "a") "kind")) (dataValue.str ")"))
-      else
-        _q_t20 = (dataValue.str "")
-      return (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Searching for “") _q_t19) (dataValue.str "”")) _q_t20)
-    if _q_t18 or _q_t17 == 1
-      _q_t18 = true
-      mut _q_t21 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "path")
-      if not (dataValue.truthy _q_t21)
-        _q_t21 = (dataValue.str "")
-      return (dataValue.add (dataValue.str "Opening ") (dataValue.call_method (dataValue.call_method (dataValue.invoke context scopeObject locals "String" [_q_t21]) "split" [(dataValue.str "/")]) "pop" []))
-    if _q_t18 or _q_t17 == 2
-      _q_t18 = true
-      return (dataValue.str "Showing it in the file manager")
-    if _q_t18 or _q_t17 == 3
-      _q_t18 = true
-      mut _q_t23 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "name")
-      if not (dataValue.truthy _q_t23)
-        _q_t23 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "app")
-      mut _q_t22 = _q_t23
-      if not (dataValue.truthy _q_t22)
-        _q_t22 = (dataValue.str "the app")
-      return (dataValue.add (dataValue.str "Opening ") _q_t22)
-    if _q_t18 or _q_t17 == 4
-      _q_t18 = true
-      return (dataValue.add (dataValue.add (dataValue.str "Volume ") (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.get (dataValue.lookup context scopeObject locals "a") "percent")])) (dataValue.str "%"))
-    if _q_t18 or _q_t17 == 5
-      _q_t18 = true
-      mut _q_t24 = dataValue.undefined
-      if dataValue.truthy (dataValue.ge (dataValue.get (dataValue.lookup context scopeObject locals "a") "delta") (dataValue.num 0.0))
-        _q_t24 = (dataValue.str "Volume up")
-      else
-        _q_t24 = (dataValue.str "Volume down")
-      return _q_t24
-    if _q_t18 or _q_t17 == 6
-      _q_t18 = true
-      mut _q_t25 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "muted")
-        _q_t25 = (dataValue.str "Muting")
-      else
-        _q_t25 = (dataValue.str "Unmuting")
-      return _q_t25
-    if _q_t18 or _q_t17 == 7
-      _q_t18 = true
-      return (dataValue.str "Checking the weather")
-    if _q_t18 or _q_t17 == 8
-      _q_t18 = true
-      mut _q_t26 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "expression")
-      if not (dataValue.truthy _q_t26)
-        _q_t26 = (dataValue.str "")
-      return (dataValue.add (dataValue.str "Calculating ") _q_t26)
-    if _q_t18 or _q_t17 == 9
-      _q_t18 = true
-      return (dataValue.str "Searching the web")
-    if _q_t18 or _q_t17 == 10
-      _q_t18 = true
-      mut _q_t27 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "action")
-      if not (dataValue.truthy _q_t27)
-        _q_t27 = (dataValue.str "")
-      return (dataValue.call_method (dataValue.invoke context scopeObject locals "String" [_q_t27]) "replace" [(dataValue.new_regexp "_" "g"), (dataValue.str " ")])
-    if _q_t18 or _q_t17 == 11
-      _q_t18 = true
-      return (dataValue.add (dataValue.add (dataValue.str "Asking ") (dataValue.get (dataValue.lookup context scopeObject locals "Ai") "assistantName")) (dataValue.str " (needs more thought)"))
-    if _q_t18 or _q_t17 == 12
-      _q_t18 = true
-      mut _q_t28 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "command")
-      if not (dataValue.truthy _q_t28)
-        _q_t28 = (dataValue.str "")
-      return (dataValue.add (dataValue.str "Running ") (dataValue.call_method (dataValue.get_idx (dataValue.call_method (dataValue.invoke context scopeObject locals "String" [_q_t28]) "split" [(dataValue.str "\n")]) (dataValue.num 0.0)) "slice" [(dataValue.num 0.0), (dataValue.num 60.0)]))
-    if _q_t18 or _q_t17 == 13
-      _q_t18 = true
-      return (dataValue.str "Looking at the open windows")
-    if _q_t18 or _q_t17 == 14
-      _q_t18 = true
-      return (dataValue.str "Checking the active window")
-    if _q_t18 or _q_t17 == 15
-      _q_t18 = true
-      return (dataValue.str "Looking at the running apps")
-    if _q_t18 or _q_t17 == 16
-      _q_t18 = true
-      mut _q_t31 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "app")
-      if not (dataValue.truthy _q_t31)
-        _q_t31 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "title")
-      mut _q_t30 = _q_t31
-      if not (dataValue.truthy _q_t30)
-        _q_t30 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "app_id")
-      mut _q_t29 = _q_t30
-      if not (dataValue.truthy _q_t29)
-        _q_t29 = (dataValue.str "the window")
-      return (dataValue.add (dataValue.str "Reading ") _q_t29)
-    if _q_t18 or _q_t17 == 17
-      _q_t18 = true
-      return (dataValue.str "Looking at the screen")
-    if _q_t18 or _q_t17 == 18
-      _q_t18 = true
-      mut _q_t33 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "title")
-      if not (dataValue.truthy _q_t33)
-        _q_t33 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "app_id")
-      mut _q_t32 = _q_t33
-      if not (dataValue.truthy _q_t32)
-        _q_t32 = (dataValue.str "a window")
-      return (dataValue.add (dataValue.str "Switching to ") _q_t32)
-    if _q_t18 or _q_t17 == 19
-      _q_t18 = true
-      mut _q_t35 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "name")
-      if not (dataValue.truthy _q_t35)
-        _q_t35 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "text")
-      mut _q_t34 = _q_t35
-      if not (dataValue.truthy _q_t34)
-        mut _q_t36 = dataValue.undefined
-        if dataValue.truthy (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "a") "element_index") dataValue.undefined)
-          _q_t36 = (dataValue.add (dataValue.str "item ") (dataValue.get (dataValue.lookup context scopeObject locals "a") "element_index"))
-        else
-          _q_t36 = (dataValue.str "the screen")
-        _q_t34 = _q_t36
-      return (dataValue.add (dataValue.str "Clicking ") _q_t34)
-    if _q_t18 or _q_t17 == 20
-      _q_t18 = true
-      mut _q_t37 = dataValue.undefined
-      if dataValue.truthy (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "a") "window_id") dataValue.undefined)
-        _q_t37 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "window_id")
-      else
-        _q_t37 = (dataValue.str "")
-      return (dataValue.add (dataValue.str "Clicking in window ") _q_t37)
-    if _q_t18 or _q_t17 == 21
-      _q_t18 = true
-      mut _q_t39 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "keys")
-      if not (dataValue.truthy _q_t39)
-        _q_t39 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "chords")
-      mut _q_t38 = _q_t39
-      if not (dataValue.truthy _q_t38)
-        _q_t38 = (dataValue.str "keys")
-      return (dataValue.add (dataValue.str "Pressing ") _q_t38)
-    if _q_t18 or _q_t17 == 22
-      _q_t18 = true
-      mut _q_t40 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "text")
-      if not (dataValue.truthy _q_t40)
-        _q_t40 = (dataValue.str "")
-      mut _q_t41 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "text")
-      if not (dataValue.truthy _q_t41)
-        _q_t41 = (dataValue.str "")
-      mut _q_t42 = dataValue.undefined
-      if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.invoke context scopeObject locals "String" [_q_t41]) "length") (dataValue.num 40.0))
-        _q_t42 = (dataValue.str "…")
-      else
-        _q_t42 = (dataValue.str "")
-      return (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Typing “") (dataValue.call_method (dataValue.invoke context scopeObject locals "String" [_q_t40]) "slice" [(dataValue.num 0.0), (dataValue.num 40.0)])) _q_t42) (dataValue.str "”"))
-    if _q_t18 or _q_t17 == 23
-      _q_t18 = true
-      mut _q_t44 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "key")
-      if not (dataValue.truthy _q_t44)
-        _q_t44 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "keys")
-      mut _q_t43 = _q_t44
-      if not (dataValue.truthy _q_t43)
-        _q_t43 = (dataValue.str "a key")
-      return (dataValue.add (dataValue.str "Pressing ") _q_t43)
-    if _q_t18 or _q_t17 == 24
-      _q_t18 = true
-      mut _q_t45 = dataValue.undefined
-      if dataValue.truthy (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "a") "window_id") dataValue.undefined)
-        _q_t45 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "window_id")
-      else
-        _q_t45 = (dataValue.str "")
-      return (dataValue.add (dataValue.str "Resizing window ") _q_t45)
-    if _q_t18 or _q_t17 == 25
-      _q_t18 = true
-      mut _q_t46 = dataValue.undefined
-      if dataValue.truthy (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "a") "window_id") dataValue.undefined)
-        _q_t46 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "window_id")
-      else
-        _q_t46 = (dataValue.str "")
-      return (dataValue.add (dataValue.str "Updating window ") _q_t46)
-    if _q_t18 or _q_t17 == 26
-      _q_t18 = true
-      return (dataValue.str "Comparing screenshots")
-    if _q_t18 or _q_t17 == 27
-      _q_t18 = true
-      mut _q_t48 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "task")
-      if not (dataValue.truthy _q_t48)
-        _q_t48 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "thought")
-      mut _q_t47 = _q_t48
-      if not (dataValue.truthy _q_t47)
-        _q_t47 = (dataValue.str "Updating activity HUD")
-      return _q_t47
-    if _q_t18 or _q_t17 == 28
-      _q_t18 = true
-      mut _q_t49 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "app")
-      if not (dataValue.truthy _q_t49)
-        _q_t49 = (dataValue.str "app")
-      return (dataValue.add (dataValue.str "Stress testing ") _q_t49)
-    if _q_t18 or _q_t17 == 29
-      _q_t18 = true
-      return (dataValue.str "Scrolling")
-    if _q_t18 or _q_t17 == 30
-      _q_t18 = true
-      mut _q_t50 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "name")
-      if not (dataValue.truthy _q_t50)
-        _q_t50 = (dataValue.str "a field")
-      return (dataValue.add (dataValue.str "Filling in ") _q_t50)
-    if _q_t18 or _q_t17 == 31
-      _q_t18 = true
-      mut _q_t51 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "action")
-      if not (dataValue.truthy _q_t51)
-        _q_t51 = (dataValue.str "Using")
-      mut _q_t52 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "name")
-      if not (dataValue.truthy _q_t52)
-        _q_t52 = (dataValue.str "a control")
-      return (dataValue.add (dataValue.add _q_t51 (dataValue.str " ")) _q_t52)
+    if value18 or value17 == 0
+      value18 = true
+      value19 = orDefault (get (lookup context scopeObject locals "a") "query") (str "")
+      value20 = if truthy (get (lookup context scopeObject locals "a") "kind") then (add (add (str " (") (get (lookup context scopeObject locals "a") "kind")) (str ")")) else (str "")
+      return (add (add (add (str "Searching for “") value19) (str "”")) value20)
+    if value18 or value17 == 1
+      value18 = true
+      value21 = orDefault (get (lookup context scopeObject locals "a") "path") (str "")
+      return (add (str "Opening ") (call_method (call_method (invoke context scopeObject locals "String" [value21]) "split" [(str "/")]) "pop" []))
+    if value18 or value17 == 2
+      value18 = true
+      return (str "Showing it in the file manager")
+    if value18 or value17 == 3
+      value18 = true
+      mut value23 = (get (lookup context scopeObject locals "a") "name")
+      if not (truthy value23)
+        value23 = (get (lookup context scopeObject locals "a") "app")
+      value22 = orDefault value23 (str "the app")
+      return (add (str "Opening ") value22)
+    if value18 or value17 == 4
+      value18 = true
+      return (add (add (str "Volume ") (call_method (lookup context scopeObject locals "Math") "round" [(get (lookup context scopeObject locals "a") "percent")])) (str "%"))
+    if value18 or value17 == 5
+      value18 = true
+      value24 = if truthy (ge (get (lookup context scopeObject locals "a") "delta") (num 0.0)) then (str "Volume up") else (str "Volume down")
+      return value24
+    if value18 or value17 == 6
+      value18 = true
+      value25 = if truthy (get (lookup context scopeObject locals "a") "muted") then (str "Muting") else (str "Unmuting")
+      return value25
+    if value18 or value17 == 7
+      value18 = true
+      return (str "Checking the weather")
+    if value18 or value17 == 8
+      value18 = true
+      value26 = orDefault (get (lookup context scopeObject locals "a") "expression") (str "")
+      return (add (str "Calculating ") value26)
+    if value18 or value17 == 9
+      value18 = true
+      return (str "Searching the web")
+    if value18 or value17 == 10
+      value18 = true
+      value27 = orDefault (get (lookup context scopeObject locals "a") "action") (str "")
+      return (call_method (invoke context scopeObject locals "String" [value27]) "replace" [(new_regexp "_" "g"), (str " ")])
+    if value18 or value17 == 11
+      value18 = true
+      return (add (add (str "Asking ") (get (lookup context scopeObject locals "Ai") "assistantName")) (str " (needs more thought)"))
+    if value18 or value17 == 12
+      value18 = true
+      value28 = orDefault (get (lookup context scopeObject locals "a") "command") (str "")
+      return (add (str "Running ") (call_method (get_idx (call_method (invoke context scopeObject locals "String" [value28]) "split" [(str "\n")]) (num 0.0)) "slice" [(num 0.0), (num 60.0)]))
+    if value18 or value17 == 13
+      value18 = true
+      return (str "Looking at the open windows")
+    if value18 or value17 == 14
+      value18 = true
+      return (str "Checking the active window")
+    if value18 or value17 == 15
+      value18 = true
+      return (str "Looking at the running apps")
+    if value18 or value17 == 16
+      value18 = true
+      mut value31 = (get (lookup context scopeObject locals "a") "app")
+      if not (truthy value31)
+        value31 = (get (lookup context scopeObject locals "a") "title")
+      mut value30 = value31
+      if not (truthy value30)
+        value30 = (get (lookup context scopeObject locals "a") "app_id")
+      value29 = orDefault value30 (str "the window")
+      return (add (str "Reading ") value29)
+    if value18 or value17 == 17
+      value18 = true
+      return (str "Looking at the screen")
+    if value18 or value17 == 18
+      value18 = true
+      mut value33 = (get (lookup context scopeObject locals "a") "title")
+      if not (truthy value33)
+        value33 = (get (lookup context scopeObject locals "a") "app_id")
+      value32 = orDefault value33 (str "a window")
+      return (add (str "Switching to ") value32)
+    if value18 or value17 == 19
+      value18 = true
+      mut value35 = (get (lookup context scopeObject locals "a") "name")
+      if not (truthy value35)
+        value35 = (get (lookup context scopeObject locals "a") "text")
+      mut value34 = value35
+      if not (truthy value34)
+        value36 = if truthy (sne (get (lookup context scopeObject locals "a") "element_index") undefined) then (add (str "item ") (get (lookup context scopeObject locals "a") "element_index")) else (str "the screen")
+        value34 = value36
+      return (add (str "Clicking ") value34)
+    if value18 or value17 == 20
+      value18 = true
+      value37 = if truthy (sne (get (lookup context scopeObject locals "a") "window_id") undefined) then (get (lookup context scopeObject locals "a") "window_id") else (str "")
+      return (add (str "Clicking in window ") value37)
+    if value18 or value17 == 21
+      value18 = true
+      mut value39 = (get (lookup context scopeObject locals "a") "keys")
+      if not (truthy value39)
+        value39 = (get (lookup context scopeObject locals "a") "chords")
+      value38 = orDefault value39 (str "keys")
+      return (add (str "Pressing ") value38)
+    if value18 or value17 == 22
+      value18 = true
+      value40 = orDefault (get (lookup context scopeObject locals "a") "text") (str "")
+      value41 = orDefault (get (lookup context scopeObject locals "a") "text") (str "")
+      value42 = if truthy (gt (get (invoke context scopeObject locals "String" [value41]) "length") (num 40.0)) then (str "…") else (str "")
+      return (add (add (add (str "Typing “") (call_method (invoke context scopeObject locals "String" [value40]) "slice" [(num 0.0), (num 40.0)])) value42) (str "”"))
+    if value18 or value17 == 23
+      value18 = true
+      mut value44 = (get (lookup context scopeObject locals "a") "key")
+      if not (truthy value44)
+        value44 = (get (lookup context scopeObject locals "a") "keys")
+      value43 = orDefault value44 (str "a key")
+      return (add (str "Pressing ") value43)
+    if value18 or value17 == 24
+      value18 = true
+      value45 = if truthy (sne (get (lookup context scopeObject locals "a") "window_id") undefined) then (get (lookup context scopeObject locals "a") "window_id") else (str "")
+      return (add (str "Resizing window ") value45)
+    if value18 or value17 == 25
+      value18 = true
+      value46 = if truthy (sne (get (lookup context scopeObject locals "a") "window_id") undefined) then (get (lookup context scopeObject locals "a") "window_id") else (str "")
+      return (add (str "Updating window ") value46)
+    if value18 or value17 == 26
+      value18 = true
+      return (str "Comparing screenshots")
+    if value18 or value17 == 27
+      value18 = true
+      mut value48 = (get (lookup context scopeObject locals "a") "task")
+      if not (truthy value48)
+        value48 = (get (lookup context scopeObject locals "a") "thought")
+      value47 = orDefault value48 (str "Updating activity HUD")
+      return value47
+    if value18 or value17 == 28
+      value18 = true
+      value49 = orDefault (get (lookup context scopeObject locals "a") "app") (str "app")
+      return (add (str "Stress testing ") value49)
+    if value18 or value17 == 29
+      value18 = true
+      return (str "Scrolling")
+    if value18 or value17 == 30
+      value18 = true
+      value50 = orDefault (get (lookup context scopeObject locals "a") "name") (str "a field")
+      return (add (str "Filling in ") value50)
+    if value18 or value17 == 31
+      value18 = true
+      value51 = orDefault (get (lookup context scopeObject locals "a") "action") (str "Using")
+      value52 = orDefault (get (lookup context scopeObject locals "a") "name") (str "a control")
+      return (add (add value51 (str " ")) value52)
     break
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "name") "replace" [(dataValue.new_regexp "_" "g"), (dataValue.str " ")])
-  dataValue.undefined
+  return (call_method (lookup context scopeObject locals "name") "replace" [(new_regexp "_" "g"), (str " ")])
+  undefined
 
-pub def chime context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "which" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "cfg") "sounds"))
-    return dataValue.undefined
-  dataValue.obj_put locals "dir" (dataValue.call_method (dataValue.lookup context scopeObject locals "Quickshell") "env" [(dataValue.str "HEARTH_SOUND_DIR")])
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "dir"))
-    return dataValue.undefined
-  mut _q_t53 = dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "which") (dataValue.str "start"))
-    _q_t53 = (dataValue.str "/message-new-instant.oga")
-  else
-    _q_t53 = (dataValue.str "/complete.oga")
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Quickshell") "execDetached" [(dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "play"), (dataValue.str "--volume"), (dataValue.str "0.5"), (dataValue.add (dataValue.lookup context scopeObject locals "dir") _q_t53)])])
-  dataValue.undefined
+pub def chime context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "which" (arg arguments 0)
+  if truthy (lnot (get (lookup context scopeObject locals "cfg") "sounds"))
+    return undefined
+  obj_put locals "dir" (call_method (lookup context scopeObject locals "Quickshell") "env" [(str "HEARTH_SOUND_DIR")])
+  if truthy (lnot (lookup context scopeObject locals "dir"))
+    return undefined
+  value53 = if truthy (seq (lookup context scopeObject locals "which") (str "start")) then (str "/message-new-instant.oga") else (str "/complete.oga")
+  call_method (lookup context scopeObject locals "Quickshell") "execDetached" [(arr [(str "hearth-sys"), (str "play"), (str "--volume"), (str "0.5"), (add (lookup context scopeObject locals "dir") value53)])]
+  undefined
 
-pub def speakSelection context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t59 = (dataValue.get (dataValue.lookup context scopeObject locals "root") "speaking")
-  if not (dataValue.truthy _q_t59)
-    _q_t59 = (dataValue.get (dataValue.lookup context scopeObject locals "selectionReader") "running")
-  if dataValue.truthy _q_t59
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "readingSelection" (dataValue.bool false))
-    _ = (dataValue.invoke context scopeObject locals "hush" [])
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "speaking" (dataValue.bool false))
-    _ = (dataValue.invoke context scopeObject locals "closeSpeakNote" [])
-    return dataValue.undefined
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "selectionReader") "running" (dataValue.bool true))
-  dataValue.undefined
+pub def speakSelection context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  mut value59 = (get (lookup context scopeObject locals "root") "speaking")
+  if not (truthy value59)
+    value59 = (get (lookup context scopeObject locals "selectionReader") "running")
+  if truthy value59
+    set (lookup context scopeObject locals "root") "readingSelection" (bool false)
+    invoke context scopeObject locals "hush" []
+    set (lookup context scopeObject locals "root") "speaking" (bool false)
+    invoke context scopeObject locals "closeSpeakNote" []
+    return undefined
+  set (lookup context scopeObject locals "selectionReader") "running" (bool true)
+  undefined
 
-pub def handle context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "m" (dataValue.arg arguments 0)
-  _q_t63 = (dataValue.get (dataValue.lookup context scopeObject locals "m") "type")
-  mut _q_t64: i64 = -1
-  if _q_t64 < 0
-    if dataValue.strict_eq _q_t63 (dataValue.str "state")
-      _q_t64 = 0
-  if _q_t64 < 0
-    if dataValue.strict_eq _q_t63 (dataValue.str "level")
-      _q_t64 = 1
-  if _q_t64 < 0
-    if dataValue.strict_eq _q_t63 (dataValue.str "partial")
-      _q_t64 = 2
-  if _q_t64 < 0
-    if dataValue.strict_eq _q_t63 (dataValue.str "final")
-      _q_t64 = 3
-  if _q_t64 < 0
-    if dataValue.strict_eq _q_t63 (dataValue.str "error")
-      _q_t64 = 4
-  if _q_t64 < 0
-    if dataValue.strict_eq _q_t63 (dataValue.str "speaking")
-      _q_t64 = 5
-  if _q_t64 < 0
-    if dataValue.strict_eq _q_t63 (dataValue.str "talking")
-      _q_t64 = 6
-  if _q_t64 < 0
-    if dataValue.strict_eq _q_t63 (dataValue.str "voices")
-      _q_t64 = 7
-  if _q_t64 < 0
-    if dataValue.strict_eq _q_t63 (dataValue.str "download")
-      _q_t64 = 8
-  mut _q_t65 = false
+pub def handle context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "m" (arg arguments 0)
+  value63 = (get (lookup context scopeObject locals "m") "type")
+  mut value64: i64 = -1
+  if value64 < 0
+    if strict_eq value63 (str "state")
+      value64 = 0
+  if value64 < 0
+    if strict_eq value63 (str "level")
+      value64 = 1
+  if value64 < 0
+    if strict_eq value63 (str "partial")
+      value64 = 2
+  if value64 < 0
+    if strict_eq value63 (str "final")
+      value64 = 3
+  if value64 < 0
+    if strict_eq value63 (str "error")
+      value64 = 4
+  if value64 < 0
+    if strict_eq value63 (str "speaking")
+      value64 = 5
+  if value64 < 0
+    if strict_eq value63 (str "talking")
+      value64 = 6
+  if value64 < 0
+    if strict_eq value63 (str "voices")
+      value64 = 7
+  if value64 < 0
+    if strict_eq value63 (str "download")
+      value64 = 8
+  mut value65 = false
   while true
-    if _q_t65 or _q_t64 == 0
-      _q_t65 = true
-      mut _q_t67 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "m") "state") (dataValue.str "connecting"))
-      if not (dataValue.truthy _q_t67)
-        _q_t67 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "m") "state") (dataValue.str "listening"))
-      mut _q_t66 = _q_t67
-      if not (dataValue.truthy _q_t66)
-        _q_t66 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "m") "state") (dataValue.str "transcribing"))
-      if dataValue.truthy _q_t66
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "phase" (dataValue.get (dataValue.lookup context scopeObject locals "m") "state"))
-      if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "m") "state") (dataValue.str "transcribing"))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "chime" [(dataValue.str "end")])
+    if value65 or value64 == 0
+      value65 = true
+      mut value67 = (seq (get (lookup context scopeObject locals "m") "state") (str "connecting"))
+      if not (truthy value67)
+        value67 = (seq (get (lookup context scopeObject locals "m") "state") (str "listening"))
+      mut value66 = value67
+      if not (truthy value66)
+        value66 = (seq (get (lookup context scopeObject locals "m") "state") (str "transcribing"))
+      if truthy value66
+        set (lookup context scopeObject locals "root") "phase" (get (lookup context scopeObject locals "m") "state")
+      if truthy (seq (get (lookup context scopeObject locals "m") "state") (str "transcribing"))
+        call_method (lookup context scopeObject locals "root") "chime" [(str "end")]
       break
-    if _q_t65 or _q_t64 == 1
-      _q_t65 = true
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "level" (dataValue.get (dataValue.lookup context scopeObject locals "m") "level"))
+    if value65 or value64 == 1
+      value65 = true
+      set (lookup context scopeObject locals "root") "level" (get (lookup context scopeObject locals "m") "level")
       break
-    if _q_t65 or _q_t64 == 2
-      _q_t65 = true
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "heard" (dataValue.get (dataValue.lookup context scopeObject locals "m") "text"))
+    if value65 or value64 == 2
+      value65 = true
+      set (lookup context scopeObject locals "root") "heard" (get (lookup context scopeObject locals "m") "text")
       break
-    if _q_t65 or _q_t64 == 3
-      _q_t65 = true
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "level" (dataValue.num 0.0))
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "m") "text")
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "ask" [(dataValue.get (dataValue.lookup context scopeObject locals "m") "text"), (dataValue.bool true)])
+    if value65 or value64 == 3
+      value65 = true
+      set (lookup context scopeObject locals "root") "level" (num 0.0)
+      if truthy (get (lookup context scopeObject locals "m") "text")
+        call_method (lookup context scopeObject locals "root") "ask" [(get (lookup context scopeObject locals "m") "text"), (bool true)]
       else
-        if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "root") "followingUp")
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "followingUp" (dataValue.bool false))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "dismiss" [])
+        if truthy (get (lookup context scopeObject locals "root") "followingUp")
+          set (lookup context scopeObject locals "root") "followingUp" (bool false)
+          call_method (lookup context scopeObject locals "root") "dismiss" []
         else
-          mut _q_t68 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "m") "heard")
-            _q_t68 = (dataValue.str "Sorry, I didn't catch that.")
-          else
-            _q_t68 = (dataValue.str "I didn't hear anything. Check the microphone in Sound settings.")
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "reply" _q_t68)
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "replyError" (dataValue.bool true))
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "phase" (dataValue.str "answer"))
+          value68 = if truthy (get (lookup context scopeObject locals "m") "heard") then (str "Sorry, I didn't catch that.") else (str "I didn't hear anything. Check the microphone in Sound settings.")
+          set (lookup context scopeObject locals "root") "reply" value68
+          set (lookup context scopeObject locals "root") "replyError" (bool true)
+          set (lookup context scopeObject locals "root") "phase" (str "answer")
       break
-    if _q_t65 or _q_t64 == 4
-      _q_t65 = true
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "reply" (dataValue.get (dataValue.lookup context scopeObject locals "m") "message"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "replyError" (dataValue.bool true))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "phase" (dataValue.str "answer"))
+    if value65 or value64 == 4
+      value65 = true
+      set (lookup context scopeObject locals "root") "reply" (get (lookup context scopeObject locals "m") "message")
+      set (lookup context scopeObject locals "root") "replyError" (bool true)
+      set (lookup context scopeObject locals "root") "phase" (str "answer")
       break
-    if _q_t65 or _q_t64 == 5
-      _q_t65 = true
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "speaking" (dataValue.get (dataValue.lookup context scopeObject locals "m") "on"))
-      if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "m") "on"))
-        if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "root") "readingSelection")
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "closeSpeakNote" [])
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "readingSelection" (dataValue.bool false))
-        if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "m") "stopped"))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "followUp" [])
+    if value65 or value64 == 5
+      value65 = true
+      set (lookup context scopeObject locals "root") "speaking" (get (lookup context scopeObject locals "m") "on")
+      if truthy (lnot (get (lookup context scopeObject locals "m") "on"))
+        if truthy (get (lookup context scopeObject locals "root") "readingSelection")
+          call_method (lookup context scopeObject locals "root") "closeSpeakNote" []
+        set (lookup context scopeObject locals "root") "readingSelection" (bool false)
+        if truthy (lnot (get (lookup context scopeObject locals "m") "stopped"))
+          call_method (lookup context scopeObject locals "root") "followUp" []
       break
-    if _q_t65 or _q_t64 == 6
-      _q_t65 = true
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "root") "readingSelection")
-        dataValue.obj_put locals "t" (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "root") "selectionText") "replace" [(dataValue.new_regexp "\\s+" "g"), (dataValue.str " ")])
-        mut _q_t69 = dataValue.undefined
-        if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.lookup context scopeObject locals "t") "length") (dataValue.num 120.0))
-          _q_t69 = (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "t") "slice" [(dataValue.num 0.0), (dataValue.num 117.0)]) (dataValue.str "…"))
-        else
-          _q_t69 = (dataValue.lookup context scopeObject locals "t")
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "speakNote" [(dataValue.str "Speaking selected text"), (dataValue.add _q_t69 (dataValue.str "\nPress the key again to stop.")), (dataValue.bool true)])
+    if value65 or value64 == 6
+      value65 = true
+      if truthy (get (lookup context scopeObject locals "root") "readingSelection")
+        obj_put locals "t" (call_method (get (lookup context scopeObject locals "root") "selectionText") "replace" [(new_regexp "\\s+" "g"), (str " ")])
+        value69 = if truthy (gt (get (lookup context scopeObject locals "t") "length") (num 120.0)) then (add (call_method (lookup context scopeObject locals "t") "slice" [(num 0.0), (num 117.0)]) (str "…")) else (lookup context scopeObject locals "t")
+        call_method (lookup context scopeObject locals "root") "speakNote" [(str "Speaking selected text"), (add value69 (str "\nPress the key again to stop.")), (bool true)]
       break
-    if _q_t65 or _q_t64 == 7
-      _q_t65 = true
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "voices" (dataValue.lookup context scopeObject locals "m"))
+    if value65 or value64 == 7
+      value65 = true
+      set (lookup context scopeObject locals "root") "voices" (lookup context scopeObject locals "m")
       break
-    if _q_t65 or _q_t64 == 8
-      _q_t65 = true
-      mut _q_t70 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "m") "finished")
-        _q_t70 = dataValue.nullValue
+    if value65 or value64 == 8
+      value65 = true
+      mut value70 = undefined
+      if truthy (get (lookup context scopeObject locals "m") "finished")
+        value70 = nullValue
       else
-        _q_t71 = dataValue.new_obj
-        dataValue.obj_put _q_t71 "voice" (dataValue.get (dataValue.lookup context scopeObject locals "m") "voice")
-        dataValue.obj_put _q_t71 "done" (dataValue.get (dataValue.lookup context scopeObject locals "m") "done")
-        dataValue.obj_put _q_t71 "total" (dataValue.get (dataValue.lookup context scopeObject locals "m") "total")
-        _q_t70 = (dataValue.object _q_t71)
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "download" _q_t70)
-      mut _q_t73 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "m") "finished"))
-      if dataValue.truthy _q_t73
-        _q_t73 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "m") "done"))
-      mut _q_t72 = _q_t73
-      if dataValue.truthy _q_t72
-        _q_t72 = (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "root") "phase") (dataValue.str "answer"))
-      if dataValue.truthy _q_t72
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "reply" (dataValue.str "Getting the voice for spoken replies…"))
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "m") "error")
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "reply" (dataValue.add (dataValue.str "Couldn't download the voice: ") (dataValue.get (dataValue.lookup context scopeObject locals "m") "error")))
+        value71 = new_obj
+        obj_put value71 "voice" (get (lookup context scopeObject locals "m") "voice")
+        obj_put value71 "done" (get (lookup context scopeObject locals "m") "done")
+        obj_put value71 "total" (get (lookup context scopeObject locals "m") "total")
+        value70 = (object value71)
+      set (lookup context scopeObject locals "root") "download" value70
+      mut value73 = (lnot (get (lookup context scopeObject locals "m") "finished"))
+      if truthy value73
+        value73 = (lnot (get (lookup context scopeObject locals "m") "done"))
+      mut value72 = value73
+      if truthy value72
+        value72 = (sne (get (lookup context scopeObject locals "root") "phase") (str "answer"))
+      if truthy value72
+        set (lookup context scopeObject locals "root") "reply" (str "Getting the voice for spoken replies…")
+      if truthy (get (lookup context scopeObject locals "m") "error")
+        set (lookup context scopeObject locals "root") "reply" (add (str "Couldn't download the voice: ") (get (lookup context scopeObject locals "m") "error"))
       break
     break
-  dataValue.undefined
+  undefined
 
-pub def IpcHandler_previewCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "_" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "i" (dataValue.arg arguments 1)
-  _q_t75 = dataValue.new_obj
-  dataValue.obj_put _q_t75 "name" (dataValue.str "step")
-  mut _q_t76 = dataValue.undefined
-  if dataValue.truthy (dataValue.mod (dataValue.lookup context scopeObject locals "i") (dataValue.num 2.0))
-    _q_t76 = (dataValue.str "Reading the window")
-  else
-    _q_t76 = (dataValue.add (dataValue.str "Clicking item ") (dataValue.add (dataValue.lookup context scopeObject locals "i") (dataValue.num 1.0)))
-  dataValue.obj_put _q_t75 "text" _q_t76
-  (dataValue.object _q_t75)
+pub def IpcHandler_previewCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "_" (arg arguments 0)
+  obj_put locals "i" (arg arguments 1)
+  value75 = new_obj
+  obj_put value75 "name" (str "step")
+  value76 = if truthy (mod (lookup context scopeObject locals "i") (num 2.0)) then (str "Reading the window") else (add (str "Clicking item ") (add (lookup context scopeObject locals "i") (num 1.0)))
+  obj_put value75 "text" value76
+  (object value75)
 
-pub def state context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  _q_t77 = dataValue.new_obj
-  dataValue.obj_put _q_t77 "phase" (dataValue.get (dataValue.lookup context scopeObject locals "root") "phase")
-  dataValue.obj_put _q_t77 "heard" (dataValue.get (dataValue.lookup context scopeObject locals "root") "heard")
-  dataValue.obj_put _q_t77 "reply" (dataValue.get (dataValue.lookup context scopeObject locals "root") "reply")
-  dataValue.obj_put _q_t77 "steps" (dataValue.get (dataValue.lookup context scopeObject locals "root") "steps")
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.object _q_t77)])
-  dataValue.undefined
+pub def state context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  value77 = new_obj
+  obj_put value77 "phase" (get (lookup context scopeObject locals "root") "phase")
+  obj_put value77 "heard" (get (lookup context scopeObject locals "root") "heard")
+  obj_put value77 "reply" (get (lookup context scopeObject locals "root") "reply")
+  obj_put value77 "steps" (get (lookup context scopeObject locals "root") "steps")
+  return (call_method (lookup context scopeObject locals "JSON") "stringify" [(object value77)])
+  undefined
 
-pub def root_cfgCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  _ = (dataValue.get (dataValue.lookup context scopeObject locals "Settings") "data")
-  _ = dataValue.undefined
-  _q_t79 = dataValue.new_obj
-  mut _q_t80 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "Settings") "data") "voice")
-  if not (dataValue.truthy _q_t80)
-    _q_t81 = dataValue.new_obj
-    _q_t80 = (dataValue.object _q_t81)
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "Object") "assign" [(dataValue.object _q_t79), (dataValue.lookup context scopeObject locals "defaults"), _q_t80])
-  dataValue.undefined
+pub def root_cfgCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  get (lookup context scopeObject locals "Settings") "data"
+  value79 = new_obj
+  value80 = objectOrEmpty (get (get (lookup context scopeObject locals "Settings") "data") "voice")
+  return (call_method (lookup context scopeObject locals "Object") "assign" [(object value79), (lookup context scopeObject locals "defaults"), value80])
+  undefined
 
-pub def root_value_kokoroVoices context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _q_t82 = dataValue.new_obj
-  dataValue.obj_put _q_t82 "value" (dataValue.str "af_heart")
-  dataValue.obj_put _q_t82 "label" (dataValue.str "Heart (US English, woman)")
-  _q_t83 = dataValue.new_obj
-  dataValue.obj_put _q_t83 "value" (dataValue.str "af_bella")
-  dataValue.obj_put _q_t83 "label" (dataValue.str "Bella (US English, woman)")
-  _q_t84 = dataValue.new_obj
-  dataValue.obj_put _q_t84 "value" (dataValue.str "af_nicole")
-  dataValue.obj_put _q_t84 "label" (dataValue.str "Nicole (US English, woman, soft)")
-  _q_t85 = dataValue.new_obj
-  dataValue.obj_put _q_t85 "value" (dataValue.str "am_michael")
-  dataValue.obj_put _q_t85 "label" (dataValue.str "Michael (US English, man)")
-  _q_t86 = dataValue.new_obj
-  dataValue.obj_put _q_t86 "value" (dataValue.str "am_fenrir")
-  dataValue.obj_put _q_t86 "label" (dataValue.str "Fenrir (US English, man)")
-  _q_t87 = dataValue.new_obj
-  dataValue.obj_put _q_t87 "value" (dataValue.str "am_puck")
-  dataValue.obj_put _q_t87 "label" (dataValue.str "Puck (US English, man)")
-  _q_t88 = dataValue.new_obj
-  dataValue.obj_put _q_t88 "value" (dataValue.str "bf_emma")
-  dataValue.obj_put _q_t88 "label" (dataValue.str "Emma (UK English, woman)")
-  _q_t89 = dataValue.new_obj
-  dataValue.obj_put _q_t89 "value" (dataValue.str "bm_george")
-  dataValue.obj_put _q_t89 "label" (dataValue.str "George (UK English, man)")
-  _q_t90 = dataValue.new_obj
-  dataValue.obj_put _q_t90 "value" (dataValue.str "bm_fable")
-  dataValue.obj_put _q_t90 "label" (dataValue.str "Fable (UK English, man)")
-  (dataValue.arr [(dataValue.object _q_t82), (dataValue.object _q_t83), (dataValue.object _q_t84), (dataValue.object _q_t85), (dataValue.object _q_t86), (dataValue.object _q_t87), (dataValue.object _q_t88), (dataValue.object _q_t89), (dataValue.object _q_t90)])
+pub def root_value_kokoroVoices context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value82 = new_obj
+  obj_put value82 "value" (str "af_heart")
+  obj_put value82 "label" (str "Heart (US English, woman)")
+  value83 = new_obj
+  obj_put value83 "value" (str "af_bella")
+  obj_put value83 "label" (str "Bella (US English, woman)")
+  value84 = new_obj
+  obj_put value84 "value" (str "af_nicole")
+  obj_put value84 "label" (str "Nicole (US English, woman, soft)")
+  value85 = new_obj
+  obj_put value85 "value" (str "am_michael")
+  obj_put value85 "label" (str "Michael (US English, man)")
+  value86 = new_obj
+  obj_put value86 "value" (str "am_fenrir")
+  obj_put value86 "label" (str "Fenrir (US English, man)")
+  value87 = new_obj
+  obj_put value87 "value" (str "am_puck")
+  obj_put value87 "label" (str "Puck (US English, man)")
+  value88 = new_obj
+  obj_put value88 "value" (str "bf_emma")
+  obj_put value88 "label" (str "Emma (UK English, woman)")
+  value89 = new_obj
+  obj_put value89 "value" (str "bm_george")
+  obj_put value89 "label" (str "George (UK English, man)")
+  value90 = new_obj
+  obj_put value90 "value" (str "bm_fable")
+  obj_put value90 "label" (str "Fable (UK English, man)")
+  (arr [(object value82), (object value83), (object value84), (object value85), (object value86), (object value87), (object value88), (object value89), (object value90)])
 
-pub def root_shortcutTextCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  onResult3 = fn (inputs3:dataValue.Call) -> dataValue.Value
-    callbackScope3 = dataValue.childScope locals
-    dataValue.obj_put callbackScope3 "b" (dataValue.arg inputs3.args 0)
-    mut _q_t92 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject callbackScope3 "b") "off"))
-    if dataValue.truthy _q_t92
-      _q_t92 = (dataValue.call_method (dataValue.new_regexp "\"voice\" \"toggle\"" "") "test" [(dataValue.get (dataValue.lookup context scopeObject callbackScope3 "b") "action")])
-    _q_t92
-  dataValue.obj_put locals "e" (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "Binds") "effective") "find" [(dataValue.fun "" onResult3)])
-  mut _q_t93 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "e")
-    _q_t93 = (dataValue.call_method (dataValue.lookup context scopeObject locals "Binds") "pretty" [(dataValue.get (dataValue.lookup context scopeObject locals "e") "key")])
-  else
-    _q_t93 = (dataValue.str "Super+Alt+Space")
-  return _q_t93
-  dataValue.undefined
+pub def root_shortcutTextCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  onResult3 = fn (inputs3:Call) -> Value
+    callbackScope3 = childScope locals
+    obj_put callbackScope3 "b" (arg inputs3.args 0)
+    mut value92 = (lnot (get (lookup context scopeObject callbackScope3 "b") "off"))
+    if truthy value92
+      value92 = (call_method (new_regexp "\"voice\" \"toggle\"" "") "test" [(get (lookup context scopeObject callbackScope3 "b") "action")])
+    value92
+  obj_put locals "e" (call_method (get (lookup context scopeObject locals "Binds") "effective") "find" [(fun "" onResult3)])
+  value93 = if truthy (lookup context scopeObject locals "e") then (call_method (lookup context scopeObject locals "Binds") "pretty" [(get (lookup context scopeObject locals "e") "key")]) else (str "Super+Alt+Space")
+  return value93
+  undefined
 
-pub def root_loadingModelCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  if dataValue.truthy (dataValue.sne (dataValue.lookup context scopeObject locals "phase") (dataValue.str "thinking"))
-    return (dataValue.bool false)
-  mut _q_t94 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "Ai") "cfg") "assistant")
-  if not (dataValue.truthy _q_t94)
-    _q_t95 = dataValue.new_obj
-    _q_t94 = (dataValue.object _q_t95)
-  dataValue.obj_put locals "a" _q_t94
-  dataValue.obj_put locals "p" (dataValue.call_method (dataValue.lookup context scopeObject locals "Ai") "provider" [(dataValue.get (dataValue.lookup context scopeObject locals "a") "provider")])
-  mut _q_t98 = (dataValue.lnot (dataValue.lnot (dataValue.lookup context scopeObject locals "p")))
-  if dataValue.truthy _q_t98
-    _q_t98 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "p") "kind") (dataValue.str "local"))
-  mut _q_t97 = _q_t98
-  if dataValue.truthy _q_t97
-    _q_t97 = (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "a") "model")))
-  mut _q_t96 = _q_t97
-  if dataValue.truthy _q_t96
-    _q_t96 = (dataValue.lnot (dataValue.call_method (dataValue.lookup context scopeObject locals "Ai") "isLoaded" [(dataValue.get (dataValue.lookup context scopeObject locals "a") "provider"), (dataValue.get (dataValue.lookup context scopeObject locals "a") "model")]))
-  return _q_t96
-  dataValue.undefined
+pub def root_loadingModelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  if truthy (sne (lookup context scopeObject locals "phase") (str "thinking"))
+    return (bool false)
+  value94 = objectOrEmpty (get (get (lookup context scopeObject locals "Ai") "cfg") "assistant")
+  obj_put locals "a" value94
+  obj_put locals "p" (call_method (lookup context scopeObject locals "Ai") "provider" [(get (lookup context scopeObject locals "a") "provider")])
+  mut value98 = (lnot (lnot (lookup context scopeObject locals "p")))
+  if truthy value98
+    value98 = (seq (get (lookup context scopeObject locals "p") "kind") (str "local"))
+  mut value97 = value98
+  if truthy value97
+    value97 = (lnot (lnot (get (lookup context scopeObject locals "a") "model")))
+  mut value96 = value97
+  if truthy value96
+    value96 = (lnot (call_method (lookup context scopeObject locals "Ai") "isLoaded" [(get (lookup context scopeObject locals "a") "provider"), (get (lookup context scopeObject locals "a") "model")]))
+  return value96
+  undefined
 
-pub def StdioCollector_streamFinished context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "t" (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "trim" [])
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "t"))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "speakNote" [(dataValue.str "Nothing selected"), (dataValue.str "Select some text, then press the key again.")])
-    return dataValue.undefined
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "selectionText" (dataValue.lookup context scopeObject locals "t"))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "readingSelection" (dataValue.bool true))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "speaking" (dataValue.bool true))
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "speak" [(dataValue.lookup context scopeObject locals "t")])
-  dataValue.undefined
+pub def StdioCollector_streamFinished context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "t" (call_method (lookup context scopeObject locals "text") "trim" [])
+  if truthy (lnot (lookup context scopeObject locals "t"))
+    call_method (lookup context scopeObject locals "root") "speakNote" [(str "Nothing selected"), (str "Select some text, then press the key again.")]
+    return undefined
+  set (lookup context scopeObject locals "root") "selectionText" (lookup context scopeObject locals "t")
+  set (lookup context scopeObject locals "root") "readingSelection" (bool true)
+  set (lookup context scopeObject locals "root") "speaking" (bool true)
+  call_method (lookup context scopeObject locals "root") "speak" [(lookup context scopeObject locals "t")]
+  undefined
 
-pub def handle_read_49Attempt context:i64 scopeObject:i64 locals:Arc[dataValue.Object] -> dataValue.Value
-  _ = (dataValue.assign context scopeObject locals "m" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.lookup context scopeObject locals "line")]))
-  dataValue.obj_put locals "@try_ft" (dataValue.bool true)
-  dataValue.undefined
+pub def handle_read_49Attempt context:i64 scopeObject:i64 locals:Arc[Object] -> Value
+  assign context scopeObject locals "m" (call_method (lookup context scopeObject locals "JSON") "parse" [(lookup context scopeObject locals "line")])
+  obj_put locals "@try_ft" (bool true)
+  undefined
 
-pub def SplitParser_read context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "line" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "m" dataValue.undefined
-  dataValue.obj_put locals "@try_ft" (dataValue.bool false)
-  _q_t103 = handle_read_49Attempt context scopeObject locals
-  mut _q_t104 = false
-  if dataValue.throwing
-    _q_t105 = dataValue.catch_value
-    dataValue.obj_put locals "e" _q_t105
-    return dataValue.undefined
-  elif not (dataValue.truthy (dataValue.obj_get locals "@try_ft"))
-    _q_t104 = true
-  if _q_t104
-    return _q_t103
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "handle" [(dataValue.lookup context scopeObject locals "m")])
-  dataValue.undefined
+pub def SplitParser_read context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "line" (arg arguments 0)
+  obj_put locals "m" undefined
+  obj_put locals "@try_ft" (bool false)
+  value103 = handle_read_49Attempt context scopeObject locals
+  mut value104 = false
+  if throwing
+    value105 = catch_value
+    obj_put locals "e" value105
+    return undefined
+  elif not (truthy (obj_get locals "@try_ft"))
+    value104 = true
+  if value104
+    return value103
+  call_method (lookup context scopeObject locals "root") "handle" [(lookup context scopeObject locals "m")]
+  undefined
 
 pub def build_Voice buildRequest:ui_core.BuildReq -> i64
   ui.mount "Voice" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Singleton"
-    ui.id "root"
-    ui.readonly "defaults" "var" (dataValue.undefined)
-    ui.readonly "cfg" "var" (dataValue.undefined)
-    ui.property "phase" "string" (dataValue.str "")
-    ui.property "level" "real" (dataValue.num 0.0)
-    ui.property "heard" "string" (dataValue.str "")
-    ui.property "reply" "string" (dataValue.str "")
-    ui.property "replyError" "bool" (dataValue.bool false)
-    ui.property "steps" "var" (dataValue.undefined)
-    ui.property "speaking" "bool" (dataValue.bool false)
-    ui.property "voiceAsk" "bool" (dataValue.bool false)
-    ui.property "followingUp" "bool" (dataValue.bool false)
-    ui.readonly "kokoroVoices" "var" (dataValue.undefined)
-    ui.property "visible" "bool" (dataValue.bool false)
-    ui.property "askId" "int" (dataValue.num 0.0)
-    ui.property "history" "var" (dataValue.undefined)
-    ui.property "voices" "var" (dataValue.undefined)
-    ui.property "download" "var" (dataValue.undefined)
-    ui.readonly "shortcutText" "string" (dataValue.str "")
-    ui.readonly "loadingModel" "bool" (dataValue.bool false)
-    ui.readonly "thinkingText" "string" (dataValue.str "")
-    ui.property "readingSelection" "bool" (dataValue.bool false)
-    ui.property "selectionText" "string" (dataValue.str "")
+  Singleton
+    @id root
+    @readonly defaults: var = (undefined)
+    @readonly cfg: var = (undefined)
+    @property phase: string = (str "")
+    @property level: real = (num 0.0)
+    @property heard: string = (str "")
+    @property reply: string = (str "")
+    @property replyError: bool = (bool false)
+    @property steps: var = (undefined)
+    @property speaking: bool = (bool false)
+    @property voiceAsk: bool = (bool false)
+    @property followingUp: bool = (bool false)
+    @readonly kokoroVoices: var = (undefined)
+    @property visible: bool = (bool false)
+    @property askId: int = (num 0.0)
+    @property history: var = (undefined)
+    @property voices: var = (undefined)
+    @property download: var = (undefined)
+    @readonly shortcutText: string = (str "")
+    @readonly loadingModel: bool = (bool false)
+    @readonly thinkingText: string = (str "")
+    @property readingSelection: bool = (bool false)
+    @property selectionText: string = (str "")
     ui.method "send" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "obj" (dataValue.arg arguments 0)
-      if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "proc") "running"))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "proc") "running" (dataValue.bool true))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "proc") "write" [(dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.lookup context scopeObject locals "obj")]) (dataValue.str "\n"))])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "obj" (arg arguments 0)
+      if truthy (lnot (get (lookup context scopeObject locals "proc") "running"))
+        set (lookup context scopeObject locals "proc") "running" (bool true)
+      call_method (lookup context scopeObject locals "proc") "write" [(add (call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "obj")]) (str "\n"))]
+      undefined
     ui.method "listen" listen
     ui.method "stop" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _q_t1 = dataValue.new_obj
-      dataValue.obj_put _q_t1 "cmd" (dataValue.str "stop")
-      _ = (dataValue.invoke context scopeObject locals "send" [(dataValue.object _q_t1)])
-      dataValue.undefined
+      locals = rootScope
+      value1 = new_obj
+      obj_put value1 "cmd" (str "stop")
+      invoke context scopeObject locals "send" [(object value1)]
+      undefined
     ui.method "toggle" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t2 = (dataValue.seq (dataValue.lookup context scopeObject locals "phase") (dataValue.str "listening"))
-      if not (dataValue.truthy _q_t2)
-        _q_t2 = (dataValue.seq (dataValue.lookup context scopeObject locals "phase") (dataValue.str "connecting"))
-      if dataValue.truthy _q_t2
-        _ = (dataValue.invoke context scopeObject locals "stop" [])
+      locals = rootScope
+      mut value2 = (seq (lookup context scopeObject locals "phase") (str "listening"))
+      if not (truthy value2)
+        value2 = (seq (lookup context scopeObject locals "phase") (str "connecting"))
+      if truthy value2
+        invoke context scopeObject locals "stop" []
       else
-        _ = (dataValue.invoke context scopeObject locals "listen" [])
-      dataValue.undefined
+        invoke context scopeObject locals "listen" []
+      undefined
     ui.method "dismiss" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _q_t3 = dataValue.new_obj
-      dataValue.obj_put _q_t3 "cmd" (dataValue.str "cancel")
-      _ = (dataValue.invoke context scopeObject locals "send" [(dataValue.object _q_t3)])
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "askId")
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Ai") "cancel" [(dataValue.lookup context scopeObject locals "askId")])
-      _ = (dataValue.assign context scopeObject locals "askId" (dataValue.num 0.0))
-      _ = (dataValue.assign context scopeObject locals "phase" (dataValue.str "idle"))
-      _ = (dataValue.assign context scopeObject locals "history" (dataValue.arr []))
-      _ = (dataValue.assign context scopeObject locals "level" (dataValue.num 0.0))
-      dataValue.undefined
+      locals = rootScope
+      value3 = new_obj
+      obj_put value3 "cmd" (str "cancel")
+      invoke context scopeObject locals "send" [(object value3)]
+      if truthy (lookup context scopeObject locals "askId")
+        call_method (lookup context scopeObject locals "Ai") "cancel" [(lookup context scopeObject locals "askId")]
+      assign context scopeObject locals "askId" (num 0.0)
+      assign context scopeObject locals "phase" (str "idle")
+      assign context scopeObject locals "history" (arr [])
+      assign context scopeObject locals "level" (num 0.0)
+      undefined
     ui.method "askContext" askContext
     ui.method "ask" ask
     ui.method "followUp" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t15 = (dataValue.seq (dataValue.lookup context scopeObject locals "phase") (dataValue.str "answer"))
-      if dataValue.truthy _q_t15
-        _q_t15 = (dataValue.lookup context scopeObject locals "voiceAsk")
-      mut _q_t14 = _q_t15
-      if dataValue.truthy _q_t14
-        _q_t14 = (dataValue.lnot (dataValue.lookup context scopeObject locals "replyError"))
-      mut _q_t13 = _q_t14
-      if dataValue.truthy _q_t13
-        _q_t13 = (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "cfg") "followUp") (dataValue.bool false))
-      if dataValue.truthy _q_t13
-        _ = (dataValue.invoke context scopeObject locals "listen" [(dataValue.bool true)])
-      dataValue.undefined
+      locals = rootScope
+      mut value15 = (seq (lookup context scopeObject locals "phase") (str "answer"))
+      if truthy value15
+        value15 = (lookup context scopeObject locals "voiceAsk")
+      mut value14 = value15
+      if truthy value14
+        value14 = (lnot (lookup context scopeObject locals "replyError"))
+      mut value13 = value14
+      if truthy value13
+        value13 = (sne (get (lookup context scopeObject locals "cfg") "followUp") (bool false))
+      if truthy value13
+        invoke context scopeObject locals "listen" [(bool true)]
+      undefined
     ui.method "describe" describe
     ui.method "chime" chime
     ui.method "refreshVoices" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _q_t54 = dataValue.new_obj
-      dataValue.obj_put _q_t54 "cmd" (dataValue.str "voices")
-      _ = (dataValue.invoke context scopeObject locals "send" [(dataValue.object _q_t54)])
-      dataValue.undefined
+      locals = rootScope
+      value54 = new_obj
+      obj_put value54 "cmd" (str "voices")
+      invoke context scopeObject locals "send" [(object value54)]
+      undefined
     ui.method "downloadVoice" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-      _q_t55 = dataValue.new_obj
-      dataValue.obj_put _q_t55 "voice" (dataValue.lookup context scopeObject locals "v")
-      dataValue.obj_put _q_t55 "done" (dataValue.num 0.0)
-      dataValue.obj_put _q_t55 "total" (dataValue.num 0.0)
-      _ = (dataValue.assign context scopeObject locals "download" (dataValue.object _q_t55))
-      _q_t56 = dataValue.new_obj
-      dataValue.obj_put _q_t56 "cmd" (dataValue.str "download")
-      dataValue.obj_put _q_t56 "voice" (dataValue.lookup context scopeObject locals "v")
-      _ = (dataValue.invoke context scopeObject locals "send" [(dataValue.object _q_t56)])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "v" (arg arguments 0)
+      value55 = new_obj
+      obj_put value55 "voice" (lookup context scopeObject locals "v")
+      obj_put value55 "done" (num 0.0)
+      obj_put value55 "total" (num 0.0)
+      assign context scopeObject locals "download" (object value55)
+      value56 = new_obj
+      obj_put value56 "cmd" (str "download")
+      obj_put value56 "voice" (lookup context scopeObject locals "v")
+      invoke context scopeObject locals "send" [(object value56)]
+      undefined
     ui.method "speak" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "text" (dataValue.arg arguments 0)
-      _q_t57 = dataValue.new_obj
-      dataValue.obj_put _q_t57 "cmd" (dataValue.str "speak")
-      dataValue.obj_put _q_t57 "text" (dataValue.lookup context scopeObject locals "text")
-      _ = (dataValue.invoke context scopeObject locals "send" [(dataValue.object _q_t57)])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "text" (arg arguments 0)
+      value57 = new_obj
+      obj_put value57 "cmd" (str "speak")
+      obj_put value57 "text" (lookup context scopeObject locals "text")
+      invoke context scopeObject locals "send" [(object value57)]
+      undefined
     ui.method "hush" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _q_t58 = dataValue.new_obj
-      dataValue.obj_put _q_t58 "cmd" (dataValue.str "hush")
-      _ = (dataValue.invoke context scopeObject locals "send" [(dataValue.object _q_t58)])
-      dataValue.undefined
+      locals = rootScope
+      value58 = new_obj
+      obj_put value58 "cmd" (str "hush")
+      invoke context scopeObject locals "send" [(object value58)]
+      undefined
     ui.method "speakSelection" speakSelection
     ui.method "speakNote" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "summary" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "body" (dataValue.arg arguments 1)
-      dataValue.obj_put locals "stay" (dataValue.arg arguments 2)
-      mut _q_t60 = dataValue.undefined
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "stay")
-        _q_t60 = (dataValue.str "0")
-      else
-        _q_t60 = (dataValue.str "5000")
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Quickshell") "execDetached" [(dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "notify"), (dataValue.str "-a"), (dataValue.str "Speak Selection"), (dataValue.str "-i"), (dataValue.str "audio-speakers"), (dataValue.str "-e"), (dataValue.str "-t"), _q_t60, (dataValue.str "-h"), (dataValue.str "string:x-canonical-private-synchronous:hearth-speak-selection"), (dataValue.lookup context scopeObject locals "summary"), (dataValue.lookup context scopeObject locals "body")])])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "summary" (arg arguments 0)
+      obj_put locals "body" (arg arguments 1)
+      obj_put locals "stay" (arg arguments 2)
+      value60 = if truthy (lookup context scopeObject locals "stay") then (str "0") else (str "5000")
+      call_method (lookup context scopeObject locals "Quickshell") "execDetached" [(arr [(str "hearth-sys"), (str "notify"), (str "-a"), (str "Speak Selection"), (str "-i"), (str "audio-speakers"), (str "-e"), (str "-t"), value60, (str "-h"), (str "string:x-canonical-private-synchronous:hearth-speak-selection"), (lookup context scopeObject locals "summary"), (lookup context scopeObject locals "body")])]
+      undefined
     ui.method "closeSpeakNote" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      for _q_t61 in dataValue.for_of_values (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "Notifications") "all") "slice" [])
-        dataValue.obj_put locals "n" _q_t61
-        mut _q_t62 = (dataValue.lookup context scopeObject locals "n")
-        if dataValue.truthy _q_t62
-          _q_t62 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "n") "appName") (dataValue.str "Speak Selection"))
-        if dataValue.truthy _q_t62
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Notifications") "dismiss" [(dataValue.lookup context scopeObject locals "n")])
-      if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "speakNoteRecheck") "running"))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "speakNoteRecheck") "restart" [])
-      dataValue.undefined
+      locals = rootScope
+      for value61 in for_of_values (call_method (get (lookup context scopeObject locals "Notifications") "all") "slice" [])
+        obj_put locals "n" value61
+        mut value62 = (lookup context scopeObject locals "n")
+        if truthy value62
+          value62 = (seq (get (lookup context scopeObject locals "n") "appName") (str "Speak Selection"))
+        if truthy value62
+          call_method (lookup context scopeObject locals "Notifications") "dismiss" [(lookup context scopeObject locals "n")]
+      if truthy (lnot (get (lookup context scopeObject locals "speakNoteRecheck") "running"))
+        call_method (lookup context scopeObject locals "speakNoteRecheck") "restart" []
+      undefined
     ui.method "handle" handle
-    ui.live "defaults" fn (s:ui.Scope) -> ui.Value
-      _q_t78 = dataValue.new_obj
-      dataValue.obj_put _q_t78 "enabled" (dataValue.bool true)
-      dataValue.obj_put _q_t78 "whisperUrl" (dataValue.str "ws://127.0.0.1:9090")
-      dataValue.obj_put _q_t78 "whisperModel" (dataValue.str "small")
-      dataValue.obj_put _q_t78 "language" (dataValue.str "en")
-      dataValue.obj_put _q_t78 "silenceMs" (dataValue.num 1000.0)
-      dataValue.obj_put _q_t78 "maxSeconds" (dataValue.num 15.0)
-      dataValue.obj_put _q_t78 "speak" (dataValue.bool false)
-      dataValue.obj_put _q_t78 "ttsEngine" (dataValue.str "kokoro")
-      dataValue.obj_put _q_t78 "kokoroVoice" (dataValue.str "af_heart")
-      dataValue.obj_put _q_t78 "piperVoice" (dataValue.str "en_US-ryan-high")
-      dataValue.obj_put _q_t78 "followUp" (dataValue.bool true)
-      dataValue.obj_put _q_t78 "sounds" (dataValue.bool true)
-      dataValue.obj_put _q_t78 "edgeGlow" (dataValue.bool true)
-      (dataValue.object _q_t78)
+    defaults:
+      value78 = new_obj
+      obj_put value78 "enabled" (bool true)
+      obj_put value78 "whisperUrl" (str "ws://127.0.0.1:9090")
+      obj_put value78 "whisperModel" (str "small")
+      obj_put value78 "language" (str "en")
+      obj_put value78 "silenceMs" (num 1000.0)
+      obj_put value78 "maxSeconds" (num 15.0)
+      obj_put value78 "speak" (bool false)
+      obj_put value78 "ttsEngine" (str "kokoro")
+      obj_put value78 "kokoroVoice" (str "af_heart")
+      obj_put value78 "piperVoice" (str "en_US-ryan-high")
+      obj_put value78 "followUp" (bool true)
+      obj_put value78 "sounds" (bool true)
+      obj_put value78 "edgeGlow" (bool true)
+      (object value78)
     ui.bind "cfg" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (root_cfgCallback context scopeObject locals [])
-    ui.text "phase" "idle"
-    ui.num "level" 0.0
-    ui.text "heard" ""
-    ui.text "reply" ""
-    ui.flag "replyError" false
-    ui.live "steps" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.flag "speaking" false
-    ui.flag "voiceAsk" false
-    ui.flag "followingUp" false
+    phase: "idle"
+    level: 0.0
+    heard: ""
+    reply: ""
+    replyError: false
+    steps: arr []
+    speaking: false
+    voiceAsk: false
+    followingUp: false
     ui.bind "kokoroVoices" root_value_kokoroVoices
-    ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (ui.lookup s "phase") (dataValue.str "idle"))
-    ui.num "askId" 0.0
-    ui.live "history" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "voices" fn (s:ui.Scope) -> ui.Value
-      _q_t91 = dataValue.new_obj
-      dataValue.obj_put _q_t91 "installed" (dataValue.arr [])
-      dataValue.obj_put _q_t91 "available" (dataValue.arr [])
-      (dataValue.object _q_t91)
-    ui.value "download" (dataValue.nullValue)
+    visible: sne (ui.lookup s "phase") (str "idle")
+    askId: 0.0
+    history: arr []
+    voices:
+      value91 = new_obj
+      obj_put value91 "installed" (arr [])
+      obj_put value91 "available" (arr [])
+      (object value91)
+    ui.value "download" (nullValue)
     ui.bind "shortcutText" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (root_shortcutTextCallback context scopeObject locals [])
     ui.bind "loadingModel" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (root_loadingModelCallback context scopeObject locals [])
-    ui.live "thinkingText" fn (s:ui.Scope) -> ui.Value
-      mut _q_t99 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "loadingModel")
-        _q_t99 = (dataValue.str "Loading the model…")
-      else
-        _q_t99 = (dataValue.str "Thinking…")
-      _q_t99
-    ui.flag "readingSelection" false
-    ui.text "selectionText" ""
-    ui.Widget "Timer"
-      ui.num "interval" 2000.0
-      ui.flag "repeat" true
-      ui.live "running" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "loadingModel")
-      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "Ai") "refresh" []))
-    ui.Widget "Timer"
-      ui.id "speakNoteRecheck"
-      ui.num "interval" 800.0
+    thinkingText:
+      value99 = if truthy (ui.lookup s "loadingModel") then (str "Loading the model…") else (str "Thinking…")
+      value99
+    readingSelection: false
+    selectionText: ""
+    Timer
+      interval: 2000.0
+      repeat: true
+      running: get (ui.lookup s "root") "loadingModel"
+      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "Ai") "refresh" []))
+    Timer
+      @id speakNoteRecheck
+      interval: 800.0
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "root") "readingSelection"))
-          for _q_t100 in dataValue.for_of_values (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "Notifications") "all") "slice" [])
-            dataValue.obj_put locals "n" _q_t100
-            mut _q_t102 = (dataValue.lookup context scopeObject locals "n")
-            if dataValue.truthy _q_t102
-              _q_t102 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "n") "appName") (dataValue.str "Speak Selection"))
-            mut _q_t101 = _q_t102
-            if dataValue.truthy _q_t101
-              _q_t101 = (dataValue.call_method (dataValue.invoke context scopeObject locals "String" [(dataValue.get (dataValue.lookup context scopeObject locals "n") "summary")]) "startsWith" [(dataValue.str "Speaking")])
-            if dataValue.truthy _q_t101
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Notifications") "dismiss" [(dataValue.lookup context scopeObject locals "n")])
-        dataValue.undefined
-    ui.Widget "Process"
-      ui.id "selectionReader"
-      ui.live "command" fn (s:ui.Scope) -> ui.Value
-        (dataValue.arr [(dataValue.str "hearth-clipboard"), (dataValue.str "paste"), (dataValue.str "--primary")])
+        locals = rootScope
+        if truthy (lnot (get (lookup context scopeObject locals "root") "readingSelection"))
+          for value100 in for_of_values (call_method (get (lookup context scopeObject locals "Notifications") "all") "slice" [])
+            obj_put locals "n" value100
+            mut value102 = (lookup context scopeObject locals "n")
+            if truthy value102
+              value102 = (seq (get (lookup context scopeObject locals "n") "appName") (str "Speak Selection"))
+            mut value101 = value102
+            if truthy value101
+              value101 = (call_method (invoke context scopeObject locals "String" [(get (lookup context scopeObject locals "n") "summary")]) "startsWith" [(str "Speaking")])
+            if truthy value101
+              call_method (lookup context scopeObject locals "Notifications") "dismiss" [(lookup context scopeObject locals "n")]
+        undefined
+    Process
+      @id selectionReader
+      command:
+        (arr [(str "hearth-clipboard"), (str "paste"), (str "--primary")])
       ui.reference "stdout" 4
-      ui.Widget "StdioCollector"
+      StdioCollector
         ui.on "streamFinished" StdioCollector_streamFinished
-    ui.Widget "Process"
-      ui.id "proc"
-      ui.live "command" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [(dataValue.str "hearth-voice")])
-      ui.flag "running" false
-      ui.flag "stdinEnabled" true
+    Process
+      @id proc
+      command: arr [(str "hearth-voice")]
+      running: false
+      stdinEnabled: true
       ui.reference "stdout" 6
       ui.reference "stderr" 7
-      ui.Widget "SplitParser"
+      SplitParser
         ui.on "read" SplitParser_read
-      ui.Widget "SplitParser"
+      SplitParser
         ui.on "read" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "line" (dataValue.arg arguments 0)
-          (dataValue.call_method (dataValue.lookup context scopeObject locals "console") "warn" [(dataValue.str "hearth-voice:"), (dataValue.lookup context scopeObject locals "line")])
-    ui.Widget "IpcHandler"
+          locals = rootScope
+          obj_put locals "line" (arg arguments 0)
+          (call_method (lookup context scopeObject locals "console") "warn" [(str "hearth-voice:"), (lookup context scopeObject locals "line")])
+    IpcHandler
       ui.method "toggle" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "toggle" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "toggle" []
+        undefined
       ui.method "start" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "listen" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "listen" []
+        undefined
       ui.method "stop" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "stop" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "stop" []
+        undefined
       ui.method "cancel" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "dismiss" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "dismiss" []
+        undefined
       ui.method "ask" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "text" (dataValue.arg arguments 0)
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "ask" [(dataValue.lookup context scopeObject locals "text")])
-        dataValue.undefined
+        locals = rootScope
+        obj_put locals "text" (arg arguments 0)
+        call_method (lookup context scopeObject locals "root") "ask" [(lookup context scopeObject locals "text")]
+        undefined
       ui.method "speakSelection" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "speakSelection" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "speakSelection" []
+        undefined
       ui.method "preview" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "heard" (dataValue.arg arguments 0)
-        dataValue.obj_put locals "steps" (dataValue.arg arguments 1)
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "voiceAsk" (dataValue.bool false))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "heard" (dataValue.lookup context scopeObject locals "heard"))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "reply" (dataValue.str ""))
-        _q_t74 = dataValue.new_obj
-        dataValue.obj_put _q_t74 "length" (dataValue.lookup context scopeObject locals "steps")
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "steps" (dataValue.call_method (dataValue.lookup context scopeObject locals "Array") "from" [(dataValue.object _q_t74), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = IpcHandler_previewCallback context scopeObject locals invocation.args))]))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "phase" (dataValue.str "thinking"))
-        dataValue.undefined
+        locals = rootScope
+        obj_put locals "heard" (arg arguments 0)
+        obj_put locals "steps" (arg arguments 1)
+        set (lookup context scopeObject locals "root") "voiceAsk" (bool false)
+        set (lookup context scopeObject locals "root") "heard" (lookup context scopeObject locals "heard")
+        set (lookup context scopeObject locals "root") "reply" (str "")
+        value74 = new_obj
+        obj_put value74 "length" (lookup context scopeObject locals "steps")
+        set (lookup context scopeObject locals "root") "steps" (call_method (lookup context scopeObject locals "Array") "from" [(object value74), (fun "" (fn (invocation:Call) -> Value = IpcHandler_previewCallback context scopeObject locals invocation.args))])
+        set (lookup context scopeObject locals "root") "phase" (str "thinking")
+        undefined
       ui.method "state" state
-      ui.text "target" "voice"
+      target: "voice"
 
 pub def register -> ()
   ui_items.init
   ui_core.begin_create
-  _q_s = build_Voice (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
-  ui_core.register_singleton "Voice" _q_s
+  local_s = build_Voice (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
+  ui_core.register_singleton "Voice" local_s
   ui_core.end_create

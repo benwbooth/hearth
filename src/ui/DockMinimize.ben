@@ -1,68 +1,66 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, lnot, get, lookup, truthy, undefined, seq
+from ui_values import str, Call, childScope, obj_put, arg, set, call_method, fun
+from ui_values import to_str, ge, arr, num
 
 
-pub def apply context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t0 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "Compositor") "isArbor"))
-  if not (dataValue.truthy _q_t0)
-    _q_t0 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "Settings") "loaded"))
-  if dataValue.truthy _q_t0
-    return dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "root") "effect") (dataValue.str "genie"))
-    onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-      callbackScope1 = dataValue.childScope locals
-      dataValue.obj_put callbackScope1 "ok" (dataValue.arg inputs1.args 0)
-      dataValue.obj_put callbackScope1 "err" (dataValue.arg inputs1.args 1)
-      (dataValue.set (dataValue.lookup context scopeObject callbackScope1 "root") "error" (dataValue.lookup context scopeObject callbackScope1 "err"))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ArborConfig") "remove" [(dataValue.str "arbor-dock.kdl"), (dataValue.fun "" onResult1)])
-    return dataValue.undefined
-  onResult2 = fn (inputs2:dataValue.Call) -> dataValue.Value
-    callbackScope2 = dataValue.childScope locals
-    dataValue.obj_put callbackScope2 "ok" (dataValue.arg inputs2.args 0)
-    dataValue.obj_put callbackScope2 "err" (dataValue.arg inputs2.args 1)
-    (dataValue.set (dataValue.lookup context scopeObject callbackScope2 "root") "error" (dataValue.lookup context scopeObject callbackScope2 "err"))
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ArborConfig") "write" [(dataValue.str "arbor-dock.kdl"), (dataValue.str ("// Written by hearth (Settings > Dock). Edits here are replaced.\nanimations {\n    window-minimize {\n        effect \"" + (dataValue.to_str (dataValue.get (dataValue.lookup context scopeObject locals "root") "effect")) + "\"\n    }\n}")), (dataValue.fun "" onResult2)])
-  dataValue.undefined
+pub def apply context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  mut value0 = (lnot (get (lookup context scopeObject locals "Compositor") "isArbor"))
+  if not (truthy value0)
+    value0 = (lnot (get (lookup context scopeObject locals "Settings") "loaded"))
+  if truthy value0
+    return undefined
+  if truthy (seq (get (lookup context scopeObject locals "root") "effect") (str "genie"))
+    onResult1 = fn (inputs1:Call) -> Value
+      callbackScope1 = childScope locals
+      obj_put callbackScope1 "ok" (arg inputs1.args 0)
+      obj_put callbackScope1 "err" (arg inputs1.args 1)
+      (set (lookup context scopeObject callbackScope1 "root") "error" (lookup context scopeObject callbackScope1 "err"))
+    call_method (lookup context scopeObject locals "ArborConfig") "remove" [(str "arbor-dock.kdl"), (fun "" onResult1)]
+    return undefined
+  onResult2 = fn (inputs2:Call) -> Value
+    callbackScope2 = childScope locals
+    obj_put callbackScope2 "ok" (arg inputs2.args 0)
+    obj_put callbackScope2 "err" (arg inputs2.args 1)
+    (set (lookup context scopeObject callbackScope2 "root") "error" (lookup context scopeObject callbackScope2 "err"))
+  call_method (lookup context scopeObject locals "ArborConfig") "write" [(str "arbor-dock.kdl"), (str ("// Written by hearth (Settings > Dock). Edits here are replaced.\nanimations {\n    window-minimize {\n        effect \"" + (to_str (get (lookup context scopeObject locals "root") "effect")) + "\"\n    }\n}")), (fun "" onResult2)]
+  undefined
 
-pub def root_value_effect context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t1 = dataValue.undefined
-  if dataValue.truthy (dataValue.ge (dataValue.call_method (dataValue.arr [(dataValue.str "genie"), (dataValue.str "scale"), (dataValue.str "none")]) "indexOf" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "Settings") "dock") "minimizeEffect")]) (dataValue.num 0.0))
-    _q_t1 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "Settings") "dock") "minimizeEffect")
-  else
-    _q_t1 = (dataValue.str "genie")
-  _q_t1
+pub def root_value_effect context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value1 = if truthy (ge (call_method (arr [(str "genie"), (str "scale"), (str "none")]) "indexOf" [(get (get (lookup context scopeObject locals "Settings") "dock") "minimizeEffect")]) (num 0.0)) then (get (get (lookup context scopeObject locals "Settings") "dock") "minimizeEffect") else (str "genie")
+  value1
 
 pub def build_DockMinimize buildRequest:ui_core.BuildReq -> i64
   ui.mount "DockMinimize" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Singleton"
-    ui.id "root"
-    ui.readonly "effect" "string" (dataValue.str "")
-    ui.property "error" "string" (dataValue.str "")
+  Singleton
+    @id root
+    @readonly effect: string = (str "")
+    @property error: string = (str "")
     ui.method "apply" apply
     ui.bind "effect" root_value_effect
-    ui.text "error" ""
-    ui.action "effectChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "writeSoon") "restart" []))
-    ui.action "completed" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "writeSoon") "restart" []))
-    ui.Widget "Connections"
-      ui.live "target" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "Settings")
-      ui.connection "loadedChanged" fn (context:i64, scopeObject:i64, arguments:Array[dataValue.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "writeSoon") "restart" [])
-        dataValue.undefined
-    ui.Widget "Timer"
-      ui.id "writeSoon"
-      ui.num "interval" 300.0
-      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "root") "apply" []))
+    error: ""
+    ui.action "effectChanged" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "writeSoon") "restart" []))
+    ui.action "completed" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "writeSoon") "restart" []))
+    Connections
+      target: ui.lookup s "Settings"
+      ui.connection "loadedChanged" fn (context:i64, scopeObject:i64, arguments:Array[Value]) -> ui.Value
+        locals = rootScope
+        call_method (lookup context scopeObject locals "writeSoon") "restart" []
+        undefined
+    Timer
+      @id writeSoon
+      interval: 300.0
+      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "apply" []))
 
 pub def register -> ()
   ui_items.init
   ui_core.begin_create
-  _q_s = build_DockMinimize (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
-  ui_core.register_singleton "DockMinimize" _q_s
+  local_s = build_DockMinimize (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
+  ui_core.register_singleton "DockMinimize" local_s
   ui_core.end_create

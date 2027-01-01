@@ -1,62 +1,59 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, truthy, lnot, get, lookup, undefined, call_method
+from ui_values import set, arr, str, bool, sne, invoke
 
 
-pub def apply context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "root") "enabled"))
-    return dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "proc") "running")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "debounce") "restart" [])
-    return dataValue.undefined
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "proc") "command" (dataValue.arr [(dataValue.str "hearth-color-scheme"), (dataValue.get (dataValue.lookup context scopeObject locals "root") "mode"), (dataValue.str "--accent"), (dataValue.get (dataValue.lookup context scopeObject locals "root") "accent")]))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "proc") "running" (dataValue.bool true))
-  dataValue.undefined
+pub def apply context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (lnot (get (lookup context scopeObject locals "root") "enabled"))
+    return undefined
+  if truthy (get (lookup context scopeObject locals "proc") "running")
+    call_method (lookup context scopeObject locals "debounce") "restart" []
+    return undefined
+  set (lookup context scopeObject locals "proc") "command" (arr [(str "hearth-color-scheme"), (get (lookup context scopeObject locals "root") "mode"), (str "--accent"), (get (lookup context scopeObject locals "root") "accent")])
+  set (lookup context scopeObject locals "proc") "running" (bool true)
+  undefined
 
 pub def build_ColorScheme buildRequest:ui_core.BuildReq -> i64
   ui.mount "ColorScheme" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Singleton"
-    ui.id "root"
-    ui.readonly "enabled" "bool" (dataValue.bool false)
-    ui.readonly "mode" "string" (dataValue.str "")
-    ui.readonly "accent" "string" (dataValue.str "")
+  Singleton
+    @id root
+    @readonly enabled: bool = (bool false)
+    @readonly mode: string = (str "")
+    @readonly accent: string = (str "")
     ui.method "apply" apply
-    ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-      (dataValue.sne (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "HEARTH_SESSION_DRYRUN")]) (dataValue.str "1"))
-    ui.live "mode" fn (s:ui.Scope) -> ui.Value
-      mut _q_t0 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "Theme") "dark")
-        _q_t0 = (dataValue.str "dark")
-      else
-        _q_t0 = (dataValue.str "light")
-      _q_t0
+    enabled:
+      (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_SESSION_DRYRUN")]) (str "1"))
+    mode:
+      value0 = if truthy (get (ui.lookup s "Theme") "dark") then (str "dark") else (str "light")
+      value0
     ui.bind "accent" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      (dataValue.invoke context scopeObject locals "String" [(dataValue.get (dataValue.lookup context scopeObject locals "Theme") "accent")])
-    ui.action "modeChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "debounce") "restart" []))
-    ui.action "accentChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "debounce") "restart" []))
-    ui.action "completed" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "debounce") "restart" []))
-    ui.Widget "Timer"
-      ui.id "debounce"
-      ui.num "interval" 400.0
-      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "root") "apply" []))
-    ui.Widget "Process"
-      ui.id "proc"
+      locals = rootScope
+      (invoke context scopeObject locals "String" [(get (lookup context scopeObject locals "Theme") "accent")])
+    ui.action "modeChanged" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "debounce") "restart" []))
+    ui.action "accentChanged" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "debounce") "restart" []))
+    ui.action "completed" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "debounce") "restart" []))
+    Timer
+      @id debounce
+      interval: 400.0
+      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "apply" []))
+    Process
+      @id proc
       ui.reference "stdout" 3
-      ui.Widget "StdioCollector"
+      StdioCollector
         ui.on "streamFinished" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          if dataValue.truthy (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "trim" [])
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "console") "log" [(dataValue.str "color scheme:"), (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "trim" [])])
-          dataValue.undefined
+          locals = rootScope
+          if truthy (call_method (lookup context scopeObject locals "text") "trim" [])
+            call_method (lookup context scopeObject locals "console") "log" [(str "color scheme:"), (call_method (lookup context scopeObject locals "text") "trim" [])]
+          undefined
 
 pub def register -> ()
   ui_items.init
   ui_core.begin_create
-  _q_s = build_ColorScheme (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
-  ui_core.register_singleton "ColorScheme" _q_s
+  local_s = build_ColorScheme (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
+  ui_core.register_singleton "ColorScheme" local_s
   ui_core.end_create

@@ -1,148 +1,140 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import bool, num, str, gt, get, truthy, seq, call_method
+from ui_values import rootScope, obj_put, arg, lookup, set, add, undefined, sne
+from ui_values import lnot, neg, to_num, le, invoke
 
 
 pub def build_AvatarCamera buildRequest:ui_core.BuildReq -> i64
   ui.mount "AvatarCamera" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "ColumnLayout"
-    ui.id "root"
-    ui.readonly "hasCamera" "bool" (dataValue.bool false)
-    ui.property "countdown" "int" (dataValue.num 0.0)
-    ui.property "error" "string" (dataValue.str "")
+  ColumnLayout
+    @id root
+    @readonly hasCamera: bool = (bool false)
+    @property countdown: int = (num 0.0)
+    @property error: string = (str "")
     ui.signal "captured" ["path"]
     ui.signal "cancelled" []
-    ui.live "hasCamera" fn (s:ui.Scope) -> ui.Value
-      (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "devices") "videoInputs") "length") (dataValue.num 0.0))
-    ui.num "countdown" 0.0
-    ui.text "error" ""
-    ui.num "spacing" 12.0
-    ui.Widget "MediaDevices"
-      ui.id "devices"
-    ui.Widget "CaptureSession"
+    hasCamera:
+      (gt (get (get (ui.lookup s "devices") "videoInputs") "length") (num 0.0))
+    countdown: 0.0
+    error: ""
+    spacing: 12.0
+    MediaDevices
+      @id devices
+    CaptureSession
       ui.reference "camera" 3
       ui.reference "imageCapture" 4
-      ui.live "videoOutput" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "preview")
-      ui.Widget "Camera"
-        ui.id "camera"
-        ui.live "active" fn (s:ui.Scope) -> ui.Value
-          mut _q_t0 = (dataValue.get (ui.lookup s "root") "hasCamera")
-          if dataValue.truthy _q_t0
-            _q_t0 = (dataValue.seq (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "HEARTH_USER_TEST_NOCAM")]) (dataValue.str ""))
-          _q_t0
-        ui.live "cameraDevice" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "devices") "defaultVideoInput")
+      videoOutput: ui.lookup s "preview"
+      Camera
+        @id camera
+        active:
+          mut value0 = (get (ui.lookup s "root") "hasCamera")
+          if truthy value0
+            value0 = (seq (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_USER_TEST_NOCAM")]) (str ""))
+          value0
+        cameraDevice: get (ui.lookup s "devices") "defaultVideoInput"
         ui.on "errorOccurred" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "err" (dataValue.arg arguments 0)
-          dataValue.obj_put locals "msg" (dataValue.arg arguments 1)
-          mut _q_t1 = (dataValue.lookup context scopeObject locals "msg")
-          if not (dataValue.truthy _q_t1)
-            _q_t1 = (dataValue.str "it may be in use by another app")
-          (dataValue.set (dataValue.lookup context scopeObject locals "root") "error" (dataValue.add (dataValue.add (dataValue.str "The camera didn't start: ") _q_t1) (dataValue.str ".")))
-      ui.Widget "ImageCapture"
-        ui.id "shot"
+          locals = rootScope
+          obj_put locals "err" (arg arguments 0)
+          obj_put locals "msg" (arg arguments 1)
+          value1 = orDefault (lookup context scopeObject locals "msg") (str "it may be in use by another app")
+          (set (lookup context scopeObject locals "root") "error" (add (add (str "The camera didn't start: ") value1) (str ".")))
+      ImageCapture
+        @id shot
         ui.on "imageSaved" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "id" (dataValue.arg arguments 0)
-          dataValue.obj_put locals "path" (dataValue.arg arguments 1)
-          (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "captured" [(dataValue.lookup context scopeObject locals "path")])
+          locals = rootScope
+          obj_put locals "id" (arg arguments 0)
+          obj_put locals "path" (arg arguments 1)
+          (call_method (lookup context scopeObject locals "root") "captured" [(lookup context scopeObject locals "path")])
         ui.on "errorOccurred" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "id" (dataValue.arg arguments 0)
-          dataValue.obj_put locals "err" (dataValue.arg arguments 1)
-          dataValue.obj_put locals "msg" (dataValue.arg arguments 2)
-          (dataValue.set (dataValue.lookup context scopeObject locals "root") "error" (dataValue.add (dataValue.str "Couldn't take the photo: ") (dataValue.lookup context scopeObject locals "msg")))
-    ui.Widget "Label"
-      ui.Attached "Layout"
-        ui.live "alignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "AlignHCenter")
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t3 = dataValue.undefined
-        if dataValue.truthy (dataValue.sne (dataValue.get (ui.lookup s "root") "error") (dataValue.str ""))
-          _q_t3 = (dataValue.get (ui.lookup s "root") "error")
+          locals = rootScope
+          obj_put locals "id" (arg arguments 0)
+          obj_put locals "err" (arg arguments 1)
+          obj_put locals "msg" (arg arguments 2)
+          (set (lookup context scopeObject locals "root") "error" (add (str "Couldn't take the photo: ") (lookup context scopeObject locals "msg")))
+    Label
+      @attached Layout
+        alignment: get (ui.lookup s "Qt") "AlignHCenter"
+      text:
+        mut value3 = undefined
+        if truthy (sne (get (ui.lookup s "root") "error") (str ""))
+          value3 = (get (ui.lookup s "root") "error")
         else
-          mut _q_t4 = dataValue.undefined
-          if dataValue.truthy (dataValue.lnot (dataValue.get (ui.lookup s "root") "hasCamera"))
-            _q_t4 = (dataValue.str "No camera found. Plug one in, or choose a photo instead.")
-          else
-            _q_t4 = (dataValue.str "Look at the camera and click Take Photo.")
-          _q_t3 = _q_t4
-        _q_t3
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        mut _q_t5 = dataValue.undefined
-        if dataValue.truthy (dataValue.sne (dataValue.get (ui.lookup s "root") "error") (dataValue.str ""))
-          _q_t5 = (dataValue.get (ui.lookup s "Theme") "bad")
-        else
-          _q_t5 = (dataValue.get (ui.lookup s "Theme") "fgDim")
-        _q_t5
-    ui.Widget "ClippingRectangle"
-      ui.Attached "Layout"
-        ui.live "alignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "AlignHCenter")
-      ui.Attached "Layout"
-        ui.num "preferredWidth" 280.0
-      ui.Attached "Layout"
-        ui.num "preferredHeight" 280.0
-      ui.num "radius" 140.0
-      ui.text "color" "black"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "hasCamera")
-      ui.Widget "VideoOutput"
-        ui.id "preview"
-        ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.live "fillMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "VideoOutput") "PreserveAspectCrop")
+          value4 = if truthy (lnot (get (ui.lookup s "root") "hasCamera")) then (str "No camera found. Plug one in, or choose a photo instead.") else (str "Look at the camera and click Take Photo.")
+          value3 = value4
+        value3
+      color:
+        value5 = if truthy (sne (get (ui.lookup s "root") "error") (str "")) then (get (ui.lookup s "Theme") "bad") else (get (ui.lookup s "Theme") "fgDim")
+        value5
+    ClippingRectangle
+      @attached Layout
+        alignment: get (ui.lookup s "Qt") "AlignHCenter"
+      @attached Layout
+        preferredWidth: 280.0
+      @attached Layout
+        preferredHeight: 280.0
+      radius: 140.0
+      color: "black"
+      visible: get (ui.lookup s "root") "hasCamera"
+      VideoOutput
+        @id preview
+        anchors.fill: ui.lookup s "parent"
+        fillMode: get (ui.lookup s "VideoOutput") "PreserveAspectCrop"
         ui.reference "transform" 8
-        ui.Widget "Scale"
-          ui.value "x" (dataValue.num 140.0) "origin"
-          ui.live "xScale" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-      ui.Widget "Label"
-        ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.gt (dataValue.get (ui.lookup s "root") "countdown") (dataValue.num 0.0))
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "countdown")
-        ui.text "color" "white"
-        ui.value "pointSize" (dataValue.num 48.0) "font"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "Bold") "font"
-        ui.live "style" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Outline")
-        ui.live "styleColor" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.4)])
-    ui.Widget "Timer"
-      ui.id "tick"
-      ui.num "interval" 1000.0
-      ui.flag "repeat" true
+        Scale
+          ui.value "x" (num 140.0) "origin"
+          xScale: neg (num 1.0)
+      Label
+        anchors.centerIn: ui.lookup s "parent"
+        visible:
+          (gt (get (ui.lookup s "root") "countdown") (num 0.0))
+        text: get (ui.lookup s "root") "countdown"
+        color: "white"
+        ui.value "pointSize" (num 48.0) "font"
+        font.weight: get (ui.lookup s "Font") "Bold"
+        style: get (ui.lookup s "Text") "Outline"
+        styleColor:
+          (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.4)])
+    Timer
+      @id tick
+      interval: 1000.0
+      repeat: true
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _q_t11 = (dataValue.lookup context scopeObject locals "root")
-        _q_t9 = dataValue.num (dataValue.to_num (dataValue.get _q_t11 "countdown"))
-        _q_t10 = dataValue.add _q_t9 (dataValue.num -1.0)
-        _ = dataValue.set _q_t11 "countdown" _q_t10
-        _ = _q_t9
-        if dataValue.truthy (dataValue.le (dataValue.get (dataValue.lookup context scopeObject locals "root") "countdown") (dataValue.num 0.0))
-          _ = (dataValue.invoke context scopeObject locals "stop" [])
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "shot") "captureToFile" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Quickshell") "cachePath" [(dataValue.add (dataValue.add (dataValue.str "avatars/camera-") (dataValue.call_method (dataValue.lookup context scopeObject locals "Date") "now" [])) (dataValue.str ".jpg"))])])
-        dataValue.undefined
-    ui.Widget "RowLayout"
-      ui.Attached "Layout"
-        ui.live "alignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "AlignHCenter")
-      ui.num "spacing" 10.0
-      ui.Widget "PushButton"
-        ui.text "text" "Cancel"
-        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "root") "cancelled" []))
-      ui.Widget "PushButton"
-        ui.text "text" "Take Photo"
-        ui.flag "primary" true
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "hasCamera")
-        ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-          mut _q_t13 = (dataValue.get (ui.lookup s "shot") "readyForCapture")
-          if dataValue.truthy _q_t13
-            _q_t13 = (dataValue.seq (dataValue.get (ui.lookup s "root") "countdown") (dataValue.num 0.0))
-          _q_t13
-        ui.text "tooltip" "Takes the photo after a 3-second countdown."
+        locals = rootScope
+        value11 = (lookup context scopeObject locals "root")
+        value9 = num (to_num (get value11 "countdown"))
+        value10 = add value9 (num -1.0)
+        set value11 "countdown" value10
+        if truthy (le (get (lookup context scopeObject locals "root") "countdown") (num 0.0))
+          invoke context scopeObject locals "stop" []
+          call_method (lookup context scopeObject locals "shot") "captureToFile" [(call_method (lookup context scopeObject locals "Quickshell") "cachePath" [(add (add (str "avatars/camera-") (call_method (lookup context scopeObject locals "Date") "now" [])) (str ".jpg"))])]
+        undefined
+    RowLayout
+      @attached Layout
+        alignment: get (ui.lookup s "Qt") "AlignHCenter"
+      spacing: 10.0
+      PushButton
+        text: "Cancel"
+        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "cancelled" []))
+      PushButton
+        text: "Take Photo"
+        primary: true
+        visible: get (ui.lookup s "root") "hasCamera"
+        enabled:
+          mut value13 = (get (ui.lookup s "shot") "readyForCapture")
+          if truthy value13
+            value13 = (seq (get (ui.lookup s "root") "countdown") (num 0.0))
+          value13
+        tooltip: "Takes the photo after a 3-second countdown."
         ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "countdown" (dataValue.num 3.0))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "tick") "start" [])
-          dataValue.undefined
+          locals = rootScope
+          set (lookup context scopeObject locals "root") "countdown" (num 3.0)
+          call_method (lookup context scopeObject locals "tick") "start" []
+          undefined
 
 pub def register -> ()
   ui_items.init

@@ -1,1009 +1,854 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, new_obj, call_method, arr, str
+from ui_values import lookup, truthy, nullValue, object, set, bool, undefined, get
+from ui_values import assign, Object, childScope, invoke, lnot, strict_eq, gt, num
+from ui_values import add, seq, new_regexp, get_idx, Call, fun, throwing, catch_value
+from ui_values import obj_get, neg, sne
 
 
-pub def call context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "args" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "cb" (dataValue.arg arguments 1)
-  dataValue.obj_put locals "onLine" (dataValue.arg arguments 2)
-  _q_t0 = dataValue.new_obj
-  dataValue.obj_put _q_t0 "command" (dataValue.call_method (dataValue.arr [(dataValue.str "hearth-printers")]) "concat" [(dataValue.lookup context scopeObject locals "args")])
-  mut _q_t1 = (dataValue.lookup context scopeObject locals "cb")
-  if not (dataValue.truthy _q_t1)
-    _q_t1 = dataValue.nullValue
-  dataValue.obj_put _q_t0 "cb" _q_t1
-  mut _q_t2 = (dataValue.lookup context scopeObject locals "onLine")
-  if not (dataValue.truthy _q_t2)
-    _q_t2 = dataValue.nullValue
-  dataValue.obj_put _q_t0 "onLine" _q_t2
-  dataValue.obj_put locals "j" (dataValue.call_method (dataValue.lookup context scopeObject locals "jobComp") "createObject" [(dataValue.lookup context scopeObject locals "pane"), (dataValue.object _q_t0)])
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "j") "running" (dataValue.bool true))
-  return (dataValue.lookup context scopeObject locals "j")
-  dataValue.undefined
+pub def call context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "args" (arg arguments 0)
+  obj_put locals "cb" (arg arguments 1)
+  obj_put locals "onLine" (arg arguments 2)
+  value0 = new_obj
+  obj_put value0 "command" (call_method (arr [(str "hearth-printers")]) "concat" [(lookup context scopeObject locals "args")])
+  value1 = orDefault (lookup context scopeObject locals "cb") nullValue
+  obj_put value0 "cb" value1
+  value2 = orDefault (lookup context scopeObject locals "onLine") nullValue
+  obj_put value0 "onLine" value2
+  obj_put locals "j" (call_method (lookup context scopeObject locals "jobComp") "createObject" [(lookup context scopeObject locals "pane"), (object value0)])
+  set (lookup context scopeObject locals "j") "running" (bool true)
+  return (lookup context scopeObject locals "j")
+  undefined
 
-pub def refresh context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "lister") "running")
-    _ = (dataValue.assign context scopeObject locals "again" (dataValue.bool true))
-    return dataValue.undefined
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "lister") "running" (dataValue.bool true))
-  dataValue.undefined
+pub def refresh context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (get (lookup context scopeObject locals "lister") "running")
+    assign context scopeObject locals "again" (bool true)
+    return undefined
+  set (lookup context scopeObject locals "lister") "running" (bool true)
+  undefined
 
-pub def pane_actCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "r" (dataValue.arg arguments 0)
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "busy" (dataValue.str ""))
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "r") "ok")
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "okMsg")
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "say" [(dataValue.lookup context scopeObject locals "okMsg"), (dataValue.bool false)])
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "done")
-      _ = (dataValue.invoke context scopeObject locals "done" [(dataValue.lookup context scopeObject locals "r")])
+pub def pane_actCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "r" (arg arguments 0)
+  set (lookup context scopeObject locals "pane") "busy" (str "")
+  if truthy (get (lookup context scopeObject locals "r") "ok")
+    if truthy (lookup context scopeObject locals "okMsg")
+      call_method (lookup context scopeObject locals "pane") "say" [(lookup context scopeObject locals "okMsg"), (bool false)]
+    if truthy (lookup context scopeObject locals "done")
+      invoke context scopeObject locals "done" [(lookup context scopeObject locals "r")]
   else
-    mut _q_t3 = (dataValue.get (dataValue.lookup context scopeObject locals "r") "error")
-    if not (dataValue.truthy _q_t3)
-      _q_t3 = (dataValue.str "That didn't work.")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "say" [_q_t3, (dataValue.bool true)])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "refresh" [])
-  dataValue.undefined
+    value3 = orDefault (get (lookup context scopeObject locals "r") "error") (str "That didn't work.")
+    call_method (lookup context scopeObject locals "pane") "say" [value3, (bool true)]
+  call_method (lookup context scopeObject locals "pane") "refresh" []
+  undefined
 
-pub def stateText context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "p" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "p"))
-    return (dataValue.str "")
-  mut _q_t4 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "p") "reasons") "length")
-    _q_t4 = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "p") "reasons") "join" [(dataValue.str ", ")])
-  else
-    _q_t4 = (dataValue.str "")
-  dataValue.obj_put locals "reasons" _q_t4
-  _q_t5 = (dataValue.get (dataValue.lookup context scopeObject locals "p") "state")
-  mut _q_t6: i64 = -1
-  if _q_t6 < 0
-    if dataValue.strict_eq _q_t5 (dataValue.str "printing")
-      _q_t6 = 0
-  if _q_t6 < 0
-    if dataValue.strict_eq _q_t5 (dataValue.str "paused")
-      _q_t6 = 1
-  if _q_t6 < 0
-    if dataValue.strict_eq _q_t5 (dataValue.str "error")
-      _q_t6 = 2
-  if _q_t6 < 0
-    _q_t6 = 3
-  mut _q_t7 = false
+pub def stateText context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "p" (arg arguments 0)
+  if truthy (lnot (lookup context scopeObject locals "p"))
+    return (str "")
+  value4 = if truthy (get (get (lookup context scopeObject locals "p") "reasons") "length") then (call_method (get (lookup context scopeObject locals "p") "reasons") "join" [(str ", ")]) else (str "")
+  obj_put locals "reasons" value4
+  value5 = (get (lookup context scopeObject locals "p") "state")
+  mut value6: i64 = -1
+  if value6 < 0
+    if strict_eq value5 (str "printing")
+      value6 = 0
+  if value6 < 0
+    if strict_eq value5 (str "paused")
+      value6 = 1
+  if value6 < 0
+    if strict_eq value5 (str "error")
+      value6 = 2
+  if value6 < 0
+    value6 = 3
+  mut value7 = false
   while true
-    if _q_t7 or _q_t6 == 0
-      _q_t7 = true
-      mut _q_t8 = dataValue.undefined
-      if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "p") "jobs") "length") (dataValue.num 1.0))
-        _q_t8 = (dataValue.add (dataValue.add (dataValue.str "Printing · ") (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "p") "jobs") "length")) (dataValue.str " jobs"))
+    if value7 or value6 == 0
+      value7 = true
+      value8 = if truthy (gt (get (get (lookup context scopeObject locals "p") "jobs") "length") (num 1.0)) then (add (add (str "Printing · ") (get (get (lookup context scopeObject locals "p") "jobs") "length")) (str " jobs")) else (str "Printing")
+      return value8
+    if value7 or value6 == 1
+      value7 = true
+      mut value9 = undefined
+      if truthy (get (get (lookup context scopeObject locals "p") "jobs") "length")
+        value10 = if truthy (seq (get (get (lookup context scopeObject locals "p") "jobs") "length") (num 1.0)) then (str " job waiting") else (str " jobs waiting")
+        value9 = (add (add (str " · ") (get (get (lookup context scopeObject locals "p") "jobs") "length")) value10)
       else
-        _q_t8 = (dataValue.str "Printing")
-      return _q_t8
-    if _q_t7 or _q_t6 == 1
-      _q_t7 = true
-      mut _q_t9 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "p") "jobs") "length")
-        mut _q_t10 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "p") "jobs") "length") (dataValue.num 1.0))
-          _q_t10 = (dataValue.str " job waiting")
-        else
-          _q_t10 = (dataValue.str " jobs waiting")
-        _q_t9 = (dataValue.add (dataValue.add (dataValue.str " · ") (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "p") "jobs") "length")) _q_t10)
+        value9 = (str "")
+      return (add (str "Paused") value9)
+    if value7 or value6 == 2
+      value7 = true
+      mut value12 = (get (lookup context scopeObject locals "p") "message")
+      if not (truthy value12)
+        value12 = (lookup context scopeObject locals "reasons")
+      value11 = orDefault value12 (str "the printer reported a problem")
+      return (add (str "Needs attention: ") value11)
+    if value7 or value6 == 3
+      value7 = true
+      mut value13 = undefined
+      if truthy (get (get (lookup context scopeObject locals "p") "jobs") "length")
+        value14 = if truthy (seq (get (get (lookup context scopeObject locals "p") "jobs") "length") (num 1.0)) then (str "1 job waiting") else (add (get (get (lookup context scopeObject locals "p") "jobs") "length") (str " jobs waiting"))
+        value13 = value14
       else
-        _q_t9 = (dataValue.str "")
-      return (dataValue.add (dataValue.str "Paused") _q_t9)
-    if _q_t7 or _q_t6 == 2
-      _q_t7 = true
-      mut _q_t12 = (dataValue.get (dataValue.lookup context scopeObject locals "p") "message")
-      if not (dataValue.truthy _q_t12)
-        _q_t12 = (dataValue.lookup context scopeObject locals "reasons")
-      mut _q_t11 = _q_t12
-      if not (dataValue.truthy _q_t11)
-        _q_t11 = (dataValue.str "the printer reported a problem")
-      return (dataValue.add (dataValue.str "Needs attention: ") _q_t11)
-    if _q_t7 or _q_t6 == 3
-      _q_t7 = true
-      mut _q_t13 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "p") "jobs") "length")
-        mut _q_t14 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "p") "jobs") "length") (dataValue.num 1.0))
-          _q_t14 = (dataValue.str "1 job waiting")
-        else
-          _q_t14 = (dataValue.add (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "p") "jobs") "length") (dataValue.str " jobs waiting"))
-        _q_t13 = _q_t14
-      else
-        mut _q_t15 = dataValue.undefined
-        if dataValue.truthy (dataValue.lookup context scopeObject locals "reasons")
-          _q_t15 = (dataValue.add (dataValue.str "Ready · ") (dataValue.lookup context scopeObject locals "reasons"))
-        else
-          _q_t15 = (dataValue.str "Ready")
-        _q_t13 = _q_t15
-      return _q_t13
+        value15 = if truthy (lookup context scopeObject locals "reasons") then (add (str "Ready · ") (lookup context scopeObject locals "reasons")) else (str "Ready")
+        value13 = value15
+      return value13
     break
-  dataValue.undefined
+  undefined
 
-pub def stateColor context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "p" (dataValue.arg arguments 0)
-  mut _q_t16 = dataValue.undefined
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "p"))
-    _q_t16 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "fgDim")
+pub def stateColor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "p" (arg arguments 0)
+  mut value16 = undefined
+  if truthy (lnot (lookup context scopeObject locals "p"))
+    value16 = (get (lookup context scopeObject locals "Theme") "fgDim")
   else
-    mut _q_t17 = dataValue.undefined
-    if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "p") "state") (dataValue.str "error"))
-      _q_t17 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "bad")
+    mut value17 = undefined
+    if truthy (seq (get (lookup context scopeObject locals "p") "state") (str "error"))
+      value17 = (get (lookup context scopeObject locals "Theme") "bad")
     else
-      mut _q_t18 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "p") "state") (dataValue.str "paused"))
-        _q_t18 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "warn")
+      mut value18 = undefined
+      if truthy (seq (get (lookup context scopeObject locals "p") "state") (str "paused"))
+        value18 = (get (lookup context scopeObject locals "Theme") "warn")
       else
-        mut _q_t19 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "p") "state") (dataValue.str "printing"))
-          _q_t19 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "accent")
-        else
-          _q_t19 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "fgDim")
-        _q_t18 = _q_t19
-      _q_t17 = _q_t18
-    _q_t16 = _q_t17
-  return _q_t16
-  dataValue.undefined
+        value19 = if truthy (seq (get (lookup context scopeObject locals "p") "state") (str "printing")) then (get (lookup context scopeObject locals "Theme") "accent") else (get (lookup context scopeObject locals "Theme") "fgDim")
+        value18 = value19
+      value17 = value18
+    value16 = value17
+  return value16
+  undefined
 
-pub def iconFor context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "p" (dataValue.arg arguments 0)
-  mut _q_t20 = dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "p") "state") (dataValue.str "error"))
-    _q_t20 = (dataValue.str "printer-error")
+pub def iconFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "p" (arg arguments 0)
+  mut value20 = undefined
+  if truthy (seq (get (lookup context scopeObject locals "p") "state") (str "error"))
+    value20 = (str "printer-error")
   else
-    mut _q_t21 = dataValue.undefined
-    if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "p") "state") (dataValue.str "printing"))
-      _q_t21 = (dataValue.str "printer-printing")
+    value21 = if truthy (seq (get (lookup context scopeObject locals "p") "state") (str "printing")) then (str "printer-printing") else (str "printer")
+    value20 = value21
+  return value20
+  undefined
+
+pub def pane_loadOptionsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "r" (arg arguments 0)
+  mut value22 = (call_method (lookup context scopeObject locals "Array") "isArray" [(lookup context scopeObject locals "r")])
+  if truthy value22
+    value22 = (seq (get (lookup context scopeObject locals "pane") "current") (lookup context scopeObject locals "name"))
+  if truthy value22
+    set (lookup context scopeObject locals "pane") "options" (lookup context scopeObject locals "r")
+  undefined
+
+pub def paperLabel context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "c" (arg arguments 0)
+  obj_put locals "borderless" (call_method (new_regexp "\\.Borderless\$" "") "test" [(lookup context scopeObject locals "c")])
+  obj_put locals "b" (call_method (lookup context scopeObject locals "c") "replace" [(new_regexp "\\.(Borderless|Fullbleed)\$" ""), (str "")])
+  mut value23 = (get_idx (lookup context scopeObject locals "paperNames") (lookup context scopeObject locals "b"))
+  if not (truthy value23)
+    onResult1 = fn (inputs1:Call) -> Value
+      callbackScope1 = childScope locals
+      obj_put callbackScope1 "m" (arg inputs1.args 0)
+      obj_put callbackScope1 "w" (arg inputs1.args 1)
+      obj_put callbackScope1 "h" (arg inputs1.args 2)
+      obj_put callbackScope1 "u" (arg inputs1.args 3)
+      value24 = orDefault (lookup context scopeObject callbackScope1 "u") (str "mm")
+      (add (add (add (add (lookup context scopeObject callbackScope1 "w") (str " × ")) (lookup context scopeObject callbackScope1 "h")) (str " ")) value24)
+    value23 = (call_method (lookup context scopeObject locals "b") "replace" [(new_regexp "^(\\d+(?:\\.\\d+)?)x(\\d+(?:\\.\\d+)?)(mm|in)?\$" ""), (fun "" onResult1)])
+  obj_put locals "l" value23
+  value25 = if truthy (lookup context scopeObject locals "borderless") then (add (lookup context scopeObject locals "l") (str " (borderless)")) else (lookup context scopeObject locals "l")
+  return value25
+  undefined
+
+pub def isGray context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "c" (arg arguments 0)
+  return (call_method (new_regexp "gray|grey|mono|black|kgray" "i") "test" [(lookup context scopeObject locals "c")])
+  undefined
+
+pub def discover context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (lookup context scopeObject locals "searching")
+    return undefined
+  assign context scopeObject locals "searching" (bool true)
+  assign context scopeObject locals "found" (arr [])
+  onResult3 = fn (inputs3:Call) -> Value
+    callbackScope3 = childScope locals
+    obj_put callbackScope3 "r" (arg inputs3.args 0)
+    set (lookup context scopeObject callbackScope3 "pane") "searching" (bool false)
+    if truthy (get (lookup context scopeObject callbackScope3 "r") "error")
+      call_method (lookup context scopeObject callbackScope3 "pane") "say" [(get (lookup context scopeObject callbackScope3 "r") "error"), (bool true)]
+    undefined
+  onResultStage11 = fn (replyStage11:Call) -> Value
+    replyScopeStage11 = childScope locals
+    obj_put replyScopeStage11 "r" (arg replyStage11.args 0)
+    if truthy (lnot (get (lookup context scopeObject replyScopeStage11 "r") "uri"))
+      return undefined
+    mut value27 = (get (lookup context scopeObject replyScopeStage11 "r") "info")
+    if not (truthy value27)
+      value27 = (get (lookup context scopeObject replyScopeStage11 "r") "make")
+    mut value26 = value27
+    if not (truthy value26)
+      value26 = (get (lookup context scopeObject replyScopeStage11 "r") "uri")
+    obj_put replyScopeStage11 "name" (call_method value26 "toLowerCase" [])
+    onResult2 = fn (inputs2:Call) -> Value
+      callbackScope2 = childScope replyScopeStage11
+      obj_put callbackScope2 "f" (arg inputs2.args 0)
+      mut value28 = (seq (get (lookup context scopeObject callbackScope2 "f") "uri") (get (lookup context scopeObject callbackScope2 "r") "uri"))
+      if not (truthy value28)
+        mut value30 = (get (lookup context scopeObject callbackScope2 "f") "info")
+        if not (truthy value30)
+          value30 = (get (lookup context scopeObject callbackScope2 "f") "make")
+        mut value29 = value30
+        if not (truthy value29)
+          value29 = (get (lookup context scopeObject callbackScope2 "f") "uri")
+        value28 = (seq (call_method value29 "toLowerCase" []) (lookup context scopeObject callbackScope2 "name"))
+      value28
+    if truthy (call_method (get (lookup context scopeObject replyScopeStage11 "pane") "found") "some" [(fun "" onResult2)])
+      return undefined
+    set (lookup context scopeObject replyScopeStage11 "pane") "found" (call_method (get (lookup context scopeObject replyScopeStage11 "pane") "found") "concat" [(arr [(lookup context scopeObject replyScopeStage11 "r")])])
+    undefined
+  invoke context scopeObject locals "call" [(arr [(str "discover"), (str "10")]), (fun "" onResult3), (fun "" onResultStage11)]
+  undefined
+
+pub def added context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "d" (arg arguments 0)
+  onResult4 = fn (inputs4:Call) -> Value
+    callbackScope4 = childScope locals
+    obj_put callbackScope4 "p" (arg inputs4.args 0)
+    mut value32 = (seq (get (lookup context scopeObject callbackScope4 "p") "uri") (get (lookup context scopeObject callbackScope4 "d") "uri"))
+    if not (truthy value32)
+      mut value34 = (get (lookup context scopeObject callbackScope4 "d") "make")
+      if truthy value34
+        value34 = (get (lookup context scopeObject callbackScope4 "p") "make")
+      mut value33 = value34
+      if truthy value33
+        value33 = (seq (call_method (get (lookup context scopeObject callbackScope4 "p") "make") "replace" [(new_regexp "\\s*-\\s*IPP Everywhere.*" ""), (str "")]) (get (lookup context scopeObject callbackScope4 "d") "make"))
+      value32 = value33
+    mut value31 = value32
+    if not (truthy value31)
+      mut value35 = (get (lookup context scopeObject callbackScope4 "d") "info")
+      if truthy value35
+        value35 = (seq (get (lookup context scopeObject callbackScope4 "p") "info") (get (lookup context scopeObject callbackScope4 "d") "info"))
+      value31 = value35
+    value31
+  return (call_method (lookup context scopeObject locals "printers") "some" [(fun "" onResult4)])
+  undefined
+
+pub def addFound context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "d" (arg arguments 0)
+  if truthy (lnot (get (lookup context scopeObject locals "d") "driverless"))
+    invoke context scopeObject locals "pickDriver" [(lookup context scopeObject locals "d")]
+    return undefined
+  mut value37 = (get (lookup context scopeObject locals "d") "info")
+  if not (truthy value37)
+    value37 = (get (lookup context scopeObject locals "d") "make")
+  value36 = orDefault value37 (str "")
+  value38 = orDefault (get (lookup context scopeObject locals "d") "location") (str "")
+  onResult5 = fn (inputs5:Call) -> Value
+    callbackScope5 = childScope locals
+    obj_put callbackScope5 "r" (arg inputs5.args 0)
+    call_method (lookup context scopeObject callbackScope5 "pane") "openPrinter" [(get (lookup context scopeObject callbackScope5 "r") "name")]
+    mut value40 = (get (lookup context scopeObject callbackScope5 "d") "info")
+    if not (truthy value40)
+      value40 = (get (lookup context scopeObject callbackScope5 "d") "make")
+    value39 = orDefault value40 (str "The printer")
+    call_method (lookup context scopeObject callbackScope5 "pane") "say" [(add value39 (str " was added. Try Print Test Page.")), (bool false)]
+    undefined
+  invoke context scopeObject locals "act" [(arr [(str "add"), (get (lookup context scopeObject locals "d") "uri"), (str "everywhere"), value36, value38]), (fun "" onResult5)]
+  undefined
+
+pub def pane_pickDriverCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "r" (arg arguments 0)
+  set (lookup context scopeObject locals "pane") "driversLoading" (bool false)
+  if truthy (call_method (lookup context scopeObject locals "Array") "isArray" [(lookup context scopeObject locals "r")])
+    set (lookup context scopeObject locals "pane") "drivers" (lookup context scopeObject locals "r")
+  undefined
+
+pub def probe context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "a" (call_method (get (lookup context scopeObject locals "addr") "text") "trim" [])
+  mut value42 = (lnot (lookup context scopeObject locals "a"))
+  if not (truthy value42)
+    value42 = (lookup context scopeObject locals "probing")
+  if truthy value42
+    return undefined
+  assign context scopeObject locals "probing" (bool true)
+  assign context scopeObject locals "probed" nullValue
+  invoke context scopeObject locals "say" [(str ""), (bool false)]
+  onResult6 = fn (inputs6:Call) -> Value
+    callbackScope6 = childScope locals
+    obj_put callbackScope6 "r" (arg inputs6.args 0)
+    set (lookup context scopeObject callbackScope6 "pane") "probing" (bool false)
+    if truthy (get (lookup context scopeObject callbackScope6 "r") "error")
+      call_method (lookup context scopeObject callbackScope6 "pane") "say" [(get (lookup context scopeObject callbackScope6 "r") "error"), (bool true)]
     else
-      _q_t21 = (dataValue.str "printer")
-    _q_t20 = _q_t21
-  return _q_t20
-  dataValue.undefined
+      set (lookup context scopeObject callbackScope6 "pane") "probed" (lookup context scopeObject callbackScope6 "r")
+    undefined
+  invoke context scopeObject locals "call" [(arr [(str "probe"), (lookup context scopeObject locals "a")]), (fun "" onResult6)]
+  undefined
 
-pub def pane_loadOptionsCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "r" (dataValue.arg arguments 0)
-  mut _q_t22 = (dataValue.call_method (dataValue.lookup context scopeObject locals "Array") "isArray" [(dataValue.lookup context scopeObject locals "r")])
-  if dataValue.truthy _q_t22
-    _q_t22 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "pane") "current") (dataValue.lookup context scopeObject locals "name"))
-  if dataValue.truthy _q_t22
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "options" (dataValue.lookup context scopeObject locals "r"))
-  dataValue.undefined
-
-pub def paperLabel context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "c" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "borderless" (dataValue.call_method (dataValue.new_regexp "\\.Borderless\$" "") "test" [(dataValue.lookup context scopeObject locals "c")])
-  dataValue.obj_put locals "b" (dataValue.call_method (dataValue.lookup context scopeObject locals "c") "replace" [(dataValue.new_regexp "\\.(Borderless|Fullbleed)\$" ""), (dataValue.str "")])
-  mut _q_t23 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "paperNames") (dataValue.lookup context scopeObject locals "b"))
-  if not (dataValue.truthy _q_t23)
-    onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-      callbackScope1 = dataValue.childScope locals
-      dataValue.obj_put callbackScope1 "m" (dataValue.arg inputs1.args 0)
-      dataValue.obj_put callbackScope1 "w" (dataValue.arg inputs1.args 1)
-      dataValue.obj_put callbackScope1 "h" (dataValue.arg inputs1.args 2)
-      dataValue.obj_put callbackScope1 "u" (dataValue.arg inputs1.args 3)
-      mut _q_t24 = (dataValue.lookup context scopeObject callbackScope1 "u")
-      if not (dataValue.truthy _q_t24)
-        _q_t24 = (dataValue.str "mm")
-      (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.lookup context scopeObject callbackScope1 "w") (dataValue.str " × ")) (dataValue.lookup context scopeObject callbackScope1 "h")) (dataValue.str " ")) _q_t24)
-    _q_t23 = (dataValue.call_method (dataValue.lookup context scopeObject locals "b") "replace" [(dataValue.new_regexp "^(\\d+(?:\\.\\d+)?)x(\\d+(?:\\.\\d+)?)(mm|in)?\$" ""), (dataValue.fun "" onResult1)])
-  dataValue.obj_put locals "l" _q_t23
-  mut _q_t25 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "borderless")
-    _q_t25 = (dataValue.add (dataValue.lookup context scopeObject locals "l") (dataValue.str " (borderless)"))
+pub def deviceKind context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "d" (arg arguments 0)
+  mut value43 = undefined
+  if truthy (call_method (get (lookup context scopeObject locals "d") "uri") "startsWith" [(str "usb:")])
+    value43 = (str "USB")
   else
-    _q_t25 = (dataValue.lookup context scopeObject locals "l")
-  return _q_t25
-  dataValue.undefined
+    mut value44 = (call_method (get (lookup context scopeObject locals "d") "uri") "startsWith" [(str "socket:")])
+    if not (truthy value44)
+      value44 = (call_method (get (lookup context scopeObject locals "d") "uri") "startsWith" [(str "lpd:")])
+    value45 = if truthy value44 then (str "Network (needs a driver)") else (str "Network")
+    value43 = value45
+  return value43
+  undefined
 
-pub def isGray context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "c" (dataValue.arg arguments 0)
-  return (dataValue.call_method (dataValue.new_regexp "gray|grey|mono|black|kgray" "i") "test" [(dataValue.lookup context scopeObject locals "c")])
-  dataValue.undefined
+pub def handle_read_31Attempt context:i64 scopeObject:i64 locals:Arc[Object] -> Value
+  assign context scopeObject locals "r" (call_method (lookup context scopeObject locals "JSON") "parse" [(lookup context scopeObject locals "line")])
+  obj_put locals "@try_ft" (bool true)
+  undefined
 
-pub def _q_fn_19 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "r" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "r") "uri"))
-    return dataValue.undefined
-  mut _q_t27 = (dataValue.get (dataValue.lookup context scopeObject locals "r") "info")
-  if not (dataValue.truthy _q_t27)
-    _q_t27 = (dataValue.get (dataValue.lookup context scopeObject locals "r") "make")
-  mut _q_t26 = _q_t27
-  if not (dataValue.truthy _q_t26)
-    _q_t26 = (dataValue.get (dataValue.lookup context scopeObject locals "r") "uri")
-  dataValue.obj_put locals "name" (dataValue.call_method _q_t26 "toLowerCase" [])
-  onResult2 = fn (inputs2:dataValue.Call) -> dataValue.Value
-    callbackScope2 = dataValue.childScope locals
-    dataValue.obj_put callbackScope2 "f" (dataValue.arg inputs2.args 0)
-    mut _q_t28 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject callbackScope2 "f") "uri") (dataValue.get (dataValue.lookup context scopeObject callbackScope2 "r") "uri"))
-    if not (dataValue.truthy _q_t28)
-      mut _q_t30 = (dataValue.get (dataValue.lookup context scopeObject callbackScope2 "f") "info")
-      if not (dataValue.truthy _q_t30)
-        _q_t30 = (dataValue.get (dataValue.lookup context scopeObject callbackScope2 "f") "make")
-      mut _q_t29 = _q_t30
-      if not (dataValue.truthy _q_t29)
-        _q_t29 = (dataValue.get (dataValue.lookup context scopeObject callbackScope2 "f") "uri")
-      _q_t28 = (dataValue.seq (dataValue.call_method _q_t29 "toLowerCase" []) (dataValue.lookup context scopeObject callbackScope2 "name"))
-    _q_t28
-  if dataValue.truthy (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "pane") "found") "some" [(dataValue.fun "" onResult2)])
-    return dataValue.undefined
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "found" (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "pane") "found") "concat" [(dataValue.arr [(dataValue.lookup context scopeObject locals "r")])]))
-  dataValue.undefined
+pub def SplitParser_read context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "line" (arg arguments 0)
+  obj_put locals "r" nullValue
+  obj_put locals "@try_ft" (bool false)
+  value46 = handle_read_31Attempt context scopeObject locals
+  mut value47 = false
+  if throwing
+    value48 = catch_value
+    obj_put locals "e" value48
+    return undefined
+  elif not (truthy (obj_get locals "@try_ft"))
+    value47 = true
+  if value47
+    return value46
+  set (lookup context scopeObject locals "job") "last" (lookup context scopeObject locals "r")
+  if truthy (get (lookup context scopeObject locals "job") "onLine")
+    call_method (lookup context scopeObject locals "job") "onLine" [(lookup context scopeObject locals "r")]
+  undefined
 
-pub def discover context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "searching")
-    return dataValue.undefined
-  _ = (dataValue.assign context scopeObject locals "searching" (dataValue.bool true))
-  _ = (dataValue.assign context scopeObject locals "found" (dataValue.arr []))
-  onResult3 = fn (inputs3:dataValue.Call) -> dataValue.Value
-    callbackScope3 = dataValue.childScope locals
-    dataValue.obj_put callbackScope3 "r" (dataValue.arg inputs3.args 0)
-    _ = (dataValue.set (dataValue.lookup context scopeObject callbackScope3 "pane") "searching" (dataValue.bool false))
-    if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject callbackScope3 "r") "error")
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject callbackScope3 "pane") "say" [(dataValue.get (dataValue.lookup context scopeObject callbackScope3 "r") "error"), (dataValue.bool true)])
-    dataValue.undefined
-  _ = (dataValue.invoke context scopeObject locals "call" [(dataValue.arr [(dataValue.str "discover"), (dataValue.str "10")]), (dataValue.fun "" onResult3), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = _q_fn_19 context scopeObject locals invocation.args))])
-  dataValue.undefined
-
-pub def added context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-  onResult4 = fn (inputs4:dataValue.Call) -> dataValue.Value
-    callbackScope4 = dataValue.childScope locals
-    dataValue.obj_put callbackScope4 "p" (dataValue.arg inputs4.args 0)
-    mut _q_t32 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "p") "uri") (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "d") "uri"))
-    if not (dataValue.truthy _q_t32)
-      mut _q_t34 = (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "d") "make")
-      if dataValue.truthy _q_t34
-        _q_t34 = (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "p") "make")
-      mut _q_t33 = _q_t34
-      if dataValue.truthy _q_t33
-        _q_t33 = (dataValue.seq (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "p") "make") "replace" [(dataValue.new_regexp "\\s*-\\s*IPP Everywhere.*" ""), (dataValue.str "")]) (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "d") "make"))
-      _q_t32 = _q_t33
-    mut _q_t31 = _q_t32
-    if not (dataValue.truthy _q_t31)
-      mut _q_t35 = (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "d") "info")
-      if dataValue.truthy _q_t35
-        _q_t35 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "p") "info") (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "d") "info"))
-      _q_t31 = _q_t35
-    _q_t31
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "printers") "some" [(dataValue.fun "" onResult4)])
-  dataValue.undefined
-
-pub def addFound context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "d") "driverless"))
-    _ = (dataValue.invoke context scopeObject locals "pickDriver" [(dataValue.lookup context scopeObject locals "d")])
-    return dataValue.undefined
-  mut _q_t37 = (dataValue.get (dataValue.lookup context scopeObject locals "d") "info")
-  if not (dataValue.truthy _q_t37)
-    _q_t37 = (dataValue.get (dataValue.lookup context scopeObject locals "d") "make")
-  mut _q_t36 = _q_t37
-  if not (dataValue.truthy _q_t36)
-    _q_t36 = (dataValue.str "")
-  mut _q_t38 = (dataValue.get (dataValue.lookup context scopeObject locals "d") "location")
-  if not (dataValue.truthy _q_t38)
-    _q_t38 = (dataValue.str "")
-  onResult5 = fn (inputs5:dataValue.Call) -> dataValue.Value
-    callbackScope5 = dataValue.childScope locals
-    dataValue.obj_put callbackScope5 "r" (dataValue.arg inputs5.args 0)
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject callbackScope5 "pane") "openPrinter" [(dataValue.get (dataValue.lookup context scopeObject callbackScope5 "r") "name")])
-    mut _q_t40 = (dataValue.get (dataValue.lookup context scopeObject callbackScope5 "d") "info")
-    if not (dataValue.truthy _q_t40)
-      _q_t40 = (dataValue.get (dataValue.lookup context scopeObject callbackScope5 "d") "make")
-    mut _q_t39 = _q_t40
-    if not (dataValue.truthy _q_t39)
-      _q_t39 = (dataValue.str "The printer")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject callbackScope5 "pane") "say" [(dataValue.add _q_t39 (dataValue.str " was added. Try Print Test Page.")), (dataValue.bool false)])
-    dataValue.undefined
-  _ = (dataValue.invoke context scopeObject locals "act" [(dataValue.arr [(dataValue.str "add"), (dataValue.get (dataValue.lookup context scopeObject locals "d") "uri"), (dataValue.str "everywhere"), _q_t36, _q_t38]), (dataValue.fun "" onResult5)])
-  dataValue.undefined
-
-pub def pane_pickDriverCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "r" (dataValue.arg arguments 0)
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "driversLoading" (dataValue.bool false))
-  if dataValue.truthy (dataValue.call_method (dataValue.lookup context scopeObject locals "Array") "isArray" [(dataValue.lookup context scopeObject locals "r")])
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "drivers" (dataValue.lookup context scopeObject locals "r"))
-  dataValue.undefined
-
-pub def probe context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "a" (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "addr") "text") "trim" [])
-  mut _q_t42 = (dataValue.lnot (dataValue.lookup context scopeObject locals "a"))
-  if not (dataValue.truthy _q_t42)
-    _q_t42 = (dataValue.lookup context scopeObject locals "probing")
-  if dataValue.truthy _q_t42
-    return dataValue.undefined
-  _ = (dataValue.assign context scopeObject locals "probing" (dataValue.bool true))
-  _ = (dataValue.assign context scopeObject locals "probed" dataValue.nullValue)
-  _ = (dataValue.invoke context scopeObject locals "say" [(dataValue.str ""), (dataValue.bool false)])
-  onResult6 = fn (inputs6:dataValue.Call) -> dataValue.Value
-    callbackScope6 = dataValue.childScope locals
-    dataValue.obj_put callbackScope6 "r" (dataValue.arg inputs6.args 0)
-    _ = (dataValue.set (dataValue.lookup context scopeObject callbackScope6 "pane") "probing" (dataValue.bool false))
-    if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject callbackScope6 "r") "error")
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject callbackScope6 "pane") "say" [(dataValue.get (dataValue.lookup context scopeObject callbackScope6 "r") "error"), (dataValue.bool true)])
-    else
-      _ = (dataValue.set (dataValue.lookup context scopeObject callbackScope6 "pane") "probed" (dataValue.lookup context scopeObject callbackScope6 "r"))
-    dataValue.undefined
-  _ = (dataValue.invoke context scopeObject locals "call" [(dataValue.arr [(dataValue.str "probe"), (dataValue.lookup context scopeObject locals "a")]), (dataValue.fun "" onResult6)])
-  dataValue.undefined
-
-pub def deviceKind context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-  mut _q_t43 = dataValue.undefined
-  if dataValue.truthy (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "d") "uri") "startsWith" [(dataValue.str "usb:")])
-    _q_t43 = (dataValue.str "USB")
-  else
-    mut _q_t44 = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "d") "uri") "startsWith" [(dataValue.str "socket:")])
-    if not (dataValue.truthy _q_t44)
-      _q_t44 = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "d") "uri") "startsWith" [(dataValue.str "lpd:")])
-    mut _q_t45 = dataValue.undefined
-    if dataValue.truthy _q_t44
-      _q_t45 = (dataValue.str "Network (needs a driver)")
-    else
-      _q_t45 = (dataValue.str "Network")
-    _q_t43 = _q_t45
-  return _q_t43
-  dataValue.undefined
-
-pub def handle_read_31Attempt context:i64 scopeObject:i64 locals:Arc[dataValue.Object] -> dataValue.Value
-  _ = (dataValue.assign context scopeObject locals "r" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.lookup context scopeObject locals "line")]))
-  dataValue.obj_put locals "@try_ft" (dataValue.bool true)
-  dataValue.undefined
-
-pub def SplitParser_read context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "line" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "r" dataValue.nullValue
-  dataValue.obj_put locals "@try_ft" (dataValue.bool false)
-  _q_t46 = handle_read_31Attempt context scopeObject locals
-  mut _q_t47 = false
-  if dataValue.throwing
-    _q_t48 = dataValue.catch_value
-    dataValue.obj_put locals "e" _q_t48
-    return dataValue.undefined
-  elif not (dataValue.truthy (dataValue.obj_get locals "@try_ft"))
-    _q_t47 = true
-  if _q_t47
-    return _q_t46
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "job") "last" (dataValue.lookup context scopeObject locals "r"))
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "job") "onLine")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "job") "onLine" [(dataValue.lookup context scopeObject locals "r")])
-  dataValue.undefined
-
-pub def job_exitedCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  mut _q_t49 = (dataValue.get (dataValue.lookup context scopeObject locals "job") "last")
-  if not (dataValue.truthy _q_t49)
-    _q_t50 = dataValue.new_obj
-    dataValue.obj_put _q_t50 "ok" (dataValue.bool false)
-    dataValue.obj_put _q_t50 "error" (dataValue.str "hearth-printers didn't answer (is CUPS installed?).")
-    _q_t49 = (dataValue.object _q_t50)
-  dataValue.obj_put locals "r" _q_t49
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "job") "cb")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "job") "cb" [(dataValue.lookup context scopeObject locals "r")])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "job") "destroy" [])
-  dataValue.undefined
+pub def job_exitedCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  mut value49 = (get (lookup context scopeObject locals "job") "last")
+  if not (truthy value49)
+    value50 = new_obj
+    obj_put value50 "ok" (bool false)
+    obj_put value50 "error" (str "hearth-printers didn't answer (is CUPS installed?).")
+    value49 = (object value50)
+  obj_put locals "r" value49
+  if truthy (get (lookup context scopeObject locals "job") "cb")
+    call_method (lookup context scopeObject locals "job") "cb" [(lookup context scopeObject locals "r")]
+  call_method (lookup context scopeObject locals "job") "destroy" []
+  undefined
 
 pub def buildjobComp_jobComp buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Process"
-    ui.id "job"
-    ui.property "cb" "var" (dataValue.undefined)
-    ui.property "onLine" "var" (dataValue.undefined)
-    ui.property "last" "var" (dataValue.undefined)
-    ui.value "last" (dataValue.nullValue)
+  Process
+    @id job
+    @property cb: var = (undefined)
+    @property onLine: var = (undefined)
+    @property last: var = (undefined)
+    ui.value "last" (nullValue)
     ui.reference "stdout" 1
     ui.on "exited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "callLater" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = job_exitedCallback context scopeObject locals invocation.args))])
-      dataValue.undefined
-    ui.Widget "SplitParser"
+      locals = rootScope
+      call_method (lookup context scopeObject locals "Qt") "callLater" [(fun "" (fn (invocation:Call) -> Value = job_exitedCallback context scopeObject locals invocation.args))]
+      undefined
+    SplitParser
       ui.on "read" SplitParser_read
 
 pub def buildColumn_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Column"
-    ui.id "pr"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      mut _q_t51 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "parent")
-        _q_t51 = (dataValue.get (ui.lookup s "parent") "width")
-      else
-        _q_t51 = (dataValue.num 0.0)
-      _q_t51
-    ui.Widget "SettingsDivider"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.gt (dataValue.get (ui.lookup s "pr") "index") (dataValue.num 0.0))
-    ui.Widget "MouseArea"
-      ui.id "prArea"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.live "implicitHeight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "row") "implicitHeight")
-      ui.flag "hoverEnabled" true
-      ui.live "cursorShape" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "PointingHandCursor")
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pane") "openPrinter" [(dataValue.get (dataValue.get (ui.lookup s "pr") "modelData") "name")]))
-      ui.Widget "Rectangle"
-        ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.live "margins" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 4.0)) "anchors"
-        ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "radius")
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          mut _q_t52 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "prArea") "containsMouse")
-            _q_t52 = (dataValue.get (ui.lookup s "Theme") "hover")
-          else
-            _q_t52 = (dataValue.str "transparent")
-          _q_t52
-        ui.Widget "Behavior"
+  Column
+    @id pr
+    @property modelData: var = (undefined)
+    @property index: int = (num 0.0)
+    width:
+      value51 = if truthy (ui.lookup s "parent") then (get (ui.lookup s "parent") "width") else (num 0.0)
+      value51
+    SettingsDivider
+      visible: gt (get (ui.lookup s "pr") "index") (num 0.0)
+    MouseArea
+      @id prArea
+      width: get (ui.lookup s "parent") "width"
+      implicitHeight: get (ui.lookup s "row") "implicitHeight"
+      hoverEnabled: true
+      cursorShape: get (ui.lookup s "Qt") "PointingHandCursor"
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "openPrinter" [(get (get (ui.lookup s "pr") "modelData") "name")]))
+      Rectangle
+        anchors.fill: ui.lookup s "parent"
+        anchors.margins: neg (num 4.0)
+        radius: get (ui.lookup s "Theme") "radius"
+        color:
+          value52 = if truthy (get (ui.lookup s "prArea") "containsMouse") then (get (ui.lookup s "Theme") "hover") else (str "transparent")
+          value52
+        Behavior
           ui.reference "animation" 5
-          ui.Widget "ColorAnimation"
-            ui.num "duration" 90.0
+          ColorAnimation
+            duration: 90.0
             ui.reference "target" 3
-            ui.text "property" "color"
-      ui.Widget "SettingsRow"
-        ui.id "row"
-        ui.explicit "width"
-        ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-        ui.live "label" fn (s:ui.Scope) -> ui.Value
-          mut _q_t53 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "pr") "modelData") "isDefault")
-            _q_t53 = (dataValue.str " · Default")
-          else
-            _q_t53 = (dataValue.str "")
-          (dataValue.add (dataValue.get (dataValue.get (ui.lookup s "pr") "modelData") "info") _q_t53)
-        ui.live "note" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (ui.lookup s "pane") "stateText" [(dataValue.get (ui.lookup s "pr") "modelData")])
+            property: "color"
+      SettingsRow
+        @id row
+        width: get (ui.lookup s "parent") "width"
+        label:
+          value53 = if truthy (get (get (ui.lookup s "pr") "modelData") "isDefault") then (str " · Default") else (str "")
+          (add (get (get (ui.lookup s "pr") "modelData") "info") value53)
+        note:
+          (call_method (ui.lookup s "pane") "stateText" [(get (ui.lookup s "pr") "modelData")])
         ui.bind "tip" fn (context:i64, scopeObject:i64) -> ui.Value
-          locals = dataValue.rootScope
-          mut _q_t54 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pr") "modelData") "location")
-            _q_t54 = (dataValue.add (dataValue.str "Location: ") (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pr") "modelData") "location"))
-          else
-            _q_t54 = (dataValue.str "")
-          (dataValue.call_method (dataValue.call_method (dataValue.arr [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pr") "modelData") "make"), _q_t54, (dataValue.add (dataValue.str "Queue name: ") (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pr") "modelData") "name"))]) "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.arg invocation.args 0)))]) "join" [(dataValue.str "\n")])
-        ui.Widget "RowLayout"
-          ui.num "spacing" 6.0
-          ui.Widget "Icon"
-            ui.num "implicitSize" 24.0
-            ui.live "name" fn (s:ui.Scope) -> ui.Value
-              (dataValue.call_method (ui.lookup s "pane") "iconFor" [(dataValue.get (ui.lookup s "pr") "modelData")])
-            ui.text "fallback" "printer"
-          ui.Widget "PushButton"
-            ui.live "visible" fn (s:ui.Scope) -> ui.Value
-              (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "pr") "modelData") "isDefault"))
-            ui.text "text" "Make Default"
-            ui.text "tooltip" "Apps pick this printer first when you print"
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "pane") "busy") (dataValue.str ""))
+          locals = rootScope
+          value54 = if truthy (get (get (lookup context scopeObject locals "pr") "modelData") "location") then (add (str "Location: ") (get (get (lookup context scopeObject locals "pr") "modelData") "location")) else (str "")
+          (call_method (call_method (arr [(get (get (lookup context scopeObject locals "pr") "modelData") "make"), value54, (add (str "Queue name: ") (get (get (lookup context scopeObject locals "pr") "modelData") "name"))]) "filter" [(fun "" (fn (invocation:Call) -> Value = (arg invocation.args 0)))]) "join" [(str "\n")])
+        RowLayout
+          spacing: 6.0
+          Icon
+            implicitSize: 24.0
+            name:
+              (call_method (ui.lookup s "pane") "iconFor" [(get (ui.lookup s "pr") "modelData")])
+            fallback: "printer"
+          PushButton
+            visible:
+              (lnot (get (get (ui.lookup s "pr") "modelData") "isDefault"))
+            text: "Make Default"
+            tooltip: "Apps pick this printer first when you print"
+            enabled: seq (get (ui.lookup s "pane") "busy") (str "")
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "act" [(dataValue.arr [(dataValue.str "default"), (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pr") "modelData") "name")]), dataValue.nullValue, (dataValue.add (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pr") "modelData") "info") (dataValue.str " is now the default printer."))])
-              dataValue.undefined
-          ui.Widget "PushButton"
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t55 = dataValue.undefined
-              if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "pr") "modelData") "state") (dataValue.str "paused"))
-                _q_t55 = (dataValue.str "Resume")
-              else
-                _q_t55 = (dataValue.str "Pause")
-              _q_t55
-            ui.live "tooltip" fn (s:ui.Scope) -> ui.Value
-              mut _q_t56 = dataValue.undefined
-              if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "pr") "modelData") "state") (dataValue.str "paused"))
-                _q_t56 = (dataValue.str "Start printing waiting jobs again")
-              else
-                _q_t56 = (dataValue.str "Hold new and waiting jobs until you resume (handy to clear a jam)")
-              _q_t56
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "pane") "busy") (dataValue.str ""))
+              locals = rootScope
+              call_method (lookup context scopeObject locals "pane") "act" [(arr [(str "default"), (get (get (lookup context scopeObject locals "pr") "modelData") "name")]), nullValue, (add (get (get (lookup context scopeObject locals "pr") "modelData") "info") (str " is now the default printer."))]
+              undefined
+          PushButton
+            text:
+              value55 = if truthy (seq (get (get (ui.lookup s "pr") "modelData") "state") (str "paused")) then (str "Resume") else (str "Pause")
+              value55
+            tooltip:
+              value56 = if truthy (seq (get (get (ui.lookup s "pr") "modelData") "state") (str "paused")) then (str "Start printing waiting jobs again") else (str "Hold new and waiting jobs until you resume (handy to clear a jam)")
+              value56
+            enabled: seq (get (ui.lookup s "pane") "busy") (str "")
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              mut _q_t57 = dataValue.undefined
-              if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pr") "modelData") "state") (dataValue.str "paused"))
-                _q_t57 = (dataValue.str "resume")
-              else
-                _q_t57 = (dataValue.str "pause")
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "act" [(dataValue.arr [_q_t57, (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pr") "modelData") "name")])])
-              dataValue.undefined
-          ui.Widget "PushButton"
-            ui.text "text" "Details…"
-            ui.text "tooltip" "Print queue, test page, paper size and other defaults, and removing it"
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pane") "openPrinter" [(dataValue.get (dataValue.get (ui.lookup s "pr") "modelData") "name")]))
+              locals = rootScope
+              value57 = if truthy (seq (get (get (lookup context scopeObject locals "pr") "modelData") "state") (str "paused")) then (str "resume") else (str "pause")
+              call_method (lookup context scopeObject locals "pane") "act" [(arr [value57, (get (get (lookup context scopeObject locals "pr") "modelData") "name")])]
+              undefined
+          PushButton
+            text: "Details…"
+            tooltip: "Print queue, test page, paper size and other defaults, and removing it"
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "openPrinter" [(get (get (ui.lookup s "pr") "modelData") "name")]))
 
 pub def buildColumn_delegate2 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view3
 
 def view3 -> ui.Entry
-  ui.Widget "Column"
-    ui.id "jb"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      mut _q_t58 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "parent")
-        _q_t58 = (dataValue.get (ui.lookup s "parent") "width")
-      else
-        _q_t58 = (dataValue.num 0.0)
-      _q_t58
-    ui.Widget "SettingsDivider"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.gt (dataValue.get (ui.lookup s "jb") "index") (dataValue.num 0.0))
-    ui.Widget "SettingsRow"
-      ui.live "label" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "jb") "modelData") "file")
-      ui.live "note" fn (s:ui.Scope) -> ui.Value
-        mut _q_t59 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "jb") "modelData") "active")
-          _q_t59 = (dataValue.str "Printing")
-        else
-          _q_t59 = (dataValue.str "Waiting")
-        mut _q_t60 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "jb") "modelData") "owner")
-          _q_t60 = (dataValue.add (dataValue.str " · from ") (dataValue.get (dataValue.get (ui.lookup s "jb") "modelData") "owner"))
-        else
-          _q_t60 = (dataValue.str "")
-        (dataValue.add (dataValue.add (dataValue.add _q_t59 (dataValue.str " · ")) (dataValue.get (dataValue.get (ui.lookup s "jb") "modelData") "size")) _q_t60)
-      ui.Widget "PushButton"
-        ui.text "text" "Cancel"
-        ui.text "tooltip" "Stop this job and take it out of the queue"
+  Column
+    @id jb
+    @property modelData: var = (undefined)
+    @property index: int = (num 0.0)
+    width:
+      value58 = if truthy (ui.lookup s "parent") then (get (ui.lookup s "parent") "width") else (num 0.0)
+      value58
+    SettingsDivider
+      visible: gt (get (ui.lookup s "jb") "index") (num 0.0)
+    SettingsRow
+      label: get (get (ui.lookup s "jb") "modelData") "file"
+      note:
+        value59 = if truthy (get (get (ui.lookup s "jb") "modelData") "active") then (str "Printing") else (str "Waiting")
+        value60 = if truthy (get (get (ui.lookup s "jb") "modelData") "owner") then (add (str " · from ") (get (get (ui.lookup s "jb") "modelData") "owner")) else (str "")
+        (add (add (add value59 (str " · ")) (get (get (ui.lookup s "jb") "modelData") "size")) value60)
+      PushButton
+        text: "Cancel"
+        tooltip: "Stop this job and take it out of the queue"
         ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "act" [(dataValue.arr [(dataValue.str "cancel"), (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "pane") "current") (dataValue.str "-")) (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "jb") "modelData") "id"))])])
-          dataValue.undefined
+          locals = rootScope
+          call_method (lookup context scopeObject locals "pane") "act" [(arr [(str "cancel"), (add (add (get (lookup context scopeObject locals "pane") "current") (str "-")) (get (get (lookup context scopeObject locals "jb") "modelData") "id"))])]
+          undefined
 
 pub def buildColumn_delegate3 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view4
 
 def view4 -> ui.Entry
-  ui.Widget "Column"
-    ui.id "inf"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      mut _q_t61 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "parent")
-        _q_t61 = (dataValue.get (ui.lookup s "parent") "width")
-      else
-        _q_t61 = (dataValue.num 0.0)
-      _q_t61
-    ui.Widget "SettingsDivider"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.gt (dataValue.get (ui.lookup s "inf") "index") (dataValue.num 0.0))
-    ui.Widget "SettingsRow"
-      ui.live "label" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "inf") "modelData") "k")
-      ui.live "tip" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "inf") "modelData") "t")
-      ui.Widget "Label"
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "inf") "modelData") "v")
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgDim")
-        ui.explicit "width"
-        ui.live "width" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (ui.lookup s "Math") "min" [(ui.lookup s "implicitWidth"), (dataValue.num 420.0)])
-        ui.live "horizontalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignRight")
+  Column
+    @id inf
+    @property modelData: var = (undefined)
+    @property index: int = (num 0.0)
+    width:
+      value61 = if truthy (ui.lookup s "parent") then (get (ui.lookup s "parent") "width") else (num 0.0)
+      value61
+    SettingsDivider
+      visible: gt (get (ui.lookup s "inf") "index") (num 0.0)
+    SettingsRow
+      label: get (get (ui.lookup s "inf") "modelData") "k"
+      tip: get (get (ui.lookup s "inf") "modelData") "t"
+      Label
+        text: get (get (ui.lookup s "inf") "modelData") "v"
+        color: get (ui.lookup s "Theme") "fgDim"
+        width:
+          (call_method (ui.lookup s "Math") "min" [(ui.lookup s "implicitWidth"), (num 420.0)])
+        horizontalAlignment: get (ui.lookup s "Text") "AlignRight"
 
 pub def buildColumn_delegate4 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view5
 
 def view5 -> ui.Entry
-  ui.Widget "Column"
-    ui.id "fd"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.readonly "isAdded" "bool" (dataValue.bool false)
-    ui.live "isAdded" (fn (s:ui.Scope) -> ui.Value = dataValue.call_method (ui.lookup s "pane") "added" [(ui.lookup s "modelData")])
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      mut _q_t62 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "parent")
-        _q_t62 = (dataValue.get (ui.lookup s "parent") "width")
-      else
-        _q_t62 = (dataValue.num 0.0)
-      _q_t62
-    ui.Widget "SettingsDivider"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.gt (dataValue.get (ui.lookup s "fd") "index") (dataValue.num 0.0))
-    ui.Widget "SettingsRow"
-      ui.live "label" fn (s:ui.Scope) -> ui.Value
-        mut _q_t64 = (dataValue.get (dataValue.get (ui.lookup s "fd") "modelData") "info")
-        if not (dataValue.truthy _q_t64)
-          _q_t64 = (dataValue.get (dataValue.get (ui.lookup s "fd") "modelData") "make")
-        mut _q_t63 = _q_t64
-        if not (dataValue.truthy _q_t63)
-          _q_t63 = (dataValue.get (dataValue.get (ui.lookup s "fd") "modelData") "uri")
-        _q_t63
+  Column
+    @id fd
+    @property modelData: var = (undefined)
+    @property index: int = (num 0.0)
+    @readonly isAdded: bool = (bool false)
+    isAdded: call_method (ui.lookup s "pane") "added" [(ui.lookup s "modelData")]
+    width:
+      value62 = if truthy (ui.lookup s "parent") then (get (ui.lookup s "parent") "width") else (num 0.0)
+      value62
+    SettingsDivider
+      visible: gt (get (ui.lookup s "fd") "index") (num 0.0)
+    SettingsRow
+      label:
+        mut value64 = (get (get (ui.lookup s "fd") "modelData") "info")
+        if not (truthy value64)
+          value64 = (get (get (ui.lookup s "fd") "modelData") "make")
+        mut value63 = value64
+        if not (truthy value63)
+          value63 = (get (get (ui.lookup s "fd") "modelData") "uri")
+        value63
       ui.bind "note" fn (context:i64, scopeObject:i64) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t65 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "fd") "modelData") "driverless")
-          _q_t65 = (dataValue.str "no driver needed")
-        else
-          _q_t65 = (dataValue.str "")
-        mut _q_t66 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "fd") "isAdded")
-          _q_t66 = (dataValue.str "already added")
-        else
-          _q_t66 = (dataValue.str "")
-        (dataValue.call_method (dataValue.call_method (dataValue.arr [(dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "deviceKind" [(dataValue.get (dataValue.lookup context scopeObject locals "fd") "modelData")]), _q_t65, (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "fd") "modelData") "location"), _q_t66]) "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.arg invocation.args 0)))]) "join" [(dataValue.str " · ")])
-      ui.live "tip" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.add (dataValue.get (dataValue.get (ui.lookup s "fd") "modelData") "make") (dataValue.str "\n")) (dataValue.get (dataValue.get (ui.lookup s "fd") "modelData") "uri"))
-      ui.Widget "RowLayout"
-        ui.num "spacing" 6.0
-        ui.Widget "Icon"
-          ui.num "implicitSize" 22.0
-          ui.live "name" fn (s:ui.Scope) -> ui.Value
-            mut _q_t67 = dataValue.undefined
-            if dataValue.truthy (dataValue.call_method (dataValue.get (dataValue.get (ui.lookup s "fd") "modelData") "uri") "startsWith" [(dataValue.str "usb:")])
-              _q_t67 = (dataValue.str "drive-removable-media-usb")
-            else
-              _q_t67 = (dataValue.str "printer")
-            _q_t67
-          ui.text "fallback" "printer"
-        ui.Widget "PushButton"
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t68 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "fd") "modelData") "driverless")
-              _q_t68 = (dataValue.str "Add")
-            else
-              _q_t68 = (dataValue.str "Add…")
-            _q_t68
-          ui.live "primary" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "fd") "isAdded"))
-          ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "pane") "busy") (dataValue.str ""))
-          ui.live "tooltip" fn (s:ui.Scope) -> ui.Value
-            mut _q_t69 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "fd") "modelData") "driverless")
-              _q_t69 = (dataValue.str "Add it now, no driver needed")
-            else
-              _q_t69 = (dataValue.str "Pick a driver for it, then add it")
-            _q_t69
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pane") "addFound" [(dataValue.get (ui.lookup s "fd") "modelData")]))
-        ui.Widget "PushButton"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "fd") "modelData") "driverless")
-          ui.text "text" "Driver…"
-          ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "pane") "busy") (dataValue.str ""))
-          ui.text "tooltip" "Use a specific driver instead (only if printing without one doesn't work right)"
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pane") "pickDriver" [(dataValue.get (ui.lookup s "fd") "modelData")]))
+        locals = rootScope
+        value65 = if truthy (get (get (lookup context scopeObject locals "fd") "modelData") "driverless") then (str "no driver needed") else (str "")
+        value66 = if truthy (get (lookup context scopeObject locals "fd") "isAdded") then (str "already added") else (str "")
+        (call_method (call_method (arr [(call_method (lookup context scopeObject locals "pane") "deviceKind" [(get (lookup context scopeObject locals "fd") "modelData")]), value65, (get (get (lookup context scopeObject locals "fd") "modelData") "location"), value66]) "filter" [(fun "" (fn (invocation:Call) -> Value = (arg invocation.args 0)))]) "join" [(str " · ")])
+      tip:
+        (add (add (get (get (ui.lookup s "fd") "modelData") "make") (str "\n")) (get (get (ui.lookup s "fd") "modelData") "uri"))
+      RowLayout
+        spacing: 6.0
+        Icon
+          implicitSize: 22.0
+          name:
+            value67 = if truthy (call_method (get (get (ui.lookup s "fd") "modelData") "uri") "startsWith" [(str "usb:")]) then (str "drive-removable-media-usb") else (str "printer")
+            value67
+          fallback: "printer"
+        PushButton
+          text:
+            value68 = if truthy (get (get (ui.lookup s "fd") "modelData") "driverless") then (str "Add") else (str "Add…")
+            value68
+          primary: lnot (get (ui.lookup s "fd") "isAdded")
+          enabled: seq (get (ui.lookup s "pane") "busy") (str "")
+          tooltip:
+            value69 = if truthy (get (get (ui.lookup s "fd") "modelData") "driverless") then (str "Add it now, no driver needed") else (str "Pick a driver for it, then add it")
+            value69
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "addFound" [(get (ui.lookup s "fd") "modelData")]))
+        PushButton
+          visible: get (get (ui.lookup s "fd") "modelData") "driverless"
+          text: "Driver…"
+          enabled: seq (get (ui.lookup s "pane") "busy") (str "")
+          tooltip: "Use a specific driver instead (only if printing without one doesn't work right)"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "pickDriver" [(get (ui.lookup s "fd") "modelData")]))
 
-pub def pane_optDuplexCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "o" (dataValue.arg arguments 0)
-  mut _q_t73 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "o") "key") (dataValue.str "Duplex"))
-  if dataValue.truthy _q_t73
-    _q_t73 = (dataValue.gt (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "o") "choices") "length") (dataValue.num 1.0))
-  _q_t73
+pub def pane_optDuplexCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "o" (arg arguments 0)
+  mut value73 = (seq (get (lookup context scopeObject locals "o") "key") (str "Duplex"))
+  if truthy value73
+    value73 = (gt (get (get (lookup context scopeObject locals "o") "choices") "length") (num 1.0))
+  value73
 
-pub def pane_optColorCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "o" (dataValue.arg arguments 0)
-  mut _q_t75 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "o") "key") (dataValue.str "ColorModel"))
-  if dataValue.truthy _q_t75
-    _q_t75 = (dataValue.gt (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "o") "choices") "length") (dataValue.num 1.0))
-  _q_t75
+pub def pane_optColorCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "o" (arg arguments 0)
+  mut value75 = (seq (get (lookup context scopeObject locals "o") "key") (str "ColorModel"))
+  if truthy value75
+    value75 = (gt (get (get (lookup context scopeObject locals "o") "choices") "length") (num 1.0))
+  value75
 
-pub def handle_streamFinished_108Attempt context:i64 scopeObject:i64 locals:Arc[dataValue.Object] -> dataValue.Value
-  _ = (dataValue.assign context scopeObject locals "r" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.lookup context scopeObject locals "text")]))
-  dataValue.obj_put locals "@try_ft" (dataValue.bool true)
-  dataValue.undefined
+pub def handle_streamFinished_108Attempt context:i64 scopeObject:i64 locals:Arc[Object] -> Value
+  assign context scopeObject locals "r" (call_method (lookup context scopeObject locals "JSON") "parse" [(lookup context scopeObject locals "text")])
+  obj_put locals "@try_ft" (bool true)
+  undefined
 
-pub def StdioCollector_streamFinished context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "r" dataValue.nullValue
-  dataValue.obj_put locals "@try_ft" (dataValue.bool false)
-  _q_t77 = handle_streamFinished_108Attempt context scopeObject locals
-  mut _q_t78 = false
-  if dataValue.throwing
-    _q_t79 = dataValue.catch_value
-    dataValue.obj_put locals "e" _q_t79
-  elif not (dataValue.truthy (dataValue.obj_get locals "@try_ft"))
-    _q_t78 = true
-  if _q_t78
-    return _q_t77
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "loaded" (dataValue.bool true))
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "r"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "listError" (dataValue.str "Couldn't ask CUPS for the printers."))
-    return dataValue.undefined
-  mut _q_t80 = (dataValue.get (dataValue.lookup context scopeObject locals "r") "error")
-  if not (dataValue.truthy _q_t80)
-    _q_t80 = (dataValue.str "")
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "listError" _q_t80)
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "printers" (dataValue.get (dataValue.lookup context scopeObject locals "r") "printers"))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "defaultName" (dataValue.get_idx (dataValue.lookup context scopeObject locals "r") (dataValue.str "default")))
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "pane") "again")
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "again" (dataValue.bool false))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "callLater" [(dataValue.get (dataValue.lookup context scopeObject locals "pane") "refresh")])
-  dataValue.undefined
+pub def StdioCollector_streamFinished context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "r" nullValue
+  obj_put locals "@try_ft" (bool false)
+  value77 = handle_streamFinished_108Attempt context scopeObject locals
+  mut value78 = false
+  if throwing
+    value79 = catch_value
+    obj_put locals "e" value79
+  elif not (truthy (obj_get locals "@try_ft"))
+    value78 = true
+  if value78
+    return value77
+  set (lookup context scopeObject locals "pane") "loaded" (bool true)
+  if truthy (lnot (lookup context scopeObject locals "r"))
+    set (lookup context scopeObject locals "pane") "listError" (str "Couldn't ask CUPS for the printers.")
+    return undefined
+  value80 = orDefault (get (lookup context scopeObject locals "r") "error") (str "")
+  set (lookup context scopeObject locals "pane") "listError" value80
+  set (lookup context scopeObject locals "pane") "printers" (get (lookup context scopeObject locals "r") "printers")
+  set (lookup context scopeObject locals "pane") "defaultName" (get_idx (lookup context scopeObject locals "r") (str "default"))
+  if truthy (get (lookup context scopeObject locals "pane") "again")
+    set (lookup context scopeObject locals "pane") "again" (bool false)
+    call_method (lookup context scopeObject locals "Qt") "callLater" [(get (lookup context scopeObject locals "pane") "refresh")]
+  undefined
 
-pub def Dropdown_optionsCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "p" (dataValue.arg arguments 0)
-  _q_t89 = dataValue.new_obj
-  dataValue.obj_put _q_t89 "value" (dataValue.get (dataValue.lookup context scopeObject locals "p") "name")
-  dataValue.obj_put _q_t89 "label" (dataValue.get (dataValue.lookup context scopeObject locals "p") "info")
-  (dataValue.object _q_t89)
+pub def Dropdown_optionsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "p" (arg arguments 0)
+  value89 = new_obj
+  obj_put value89 "value" (get (lookup context scopeObject locals "p") "name")
+  obj_put value89 "label" (get (lookup context scopeObject locals "p") "info")
+  (object value89)
 
-pub def Label_font_pointSize context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "fontSize") (dataValue.num 3.0))
+pub def Label_font_pointSize context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (add (get (lookup context scopeObject locals "Theme") "fontSize") (num 3.0))
 
-pub def PushButton_clicked context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "pane") "confirmRemove") (dataValue.get (dataValue.lookup context scopeObject locals "pane") "current"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "confirmRemove" (dataValue.get (dataValue.lookup context scopeObject locals "pane") "current"))
-    return dataValue.undefined
-  dataValue.obj_put locals "label" (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "cur") "info")
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "confirmRemove" (dataValue.str ""))
-  onResult7 = fn (inputs7:dataValue.Call) -> dataValue.Value
-    callbackScope7 = dataValue.childScope locals
-    _ = (dataValue.set (dataValue.lookup context scopeObject callbackScope7 "pane") "page" (dataValue.str "list"))
-    dataValue.undefined
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "act" [(dataValue.arr [(dataValue.str "remove"), (dataValue.get (dataValue.lookup context scopeObject locals "pane") "current")]), (dataValue.fun "" onResult7), (dataValue.add (dataValue.lookup context scopeObject locals "label") (dataValue.str " was removed."))])
-  dataValue.undefined
+pub def PushButton_clicked context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (sne (get (lookup context scopeObject locals "pane") "confirmRemove") (get (lookup context scopeObject locals "pane") "current"))
+    set (lookup context scopeObject locals "pane") "confirmRemove" (get (lookup context scopeObject locals "pane") "current")
+    return undefined
+  obj_put locals "label" (get (get (lookup context scopeObject locals "pane") "cur") "info")
+  set (lookup context scopeObject locals "pane") "confirmRemove" (str "")
+  onResult7 = fn (inputs7:Call) -> Value
+    callbackScope7 = childScope locals
+    set (lookup context scopeObject callbackScope7 "pane") "page" (str "list")
+    undefined
+  call_method (lookup context scopeObject locals "pane") "act" [(arr [(str "remove"), (get (lookup context scopeObject locals "pane") "current")]), (fun "" onResult7), (add (lookup context scopeObject locals "label") (str " was removed."))]
+  undefined
 
-pub def Dropdown_optionsCallback2 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "c" (dataValue.arg arguments 0)
-  _q_t116 = dataValue.new_obj
-  dataValue.obj_put _q_t116 "value" (dataValue.lookup context scopeObject locals "c")
-  dataValue.obj_put _q_t116 "label" (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "paperLabel" [(dataValue.lookup context scopeObject locals "c")])
-  (dataValue.object _q_t116)
+pub def Dropdown_optionsCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "c" (arg arguments 0)
+  value116 = new_obj
+  obj_put value116 "value" (lookup context scopeObject locals "c")
+  obj_put value116 "label" (call_method (lookup context scopeObject locals "pane") "paperLabel" [(lookup context scopeObject locals "c")])
+  (object value116)
 
-pub def Segmented_optionsCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "c" (dataValue.arg arguments 0)
-  _q_t120 = dataValue.new_obj
-  dataValue.obj_put _q_t120 "value" (dataValue.lookup context scopeObject locals "c")
-  mut _q_t121 = dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "c") (dataValue.str "None"))
-    _q_t121 = (dataValue.str "Off")
+pub def Segmented_optionsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "c" (arg arguments 0)
+  value120 = new_obj
+  obj_put value120 "value" (lookup context scopeObject locals "c")
+  mut value121 = undefined
+  if truthy (seq (lookup context scopeObject locals "c") (str "None"))
+    value121 = (str "Off")
   else
-    mut _q_t122 = dataValue.undefined
-    if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "c") (dataValue.str "DuplexNoTumble"))
-      _q_t122 = (dataValue.str "Long edge")
+    mut value122 = undefined
+    if truthy (seq (lookup context scopeObject locals "c") (str "DuplexNoTumble"))
+      value122 = (str "Long edge")
     else
-      mut _q_t123 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "c") (dataValue.str "DuplexTumble"))
-        _q_t123 = (dataValue.str "Short edge")
-      else
-        _q_t123 = (dataValue.lookup context scopeObject locals "c")
-      _q_t122 = _q_t123
-    _q_t121 = _q_t122
-  dataValue.obj_put _q_t120 "label" _q_t121
-  (dataValue.object _q_t120)
+      value123 = if truthy (seq (lookup context scopeObject locals "c") (str "DuplexTumble")) then (str "Short edge") else (lookup context scopeObject locals "c")
+      value122 = value123
+    value121 = value122
+  obj_put value120 "label" value121
+  (object value120)
 
-pub def Dropdown_optionsCallback3 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "c" (dataValue.arg arguments 0)
-  _q_t128 = dataValue.new_obj
-  dataValue.obj_put _q_t128 "value" (dataValue.lookup context scopeObject locals "c")
-  mut _q_t129 = dataValue.undefined
-  if dataValue.truthy (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "isGray" [(dataValue.lookup context scopeObject locals "c")])
-    mut _q_t130 = dataValue.undefined
-    if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "c") (dataValue.str "Gray"))
-      _q_t130 = (dataValue.str "Black & white")
-    else
-      _q_t130 = (dataValue.add (dataValue.add (dataValue.str "Black & white (") (dataValue.lookup context scopeObject locals "c")) (dataValue.str ")"))
-    _q_t129 = _q_t130
+pub def Dropdown_optionsCallback3 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "c" (arg arguments 0)
+  value128 = new_obj
+  obj_put value128 "value" (lookup context scopeObject locals "c")
+  mut value129 = undefined
+  if truthy (call_method (lookup context scopeObject locals "pane") "isGray" [(lookup context scopeObject locals "c")])
+    value130 = if truthy (seq (lookup context scopeObject locals "c") (str "Gray")) then (str "Black & white") else (add (add (str "Black & white (") (lookup context scopeObject locals "c")) (str ")"))
+    value129 = value130
   else
-    mut _q_t132 = (dataValue.seq (dataValue.lookup context scopeObject locals "c") (dataValue.str "RGB"))
-    if not (dataValue.truthy _q_t132)
-      _q_t132 = (dataValue.seq (dataValue.lookup context scopeObject locals "c") (dataValue.str "Color"))
-    mut _q_t131 = _q_t132
-    if not (dataValue.truthy _q_t131)
-      _q_t131 = (dataValue.seq (dataValue.lookup context scopeObject locals "c") (dataValue.str "CMYK"))
-    mut _q_t133 = dataValue.undefined
-    if dataValue.truthy _q_t131
-      _q_t133 = (dataValue.str "Colour")
-    else
-      _q_t133 = (dataValue.add (dataValue.add (dataValue.str "Colour (") (dataValue.lookup context scopeObject locals "c")) (dataValue.str ")"))
-    _q_t129 = _q_t133
-  dataValue.obj_put _q_t128 "label" _q_t129
-  (dataValue.object _q_t128)
+    mut value132 = (seq (lookup context scopeObject locals "c") (str "RGB"))
+    if not (truthy value132)
+      value132 = (seq (lookup context scopeObject locals "c") (str "Color"))
+    mut value131 = value132
+    if not (truthy value131)
+      value131 = (seq (lookup context scopeObject locals "c") (str "CMYK"))
+    value133 = if truthy value131 then (str "Colour") else (add (add (str "Colour (") (lookup context scopeObject locals "c")) (str ")"))
+    value129 = value133
+  obj_put value128 "label" value129
+  (object value128)
 
-pub def Repeater_value_model context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t135 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "pane") "cur")
-    _q_t136 = dataValue.new_obj
-    dataValue.obj_put _q_t136 "k" (dataValue.str "Model")
-    mut _q_t137 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "cur") "make")
-    if not (dataValue.truthy _q_t137)
-      _q_t137 = (dataValue.str "Unknown")
-    dataValue.obj_put _q_t136 "v" _q_t137
-    dataValue.obj_put _q_t136 "t" (dataValue.str "The printer's make and model as its driver names it")
-    _q_t138 = dataValue.new_obj
-    dataValue.obj_put _q_t138 "k" (dataValue.str "Driver")
-    mut _q_t139 = dataValue.undefined
-    if dataValue.truthy (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "cur") "driverless")
-      _q_t139 = (dataValue.str "Driverless (IPP Everywhere / AirPrint)")
-    else
-      _q_t139 = (dataValue.str "A printer driver")
-    dataValue.obj_put _q_t138 "v" _q_t139
-    dataValue.obj_put _q_t138 "t" (dataValue.str "Driverless printers describe themselves to the computer, so no driver package is needed")
-    _q_t140 = dataValue.new_obj
-    dataValue.obj_put _q_t140 "k" (dataValue.str "Location")
-    mut _q_t141 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "cur") "location")
-    if not (dataValue.truthy _q_t141)
-      _q_t141 = (dataValue.str "Not set")
-    dataValue.obj_put _q_t140 "v" _q_t141
-    dataValue.obj_put _q_t140 "t" (dataValue.str "A note on where the printer is")
-    _q_t142 = dataValue.new_obj
-    dataValue.obj_put _q_t142 "k" (dataValue.str "Address")
-    dataValue.obj_put _q_t142 "v" (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "cur") "uri")
-    dataValue.obj_put _q_t142 "t" (dataValue.str "How CUPS reaches the printer (its device URI)")
-    _q_t143 = dataValue.new_obj
-    dataValue.obj_put _q_t143 "k" (dataValue.str "Queue name")
-    dataValue.obj_put _q_t143 "v" (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "cur") "name")
-    dataValue.obj_put _q_t143 "t" (dataValue.str "Its name in CUPS, used by lp and lpr on the command line")
-    _q_t144 = dataValue.new_obj
-    dataValue.obj_put _q_t144 "k" (dataValue.str "Shared")
-    mut _q_t145 = dataValue.undefined
-    if dataValue.truthy (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "cur") "shared")
-      _q_t145 = (dataValue.str "Yes, if printer sharing is on in CUPS")
-    else
-      _q_t145 = (dataValue.str "No")
-    dataValue.obj_put _q_t144 "v" _q_t145
-    dataValue.obj_put _q_t144 "t" (dataValue.str "Whether other computers on the network may print to it through this one")
-    _q_t135 = (dataValue.arr [(dataValue.object _q_t136), (dataValue.object _q_t138), (dataValue.object _q_t140), (dataValue.object _q_t142), (dataValue.object _q_t143), (dataValue.object _q_t144)])
+pub def Repeater_value_model context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  mut value135 = undefined
+  if truthy (get (lookup context scopeObject locals "pane") "cur")
+    value136 = new_obj
+    obj_put value136 "k" (str "Model")
+    value137 = orDefault (get (get (lookup context scopeObject locals "pane") "cur") "make") (str "Unknown")
+    obj_put value136 "v" value137
+    obj_put value136 "t" (str "The printer's make and model as its driver names it")
+    value138 = new_obj
+    obj_put value138 "k" (str "Driver")
+    value139 = if truthy (get (get (lookup context scopeObject locals "pane") "cur") "driverless") then (str "Driverless (IPP Everywhere / AirPrint)") else (str "A printer driver")
+    obj_put value138 "v" value139
+    obj_put value138 "t" (str "Driverless printers describe themselves to the computer, so no driver package is needed")
+    value140 = new_obj
+    obj_put value140 "k" (str "Location")
+    value141 = orDefault (get (get (lookup context scopeObject locals "pane") "cur") "location") (str "Not set")
+    obj_put value140 "v" value141
+    obj_put value140 "t" (str "A note on where the printer is")
+    value142 = new_obj
+    obj_put value142 "k" (str "Address")
+    obj_put value142 "v" (get (get (lookup context scopeObject locals "pane") "cur") "uri")
+    obj_put value142 "t" (str "How CUPS reaches the printer (its device URI)")
+    value143 = new_obj
+    obj_put value143 "k" (str "Queue name")
+    obj_put value143 "v" (get (get (lookup context scopeObject locals "pane") "cur") "name")
+    obj_put value143 "t" (str "Its name in CUPS, used by lp and lpr on the command line")
+    value144 = new_obj
+    obj_put value144 "k" (str "Shared")
+    value145 = if truthy (get (get (lookup context scopeObject locals "pane") "cur") "shared") then (str "Yes, if printer sharing is on in CUPS") else (str "No")
+    obj_put value144 "v" value145
+    obj_put value144 "t" (str "Whether other computers on the network may print to it through this one")
+    value135 = (arr [(object value136), (object value138), (object value140), (object value142), (object value143), (object value144)])
   else
-    _q_t135 = (dataValue.arr [])
-  _q_t135
+    value135 = (arr [])
+  value135
 
-pub def Dropdown_optionsCallback4 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-  _q_t166 = dataValue.new_obj
-  dataValue.obj_put _q_t166 "value" (dataValue.get (dataValue.lookup context scopeObject locals "d") "model")
-  dataValue.obj_put _q_t166 "label" (dataValue.get (dataValue.lookup context scopeObject locals "d") "name")
-  (dataValue.object _q_t166)
+pub def Dropdown_optionsCallback4 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "d" (arg arguments 0)
+  value166 = new_obj
+  obj_put value166 "value" (get (lookup context scopeObject locals "d") "model")
+  obj_put value166 "label" (get (lookup context scopeObject locals "d") "name")
+  (object value166)
 
-pub def PushButton_clicked2 context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "d" (dataValue.get (dataValue.lookup context scopeObject locals "pane") "needDriver")
-  onResult8 = fn (inputs8:dataValue.Call) -> dataValue.Value
-    callbackScope8 = dataValue.childScope locals
-    dataValue.obj_put callbackScope8 "x" (dataValue.arg inputs8.args 0)
-    (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject callbackScope8 "x") "model") (dataValue.get (dataValue.lookup context scopeObject callbackScope8 "pane") "driver"))
-  dataValue.obj_put locals "drv" (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "pane") "drivers") "find" [(dataValue.fun "" onResult8)])
-  mut _q_t171 = (dataValue.get (dataValue.lookup context scopeObject locals "d") "info")
-  if not (dataValue.truthy _q_t171)
-    _q_t171 = (dataValue.get (dataValue.lookup context scopeObject locals "d") "make")
-  mut _q_t170 = _q_t171
-  if not (dataValue.truthy _q_t170)
-    mut _q_t172 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "drv")
-      _q_t172 = (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "drv") "name") "replace" [(dataValue.new_regexp "\\s+-\\s+.*\$" ""), (dataValue.str "")]) "replace" [(dataValue.new_regexp ",.*\$" ""), (dataValue.str "")])
-    else
-      _q_t172 = (dataValue.str "")
-    _q_t170 = _q_t172
-  dataValue.obj_put locals "label" _q_t170
-  mut _q_t173 = (dataValue.get (dataValue.lookup context scopeObject locals "d") "location")
-  if not (dataValue.truthy _q_t173)
-    _q_t173 = (dataValue.str "")
-  onResult9 = fn (inputs9:dataValue.Call) -> dataValue.Value
-    callbackScope9 = dataValue.childScope locals
-    dataValue.obj_put callbackScope9 "r" (dataValue.arg inputs9.args 0)
-    _ = (dataValue.set (dataValue.lookup context scopeObject callbackScope9 "pane") "needDriver" dataValue.nullValue)
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject callbackScope9 "pane") "openPrinter" [(dataValue.get (dataValue.lookup context scopeObject callbackScope9 "r") "name")])
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject callbackScope9 "pane") "say" [(dataValue.str "Added. Try Print Test Page."), (dataValue.bool false)])
-    dataValue.undefined
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "act" [(dataValue.arr [(dataValue.str "add"), (dataValue.get (dataValue.lookup context scopeObject locals "d") "uri"), (dataValue.get (dataValue.lookup context scopeObject locals "pane") "driver"), (dataValue.lookup context scopeObject locals "label"), _q_t173]), (dataValue.fun "" onResult9)])
-  dataValue.undefined
+pub def PushButton_clicked2 context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "d" (get (lookup context scopeObject locals "pane") "needDriver")
+  onResult8 = fn (inputs8:Call) -> Value
+    callbackScope8 = childScope locals
+    obj_put callbackScope8 "x" (arg inputs8.args 0)
+    (seq (get (lookup context scopeObject callbackScope8 "x") "model") (get (lookup context scopeObject callbackScope8 "pane") "driver"))
+  obj_put locals "drv" (call_method (get (lookup context scopeObject locals "pane") "drivers") "find" [(fun "" onResult8)])
+  mut value171 = (get (lookup context scopeObject locals "d") "info")
+  if not (truthy value171)
+    value171 = (get (lookup context scopeObject locals "d") "make")
+  mut value170 = value171
+  if not (truthy value170)
+    value172 = if truthy (lookup context scopeObject locals "drv") then (call_method (call_method (get (lookup context scopeObject locals "drv") "name") "replace" [(new_regexp "\\s+-\\s+.*\$" ""), (str "")]) "replace" [(new_regexp ",.*\$" ""), (str "")]) else (str "")
+    value170 = value172
+  obj_put locals "label" value170
+  value173 = orDefault (get (lookup context scopeObject locals "d") "location") (str "")
+  onResult9 = fn (inputs9:Call) -> Value
+    callbackScope9 = childScope locals
+    obj_put callbackScope9 "r" (arg inputs9.args 0)
+    set (lookup context scopeObject callbackScope9 "pane") "needDriver" nullValue
+    call_method (lookup context scopeObject callbackScope9 "pane") "openPrinter" [(get (lookup context scopeObject callbackScope9 "r") "name")]
+    call_method (lookup context scopeObject callbackScope9 "pane") "say" [(str "Added. Try Print Test Page."), (bool false)]
+    undefined
+  call_method (lookup context scopeObject locals "pane") "act" [(arr [(str "add"), (get (lookup context scopeObject locals "d") "uri"), (get (lookup context scopeObject locals "pane") "driver"), (lookup context scopeObject locals "label"), value173]), (fun "" onResult9)]
+  undefined
 
 pub def build_PrintersPane buildRequest:ui_core.BuildReq -> i64
   ui.mount "PrintersPane" buildRequest view6
 
 def view6 -> ui.Entry
-  ui.Widget "ColumnLayout"
-    ui.id "pane"
-    ui.property "page" "string" (dataValue.str "")
-    ui.property "current" "string" (dataValue.str "")
-    ui.property "printers" "var" (dataValue.undefined)
-    ui.property "defaultName" "string" (dataValue.str "")
-    ui.property "loaded" "bool" (dataValue.bool false)
-    ui.property "listError" "string" (dataValue.str "")
-    ui.property "status" "string" (dataValue.str "")
-    ui.property "statusBad" "bool" (dataValue.bool false)
-    ui.property "busy" "string" (dataValue.str "")
-    ui.property "confirmRemove" "string" (dataValue.str "")
-    ui.property "arg" "string" (dataValue.str "")
-    ui.readonly "cur" "var" (dataValue.undefined)
-    ui.property "again" "bool" (dataValue.bool false)
-    ui.property "options" "var" (dataValue.undefined)
-    ui.readonly "optPaper" "var" (dataValue.undefined)
-    ui.readonly "optDuplex" "var" (dataValue.undefined)
-    ui.readonly "optColor" "var" (dataValue.undefined)
-    ui.readonly "paperNames" "var" (dataValue.undefined)
-    ui.property "found" "var" (dataValue.undefined)
-    ui.property "searching" "bool" (dataValue.bool false)
-    ui.property "probed" "var" (dataValue.undefined)
-    ui.property "probing" "bool" (dataValue.bool false)
-    ui.property "needDriver" "var" (dataValue.undefined)
-    ui.property "drivers" "var" (dataValue.undefined)
-    ui.property "driversLoading" "bool" (dataValue.bool false)
-    ui.property "driver" "string" (dataValue.str "")
+  ColumnLayout
+    @id pane
+    @property page: string = (str "")
+    @property current: string = (str "")
+    @property printers: var = (undefined)
+    @property defaultName: string = (str "")
+    @property loaded: bool = (bool false)
+    @property listError: string = (str "")
+    @property status: string = (str "")
+    @property statusBad: bool = (bool false)
+    @property busy: string = (str "")
+    @property confirmRemove: string = (str "")
+    @property arg: string = (str "")
+    @readonly cur: var = (undefined)
+    @property again: bool = (bool false)
+    @property options: var = (undefined)
+    @readonly optPaper: var = (undefined)
+    @readonly optDuplex: var = (undefined)
+    @readonly optColor: var = (undefined)
+    @readonly paperNames: var = (undefined)
+    @property found: var = (undefined)
+    @property searching: bool = (bool false)
+    @property probed: var = (undefined)
+    @property probing: bool = (bool false)
+    @property needDriver: var = (undefined)
+    @property drivers: var = (undefined)
+    @property driversLoading: bool = (bool false)
+    @property driver: string = (str "")
     ui.method "say" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "msg" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "bad" (dataValue.arg arguments 1)
-      _ = (dataValue.assign context scopeObject locals "status" (dataValue.lookup context scopeObject locals "msg"))
-      _ = (dataValue.assign context scopeObject locals "statusBad" (dataValue.lnot (dataValue.lnot (dataValue.lookup context scopeObject locals "bad"))))
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "msg" (arg arguments 0)
+      obj_put locals "bad" (arg arguments 1)
+      assign context scopeObject locals "status" (lookup context scopeObject locals "msg")
+      assign context scopeObject locals "statusBad" (lnot (lnot (lookup context scopeObject locals "bad")))
+      undefined
     ui.method "call" call
     ui.method "refresh" refresh
     ui.method "act" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "args" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "done" (dataValue.arg arguments 1)
-      dataValue.obj_put locals "okMsg" (dataValue.arg arguments 2)
-      _ = (dataValue.assign context scopeObject locals "busy" (dataValue.call_method (dataValue.lookup context scopeObject locals "args") "join" [(dataValue.str " ")]))
-      _ = (dataValue.invoke context scopeObject locals "say" [(dataValue.str ""), (dataValue.bool false)])
-      _ = (dataValue.invoke context scopeObject locals "call" [(dataValue.lookup context scopeObject locals "args"), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = pane_actCallback context scopeObject locals invocation.args))])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "args" (arg arguments 0)
+      obj_put locals "done" (arg arguments 1)
+      obj_put locals "okMsg" (arg arguments 2)
+      assign context scopeObject locals "busy" (call_method (lookup context scopeObject locals "args") "join" [(str " ")])
+      invoke context scopeObject locals "say" [(str ""), (bool false)]
+      invoke context scopeObject locals "call" [(lookup context scopeObject locals "args"), (fun "" (fn (invocation:Call) -> Value = pane_actCallback context scopeObject locals invocation.args))]
+      undefined
     ui.method "stateText" stateText
     ui.method "stateColor" stateColor
     ui.method "iconFor" iconFor
     ui.method "openPrinter" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "name" (dataValue.arg arguments 0)
-      _ = (dataValue.assign context scopeObject locals "current" (dataValue.lookup context scopeObject locals "name"))
-      _ = (dataValue.assign context scopeObject locals "confirmRemove" (dataValue.str ""))
-      _ = (dataValue.assign context scopeObject locals "options" (dataValue.arr []))
-      _ = (dataValue.assign context scopeObject locals "page" (dataValue.str "printer"))
-      _ = (dataValue.invoke context scopeObject locals "say" [(dataValue.str ""), (dataValue.bool false)])
-      _ = (dataValue.invoke context scopeObject locals "loadOptions" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "name" (arg arguments 0)
+      assign context scopeObject locals "current" (lookup context scopeObject locals "name")
+      assign context scopeObject locals "confirmRemove" (str "")
+      assign context scopeObject locals "options" (arr [])
+      assign context scopeObject locals "page" (str "printer")
+      invoke context scopeObject locals "say" [(str ""), (bool false)]
+      invoke context scopeObject locals "loadOptions" []
+      undefined
     ui.method "loadOptions" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "name" (dataValue.lookup context scopeObject locals "current")
-      _ = (dataValue.invoke context scopeObject locals "call" [(dataValue.arr [(dataValue.str "options"), (dataValue.lookup context scopeObject locals "name")]), dataValue.nullValue, (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = pane_loadOptionsCallback context scopeObject locals invocation.args))])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "name" (lookup context scopeObject locals "current")
+      invoke context scopeObject locals "call" [(arr [(str "options"), (lookup context scopeObject locals "name")]), nullValue, (fun "" (fn (invocation:Call) -> Value = pane_loadOptionsCallback context scopeObject locals invocation.args))]
+      undefined
     ui.method "setOpt" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "key" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "value" (dataValue.arg arguments 1)
-      _ = (dataValue.invoke context scopeObject locals "act" [(dataValue.arr [(dataValue.str "setopt"), (dataValue.lookup context scopeObject locals "current"), (dataValue.lookup context scopeObject locals "key"), (dataValue.lookup context scopeObject locals "value")]), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "loadOptions" []))), (dataValue.str "Saved. New print jobs use it unless you change it in the app.")])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "key" (arg arguments 0)
+      obj_put locals "value" (arg arguments 1)
+      invoke context scopeObject locals "act" [(arr [(str "setopt"), (lookup context scopeObject locals "current"), (lookup context scopeObject locals "key"), (lookup context scopeObject locals "value")]), (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "pane") "loadOptions" []))), (str "Saved. New print jobs use it unless you change it in the app.")]
+      undefined
     ui.method "paperLabel" paperLabel
     ui.method "isGray" isGray
     ui.method "openAdd" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "page" (dataValue.str "add"))
-      _ = (dataValue.assign context scopeObject locals "needDriver" dataValue.nullValue)
-      _ = (dataValue.assign context scopeObject locals "probed" dataValue.nullValue)
-      _ = (dataValue.invoke context scopeObject locals "say" [(dataValue.str ""), (dataValue.bool false)])
-      _ = (dataValue.invoke context scopeObject locals "discover" [])
-      dataValue.undefined
+      locals = rootScope
+      assign context scopeObject locals "page" (str "add")
+      assign context scopeObject locals "needDriver" nullValue
+      assign context scopeObject locals "probed" nullValue
+      invoke context scopeObject locals "say" [(str ""), (bool false)]
+      invoke context scopeObject locals "discover" []
+      undefined
     ui.method "discover" discover
     ui.method "added" added
     ui.method "addFound" addFound
     ui.method "pickDriver" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-      _ = (dataValue.assign context scopeObject locals "needDriver" (dataValue.lookup context scopeObject locals "d"))
-      _ = (dataValue.assign context scopeObject locals "driver" (dataValue.str ""))
-      mut _q_t41 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "drivers") "length") (dataValue.num 0.0))
-      if dataValue.truthy _q_t41
-        _q_t41 = (dataValue.lnot (dataValue.lookup context scopeObject locals "driversLoading"))
-      if dataValue.truthy _q_t41
-        _ = (dataValue.assign context scopeObject locals "driversLoading" (dataValue.bool true))
-        _ = (dataValue.invoke context scopeObject locals "call" [(dataValue.arr [(dataValue.str "drivers")]), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = pane_pickDriverCallback context scopeObject locals invocation.args))])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "d" (arg arguments 0)
+      assign context scopeObject locals "needDriver" (lookup context scopeObject locals "d")
+      assign context scopeObject locals "driver" (str "")
+      mut value41 = (seq (get (lookup context scopeObject locals "drivers") "length") (num 0.0))
+      if truthy value41
+        value41 = (lnot (lookup context scopeObject locals "driversLoading"))
+      if truthy value41
+        assign context scopeObject locals "driversLoading" (bool true)
+        invoke context scopeObject locals "call" [(arr [(str "drivers")]), (fun "" (fn (invocation:Call) -> Value = pane_pickDriverCallback context scopeObject locals invocation.args))]
+      undefined
     ui.method "probe" probe
     ui.method "deviceKind" deviceKind
     ui.factoryId "jobComp" "jobComp" buildjobComp_jobComp
@@ -1011,698 +856,578 @@ def view6 -> ui.Entry
     ui.factoryId "jb" "Column" buildColumn_delegate2
     ui.factoryId "inf" "Column" buildColumn_delegate3
     ui.factoryId "fd" "Column" buildColumn_delegate4
-    ui.text "page" "list"
-    ui.text "current" ""
-    ui.live "printers" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.text "defaultName" ""
-    ui.flag "loaded" false
-    ui.text "listError" ""
-    ui.text "status" ""
-    ui.flag "statusBad" false
-    ui.text "busy" ""
-    ui.text "confirmRemove" ""
-    ui.text "arg" ""
+    page: "list"
+    current: ""
+    printers: arr []
+    defaultName: ""
+    loaded: false
+    listError: ""
+    status: ""
+    statusBad: false
+    busy: ""
+    confirmRemove: ""
+    arg: ""
     ui.bind "cur" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t70 = (dataValue.call_method (dataValue.lookup context scopeObject locals "printers") "find" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.seq (dataValue.get (dataValue.arg invocation.args 0) "name") (dataValue.lookup context scopeObject locals "current"))))])
-      if not (dataValue.truthy _q_t70)
-        _q_t70 = dataValue.nullValue
-      _q_t70
-    ui.flag "again" false
-    ui.live "options" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
+      locals = rootScope
+      value70 = orDefault (call_method (lookup context scopeObject locals "printers") "find" [(fun "" (fn (invocation:Call) -> Value = (seq (get (arg invocation.args 0) "name") (lookup context scopeObject locals "current"))))]) nullValue
+      value70
+    again: false
+    options: arr []
     ui.bind "optPaper" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t71 = (dataValue.call_method (dataValue.lookup context scopeObject locals "options") "find" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.seq (dataValue.get (dataValue.arg invocation.args 0) "key") (dataValue.str "PageSize"))))])
-      if not (dataValue.truthy _q_t71)
-        _q_t71 = dataValue.nullValue
-      _q_t71
+      locals = rootScope
+      value71 = orDefault (call_method (lookup context scopeObject locals "options") "find" [(fun "" (fn (invocation:Call) -> Value = (seq (get (arg invocation.args 0) "key") (str "PageSize"))))]) nullValue
+      value71
     ui.bind "optDuplex" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t72 = (dataValue.call_method (dataValue.lookup context scopeObject locals "options") "find" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = pane_optDuplexCallback context scopeObject locals invocation.args))])
-      if not (dataValue.truthy _q_t72)
-        _q_t72 = dataValue.nullValue
-      _q_t72
+      locals = rootScope
+      value72 = orDefault (call_method (lookup context scopeObject locals "options") "find" [(fun "" (fn (invocation:Call) -> Value = pane_optDuplexCallback context scopeObject locals invocation.args))]) nullValue
+      value72
     ui.bind "optColor" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t74 = (dataValue.call_method (dataValue.lookup context scopeObject locals "options") "find" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = pane_optColorCallback context scopeObject locals invocation.args))])
-      if not (dataValue.truthy _q_t74)
-        _q_t74 = dataValue.nullValue
-      _q_t74
-    ui.live "paperNames" fn (s:ui.Scope) -> ui.Value
-      _q_t76 = dataValue.new_obj
-      dataValue.obj_put _q_t76 "Letter" (dataValue.str "US Letter")
-      dataValue.obj_put _q_t76 "Legal" (dataValue.str "US Legal")
-      dataValue.obj_put _q_t76 "A4" (dataValue.str "A4")
-      dataValue.obj_put _q_t76 "A3" (dataValue.str "A3")
-      dataValue.obj_put _q_t76 "A5" (dataValue.str "A5")
-      dataValue.obj_put _q_t76 "A6" (dataValue.str "A6")
-      dataValue.obj_put _q_t76 "B5" (dataValue.str "B5 (JIS)")
-      dataValue.obj_put _q_t76 "Executive" (dataValue.str "Executive")
-      dataValue.obj_put _q_t76 "Tabloid" (dataValue.str "Tabloid")
-      dataValue.obj_put _q_t76 "Env10" (dataValue.str "Envelope #10")
-      dataValue.obj_put _q_t76 "EnvDL" (dataValue.str "Envelope DL")
-      dataValue.obj_put _q_t76 "EnvC5" (dataValue.str "Envelope C5")
-      dataValue.obj_put _q_t76 "EnvMonarch" (dataValue.str "Envelope Monarch")
-      dataValue.obj_put _q_t76 "3x5" (dataValue.str "Index card 3×5″")
-      dataValue.obj_put _q_t76 "4x6" (dataValue.str "Photo 4×6″")
-      dataValue.obj_put _q_t76 "5x7" (dataValue.str "Photo 5×7″")
-      (dataValue.object _q_t76)
-    ui.live "found" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.flag "searching" false
-    ui.value "probed" (dataValue.nullValue)
-    ui.flag "probing" false
-    ui.value "needDriver" (dataValue.nullValue)
-    ui.live "drivers" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.flag "driversLoading" false
-    ui.text "driver" ""
-    ui.num "spacing" 14.0
+      locals = rootScope
+      value74 = orDefault (call_method (lookup context scopeObject locals "options") "find" [(fun "" (fn (invocation:Call) -> Value = pane_optColorCallback context scopeObject locals invocation.args))]) nullValue
+      value74
+    paperNames:
+      value76 = new_obj
+      obj_put value76 "Letter" (str "US Letter")
+      obj_put value76 "Legal" (str "US Legal")
+      obj_put value76 "A4" (str "A4")
+      obj_put value76 "A3" (str "A3")
+      obj_put value76 "A5" (str "A5")
+      obj_put value76 "A6" (str "A6")
+      obj_put value76 "B5" (str "B5 (JIS)")
+      obj_put value76 "Executive" (str "Executive")
+      obj_put value76 "Tabloid" (str "Tabloid")
+      obj_put value76 "Env10" (str "Envelope #10")
+      obj_put value76 "EnvDL" (str "Envelope DL")
+      obj_put value76 "EnvC5" (str "Envelope C5")
+      obj_put value76 "EnvMonarch" (str "Envelope Monarch")
+      obj_put value76 "3x5" (str "Index card 3×5″")
+      obj_put value76 "4x6" (str "Photo 4×6″")
+      obj_put value76 "5x7" (str "Photo 5×7″")
+      (object value76)
+    found: arr []
+    searching: false
+    ui.value "probed" (nullValue)
+    probing: false
+    ui.value "needDriver" (nullValue)
+    drivers: arr []
+    driversLoading: false
+    driver: ""
+    spacing: 14.0
     ui.on "argChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "arg") (dataValue.str "add"))
-        _ = (dataValue.invoke context scopeObject locals "openAdd" [])
-      dataValue.undefined
+      locals = rootScope
+      if truthy (seq (lookup context scopeObject locals "arg") (str "add"))
+        invoke context scopeObject locals "openAdd" []
+      undefined
     ui.on "completed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "refresh" [])
-      dataValue.undefined
-    ui.Widget "Process"
-      ui.id "lister"
-      ui.live "command" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [(dataValue.str "hearth-printers"), (dataValue.str "list")])
+      locals = rootScope
+      invoke context scopeObject locals "refresh" []
+      undefined
+    Process
+      @id lister
+      command: arr [(str "hearth-printers"), (str "list")]
       ui.reference "stdout" 2
-      ui.Widget "StdioCollector"
+      StdioCollector
         ui.on "streamFinished" StdioCollector_streamFinished
-    ui.Widget "Timer"
+    Timer
       ui.bind "interval" fn (context:i64, scopeObject:i64) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t81 = dataValue.undefined
-        if dataValue.truthy (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "pane") "printers") "some" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.gt (dataValue.get (dataValue.get (dataValue.arg invocation.args 0) "jobs") "length") (dataValue.num 0.0))))])
-          _q_t81 = (dataValue.num 2000.0)
-        else
-          _q_t81 = (dataValue.num 5000.0)
-        _q_t81
-      ui.live "running" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "pane") "visible")
-      ui.flag "repeat" true
-      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pane") "refresh" []))
-    ui.Widget "Label"
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "pane") "status") (dataValue.str ""))
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "pane") "status")
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        mut _q_t83 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "pane") "statusBad")
-          _q_t83 = (dataValue.get (ui.lookup s "Theme") "bad")
-        else
-          _q_t83 = (dataValue.get (ui.lookup s "Theme") "good")
-        _q_t83
-      ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-    ui.Widget "ColumnLayout"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "pane") "page") (dataValue.str "list"))
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.num "spacing" 14.0
-      ui.Widget "Label"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.sne (dataValue.get (ui.lookup s "pane") "listError") (dataValue.str ""))
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          (dataValue.add (dataValue.get (ui.lookup s "pane") "listError") (dataValue.str ". Printing needs the CUPS print service (services.printing.enable in the NixOS configuration)."))
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "bad")
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-        ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-      ui.Widget "SettingsGroup"
-        ui.Widget "Label"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t87 = (dataValue.get (ui.lookup s "pane") "loaded")
-            if dataValue.truthy _q_t87
-              _q_t87 = (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "pane") "printers") "length") (dataValue.num 0.0))
-            mut _q_t86 = _q_t87
-            if dataValue.truthy _q_t86
-              _q_t86 = (dataValue.seq (dataValue.get (ui.lookup s "pane") "listError") (dataValue.str ""))
-            _q_t86
-          ui.explicit "height"
-          ui.num "height" 44.0
-          ui.explicit "width"
-          ui.live "width" fn (s:ui.Scope) -> ui.Value
-            mut _q_t88 = dataValue.undefined
-            if dataValue.truthy (ui.lookup s "parent")
-              _q_t88 = (dataValue.get (ui.lookup s "parent") "width")
-            else
-              _q_t88 = (dataValue.num 0.0)
-            _q_t88
-          ui.live "verticalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignVCenter")
-          ui.text "text" "No printers yet. Click Add Printer… to find one on your network or plugged in by USB."
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgDim")
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-          ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-        ui.Widget "Label"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "pane") "loaded"))
-          ui.explicit "height"
-          ui.num "height" 44.0
-          ui.live "verticalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignVCenter")
-          ui.text "text" "Asking CUPS…"
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgDim")
-        ui.Widget "Repeater"
-          ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "pane") "printers")
+        locals = rootScope
+        value81 = if truthy (call_method (get (lookup context scopeObject locals "pane") "printers") "some" [(fun "" (fn (invocation:Call) -> Value = (gt (get (get (arg invocation.args 0) "jobs") "length") (num 0.0))))]) then (num 2000.0) else (num 5000.0)
+        value81
+      running: get (ui.lookup s "pane") "visible"
+      repeat: true
+      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "refresh" []))
+    Label
+      @attached Layout
+        fillWidth: true
+      visible: sne (get (ui.lookup s "pane") "status") (str "")
+      text: get (ui.lookup s "pane") "status"
+      color:
+        value83 = if truthy (get (ui.lookup s "pane") "statusBad") then (get (ui.lookup s "Theme") "bad") else (get (ui.lookup s "Theme") "good")
+        value83
+      wrapMode: get (ui.lookup s "Text") "Wrap"
+      elide: get (ui.lookup s "Text") "ElideNone"
+    ColumnLayout
+      visible: seq (get (ui.lookup s "pane") "page") (str "list")
+      @attached Layout
+        fillWidth: true
+      spacing: 14.0
+      Label
+        @attached Layout
+          fillWidth: true
+        visible:
+          (sne (get (ui.lookup s "pane") "listError") (str ""))
+        text:
+          (add (get (ui.lookup s "pane") "listError") (str ". Printing needs the CUPS print service (services.printing.enable in the NixOS configuration)."))
+        color: get (ui.lookup s "Theme") "bad"
+        wrapMode: get (ui.lookup s "Text") "Wrap"
+        elide: get (ui.lookup s "Text") "ElideNone"
+      SettingsGroup
+        Label
+          visible:
+            mut value87 = (get (ui.lookup s "pane") "loaded")
+            if truthy value87
+              value87 = (seq (get (get (ui.lookup s "pane") "printers") "length") (num 0.0))
+            mut value86 = value87
+            if truthy value86
+              value86 = (seq (get (ui.lookup s "pane") "listError") (str ""))
+            value86
+          height: 44.0
+          width:
+            value88 = if truthy (ui.lookup s "parent") then (get (ui.lookup s "parent") "width") else (num 0.0)
+            value88
+          verticalAlignment: get (ui.lookup s "Text") "AlignVCenter"
+          text: "No printers yet. Click Add Printer… to find one on your network or plugged in by USB."
+          color: get (ui.lookup s "Theme") "fgDim"
+          wrapMode: get (ui.lookup s "Text") "Wrap"
+          elide: get (ui.lookup s "Text") "ElideNone"
+        Label
+          visible: lnot (get (ui.lookup s "pane") "loaded")
+          height: 44.0
+          verticalAlignment: get (ui.lookup s "Text") "AlignVCenter"
+          text: "Asking CUPS…"
+          color: get (ui.lookup s "Theme") "fgDim"
+        Repeater
+          model: get (ui.lookup s "pane") "printers"
           ui.delegate "delegate" "Column" buildColumn_delegate
-      ui.Widget "RowLayout"
-        ui.Widget "PushButton"
-          ui.text "text" "Add Printer…"
-          ui.flag "primary" true
-          ui.text "tooltip" "Find a printer on your network or plugged in by USB, or type its address"
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pane") "openAdd" []))
-      ui.Widget "SettingsGroup"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "pane") "printers") "length") (dataValue.num 1.0))
-        ui.Widget "SettingsRow"
-          ui.text "label" "Default printer"
-          ui.text "note" "The one apps choose first. You can still pick another in each app's Print dialog."
-          ui.Widget "Dropdown"
-            ui.num "implicitWidth" 260.0
+      RowLayout
+        PushButton
+          text: "Add Printer…"
+          primary: true
+          tooltip: "Find a printer on your network or plugged in by USB, or type its address"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "openAdd" []))
+      SettingsGroup
+        visible:
+          (gt (get (get (ui.lookup s "pane") "printers") "length") (num 1.0))
+        SettingsRow
+          label: "Default printer"
+          note: "The one apps choose first. You can still pick another in each app's Print dialog."
+          Dropdown
+            implicitWidth: 260.0
             ui.bind "options" fn (context:i64, scopeObject:i64) -> ui.Value
-              locals = dataValue.rootScope
-              (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "pane") "printers") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = Dropdown_optionsCallback context scopeObject locals invocation.args))])
-            ui.live "value" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "pane") "defaultName")
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "pane") "busy") (dataValue.str ""))
+              locals = rootScope
+              (call_method (get (lookup context scopeObject locals "pane") "printers") "map" [(fun "" (fn (invocation:Call) -> Value = Dropdown_optionsCallback context scopeObject locals invocation.args))])
+            value: get (ui.lookup s "pane") "defaultName"
+            enabled: seq (get (ui.lookup s "pane") "busy") (str "")
             ui.on "picked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-              (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "act" [(dataValue.arr [(dataValue.str "default"), (dataValue.lookup context scopeObject locals "v")])])
-    ui.Widget "ColumnLayout"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t90 = (dataValue.seq (dataValue.get (ui.lookup s "pane") "page") (dataValue.str "printer"))
-        if dataValue.truthy _q_t90
-          _q_t90 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "cur")))
-        _q_t90
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.num "spacing" 14.0
-      ui.Widget "RowLayout"
-        ui.Widget "PushButton"
-          ui.text "text" "‹ All Printers"
+              locals = rootScope
+              obj_put locals "v" (arg arguments 0)
+              (call_method (lookup context scopeObject locals "pane") "act" [(arr [(str "default"), (lookup context scopeObject locals "v")])])
+    ColumnLayout
+      visible:
+        mut value90 = (seq (get (ui.lookup s "pane") "page") (str "printer"))
+        if truthy value90
+          value90 = (lnot (lnot (get (ui.lookup s "pane") "cur")))
+        value90
+      @attached Layout
+        fillWidth: true
+      spacing: 14.0
+      RowLayout
+        PushButton
+          text: "‹ All Printers"
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "page" (dataValue.str "list"))
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "say" [(dataValue.str ""), (dataValue.bool false)])
-            dataValue.undefined
-      ui.Widget "RowLayout"
-        ui.num "spacing" 14.0
-        ui.Widget "Icon"
-          ui.num "implicitSize" 64.0
-          ui.live "name" fn (s:ui.Scope) -> ui.Value
-            mut _q_t92 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "pane") "cur")
-              _q_t92 = (dataValue.call_method (ui.lookup s "pane") "iconFor" [(dataValue.get (ui.lookup s "pane") "cur")])
-            else
-              _q_t92 = (dataValue.str "printer")
-            _q_t92
-          ui.text "fallback" "printer"
-        ui.Widget "ColumnLayout"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.num "spacing" 2.0
-          ui.Widget "Label"
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t94 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "pane") "cur")
-                _q_t94 = (dataValue.get (dataValue.get (ui.lookup s "pane") "cur") "info")
-              else
-                _q_t94 = (dataValue.str "")
-              _q_t94
+            locals = rootScope
+            set (lookup context scopeObject locals "pane") "page" (str "list")
+            call_method (lookup context scopeObject locals "pane") "say" [(str ""), (bool false)]
+            undefined
+      RowLayout
+        spacing: 14.0
+        Icon
+          implicitSize: 64.0
+          name:
+            value92 = if truthy (get (ui.lookup s "pane") "cur") then (call_method (ui.lookup s "pane") "iconFor" [(get (ui.lookup s "pane") "cur")]) else (str "printer")
+            value92
+          fallback: "printer"
+        ColumnLayout
+          @attached Layout
+            fillWidth: true
+          spacing: 2.0
+          Label
+            text:
+              value94 = if truthy (get (ui.lookup s "pane") "cur") then (get (get (ui.lookup s "pane") "cur") "info") else (str "")
+              value94
             ui.bind "pointSize" Label_font_pointSize "font"
-            ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-          ui.Widget "Label"
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              (dataValue.call_method (ui.lookup s "pane") "stateText" [(dataValue.get (ui.lookup s "pane") "cur")])
-            ui.live "color" fn (s:ui.Scope) -> ui.Value
-              (dataValue.call_method (ui.lookup s "pane") "stateColor" [(dataValue.get (ui.lookup s "pane") "cur")])
-          ui.Widget "Label"
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t95 = (dataValue.get (ui.lookup s "pane") "cur")
-              if dataValue.truthy _q_t95
-                _q_t95 = (dataValue.get (dataValue.get (ui.lookup s "pane") "cur") "isDefault")
-              mut _q_t96 = dataValue.undefined
-              if dataValue.truthy _q_t95
-                _q_t96 = (dataValue.str "Default printer")
-              else
-                _q_t96 = (dataValue.str "")
-              _q_t96
-            ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (ui.lookup s "text") (dataValue.str ""))
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgDim")
-            ui.live "pointSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "smallFontSize") "font"
-      ui.Widget "RowLayout"
-        ui.num "spacing" 6.0
-        ui.Widget "PushButton"
-          ui.text "text" "Print Test Page"
-          ui.text "tooltip" "Prints one page so you can check the printer works and the colours look right"
-          ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-            mut _q_t98 = (dataValue.seq (dataValue.get (ui.lookup s "pane") "busy") (dataValue.str ""))
-            if dataValue.truthy _q_t98
-              _q_t98 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "cur")))
-            mut _q_t97 = _q_t98
-            if dataValue.truthy _q_t97
-              _q_t97 = (dataValue.sne (dataValue.get (dataValue.get (ui.lookup s "pane") "cur") "state") (dataValue.str "paused"))
-            _q_t97
+            font.weight: get (ui.lookup s "Font") "DemiBold"
+          Label
+            text:
+              (call_method (ui.lookup s "pane") "stateText" [(get (ui.lookup s "pane") "cur")])
+            color:
+              (call_method (ui.lookup s "pane") "stateColor" [(get (ui.lookup s "pane") "cur")])
+          Label
+            text:
+              mut value95 = (get (ui.lookup s "pane") "cur")
+              if truthy value95
+                value95 = (get (get (ui.lookup s "pane") "cur") "isDefault")
+              value96 = if truthy value95 then (str "Default printer") else (str "")
+              value96
+            visible: sne (ui.lookup s "text") (str "")
+            color: get (ui.lookup s "Theme") "fgDim"
+            font.pointSize: get (ui.lookup s "Theme") "smallFontSize"
+      RowLayout
+        spacing: 6.0
+        PushButton
+          text: "Print Test Page"
+          tooltip: "Prints one page so you can check the printer works and the colours look right"
+          enabled:
+            mut value98 = (seq (get (ui.lookup s "pane") "busy") (str ""))
+            if truthy value98
+              value98 = (lnot (lnot (get (ui.lookup s "pane") "cur")))
+            mut value97 = value98
+            if truthy value97
+              value97 = (sne (get (get (ui.lookup s "pane") "cur") "state") (str "paused"))
+            value97
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "act" [(dataValue.arr [(dataValue.str "testpage"), (dataValue.get (dataValue.lookup context scopeObject locals "pane") "current")]), dataValue.nullValue, (dataValue.str "Test page sent.")])
-            dataValue.undefined
-        ui.Widget "PushButton"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t99 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "cur")))
-            if dataValue.truthy _q_t99
-              _q_t99 = (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "pane") "cur") "isDefault"))
-            _q_t99
-          ui.text "text" "Make Default"
-          ui.text "tooltip" "Apps pick this printer first when you print"
-          ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "pane") "busy") (dataValue.str ""))
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pane") "act" [(dataValue.arr [(dataValue.str "default"), (dataValue.get (ui.lookup s "pane") "current")])]))
-        ui.Widget "PushButton"
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t100 = (dataValue.get (ui.lookup s "pane") "cur")
-            if dataValue.truthy _q_t100
-              _q_t100 = (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "pane") "cur") "state") (dataValue.str "paused"))
-            mut _q_t101 = dataValue.undefined
-            if dataValue.truthy _q_t100
-              _q_t101 = (dataValue.str "Resume")
-            else
-              _q_t101 = (dataValue.str "Pause")
-            _q_t101
-          ui.live "tooltip" fn (s:ui.Scope) -> ui.Value
-            mut _q_t102 = (dataValue.get (ui.lookup s "pane") "cur")
-            if dataValue.truthy _q_t102
-              _q_t102 = (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "pane") "cur") "state") (dataValue.str "paused"))
-            mut _q_t103 = dataValue.undefined
-            if dataValue.truthy _q_t102
-              _q_t103 = (dataValue.str "Start printing waiting jobs again")
-            else
-              _q_t103 = (dataValue.str "Hold jobs until you resume")
-            _q_t103
-          ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "pane") "busy") (dataValue.str ""))
+            locals = rootScope
+            call_method (lookup context scopeObject locals "pane") "act" [(arr [(str "testpage"), (get (lookup context scopeObject locals "pane") "current")]), nullValue, (str "Test page sent.")]
+            undefined
+        PushButton
+          visible:
+            mut value99 = (lnot (lnot (get (ui.lookup s "pane") "cur")))
+            if truthy value99
+              value99 = (lnot (get (get (ui.lookup s "pane") "cur") "isDefault"))
+            value99
+          text: "Make Default"
+          tooltip: "Apps pick this printer first when you print"
+          enabled: seq (get (ui.lookup s "pane") "busy") (str "")
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "act" [(arr [(str "default"), (get (ui.lookup s "pane") "current")])]))
+        PushButton
+          text:
+            mut value100 = (get (ui.lookup s "pane") "cur")
+            if truthy value100
+              value100 = (seq (get (get (ui.lookup s "pane") "cur") "state") (str "paused"))
+            value101 = if truthy value100 then (str "Resume") else (str "Pause")
+            value101
+          tooltip:
+            mut value102 = (get (ui.lookup s "pane") "cur")
+            if truthy value102
+              value102 = (seq (get (get (ui.lookup s "pane") "cur") "state") (str "paused"))
+            value103 = if truthy value102 then (str "Start printing waiting jobs again") else (str "Hold jobs until you resume")
+            value103
+          enabled: seq (get (ui.lookup s "pane") "busy") (str "")
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            mut _q_t104 = dataValue.undefined
-            if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "cur") "state") (dataValue.str "paused"))
-              _q_t104 = (dataValue.str "resume")
-            else
-              _q_t104 = (dataValue.str "pause")
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "act" [(dataValue.arr [_q_t104, (dataValue.get (dataValue.lookup context scopeObject locals "pane") "current")])])
-            dataValue.undefined
-        ui.Widget "Item"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-        ui.Widget "PushButton"
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t106 = dataValue.undefined
-            if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "pane") "confirmRemove") (dataValue.get (ui.lookup s "pane") "current"))
-              _q_t106 = (dataValue.str "Really remove?")
-            else
-              _q_t106 = (dataValue.str "Remove Printer…")
-            _q_t106
-          ui.flag "destructive" true
-          ui.text "tooltip" "Take this printer off the computer, for every user. Waiting jobs are cancelled. You can add it again later. Asks first."
-          ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "pane") "busy") (dataValue.str ""))
+            locals = rootScope
+            value104 = if truthy (seq (get (get (lookup context scopeObject locals "pane") "cur") "state") (str "paused")) then (str "resume") else (str "pause")
+            call_method (lookup context scopeObject locals "pane") "act" [(arr [value104, (get (lookup context scopeObject locals "pane") "current")])]
+            undefined
+        Item
+          @attached Layout
+            fillWidth: true
+        PushButton
+          text:
+            value106 = if truthy (seq (get (ui.lookup s "pane") "confirmRemove") (get (ui.lookup s "pane") "current")) then (str "Really remove?") else (str "Remove Printer…")
+            value106
+          destructive: true
+          tooltip: "Take this printer off the computer, for every user. Waiting jobs are cancelled. You can add it again later. Asks first."
+          enabled: seq (get (ui.lookup s "pane") "busy") (str "")
           ui.on "clicked" PushButton_clicked
-      ui.Widget "RowLayout"
-        ui.Widget "Label"
-          ui.text "text" "Print queue"
-          ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-        ui.Widget "Item"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-        ui.Widget "PushButton"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t108 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "cur")))
-            if dataValue.truthy _q_t108
-              _q_t108 = (dataValue.gt (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "pane") "cur") "jobs") "length") (dataValue.num 1.0))
-            _q_t108
-          ui.text "text" "Cancel All"
-          ui.flag "destructive" true
-          ui.text "tooltip" "Cancel every job waiting for this printer"
+      RowLayout
+        Label
+          text: "Print queue"
+          font.weight: get (ui.lookup s "Font") "DemiBold"
+        Item
+          @attached Layout
+            fillWidth: true
+        PushButton
+          visible:
+            mut value108 = (lnot (lnot (get (ui.lookup s "pane") "cur")))
+            if truthy value108
+              value108 = (gt (get (get (get (ui.lookup s "pane") "cur") "jobs") "length") (num 1.0))
+            value108
+          text: "Cancel All"
+          destructive: true
+          tooltip: "Cancel every job waiting for this printer"
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "act" [(dataValue.arr [(dataValue.str "cancel"), (dataValue.add (dataValue.str "all:") (dataValue.get (dataValue.lookup context scopeObject locals "pane") "current"))])])
-            dataValue.undefined
-      ui.Widget "SettingsGroup"
-        ui.Widget "Label"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t109 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "cur")))
-            if dataValue.truthy _q_t109
-              _q_t109 = (dataValue.seq (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "pane") "cur") "jobs") "length") (dataValue.num 0.0))
-            _q_t109
-          ui.explicit "height"
-          ui.num "height" 40.0
-          ui.live "verticalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignVCenter")
-          ui.text "text" "Nothing waiting to print."
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgDim")
-        ui.Widget "Repeater"
-          ui.live "model" fn (s:ui.Scope) -> ui.Value
-            mut _q_t110 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "pane") "cur")
-              _q_t110 = (dataValue.get (dataValue.get (ui.lookup s "pane") "cur") "jobs")
-            else
-              _q_t110 = (dataValue.arr [])
-            _q_t110
+            locals = rootScope
+            call_method (lookup context scopeObject locals "pane") "act" [(arr [(str "cancel"), (add (str "all:") (get (lookup context scopeObject locals "pane") "current"))])]
+            undefined
+      SettingsGroup
+        Label
+          visible:
+            mut value109 = (lnot (lnot (get (ui.lookup s "pane") "cur")))
+            if truthy value109
+              value109 = (seq (get (get (get (ui.lookup s "pane") "cur") "jobs") "length") (num 0.0))
+            value109
+          height: 40.0
+          verticalAlignment: get (ui.lookup s "Text") "AlignVCenter"
+          text: "Nothing waiting to print."
+          color: get (ui.lookup s "Theme") "fgDim"
+        Repeater
+          model:
+            value110 = if truthy (get (ui.lookup s "pane") "cur") then (get (get (ui.lookup s "pane") "cur") "jobs") else (arr [])
+            value110
           ui.delegate "delegate" "Column" buildColumn_delegate2
-      ui.Widget "Label"
-        ui.text "text" "Defaults"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          mut _q_t112 = (dataValue.get (ui.lookup s "pane") "optPaper")
-          if not (dataValue.truthy _q_t112)
-            _q_t112 = (dataValue.get (ui.lookup s "pane") "optDuplex")
-          mut _q_t111 = _q_t112
-          if not (dataValue.truthy _q_t111)
-            _q_t111 = (dataValue.get (ui.lookup s "pane") "optColor")
-          _q_t111
-      ui.Widget "SettingsGroup"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          mut _q_t114 = (dataValue.get (ui.lookup s "pane") "optPaper")
-          if not (dataValue.truthy _q_t114)
-            _q_t114 = (dataValue.get (ui.lookup s "pane") "optDuplex")
-          mut _q_t113 = _q_t114
-          if not (dataValue.truthy _q_t113)
-            _q_t113 = (dataValue.get (ui.lookup s "pane") "optColor")
-          (dataValue.lnot (dataValue.lnot _q_t113))
-        ui.Widget "SettingsRow"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "optPaper")))
-          ui.text "label" "Paper size"
-          ui.text "note" "What apps print on unless you pick another size in the Print dialog."
-          ui.Widget "Dropdown"
-            ui.num "implicitWidth" 260.0
+      Label
+        text: "Defaults"
+        font.weight: get (ui.lookup s "Font") "DemiBold"
+        visible:
+          mut value112 = (get (ui.lookup s "pane") "optPaper")
+          if not (truthy value112)
+            value112 = (get (ui.lookup s "pane") "optDuplex")
+          mut value111 = value112
+          if not (truthy value111)
+            value111 = (get (ui.lookup s "pane") "optColor")
+          value111
+      SettingsGroup
+        visible:
+          mut value114 = (get (ui.lookup s "pane") "optPaper")
+          if not (truthy value114)
+            value114 = (get (ui.lookup s "pane") "optDuplex")
+          mut value113 = value114
+          if not (truthy value113)
+            value113 = (get (ui.lookup s "pane") "optColor")
+          (lnot (lnot value113))
+        SettingsRow
+          visible: lnot (lnot (get (ui.lookup s "pane") "optPaper"))
+          label: "Paper size"
+          note: "What apps print on unless you pick another size in the Print dialog."
+          Dropdown
+            implicitWidth: 260.0
             ui.bind "options" fn (context:i64, scopeObject:i64) -> ui.Value
-              locals = dataValue.rootScope
-              mut _q_t115 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "pane") "optPaper")
-                _q_t115 = (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "optPaper") "choices") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = Dropdown_optionsCallback2 context scopeObject locals invocation.args))])
-              else
-                _q_t115 = (dataValue.arr [])
-              _q_t115
-            ui.live "value" fn (s:ui.Scope) -> ui.Value
-              mut _q_t117 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "pane") "optPaper")
-                _q_t117 = (dataValue.get (dataValue.get (ui.lookup s "pane") "optPaper") "default")
-              else
-                _q_t117 = (dataValue.str "")
-              _q_t117
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "pane") "busy") (dataValue.str ""))
+              locals = rootScope
+              value115 = if truthy (get (lookup context scopeObject locals "pane") "optPaper") then (call_method (get (get (lookup context scopeObject locals "pane") "optPaper") "choices") "map" [(fun "" (fn (invocation:Call) -> Value = Dropdown_optionsCallback2 context scopeObject locals invocation.args))]) else (arr [])
+              value115
+            value:
+              value117 = if truthy (get (ui.lookup s "pane") "optPaper") then (get (get (ui.lookup s "pane") "optPaper") "default") else (str "")
+              value117
+            enabled: seq (get (ui.lookup s "pane") "busy") (str "")
             ui.on "picked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-              (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "setOpt" [(dataValue.str "PageSize"), (dataValue.lookup context scopeObject locals "v")])
-        ui.Widget "SettingsDivider"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t118 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "optPaper")))
-            if dataValue.truthy _q_t118
-              _q_t118 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "optDuplex")))
-            _q_t118
-        ui.Widget "SettingsRow"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "optDuplex")))
-          ui.text "label" "Two-sided"
-          ui.text "note" "Print on both sides of the paper. Long edge turns pages like a book; short edge like a notepad."
-          ui.Widget "Segmented"
+              locals = rootScope
+              obj_put locals "v" (arg arguments 0)
+              (call_method (lookup context scopeObject locals "pane") "setOpt" [(str "PageSize"), (lookup context scopeObject locals "v")])
+        SettingsDivider
+          visible:
+            mut value118 = (lnot (lnot (get (ui.lookup s "pane") "optPaper")))
+            if truthy value118
+              value118 = (lnot (lnot (get (ui.lookup s "pane") "optDuplex")))
+            value118
+        SettingsRow
+          visible: lnot (lnot (get (ui.lookup s "pane") "optDuplex"))
+          label: "Two-sided"
+          note: "Print on both sides of the paper. Long edge turns pages like a book; short edge like a notepad."
+          Segmented
             ui.bind "options" fn (context:i64, scopeObject:i64) -> ui.Value
-              locals = dataValue.rootScope
-              mut _q_t119 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "pane") "optDuplex")
-                _q_t119 = (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "optDuplex") "choices") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = Segmented_optionsCallback context scopeObject locals invocation.args))])
-              else
-                _q_t119 = (dataValue.arr [])
-              _q_t119
-            ui.live "value" fn (s:ui.Scope) -> ui.Value
-              mut _q_t124 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "pane") "optDuplex")
-                _q_t124 = (dataValue.get (dataValue.get (ui.lookup s "pane") "optDuplex") "default")
-              else
-                _q_t124 = (dataValue.str "")
-              _q_t124
+              locals = rootScope
+              value119 = if truthy (get (lookup context scopeObject locals "pane") "optDuplex") then (call_method (get (get (lookup context scopeObject locals "pane") "optDuplex") "choices") "map" [(fun "" (fn (invocation:Call) -> Value = Segmented_optionsCallback context scopeObject locals invocation.args))]) else (arr [])
+              value119
+            value:
+              value124 = if truthy (get (ui.lookup s "pane") "optDuplex") then (get (get (ui.lookup s "pane") "optDuplex") "default") else (str "")
+              value124
             ui.on "picked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-              (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "setOpt" [(dataValue.str "Duplex"), (dataValue.lookup context scopeObject locals "v")])
-        ui.Widget "SettingsDivider"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t125 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "optColor")))
-            if dataValue.truthy _q_t125
-              mut _q_t126 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "optPaper")))
-              if not (dataValue.truthy _q_t126)
-                _q_t126 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "optDuplex")))
-              _q_t125 = _q_t126
-            _q_t125
-        ui.Widget "SettingsRow"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "optColor")))
-          ui.text "label" "Colour"
-          ui.text "note" "Black & white saves colour ink or toner."
-          ui.Widget "Dropdown"
-            ui.num "implicitWidth" 200.0
+              locals = rootScope
+              obj_put locals "v" (arg arguments 0)
+              (call_method (lookup context scopeObject locals "pane") "setOpt" [(str "Duplex"), (lookup context scopeObject locals "v")])
+        SettingsDivider
+          visible:
+            mut value125 = (lnot (lnot (get (ui.lookup s "pane") "optColor")))
+            if truthy value125
+              mut value126 = (lnot (lnot (get (ui.lookup s "pane") "optPaper")))
+              if not (truthy value126)
+                value126 = (lnot (lnot (get (ui.lookup s "pane") "optDuplex")))
+              value125 = value126
+            value125
+        SettingsRow
+          visible: lnot (lnot (get (ui.lookup s "pane") "optColor"))
+          label: "Colour"
+          note: "Black & white saves colour ink or toner."
+          Dropdown
+            implicitWidth: 200.0
             ui.bind "options" fn (context:i64, scopeObject:i64) -> ui.Value
-              locals = dataValue.rootScope
-              mut _q_t127 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "pane") "optColor")
-                _q_t127 = (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "optColor") "choices") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = Dropdown_optionsCallback3 context scopeObject locals invocation.args))])
-              else
-                _q_t127 = (dataValue.arr [])
-              _q_t127
-            ui.live "value" fn (s:ui.Scope) -> ui.Value
-              mut _q_t134 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "pane") "optColor")
-                _q_t134 = (dataValue.get (dataValue.get (ui.lookup s "pane") "optColor") "default")
-              else
-                _q_t134 = (dataValue.str "")
-              _q_t134
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "pane") "busy") (dataValue.str ""))
+              locals = rootScope
+              value127 = if truthy (get (lookup context scopeObject locals "pane") "optColor") then (call_method (get (get (lookup context scopeObject locals "pane") "optColor") "choices") "map" [(fun "" (fn (invocation:Call) -> Value = Dropdown_optionsCallback3 context scopeObject locals invocation.args))]) else (arr [])
+              value127
+            value:
+              value134 = if truthy (get (ui.lookup s "pane") "optColor") then (get (get (ui.lookup s "pane") "optColor") "default") else (str "")
+              value134
+            enabled: seq (get (ui.lookup s "pane") "busy") (str "")
             ui.on "picked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-              (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "setOpt" [(dataValue.str "ColorModel"), (dataValue.lookup context scopeObject locals "v")])
-      ui.Widget "Label"
-        ui.text "text" "About this printer"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-      ui.Widget "SettingsGroup"
-        ui.Widget "Repeater"
+              locals = rootScope
+              obj_put locals "v" (arg arguments 0)
+              (call_method (lookup context scopeObject locals "pane") "setOpt" [(str "ColorModel"), (lookup context scopeObject locals "v")])
+      Label
+        text: "About this printer"
+        font.weight: get (ui.lookup s "Font") "DemiBold"
+      SettingsGroup
+        Repeater
           ui.bind "model" Repeater_value_model
           ui.delegate "delegate" "Column" buildColumn_delegate3
-    ui.Widget "ColumnLayout"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "pane") "page") (dataValue.str "add"))
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.num "spacing" 14.0
-      ui.Widget "RowLayout"
-        ui.Widget "PushButton"
-          ui.text "text" "‹ All Printers"
+    ColumnLayout
+      visible: seq (get (ui.lookup s "pane") "page") (str "add")
+      @attached Layout
+        fillWidth: true
+      spacing: 14.0
+      RowLayout
+        PushButton
+          text: "‹ All Printers"
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "page" (dataValue.str "list"))
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "say" [(dataValue.str ""), (dataValue.bool false)])
-            dataValue.undefined
-      ui.Widget "RowLayout"
-        ui.Widget "Label"
-          ui.text "text" "Printers found"
-          ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-        ui.Widget "Label"
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t147 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "pane") "searching")
-              _q_t147 = (dataValue.str "searching…")
-            else
-              _q_t147 = (dataValue.str "")
-            _q_t147
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-          ui.live "pointSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "smallFontSize") "font"
-        ui.Widget "Item"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-        ui.Widget "PushButton"
-          ui.text "text" "Search Again"
-          ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "pane") "searching"))
-          ui.text "tooltip" "Look for printers on the network and on USB again"
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pane") "discover" []))
-      ui.Widget "Label"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.text "text" "Printers on your network that speak IPP Everywhere or AirPrint (almost every printer made since 2014) work without a driver. Turn the printer on and connect it to the same network, or plug it in by USB."
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgDim")
-        ui.live "pointSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "smallFontSize") "font"
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-        ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-      ui.Widget "SettingsGroup"
-        ui.Widget "Label"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "pane") "found") "length") (dataValue.num 0.0))
-          ui.explicit "height"
-          ui.num "height" 44.0
-          ui.explicit "width"
-          ui.live "width" fn (s:ui.Scope) -> ui.Value
-            mut _q_t150 = dataValue.undefined
-            if dataValue.truthy (ui.lookup s "parent")
-              _q_t150 = (dataValue.get (ui.lookup s "parent") "width")
-            else
-              _q_t150 = (dataValue.num 0.0)
-            _q_t150
-          ui.live "verticalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignVCenter")
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t151 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "pane") "searching")
-              _q_t151 = (dataValue.str "Looking for printers… (takes about 10 seconds)")
-            else
-              _q_t151 = (dataValue.str "No printers found. Check it's on, then try its address below.")
-            _q_t151
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgDim")
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-          ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-        ui.Widget "Repeater"
-          ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "pane") "found")
+            locals = rootScope
+            set (lookup context scopeObject locals "pane") "page" (str "list")
+            call_method (lookup context scopeObject locals "pane") "say" [(str ""), (bool false)]
+            undefined
+      RowLayout
+        Label
+          text: "Printers found"
+          font.weight: get (ui.lookup s "Font") "DemiBold"
+        Label
+          text:
+            value147 = if truthy (get (ui.lookup s "pane") "searching") then (str "searching…") else (str "")
+            value147
+          color: get (ui.lookup s "Theme") "fgSecondary"
+          font.pointSize: get (ui.lookup s "Theme") "smallFontSize"
+        Item
+          @attached Layout
+            fillWidth: true
+        PushButton
+          text: "Search Again"
+          enabled: lnot (get (ui.lookup s "pane") "searching")
+          tooltip: "Look for printers on the network and on USB again"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "discover" []))
+      Label
+        @attached Layout
+          fillWidth: true
+        text: "Printers on your network that speak IPP Everywhere or AirPrint (almost every printer made since 2014) work without a driver. Turn the printer on and connect it to the same network, or plug it in by USB."
+        color: get (ui.lookup s "Theme") "fgDim"
+        font.pointSize: get (ui.lookup s "Theme") "smallFontSize"
+        wrapMode: get (ui.lookup s "Text") "Wrap"
+        elide: get (ui.lookup s "Text") "ElideNone"
+      SettingsGroup
+        Label
+          visible:
+            (seq (get (get (ui.lookup s "pane") "found") "length") (num 0.0))
+          height: 44.0
+          width:
+            value150 = if truthy (ui.lookup s "parent") then (get (ui.lookup s "parent") "width") else (num 0.0)
+            value150
+          verticalAlignment: get (ui.lookup s "Text") "AlignVCenter"
+          text:
+            value151 = if truthy (get (ui.lookup s "pane") "searching") then (str "Looking for printers… (takes about 10 seconds)") else (str "No printers found. Check it's on, then try its address below.")
+            value151
+          color: get (ui.lookup s "Theme") "fgDim"
+          wrapMode: get (ui.lookup s "Text") "Wrap"
+          elide: get (ui.lookup s "Text") "ElideNone"
+        Repeater
+          model: get (ui.lookup s "pane") "found"
           ui.delegate "delegate" "Column" buildColumn_delegate4
-      ui.Widget "Label"
-        ui.text "text" "Add by address"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-      ui.Widget "SettingsGroup"
-        ui.Widget "SettingsRow"
-          ui.text "label" "IP address or host name"
-          ui.text "note" "Find it on the printer's own screen or a network report it prints (e.g. 192.168.1.50 or printer.local)."
-          ui.Widget "RowLayout"
-            ui.num "spacing" 6.0
-            ui.Widget "TextBox"
-              ui.id "addr"
-              ui.num "implicitWidth" 220.0
-              ui.text "placeholder" "192.168.1.50"
-              ui.action "accepted" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pane") "probe" []))
-            ui.Widget "PushButton"
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t152 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (ui.lookup s "pane") "probing")
-                  _q_t152 = (dataValue.str "Looking…")
-                else
-                  _q_t152 = (dataValue.str "Find")
-                _q_t152
-              ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-                mut _q_t153 = (dataValue.lnot (dataValue.get (ui.lookup s "pane") "probing"))
-                if dataValue.truthy _q_t153
-                  _q_t153 = (dataValue.sne (dataValue.call_method (dataValue.get (ui.lookup s "addr") "text") "trim" []) (dataValue.str ""))
-                _q_t153
-              ui.text "tooltip" "Ask that address whether a printer answers"
-              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pane") "probe" []))
-        ui.Widget "SettingsDivider"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "probed")))
-        ui.Widget "SettingsRow"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "probed")))
-          ui.live "label" fn (s:ui.Scope) -> ui.Value
-            mut _q_t154 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "pane") "probed")
-              mut _q_t156 = (dataValue.get (dataValue.get (ui.lookup s "pane") "probed") "make")
-              if not (dataValue.truthy _q_t156)
-                _q_t156 = (dataValue.get (dataValue.get (ui.lookup s "pane") "probed") "info")
-              mut _q_t155 = _q_t156
-              if not (dataValue.truthy _q_t155)
-                _q_t155 = (dataValue.add (dataValue.str "Printer at ") (dataValue.call_method (dataValue.get (ui.lookup s "addr") "text") "trim" []))
-              _q_t154 = _q_t155
+      Label
+        text: "Add by address"
+        font.weight: get (ui.lookup s "Font") "DemiBold"
+      SettingsGroup
+        SettingsRow
+          label: "IP address or host name"
+          note: "Find it on the printer's own screen or a network report it prints (e.g. 192.168.1.50 or printer.local)."
+          RowLayout
+            spacing: 6.0
+            TextBox
+              @id addr
+              implicitWidth: 220.0
+              placeholder: "192.168.1.50"
+              ui.action "accepted" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "probe" []))
+            PushButton
+              text:
+                value152 = if truthy (get (ui.lookup s "pane") "probing") then (str "Looking…") else (str "Find")
+                value152
+              enabled:
+                mut value153 = (lnot (get (ui.lookup s "pane") "probing"))
+                if truthy value153
+                  value153 = (sne (call_method (get (ui.lookup s "addr") "text") "trim" []) (str ""))
+                value153
+              tooltip: "Ask that address whether a printer answers"
+              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "probe" []))
+        SettingsDivider
+          visible: lnot (lnot (get (ui.lookup s "pane") "probed"))
+        SettingsRow
+          visible: lnot (lnot (get (ui.lookup s "pane") "probed"))
+          label:
+            mut value154 = undefined
+            if truthy (get (ui.lookup s "pane") "probed")
+              mut value156 = (get (get (ui.lookup s "pane") "probed") "make")
+              if not (truthy value156)
+                value156 = (get (get (ui.lookup s "pane") "probed") "info")
+              mut value155 = value156
+              if not (truthy value155)
+                value155 = (add (str "Printer at ") (call_method (get (ui.lookup s "addr") "text") "trim" []))
+              value154 = value155
             else
-              _q_t154 = (dataValue.str "")
-            _q_t154
-          ui.live "note" fn (s:ui.Scope) -> ui.Value
-            mut _q_t157 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "pane") "probed")
-              mut _q_t158 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "pane") "probed") "driverless")
-                _q_t158 = (dataValue.str "Found. No driver needed.")
-              else
-                _q_t158 = (dataValue.str "Found, but it needs a driver: pick one below.")
-              _q_t157 = (dataValue.add (dataValue.add _q_t158 (dataValue.str " ")) (dataValue.get (dataValue.get (ui.lookup s "pane") "probed") "uri"))
+              value154 = (str "")
+            value154
+          note:
+            mut value157 = undefined
+            if truthy (get (ui.lookup s "pane") "probed")
+              value158 = if truthy (get (get (ui.lookup s "pane") "probed") "driverless") then (str "Found. No driver needed.") else (str "Found, but it needs a driver: pick one below.")
+              value157 = (add (add value158 (str " ")) (get (get (ui.lookup s "pane") "probed") "uri"))
             else
-              _q_t157 = (dataValue.str "")
-            _q_t157
-          ui.Widget "PushButton"
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t159 = (dataValue.get (ui.lookup s "pane") "probed")
-              if dataValue.truthy _q_t159
-                _q_t159 = (dataValue.get (dataValue.get (ui.lookup s "pane") "probed") "driverless")
-              mut _q_t160 = dataValue.undefined
-              if dataValue.truthy _q_t159
-                _q_t160 = (dataValue.str "Add")
-              else
-                _q_t160 = (dataValue.str "Add…")
-              _q_t160
-            ui.flag "primary" true
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "pane") "busy") (dataValue.str ""))
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pane") "addFound" [(dataValue.get (ui.lookup s "pane") "probed")]))
-      ui.Widget "Label"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "needDriver")))
-        ui.text "text" "Choose a driver"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-      ui.Widget "SettingsGroup"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "pane") "needDriver")))
-        ui.Widget "SettingsRow"
-          ui.live "label" fn (s:ui.Scope) -> ui.Value
-            mut _q_t161 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "pane") "needDriver")
-              mut _q_t163 = (dataValue.get (dataValue.get (ui.lookup s "pane") "needDriver") "info")
-              if not (dataValue.truthy _q_t163)
-                _q_t163 = (dataValue.get (dataValue.get (ui.lookup s "pane") "needDriver") "make")
-              mut _q_t162 = _q_t163
-              if not (dataValue.truthy _q_t162)
-                _q_t162 = (dataValue.get (dataValue.get (ui.lookup s "pane") "needDriver") "uri")
-              _q_t161 = _q_t162
+              value157 = (str "")
+            value157
+          PushButton
+            text:
+              mut value159 = (get (ui.lookup s "pane") "probed")
+              if truthy value159
+                value159 = (get (get (ui.lookup s "pane") "probed") "driverless")
+              value160 = if truthy value159 then (str "Add") else (str "Add…")
+              value160
+            primary: true
+            enabled: seq (get (ui.lookup s "pane") "busy") (str "")
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "addFound" [(get (ui.lookup s "pane") "probed")]))
+      Label
+        visible:
+          (lnot (lnot (get (ui.lookup s "pane") "needDriver")))
+        text: "Choose a driver"
+        font.weight: get (ui.lookup s "Font") "DemiBold"
+      SettingsGroup
+        visible:
+          (lnot (lnot (get (ui.lookup s "pane") "needDriver")))
+        SettingsRow
+          label:
+            mut value161 = undefined
+            if truthy (get (ui.lookup s "pane") "needDriver")
+              mut value163 = (get (get (ui.lookup s "pane") "needDriver") "info")
+              if not (truthy value163)
+                value163 = (get (get (ui.lookup s "pane") "needDriver") "make")
+              mut value162 = value163
+              if not (truthy value162)
+                value162 = (get (get (ui.lookup s "pane") "needDriver") "uri")
+              value161 = value162
             else
-              _q_t161 = (dataValue.str "")
-            _q_t161
-          ui.live "note" fn (s:ui.Scope) -> ui.Value
-            mut _q_t164 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "pane") "driversLoading")
-              _q_t164 = (dataValue.str "Loading the driver list…")
-            else
-              _q_t164 = (dataValue.str "Search for your printer's make and model. If it isn't listed, a similar model from the same maker often works.")
-            _q_t164
-          ui.Widget "Dropdown"
-            ui.num "implicitWidth" 340.0
-            ui.num "listWidth" 460.0
-            ui.flag "searchable" true
-            ui.live "placeholder" fn (s:ui.Scope) -> ui.Value
-              mut _q_t165 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "pane") "driversLoading")
-                _q_t165 = (dataValue.str "Loading…")
-              else
-                _q_t165 = (dataValue.str "Choose a driver…")
-              _q_t165
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "pane") "driversLoading"))
+              value161 = (str "")
+            value161
+          note:
+            value164 = if truthy (get (ui.lookup s "pane") "driversLoading") then (str "Loading the driver list…") else (str "Search for your printer's make and model. If it isn't listed, a similar model from the same maker often works.")
+            value164
+          Dropdown
+            implicitWidth: 340.0
+            listWidth: 460.0
+            searchable: true
+            placeholder:
+              value165 = if truthy (get (ui.lookup s "pane") "driversLoading") then (str "Loading…") else (str "Choose a driver…")
+              value165
+            enabled: lnot (get (ui.lookup s "pane") "driversLoading")
             ui.bind "options" fn (context:i64, scopeObject:i64) -> ui.Value
-              locals = dataValue.rootScope
-              (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "pane") "drivers") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = Dropdown_optionsCallback4 context scopeObject locals invocation.args))])
-            ui.live "value" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "pane") "driver")
+              locals = rootScope
+              (call_method (get (lookup context scopeObject locals "pane") "drivers") "map" [(fun "" (fn (invocation:Call) -> Value = Dropdown_optionsCallback4 context scopeObject locals invocation.args))])
+            value: get (ui.lookup s "pane") "driver"
             ui.on "picked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-              (dataValue.set (dataValue.lookup context scopeObject locals "pane") "driver" (dataValue.lookup context scopeObject locals "v"))
+              locals = rootScope
+              obj_put locals "v" (arg arguments 0)
+              (set (lookup context scopeObject locals "pane") "driver" (lookup context scopeObject locals "v"))
         ui.leaf "SettingsDivider"
-        ui.Widget "RowLayout"
-          ui.explicit "width"
-          ui.live "width" fn (s:ui.Scope) -> ui.Value
-            mut _q_t167 = dataValue.undefined
-            if dataValue.truthy (ui.lookup s "parent")
-              _q_t167 = (dataValue.get (ui.lookup s "parent") "width")
-            else
-              _q_t167 = (dataValue.num 0.0)
-            _q_t167
-          ui.explicit "height"
-          ui.num "height" 44.0
-          ui.Widget "Item"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-          ui.Widget "PushButton"
-            ui.text "text" "Cancel"
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "pane") "needDriver" dataValue.nullValue))
-          ui.Widget "PushButton"
-            ui.text "text" "Add Printer"
-            ui.flag "primary" true
-            ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-              mut _q_t169 = (dataValue.sne (dataValue.get (ui.lookup s "pane") "driver") (dataValue.str ""))
-              if dataValue.truthy _q_t169
-                _q_t169 = (dataValue.seq (dataValue.get (ui.lookup s "pane") "busy") (dataValue.str ""))
-              _q_t169
-            ui.text "tooltip" "Add the printer with the chosen driver"
+        RowLayout
+          width:
+            value167 = if truthy (ui.lookup s "parent") then (get (ui.lookup s "parent") "width") else (num 0.0)
+            value167
+          height: 44.0
+          Item
+            @attached Layout
+              fillWidth: true
+          PushButton
+            text: "Cancel"
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "pane") "needDriver" nullValue))
+          PushButton
+            text: "Add Printer"
+            primary: true
+            enabled:
+              mut value169 = (sne (get (ui.lookup s "pane") "driver") (str ""))
+              if truthy value169
+                value169 = (seq (get (ui.lookup s "pane") "busy") (str ""))
+              value169
+            tooltip: "Add the printer with the chosen driver"
             ui.on "clicked" PushButton_clicked2
 
 pub def register -> ()

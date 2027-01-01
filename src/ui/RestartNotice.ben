@@ -1,94 +1,73 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, call_method, lookup, str, truthy, obj_put, seq
+from ui_values import get, arr, undefined, add, bool, sne, invoke, get_idx
+from ui_values import num, set
 
 
-pub def announce_triggered context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t3 = (dataValue.call_method (dataValue.lookup context scopeObject locals "Quickshell") "env" [(dataValue.str "HEARTH_VERSION")])
-  if not (dataValue.truthy _q_t3)
-    _q_t3 = (dataValue.str "")
-  dataValue.obj_put locals "v" _q_t3
-  dataValue.obj_put locals "update" (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "root") "kind") (dataValue.str "update"))
-  dataValue.obj_put locals "cmd" (dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "notify")])
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "update")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "cmd") "push" [(dataValue.str "-e")])
-  mut _q_t4 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "update")
-    _q_t4 = (dataValue.str "system-software-update")
+pub def announce_triggered context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  value3 = orDefault (call_method (lookup context scopeObject locals "Quickshell") "env" [(str "HEARTH_VERSION")]) (str "")
+  obj_put locals "v" value3
+  obj_put locals "update" (seq (get (lookup context scopeObject locals "root") "kind") (str "update"))
+  obj_put locals "cmd" (arr [(str "hearth-sys"), (str "notify")])
+  if truthy (lookup context scopeObject locals "update")
+    call_method (lookup context scopeObject locals "cmd") "push" [(str "-e")]
+  value4 = if truthy (lookup context scopeObject locals "update") then (str "system-software-update") else (str "dialog-warning")
+  value5 = if truthy (lookup context scopeObject locals "update") then (str "Hearth was updated") else (str "Hearth restarted after a crash")
+  mut value6 = undefined
+  if truthy (lookup context scopeObject locals "update")
+    value7 = if truthy (lookup context scopeObject locals "v") then (add (add (str " (") (lookup context scopeObject locals "v")) (str ")")) else (str "")
+    value6 = (add (add (str "A new version of the desktop shell is running") value7) (str "."))
   else
-    _q_t4 = (dataValue.str "dialog-warning")
-  mut _q_t5 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "update")
-    _q_t5 = (dataValue.str "Hearth was updated")
-  else
-    _q_t5 = (dataValue.str "Hearth restarted after a crash")
-  mut _q_t6 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "update")
-    mut _q_t7 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "v")
-      _q_t7 = (dataValue.add (dataValue.add (dataValue.str " (") (dataValue.lookup context scopeObject locals "v")) (dataValue.str ")"))
-    else
-      _q_t7 = (dataValue.str "")
-    _q_t6 = (dataValue.add (dataValue.add (dataValue.str "A new version of the desktop shell is running") _q_t7) (dataValue.str "."))
-  else
-    mut _q_t8 = (dataValue.get (dataValue.lookup context scopeObject locals "root") "detail")
-    if not (dataValue.truthy _q_t8)
-      _q_t8 = (dataValue.str "It stopped unexpectedly and was started again.")
-    _q_t6 = (dataValue.add _q_t8 (dataValue.str " Details: journalctl --user -u devloop-hearth"))
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "cmd") "push" [(dataValue.str "-a"), (dataValue.str "Hearth"), (dataValue.str "-i"), _q_t4, _q_t5, _q_t6])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Quickshell") "execDetached" [(dataValue.lookup context scopeObject locals "cmd")])
-  dataValue.undefined
+    value8 = orDefault (get (lookup context scopeObject locals "root") "detail") (str "It stopped unexpectedly and was started again.")
+    value6 = (add value8 (str " Details: journalctl --user -u devloop-hearth"))
+  call_method (lookup context scopeObject locals "cmd") "push" [(str "-a"), (str "Hearth"), (str "-i"), value4, value5, value6]
+  call_method (lookup context scopeObject locals "Quickshell") "execDetached" [(lookup context scopeObject locals "cmd")]
+  undefined
 
 pub def build_RestartNotice buildRequest:ui_core.BuildReq -> i64
   ui.mount "RestartNotice" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Scope"
-    ui.id "root"
-    ui.readonly "path" "string" (dataValue.str "")
-    ui.property "kind" "string" (dataValue.str "")
-    ui.property "detail" "string" (dataValue.str "")
-    ui.readonly "live" "bool" (dataValue.bool false)
-    ui.live "path" fn (s:ui.Scope) -> ui.Value
-      mut _q_t0 = (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "XDG_RUNTIME_DIR")])
-      if not (dataValue.truthy _q_t0)
-        _q_t0 = (dataValue.str "/run/user/1000")
-      (dataValue.add _q_t0 (dataValue.str "/hearth/restart-reason"))
-    ui.text "kind" ""
-    ui.text "detail" ""
-    ui.live "live" fn (s:ui.Scope) -> ui.Value
-      (dataValue.sne (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "HEARTH_SESSION_DRYRUN")]) (dataValue.str "1"))
-    ui.Widget "FileView"
-      ui.id "reason"
-      ui.live "path" fn (s:ui.Scope) -> ui.Value
-        mut _q_t1 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "root") "live")
-          _q_t1 = (dataValue.get (ui.lookup s "root") "path")
-        else
-          _q_t1 = (dataValue.str "")
-        _q_t1
-      ui.flag "printErrors" false
+  Scope
+    @id root
+    @readonly path: string = (str "")
+    @property kind: string = (str "")
+    @property detail: string = (str "")
+    @readonly live: bool = (bool false)
+    path:
+      value0 = orDefault (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_RUNTIME_DIR")]) (str "/run/user/1000")
+      (add value0 (str "/hearth/restart-reason"))
+    kind: ""
+    detail: ""
+    live:
+      (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_SESSION_DRYRUN")]) (str "1"))
+    FileView
+      @id reason
+      path:
+        value1 = if truthy (get (ui.lookup s "root") "live") then (get (ui.lookup s "root") "path") else (str "")
+        value1
+      printErrors: false
       ui.on "loaded" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "lines" (dataValue.call_method (dataValue.invoke context scopeObject locals "text" []) "split" [(dataValue.str "\n")])
-        mut _q_t2 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "lines") (dataValue.num 0.0))
-        if not (dataValue.truthy _q_t2)
-          _q_t2 = (dataValue.str "")
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "kind" (dataValue.call_method _q_t2 "trim" []))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "detail" (dataValue.call_method (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "lines") "slice" [(dataValue.num 1.0)]) "join" [(dataValue.str " ")]) "trim" []))
-        if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "root") "kind")
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "remover") "running" (dataValue.bool true))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "announce") "restart" [])
-        dataValue.undefined
-    ui.Widget "Process"
-      ui.id "remover"
-      ui.live "command" fn (s:ui.Scope) -> ui.Value
-        (dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "rm"), (dataValue.get (ui.lookup s "root") "path")])
-    ui.Widget "Timer"
-      ui.id "announce"
-      ui.num "interval" 2500.0
+        locals = rootScope
+        obj_put locals "lines" (call_method (invoke context scopeObject locals "text" []) "split" [(str "\n")])
+        value2 = orDefault (get_idx (lookup context scopeObject locals "lines") (num 0.0)) (str "")
+        set (lookup context scopeObject locals "root") "kind" (call_method value2 "trim" [])
+        set (lookup context scopeObject locals "root") "detail" (call_method (call_method (call_method (lookup context scopeObject locals "lines") "slice" [(num 1.0)]) "join" [(str " ")]) "trim" [])
+        if truthy (get (lookup context scopeObject locals "root") "kind")
+          set (lookup context scopeObject locals "remover") "running" (bool true)
+          call_method (lookup context scopeObject locals "announce") "restart" []
+        undefined
+    Process
+      @id remover
+      command:
+        (arr [(str "hearth-sys"), (str "rm"), (get (ui.lookup s "root") "path")])
+    Timer
+      @id announce
+      interval: 2500.0
       ui.on "triggered" announce_triggered
 
 pub def register -> ()

@@ -1,477 +1,466 @@
+from ui_values import objectOrEmpty
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, truthy, get as readField, lookup, undefined, seq, str
+from ui_values import set as writeField, bool, call_method, lt, num, obj_put, assign, arr
+from ui_values import invoke, new_regexp, get_idx, div, mul, arg, neg, to_str
+from ui_values import lnot, to_num, add, construct, le, ge, sne, Call
+from ui_values import childScope, fun, Object, throwing, catch_value, obj_get, new_obj, object
+from ui_values import gt, for_of_values, nullValue
 
 
-pub def read context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "writer") "running")
-    return dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "dev") "kind") (dataValue.str "ddc"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "reader") "running" (dataValue.bool true))
+pub def read context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (readField (lookup context scopeObject locals "writer") "running")
+    return undefined
+  if truthy (seq (readField (lookup context scopeObject locals "dev") "kind") (str "ddc"))
+    writeField (lookup context scopeObject locals "reader") "running" (bool true)
   else
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "blMax") "reload" [])
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "blCur") "reload" [])
-  dataValue.undefined
+    call_method (lookup context scopeObject locals "blMax") "reload" []
+    call_method (lookup context scopeObject locals "blCur") "reload" []
+  undefined
 
-pub def flush context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t2 = (dataValue.get (dataValue.lookup context scopeObject locals "writer") "running")
-  if not (dataValue.truthy _q_t2)
-    _q_t2 = (dataValue.lt (dataValue.get (dataValue.lookup context scopeObject locals "dev") "wanted") (dataValue.num 0.0))
-  mut _q_t1 = _q_t2
-  if not (dataValue.truthy _q_t1)
-    _q_t1 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "dev") "wanted") (dataValue.get (dataValue.lookup context scopeObject locals "dev") "written"))
-  if dataValue.truthy _q_t1
-    return dataValue.undefined
-  dataValue.obj_put locals "raw" (dataValue.get (dataValue.lookup context scopeObject locals "dev") "wanted")
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "written" (dataValue.lookup context scopeObject locals "raw"))
-  dataValue.obj_put locals "cmd" dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "dev") "kind") (dataValue.str "ddc"))
-    _ = (dataValue.assign context scopeObject locals "cmd" (dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "ddc-set"), (dataValue.invoke context scopeObject locals "String" [(dataValue.get (dataValue.lookup context scopeObject locals "dev") "bus")]), (dataValue.invoke context scopeObject locals "String" [(dataValue.lookup context scopeObject locals "raw")])]))
+pub def flush context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  mut value2 = (readField (lookup context scopeObject locals "writer") "running")
+  if not (truthy value2)
+    value2 = (lt (readField (lookup context scopeObject locals "dev") "wanted") (num 0.0))
+  mut value1 = value2
+  if not (truthy value1)
+    value1 = (seq (readField (lookup context scopeObject locals "dev") "wanted") (readField (lookup context scopeObject locals "dev") "written"))
+  if truthy value1
+    return undefined
+  obj_put locals "raw" (readField (lookup context scopeObject locals "dev") "wanted")
+  writeField (lookup context scopeObject locals "dev") "written" (lookup context scopeObject locals "raw")
+  obj_put locals "cmd" undefined
+  if truthy (seq (readField (lookup context scopeObject locals "dev") "kind") (str "ddc"))
+    assign context scopeObject locals "cmd" (arr [(str "hearth-sys"), (str "ddc-set"), (invoke context scopeObject locals "String" [(readField (lookup context scopeObject locals "dev") "bus")]), (invoke context scopeObject locals "String" [(lookup context scopeObject locals "raw")])])
   else
-    _ = (dataValue.assign context scopeObject locals "cmd" (dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "call"), (dataValue.str "--system"), (dataValue.str "org.freedesktop.login1"), (dataValue.str "/org/freedesktop/login1/session/auto"), (dataValue.str "org.freedesktop.login1.Session"), (dataValue.str "SetBrightness"), (dataValue.str "ssu"), (dataValue.str "backlight"), (dataValue.get (dataValue.lookup context scopeObject locals "dev") "device"), (dataValue.invoke context scopeObject locals "String" [(dataValue.lookup context scopeObject locals "raw")])]))
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "root") "dryRun")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "console") "info" [(dataValue.str "hearth brightness (dry run):"), (dataValue.call_method (dataValue.lookup context scopeObject locals "cmd") "join" [(dataValue.str " ")])])
-    _ = (dataValue.assign context scopeObject locals "cmd" (dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "wait-file"), (dataValue.str "/nonexistent"), (dataValue.str "300")]))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "writer") "command" (dataValue.lookup context scopeObject locals "cmd"))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "writer") "running" (dataValue.bool true))
-  dataValue.undefined
+    assign context scopeObject locals "cmd" (arr [(str "hearth-sys"), (str "call"), (str "--system"), (str "org.freedesktop.login1"), (str "/org/freedesktop/login1/session/auto"), (str "org.freedesktop.login1.Session"), (str "SetBrightness"), (str "ssu"), (str "backlight"), (readField (lookup context scopeObject locals "dev") "device"), (invoke context scopeObject locals "String" [(lookup context scopeObject locals "raw")])])
+  if truthy (readField (lookup context scopeObject locals "root") "dryRun")
+    call_method (lookup context scopeObject locals "console") "info" [(str "hearth brightness (dry run):"), (call_method (lookup context scopeObject locals "cmd") "join" [(str " ")])]
+    assign context scopeObject locals "cmd" (arr [(str "hearth-sys"), (str "wait-file"), (str "/nonexistent"), (str "300")])
+  writeField (lookup context scopeObject locals "writer") "command" (lookup context scopeObject locals "cmd")
+  writeField (lookup context scopeObject locals "writer") "running" (bool true)
+  undefined
 
-pub def StdioCollector_streamFinished context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "m" (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "match" [(dataValue.new_regexp "VCP\\s+10\\s+C\\s+(\\d+)\\s+(\\d+)" "")])
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "m")
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "max" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 1.0), (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 2.0))])]))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "written" (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 1.0))]))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "value" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.div (dataValue.mul (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 1.0))]) (dataValue.num 100.0)) (dataValue.get (dataValue.lookup context scopeObject locals "dev") "max"))]))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "ready" (dataValue.bool true))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "error" (dataValue.str ""))
+pub def StdioCollector_streamFinished context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "m" (call_method (lookup context scopeObject locals "text") "match" [(new_regexp "VCP\\s+10\\s+C\\s+(\\d+)\\s+(\\d+)" "")])
+  if truthy (lookup context scopeObject locals "m")
+    writeField (lookup context scopeObject locals "dev") "max" (call_method (lookup context scopeObject locals "Math") "max" [(num 1.0), (invoke context scopeObject locals "parseInt" [(get_idx (lookup context scopeObject locals "m") (num 2.0))])])
+    writeField (lookup context scopeObject locals "dev") "written" (invoke context scopeObject locals "parseInt" [(get_idx (lookup context scopeObject locals "m") (num 1.0))])
+    writeField (lookup context scopeObject locals "dev") "value" (call_method (lookup context scopeObject locals "Math") "round" [(div (mul (invoke context scopeObject locals "parseInt" [(get_idx (lookup context scopeObject locals "m") (num 1.0))]) (num 100.0)) (readField (lookup context scopeObject locals "dev") "max"))])
+    writeField (lookup context scopeObject locals "dev") "ready" (bool true)
+    writeField (lookup context scopeObject locals "dev") "error" (str "")
   else
-    mut _q_t3 = (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "trim" [])
-    if not (dataValue.truthy _q_t3)
-      _q_t3 = (dataValue.str "No reply over DDC/CI")
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "error" _q_t3)
-  dataValue.undefined
+    value3 = orDefault (call_method (lookup context scopeObject locals "text") "trim" []) (str "No reply over DDC/CI")
+    writeField (lookup context scopeObject locals "dev") "error" value3
+  undefined
 
-pub def buildBrightness__Device_Device buildRequest:ui_core.BuildReq -> i64
+pub def buildBrightnessDevice_Device buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Scope"
-    ui.id "dev"
-    ui.property "kind" "string" (dataValue.str "")
-    ui.property "bus" "int" (dataValue.num 0.0)
-    ui.property "device" "string" (dataValue.str "")
-    ui.property "name" "string" (dataValue.str "")
-    ui.property "model" "string" (dataValue.str "")
-    ui.property "value" "int" (dataValue.num 0.0)
-    ui.property "max" "int" (dataValue.num 0.0)
-    ui.property "ready" "bool" (dataValue.bool false)
-    ui.property "error" "string" (dataValue.str "")
-    ui.property "wanted" "int" (dataValue.num 0.0)
-    ui.property "written" "int" (dataValue.num 0.0)
+  Scope
+    @id dev
+    @property kind: string = (str "")
+    @property bus: int = (num 0.0)
+    @property device: string = (str "")
+    @property name: string = (str "")
+    @property model: string = (str "")
+    @property value: int = (num 0.0)
+    @property max: int = (num 0.0)
+    @property ready: bool = (bool false)
+    @property error: string = (str "")
+    @property wanted: int = (num 0.0)
+    @property written: int = (num 0.0)
     ui.method "read" read
     ui.method "set" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "pct" (dataValue.arg arguments 0)
-      mut _q_t0 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "dev") "kind") (dataValue.str "backlight"))
-        _q_t0 = (dataValue.num 1.0)
-      else
-        _q_t0 = (dataValue.num 0.0)
-      _ = (dataValue.assign context scopeObject locals "pct" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [_q_t0, (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.num 100.0), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.lookup context scopeObject locals "pct")])])]))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "value" (dataValue.lookup context scopeObject locals "pct"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "wanted" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.div (dataValue.mul (dataValue.lookup context scopeObject locals "pct") (dataValue.get (dataValue.lookup context scopeObject locals "dev") "max")) (dataValue.num 100.0))]))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dev") "flush" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "pct" (arg arguments 0)
+      value0 = if truthy (seq (readField (lookup context scopeObject locals "dev") "kind") (str "backlight")) then (num 1.0) else (num 0.0)
+      assign context scopeObject locals "pct" (call_method (lookup context scopeObject locals "Math") "max" [value0, (call_method (lookup context scopeObject locals "Math") "min" [(num 100.0), (call_method (lookup context scopeObject locals "Math") "round" [(lookup context scopeObject locals "pct")])])])
+      writeField (lookup context scopeObject locals "dev") "value" (lookup context scopeObject locals "pct")
+      writeField (lookup context scopeObject locals "dev") "wanted" (call_method (lookup context scopeObject locals "Math") "round" [(div (mul (lookup context scopeObject locals "pct") (readField (lookup context scopeObject locals "dev") "max")) (num 100.0))])
+      call_method (lookup context scopeObject locals "dev") "flush" []
+      undefined
     ui.method "flush" flush
-    ui.text "kind" "ddc"
-    ui.live "bus" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-    ui.text "device" ""
-    ui.text "name" ""
-    ui.text "model" ""
-    ui.num "value" 0.0
-    ui.num "max" 100.0
-    ui.flag "ready" false
-    ui.text "error" ""
-    ui.live "wanted" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-    ui.live "written" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
+    kind: "ddc"
+    bus: neg (num 1.0)
+    device: ""
+    name: ""
+    model: ""
+    value: 0.0
+    max: 100.0
+    ready: false
+    error: ""
+    wanted: neg (num 1.0)
+    written: neg (num 1.0)
     ui.on "completed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "read" [])
-      dataValue.undefined
-    ui.Widget "Process"
-      ui.id "reader"
+      locals = rootScope
+      invoke context scopeObject locals "read" []
+      undefined
+    Process
+      @id reader
       ui.bind "command" fn (context:i64, scopeObject:i64) -> ui.Value
-        locals = dataValue.rootScope
-        (dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "ddc-get"), (dataValue.invoke context scopeObject locals "String" [(dataValue.get (dataValue.lookup context scopeObject locals "dev") "bus")])])
+        locals = rootScope
+        (arr [(str "hearth-sys"), (str "ddc-get"), (invoke context scopeObject locals "String" [(readField (lookup context scopeObject locals "dev") "bus")])])
       ui.reference "stdout" 2
       ui.reference "stderr" 3
-      ui.Widget "StdioCollector"
+      StdioCollector
         ui.on "streamFinished" StdioCollector_streamFinished
-      ui.Widget "StdioCollector"
+      StdioCollector
         ui.on "streamFinished" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          if dataValue.truthy (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "trim" [])
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "error" (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "trim" []))
-          dataValue.undefined
-    ui.Widget "Process"
-      ui.id "writer"
+          locals = rootScope
+          if truthy (call_method (lookup context scopeObject locals "text") "trim" [])
+            writeField (lookup context scopeObject locals "dev") "error" (call_method (lookup context scopeObject locals "text") "trim" [])
+          undefined
+    Process
+      @id writer
       ui.reference "stderr" 5
       ui.on "exited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "code" (dataValue.arg arguments 0)
-        dataValue.obj_put locals "status" (dataValue.arg arguments 1)
-        (dataValue.call_method (dataValue.lookup context scopeObject locals "dev") "flush" [])
-      ui.Widget "StdioCollector"
+        locals = rootScope
+        obj_put locals "code" (arg arguments 0)
+        obj_put locals "status" (arg arguments 1)
+        (call_method (lookup context scopeObject locals "dev") "flush" [])
+      StdioCollector
         ui.on "streamFinished" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          if dataValue.truthy (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "trim" [])
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "console") "warn" [(dataValue.str "hearth brightness:"), (dataValue.get (dataValue.lookup context scopeObject locals "dev") "name"), (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "trim" [])])
-          dataValue.undefined
-    ui.Widget "FileView"
-      ui.id "blMax"
-      ui.live "path" fn (s:ui.Scope) -> ui.Value
-        mut _q_t4 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "dev") "kind") (dataValue.str "backlight"))
-          _q_t4 = (dataValue.str ("/sys/class/backlight/" + (dataValue.to_str (dataValue.get (ui.lookup s "dev") "device")) + "/max_brightness"))
-        else
-          _q_t4 = (dataValue.str "")
-        _q_t4
-      ui.flag "printErrors" false
+          locals = rootScope
+          if truthy (call_method (lookup context scopeObject locals "text") "trim" [])
+            call_method (lookup context scopeObject locals "console") "warn" [(str "hearth brightness:"), (readField (lookup context scopeObject locals "dev") "name"), (call_method (lookup context scopeObject locals "text") "trim" [])]
+          undefined
+    FileView
+      @id blMax
+      path:
+        value4 = if truthy (seq (readField (ui.lookup s "dev") "kind") (str "backlight")) then (str ("/sys/class/backlight/" + (to_str (readField (ui.lookup s "dev") "device")) + "/max_brightness")) else (str "")
+        value4
+      printErrors: false
       ui.on "loaded" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "max" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 1.0), (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.invoke context scopeObject locals "text" [])])]))
-        dataValue.undefined
-    ui.Widget "FileView"
-      ui.id "blCur"
-      ui.live "path" fn (s:ui.Scope) -> ui.Value
-        mut _q_t5 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "dev") "kind") (dataValue.str "backlight"))
-          _q_t5 = (dataValue.str ("/sys/class/backlight/" + (dataValue.to_str (dataValue.get (ui.lookup s "dev") "device")) + "/brightness"))
-        else
-          _q_t5 = (dataValue.str "")
-        _q_t5
-      ui.flag "printErrors" false
+        locals = rootScope
+        writeField (lookup context scopeObject locals "dev") "max" (call_method (lookup context scopeObject locals "Math") "max" [(num 1.0), (invoke context scopeObject locals "parseInt" [(invoke context scopeObject locals "text" [])])])
+        undefined
+    FileView
+      @id blCur
+      path:
+        value5 = if truthy (seq (readField (ui.lookup s "dev") "kind") (str "backlight")) then (str ("/sys/class/backlight/" + (to_str (readField (ui.lookup s "dev") "device")) + "/brightness")) else (str "")
+        value5
+      printErrors: false
       ui.on "loaded" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "written" (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.invoke context scopeObject locals "text" [])]))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "value" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.div (dataValue.mul (dataValue.get (dataValue.lookup context scopeObject locals "dev") "written") (dataValue.num 100.0)) (dataValue.get (dataValue.lookup context scopeObject locals "dev") "max"))]))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "dev") "ready" (dataValue.bool true))
-        dataValue.undefined
+        locals = rootScope
+        writeField (lookup context scopeObject locals "dev") "written" (invoke context scopeObject locals "parseInt" [(invoke context scopeObject locals "text" [])])
+        writeField (lookup context scopeObject locals "dev") "value" (call_method (lookup context scopeObject locals "Math") "round" [(div (mul (readField (lookup context scopeObject locals "dev") "written") (num 100.0)) (readField (lookup context scopeObject locals "dev") "max"))])
+        writeField (lookup context scopeObject locals "dev") "ready" (bool true)
+        undefined
 
-pub def set context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "device" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "pct" (dataValue.arg arguments 1)
-  dataValue.obj_put locals "showOsd" (dataValue.arg arguments 2)
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "device"))
-    return dataValue.undefined
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "device") "set" [(dataValue.lookup context scopeObject locals "pct")])
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "showOsd")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "osd" [(dataValue.get (dataValue.lookup context scopeObject locals "device") "value")])
-  dataValue.undefined
+pub def set context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "device" (arg arguments 0)
+  obj_put locals "pct" (arg arguments 1)
+  obj_put locals "showOsd" (arg arguments 2)
+  if truthy (lnot (lookup context scopeObject locals "device"))
+    return undefined
+  call_method (lookup context scopeObject locals "device") "set" [(lookup context scopeObject locals "pct")]
+  if truthy (lookup context scopeObject locals "showOsd")
+    call_method (lookup context scopeObject locals "root") "osd" [(readField (lookup context scopeObject locals "device") "value")]
+  undefined
 
-pub def collect context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "a" (dataValue.arr [])
-  dataValue.obj_put locals "i" (dataValue.num 0.0)
-  mut _q_t12 = true
+pub def collect context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "a" (arr [])
+  obj_put locals "i" (num 0.0)
+  mut value12 = true
   while true
-    if not _q_t12
-      _q_t13 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-      _q_t14 = dataValue.add _q_t13 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "i" _q_t14
-      _ = _q_t13
-    _q_t12 = false
-    if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get (dataValue.lookup context scopeObject locals "ddcInst") "count")))
+    if not value12
+      value13 = num (to_num (lookup context scopeObject locals "i"))
+      value14 = add value13 (num 1.0)
+      assign context scopeObject locals "i" value14
+      value13
+    value12 = false
+    if not (truthy (lt (lookup context scopeObject locals "i") (readField (lookup context scopeObject locals "ddcInst") "count")))
       break
-    if dataValue.truthy (dataValue.call_method (dataValue.lookup context scopeObject locals "ddcInst") "objectAt" [(dataValue.lookup context scopeObject locals "i")])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "a") "push" [(dataValue.call_method (dataValue.lookup context scopeObject locals "ddcInst") "objectAt" [(dataValue.lookup context scopeObject locals "i")])])
-  dataValue.obj_put locals "i" (dataValue.num 0.0)
-  mut _q_t15 = true
+    if truthy (call_method (lookup context scopeObject locals "ddcInst") "objectAt" [(lookup context scopeObject locals "i")])
+      call_method (lookup context scopeObject locals "a") "push" [(call_method (lookup context scopeObject locals "ddcInst") "objectAt" [(lookup context scopeObject locals "i")])]
+  obj_put locals "i" (num 0.0)
+  mut value15 = true
   while true
-    if not _q_t15
-      _q_t16 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-      _q_t17 = dataValue.add _q_t16 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "i" _q_t17
-      _ = _q_t16
-    _q_t15 = false
-    if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get (dataValue.lookup context scopeObject locals "blInst") "count")))
+    if not value15
+      value16 = num (to_num (lookup context scopeObject locals "i"))
+      value17 = add value16 (num 1.0)
+      assign context scopeObject locals "i" value17
+      value16
+    value15 = false
+    if not (truthy (lt (lookup context scopeObject locals "i") (readField (lookup context scopeObject locals "blInst") "count")))
       break
-    if dataValue.truthy (dataValue.call_method (dataValue.lookup context scopeObject locals "blInst") "objectAt" [(dataValue.lookup context scopeObject locals "i")])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "a") "push" [(dataValue.call_method (dataValue.lookup context scopeObject locals "blInst") "objectAt" [(dataValue.lookup context scopeObject locals "i")])])
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "displays" (dataValue.lookup context scopeObject locals "a"))
-  dataValue.undefined
+    if truthy (call_method (lookup context scopeObject locals "blInst") "objectAt" [(lookup context scopeObject locals "i")])
+      call_method (lookup context scopeObject locals "a") "push" [(call_method (lookup context scopeObject locals "blInst") "objectAt" [(lookup context scopeObject locals "i")])]
+  writeField (lookup context scopeObject locals "root") "displays" (lookup context scopeObject locals "a")
+  undefined
 
-pub def scheduledNight context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "root") "scheduleOn"))
-    return (dataValue.bool false)
-  dataValue.obj_put locals "h" (dataValue.call_method (dataValue.construct (dataValue.lookup context scopeObject locals "Date") []) "getHours" [])
-  mut _q_t18 = dataValue.undefined
-  if dataValue.truthy (dataValue.le (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightStartHour") (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightEndHour"))
-    mut _q_t19 = (dataValue.ge (dataValue.lookup context scopeObject locals "h") (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightStartHour"))
-    if dataValue.truthy _q_t19
-      _q_t19 = (dataValue.lt (dataValue.lookup context scopeObject locals "h") (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightEndHour"))
-    _q_t18 = _q_t19
+pub def scheduledNight context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (lnot (readField (lookup context scopeObject locals "root") "scheduleOn"))
+    return (bool false)
+  obj_put locals "h" (call_method (construct (lookup context scopeObject locals "Date") []) "getHours" [])
+  mut value18 = undefined
+  if truthy (le (readField (lookup context scopeObject locals "root") "nightStartHour") (readField (lookup context scopeObject locals "root") "nightEndHour"))
+    mut value19 = (ge (lookup context scopeObject locals "h") (readField (lookup context scopeObject locals "root") "nightStartHour"))
+    if truthy value19
+      value19 = (lt (lookup context scopeObject locals "h") (readField (lookup context scopeObject locals "root") "nightEndHour"))
+    value18 = value19
   else
-    mut _q_t20 = (dataValue.ge (dataValue.lookup context scopeObject locals "h") (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightStartHour"))
-    if not (dataValue.truthy _q_t20)
-      _q_t20 = (dataValue.lt (dataValue.lookup context scopeObject locals "h") (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightEndHour"))
-    _q_t18 = _q_t20
-  return _q_t18
-  dataValue.undefined
+    mut value20 = (ge (lookup context scopeObject locals "h") (readField (lookup context scopeObject locals "root") "nightStartHour"))
+    if not (truthy value20)
+      value20 = (lt (lookup context scopeObject locals "h") (readField (lookup context scopeObject locals "root") "nightEndHour"))
+    value18 = value20
+  return value18
+  undefined
 
-pub def nextScheduleChange context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "d" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "setMinutes" [(dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.0)])
-  mut _q_t21 = true
+pub def nextScheduleChange context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "d" (construct (lookup context scopeObject locals "Date") [])
+  call_method (lookup context scopeObject locals "d") "setMinutes" [(num 0.0), (num 0.0), (num 0.0)]
+  mut value21 = true
   while true
-    if not _q_t21
-      mut _q_t22 = (dataValue.sne (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getHours" []) (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightEndHour"))
-      if dataValue.truthy _q_t22
-        mut _q_t23 = (dataValue.get (dataValue.lookup context scopeObject locals "root") "scheduleOn")
-        if dataValue.truthy _q_t23
-          _q_t23 = (dataValue.seq (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getHours" []) (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightStartHour"))
-        _q_t22 = (dataValue.lnot _q_t23)
-      if not (dataValue.truthy _q_t22)
+    if not value21
+      mut value22 = (sne (call_method (lookup context scopeObject locals "d") "getHours" []) (readField (lookup context scopeObject locals "root") "nightEndHour"))
+      if truthy value22
+        mut value23 = (readField (lookup context scopeObject locals "root") "scheduleOn")
+        if truthy value23
+          value23 = (seq (call_method (lookup context scopeObject locals "d") "getHours" []) (readField (lookup context scopeObject locals "root") "nightStartHour"))
+        value22 = (lnot value23)
+      if not (truthy value22)
         break
-    _q_t21 = false
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "setHours" [(dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getHours" []) (dataValue.num 1.0))])
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getTime" [])
-  dataValue.undefined
+    value21 = false
+    call_method (lookup context scopeObject locals "d") "setHours" [(add (call_method (lookup context scopeObject locals "d") "getHours" []) (num 1.0))]
+  return (call_method (lookup context scopeObject locals "d") "getTime" [])
+  undefined
 
-pub def followSchedule context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "root") "stateRead"))
-    return dataValue.undefined
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "overrideUntil" (dataValue.num 0.0))
-  dataValue.obj_put locals "now" (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "scheduledNight" [])
-  if dataValue.truthy (dataValue.sne (dataValue.lookup context scopeObject locals "now") (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightLight"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "nightLight" (dataValue.lookup context scopeObject locals "now"))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "applyNightLight" [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "saveState" [])
-  dataValue.undefined
+pub def followSchedule context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (lnot (readField (lookup context scopeObject locals "root") "stateRead"))
+    return undefined
+  writeField (lookup context scopeObject locals "root") "overrideUntil" (num 0.0)
+  obj_put locals "now" (call_method (lookup context scopeObject locals "root") "scheduledNight" [])
+  if truthy (sne (lookup context scopeObject locals "now") (readField (lookup context scopeObject locals "root") "nightLight"))
+    writeField (lookup context scopeObject locals "root") "nightLight" (lookup context scopeObject locals "now")
+    call_method (lookup context scopeObject locals "root") "applyNightLight" []
+  call_method (lookup context scopeObject locals "root") "saveState" []
+  undefined
 
-pub def applyNightLight context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "Compositor") "isArbor"))
-    return dataValue.undefined
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "gammastep") "running" (dataValue.bool false))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "gammastep") "command" (dataValue.arr [(dataValue.str "hearth-gamma"), (dataValue.invoke context scopeObject locals "String" [(dataValue.get (dataValue.lookup context scopeObject locals "root") "temperature")])]))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "gammastep") "running" (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightLight"))
-  dataValue.undefined
+pub def applyNightLight context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (lnot (readField (lookup context scopeObject locals "Compositor") "isArbor"))
+    return undefined
+  writeField (lookup context scopeObject locals "gammastep") "running" (bool false)
+  writeField (lookup context scopeObject locals "gammastep") "command" (arr [(str "hearth-gamma"), (invoke context scopeObject locals "String" [(readField (lookup context scopeObject locals "root") "temperature")])])
+  writeField (lookup context scopeObject locals "gammastep") "running" (readField (lookup context scopeObject locals "root") "nightLight")
+  undefined
 
-pub def stateReady context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "root") "stateRead")
-    return dataValue.undefined
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "stateRead" (dataValue.bool true))
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "Compositor") "isArbor")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "applyNightLight" [])
-  dataValue.undefined
+pub def stateReady context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (readField (lookup context scopeObject locals "root") "stateRead")
+    return undefined
+  writeField (lookup context scopeObject locals "root") "stateRead" (bool true)
+  if truthy (readField (lookup context scopeObject locals "Compositor") "isArbor")
+    call_method (lookup context scopeObject locals "root") "applyNightLight" []
+  undefined
 
-pub def get context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-    callbackScope1 = dataValue.childScope locals
-    dataValue.obj_put callbackScope1 "d" (dataValue.arg inputs1.args 0)
-    (dataValue.str ((dataValue.to_str (dataValue.get (dataValue.lookup context scopeObject callbackScope1 "d") "name")) + ": " + (dataValue.to_str (dataValue.get (dataValue.lookup context scopeObject callbackScope1 "d") "value")) + "%"))
-  return (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "root") "displays") "map" [(dataValue.fun "" onResult1)]) "join" [(dataValue.str "\n")])
-  dataValue.undefined
+pub def get context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  onResult1 = fn (inputs1:Call) -> Value
+    callbackScope1 = childScope locals
+    obj_put callbackScope1 "d" (arg inputs1.args 0)
+    (str ((to_str (readField (lookup context scopeObject callbackScope1 "d") "name")) + ": " + (to_str (readField (lookup context scopeObject callbackScope1 "d") "value")) + "%"))
+  return (call_method (call_method (readField (lookup context scopeObject locals "root") "displays") "map" [(fun "" onResult1)]) "join" [(str "\n")])
+  undefined
 
-pub def buildBrightness__Device_delegate buildRequest:ui_core.BuildReq -> i64
+pub def buildBrightnessDevice_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Brightness__Device"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.text "kind" "ddc"
-    ui.live "bus" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "bus")
-    ui.live "name" fn (s:ui.Scope) -> ui.Value
-      mut _q_t26 = (dataValue.get (ui.lookup s "modelData") "connector")
-      if not (dataValue.truthy _q_t26)
-        _q_t26 = (dataValue.add (dataValue.str "i2c-") (dataValue.get (ui.lookup s "modelData") "bus"))
-      _q_t26
-    ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "model")
+  Brightness.Device
+    @property modelData: var = (undefined)
+    kind: "ddc"
+    bus: readField (ui.lookup s "modelData") "bus"
+    name:
+      mut value26 = (readField (ui.lookup s "modelData") "connector")
+      if not (truthy value26)
+        value26 = (add (str "i2c-") (readField (ui.lookup s "modelData") "bus"))
+      value26
+    model: readField (ui.lookup s "modelData") "model"
 
-pub def buildBrightness__Device_delegate2 buildRequest:ui_core.BuildReq -> i64
+pub def buildBrightnessDevice_delegate2 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view3
 
 def view3 -> ui.Entry
-  ui.Widget "Brightness__Device"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.text "kind" "backlight"
-    ui.live "device" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "device")
-    ui.live "name" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "device")
-    ui.text "model" "Built-in display"
+  Brightness.Device
+    @property modelData: var = (undefined)
+    kind: "backlight"
+    device: readField (ui.lookup s "modelData") "device"
+    name: readField (ui.lookup s "modelData") "device"
+    model: "Built-in display"
 
-pub def handle_streamFinished_65Attempt context:i64 scopeObject:i64 locals:Arc[dataValue.Object] -> dataValue.Value
-  onResult2 = fn (inputs2:dataValue.Call) -> dataValue.Value
-    callbackScope2 = dataValue.childScope locals
-    dataValue.obj_put callbackScope2 "d" (dataValue.arg inputs2.args 0)
-    (dataValue.ge (dataValue.get (dataValue.lookup context scopeObject callbackScope2 "d") "bus") (dataValue.num 0.0))
-  _ = (dataValue.assign context scopeObject locals "out" (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.lookup context scopeObject locals "text")]) "filter" [(dataValue.fun "" onResult2)]))
-  dataValue.obj_put locals "@try_ft" (dataValue.bool true)
-  dataValue.undefined
+pub def handle_streamFinished_65Attempt context:i64 scopeObject:i64 locals:Arc[Object] -> Value
+  onResult2 = fn (inputs2:Call) -> Value
+    callbackScope2 = childScope locals
+    obj_put callbackScope2 "d" (arg inputs2.args 0)
+    (ge (readField (lookup context scopeObject callbackScope2 "d") "bus") (num 0.0))
+  assign context scopeObject locals "out" (call_method (call_method (lookup context scopeObject locals "JSON") "parse" [(lookup context scopeObject locals "text")]) "filter" [(fun "" onResult2)])
+  obj_put locals "@try_ft" (bool true)
+  undefined
 
-pub def StdioCollector_streamFinished2 context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "out" (dataValue.arr [])
-  dataValue.obj_put locals "@try_ft" (dataValue.bool false)
-  _q_t35 = handle_streamFinished_65Attempt context scopeObject locals
-  mut _q_t36 = false
-  if dataValue.throwing
-    _q_t37 = dataValue.catch_value
-    dataValue.obj_put locals "e" _q_t37
-  elif not (dataValue.truthy (dataValue.obj_get locals "@try_ft"))
-    _q_t36 = true
-  if _q_t36
-    return _q_t35
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "ddcInfo" (dataValue.lookup context scopeObject locals "out"))
-  dataValue.undefined
+pub def StdioCollector_streamFinished2 context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "out" (arr [])
+  obj_put locals "@try_ft" (bool false)
+  value35 = handle_streamFinished_65Attempt context scopeObject locals
+  mut value36 = false
+  if throwing
+    value37 = catch_value
+    obj_put locals "e" value37
+  elif not (truthy (obj_get locals "@try_ft"))
+    value36 = true
+  if value36
+    return value35
+  writeField (lookup context scopeObject locals "root") "ddcInfo" (lookup context scopeObject locals "out")
+  undefined
 
-pub def StdioCollector_streamFinishedCallback2 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "s" (dataValue.arg arguments 0)
-  _q_t38 = dataValue.new_obj
-  dataValue.obj_put _q_t38 "device" (dataValue.lookup context scopeObject locals "s")
-  (dataValue.object _q_t38)
+pub def StdioCollector_streamFinishedCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "s" (arg arguments 0)
+  value38 = new_obj
+  obj_put value38 "device" (lookup context scopeObject locals "s")
+  (object value38)
 
-pub def Timer_triggered context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t39 = (dataValue.gt (dataValue.get (dataValue.lookup context scopeObject locals "root") "overrideUntil") (dataValue.num 0.0))
-  if dataValue.truthy _q_t39
-    _q_t39 = (dataValue.ge (dataValue.call_method (dataValue.lookup context scopeObject locals "Date") "now" []) (dataValue.get (dataValue.lookup context scopeObject locals "root") "overrideUntil"))
-  if dataValue.truthy _q_t39
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "overrideUntil" (dataValue.num 0.0))
-    dataValue.obj_put locals "s" (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "scheduledNight" [])
-    if dataValue.truthy (dataValue.sne (dataValue.lookup context scopeObject locals "s") (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightLight"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "nightLight" (dataValue.lookup context scopeObject locals "s"))
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "Compositor") "isArbor")
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "applyNightLight" [])
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "saveState" [])
-  dataValue.obj_put locals "now" (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "scheduledNight" [])
-  if dataValue.truthy (dataValue.sne (dataValue.lookup context scopeObject locals "now") (dataValue.lookup context scopeObject locals "last"))
-    _ = (dataValue.assign context scopeObject locals "last" (dataValue.lookup context scopeObject locals "now"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "overrideUntil" (dataValue.num 0.0))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "nightLight" (dataValue.lookup context scopeObject locals "now"))
-    if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "Compositor") "isArbor")
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "applyNightLight" [])
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "saveState" [])
-  dataValue.undefined
+pub def Timer_triggered context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  mut value39 = (gt (readField (lookup context scopeObject locals "root") "overrideUntil") (num 0.0))
+  if truthy value39
+    value39 = (ge (call_method (lookup context scopeObject locals "Date") "now" []) (readField (lookup context scopeObject locals "root") "overrideUntil"))
+  if truthy value39
+    writeField (lookup context scopeObject locals "root") "overrideUntil" (num 0.0)
+    obj_put locals "s" (call_method (lookup context scopeObject locals "root") "scheduledNight" [])
+    if truthy (sne (lookup context scopeObject locals "s") (readField (lookup context scopeObject locals "root") "nightLight"))
+      writeField (lookup context scopeObject locals "root") "nightLight" (lookup context scopeObject locals "s")
+      if truthy (readField (lookup context scopeObject locals "Compositor") "isArbor")
+        call_method (lookup context scopeObject locals "root") "applyNightLight" []
+    call_method (lookup context scopeObject locals "root") "saveState" []
+  obj_put locals "now" (call_method (lookup context scopeObject locals "root") "scheduledNight" [])
+  if truthy (sne (lookup context scopeObject locals "now") (lookup context scopeObject locals "last"))
+    assign context scopeObject locals "last" (lookup context scopeObject locals "now")
+    writeField (lookup context scopeObject locals "root") "overrideUntil" (num 0.0)
+    writeField (lookup context scopeObject locals "root") "nightLight" (lookup context scopeObject locals "now")
+    if truthy (readField (lookup context scopeObject locals "Compositor") "isArbor")
+      call_method (lookup context scopeObject locals "root") "applyNightLight" []
+    call_method (lookup context scopeObject locals "root") "saveState" []
+  undefined
 
-pub def handle_loaded_82Attempt context:i64 scopeObject:i64 locals:Arc[dataValue.Object] -> dataValue.Value
-  dataValue.obj_put locals "s" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.invoke context scopeObject locals "text" [])])
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "s") "temperature")
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "temperature" (dataValue.get (dataValue.lookup context scopeObject locals "s") "temperature"))
-  mut _q_t40 = (dataValue.get (dataValue.lookup context scopeObject locals "s") "override")
-  if dataValue.truthy _q_t40
-    _q_t40 = (dataValue.gt (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "s") "override") "until") (dataValue.call_method (dataValue.lookup context scopeObject locals "Date") "now" []))
-  if dataValue.truthy _q_t40
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "overrideUntil" (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "s") "override") "until"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "nightLight" (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "s") "override") "on"))))
-  dataValue.obj_put locals "@try_ft" (dataValue.bool true)
-  dataValue.undefined
+pub def handle_loaded_82Attempt context:i64 scopeObject:i64 locals:Arc[Object] -> Value
+  obj_put locals "s" (call_method (lookup context scopeObject locals "JSON") "parse" [(invoke context scopeObject locals "text" [])])
+  if truthy (readField (lookup context scopeObject locals "s") "temperature")
+    writeField (lookup context scopeObject locals "root") "temperature" (readField (lookup context scopeObject locals "s") "temperature")
+  mut value40 = (readField (lookup context scopeObject locals "s") "override")
+  if truthy value40
+    value40 = (gt (readField (readField (lookup context scopeObject locals "s") "override") "until") (call_method (lookup context scopeObject locals "Date") "now" []))
+  if truthy value40
+    writeField (lookup context scopeObject locals "root") "overrideUntil" (readField (readField (lookup context scopeObject locals "s") "override") "until")
+    writeField (lookup context scopeObject locals "root") "nightLight" (lnot (lnot (readField (readField (lookup context scopeObject locals "s") "override") "on")))
+  obj_put locals "@try_ft" (bool true)
+  undefined
 
-pub def state_loaded context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "@try_ft" (dataValue.bool false)
-  _q_t41 = handle_loaded_82Attempt context scopeObject locals
-  mut _q_t42 = false
-  if dataValue.throwing
-    _q_t43 = dataValue.catch_value
-    dataValue.obj_put locals "e" _q_t43
-  elif not (dataValue.truthy (dataValue.obj_get locals "@try_ft"))
-    _q_t42 = true
-  if _q_t42
-    return _q_t41
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "stateReady" [])
-  dataValue.undefined
+pub def state_loaded context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "@try_ft" (bool false)
+  value41 = handle_loaded_82Attempt context scopeObject locals
+  mut value42 = false
+  if throwing
+    value43 = catch_value
+    obj_put locals "e" value43
+  elif not (truthy (obj_get locals "@try_ft"))
+    value42 = true
+  if value42
+    return value41
+  call_method (lookup context scopeObject locals "root") "stateReady" []
+  undefined
 
 pub def build_Brightness buildRequest:ui_core.BuildReq -> i64
   ui.mount "Brightness" buildRequest view4
 
 def view4 -> ui.Entry
-  ui.Widget "Singleton"
-    ui.id "root"
-    ui.component "Device" "Brightness__Device" buildBrightness__Device_Device
-    ui.property "displays" "list" (dataValue.arr [])
-    ui.readonly "available" "bool" (dataValue.bool false)
-    ui.readonly "percent" "int" (dataValue.num 0.0)
-    ui.readonly "known" "bool" (dataValue.bool false)
-    ui.readonly "dryRun" "bool" (dataValue.bool false)
-    ui.property "nightLight" "bool" (dataValue.bool false)
-    ui.property "temperature" "int" (dataValue.num 0.0)
-    ui.readonly "minTemperature" "int" (dataValue.num 0.0)
-    ui.readonly "maxTemperature" "int" (dataValue.num 0.0)
-    ui.property "ddcInfo" "var" (dataValue.undefined)
-    ui.property "backlightInfo" "var" (dataValue.undefined)
-    ui.readonly "ddcEnabled" "bool" (dataValue.bool false)
-    ui.readonly "cfg" "var" (dataValue.undefined)
-    ui.readonly "scheduleOn" "bool" (dataValue.bool false)
-    ui.readonly "nightStartHour" "int" (dataValue.num 0.0)
-    ui.readonly "nightEndHour" "int" (dataValue.num 0.0)
-    ui.property "overrideUntil" "real" (dataValue.num 0.0)
-    ui.property "stateRead" "bool" (dataValue.bool false)
+  Singleton
+    @id root
+    ui.component "Device" "Brightness.Device" buildBrightnessDevice_Device
+    @property displays: list = (arr [])
+    @readonly available: bool = (bool false)
+    @readonly percent: int = (num 0.0)
+    @readonly known: bool = (bool false)
+    @readonly dryRun: bool = (bool false)
+    @property nightLight: bool = (bool false)
+    @property temperature: int = (num 0.0)
+    @readonly minTemperature: int = (num 0.0)
+    @readonly maxTemperature: int = (num 0.0)
+    @property ddcInfo: var = (undefined)
+    @property backlightInfo: var = (undefined)
+    @readonly ddcEnabled: bool = (bool false)
+    @readonly cfg: var = (undefined)
+    @readonly scheduleOn: bool = (bool false)
+    @readonly nightStartHour: int = (num 0.0)
+    @readonly nightEndHour: int = (num 0.0)
+    @property overrideUntil: real = (num 0.0)
+    @property stateRead: bool = (bool false)
     ui.signal "osd" ["percent"]
     ui.method "set" set
     ui.method "setAll" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "pct" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "showOsd" (dataValue.arg arguments 1)
-      for _q_t6 in dataValue.for_of_values (dataValue.get (dataValue.lookup context scopeObject locals "root") "displays")
-        dataValue.obj_put locals "d" _q_t6
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "set" [(dataValue.lookup context scopeObject locals "pct")])
-      mut _q_t7 = (dataValue.lookup context scopeObject locals "showOsd")
-      if dataValue.truthy _q_t7
-        _q_t7 = (dataValue.get (dataValue.lookup context scopeObject locals "root") "available")
-      if dataValue.truthy _q_t7
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "osd" [(dataValue.get (dataValue.get_idx (dataValue.get (dataValue.lookup context scopeObject locals "root") "displays") (dataValue.num 0.0)) "value")])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "pct" (arg arguments 0)
+      obj_put locals "showOsd" (arg arguments 1)
+      for value6 in for_of_values (readField (lookup context scopeObject locals "root") "displays")
+        obj_put locals "d" value6
+        call_method (lookup context scopeObject locals "d") "set" [(lookup context scopeObject locals "pct")]
+      mut value7 = (lookup context scopeObject locals "showOsd")
+      if truthy value7
+        value7 = (readField (lookup context scopeObject locals "root") "available")
+      if truthy value7
+        call_method (lookup context scopeObject locals "root") "osd" [(readField (get_idx (readField (lookup context scopeObject locals "root") "displays") (num 0.0)) "value")]
+      undefined
     ui.method "step" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "delta" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "showOsd" (dataValue.arg arguments 1)
-      for _q_t8 in dataValue.for_of_values (dataValue.get (dataValue.lookup context scopeObject locals "root") "displays")
-        dataValue.obj_put locals "d" _q_t8
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "set" [(dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "d") "value") (dataValue.lookup context scopeObject locals "delta"))])
-      mut _q_t9 = (dataValue.lookup context scopeObject locals "showOsd")
-      if dataValue.truthy _q_t9
-        _q_t9 = (dataValue.get (dataValue.lookup context scopeObject locals "root") "available")
-      if dataValue.truthy _q_t9
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "osd" [(dataValue.get (dataValue.get_idx (dataValue.get (dataValue.lookup context scopeObject locals "root") "displays") (dataValue.num 0.0)) "value")])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "delta" (arg arguments 0)
+      obj_put locals "showOsd" (arg arguments 1)
+      for value8 in for_of_values (readField (lookup context scopeObject locals "root") "displays")
+        obj_put locals "d" value8
+        call_method (lookup context scopeObject locals "d") "set" [(add (readField (lookup context scopeObject locals "d") "value") (lookup context scopeObject locals "delta"))]
+      mut value9 = (lookup context scopeObject locals "showOsd")
+      if truthy value9
+        value9 = (readField (lookup context scopeObject locals "root") "available")
+      if truthy value9
+        call_method (lookup context scopeObject locals "root") "osd" [(readField (get_idx (readField (lookup context scopeObject locals "root") "displays") (num 0.0)) "value")]
+      undefined
     ui.method "refresh" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      for _q_t10 in dataValue.for_of_values (dataValue.get (dataValue.lookup context scopeObject locals "root") "displays")
-        dataValue.obj_put locals "d" _q_t10
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "read" [])
-      dataValue.undefined
+      locals = rootScope
+      for value10 in for_of_values (readField (lookup context scopeObject locals "root") "displays")
+        obj_put locals "d" value10
+        call_method (lookup context scopeObject locals "d") "read" []
+      undefined
     ui.method "setNightLight" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "on" (dataValue.arg arguments 0)
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "nightLight" (dataValue.lookup context scopeObject locals "on"))
-      mut _q_t11 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "on") (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "scheduledNight" []))
-        _q_t11 = (dataValue.num 0.0)
-      else
-        _q_t11 = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "nextScheduleChange" [])
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "overrideUntil" _q_t11)
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "applyNightLight" [])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "saveState" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "on" (arg arguments 0)
+      writeField (lookup context scopeObject locals "root") "nightLight" (lookup context scopeObject locals "on")
+      value11 = if truthy (seq (lookup context scopeObject locals "on") (call_method (lookup context scopeObject locals "root") "scheduledNight" [])) then (num 0.0) else (call_method (lookup context scopeObject locals "root") "nextScheduleChange" [])
+      writeField (lookup context scopeObject locals "root") "overrideUntil" value11
+      call_method (lookup context scopeObject locals "root") "applyNightLight" []
+      call_method (lookup context scopeObject locals "root") "saveState" []
+      undefined
     ui.method "setTemperature" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "k" (dataValue.arg arguments 0)
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "temperature" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.get (dataValue.lookup context scopeObject locals "root") "minTemperature"), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.get (dataValue.lookup context scopeObject locals "root") "maxTemperature"), (dataValue.mul (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.div (dataValue.lookup context scopeObject locals "k") (dataValue.num 100.0))]) (dataValue.num 100.0))])]))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "tempDebounce") "restart" [])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "saveState" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "k" (arg arguments 0)
+      writeField (lookup context scopeObject locals "root") "temperature" (call_method (lookup context scopeObject locals "Math") "max" [(readField (lookup context scopeObject locals "root") "minTemperature"), (call_method (lookup context scopeObject locals "Math") "min" [(readField (lookup context scopeObject locals "root") "maxTemperature"), (mul (call_method (lookup context scopeObject locals "Math") "round" [(div (lookup context scopeObject locals "k") (num 100.0))]) (num 100.0))])])
+      call_method (lookup context scopeObject locals "tempDebounce") "restart" []
+      call_method (lookup context scopeObject locals "root") "saveState" []
+      undefined
     ui.method "collect" collect
     ui.method "scheduledNight" scheduledNight
     ui.method "nextScheduleChange" nextScheduleChange
@@ -479,182 +468,167 @@ def view4 -> ui.Entry
     ui.method "applyNightLight" applyNightLight
     ui.method "stateReady" stateReady
     ui.method "saveState" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _q_t24 = dataValue.new_obj
-      dataValue.obj_put _q_t24 "temperature" (dataValue.get (dataValue.lookup context scopeObject locals "root") "temperature")
-      dataValue.obj_put locals "s" (dataValue.object _q_t24)
-      if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.lookup context scopeObject locals "root") "overrideUntil") (dataValue.call_method (dataValue.lookup context scopeObject locals "Date") "now" []))
-        _q_t25 = dataValue.new_obj
-        dataValue.obj_put _q_t25 "on" (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightLight")
-        dataValue.obj_put _q_t25 "until" (dataValue.get (dataValue.lookup context scopeObject locals "root") "overrideUntil")
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "s") "override" (dataValue.object _q_t25))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "state") "setText" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.lookup context scopeObject locals "s"), dataValue.nullValue, (dataValue.num 2.0)])])
-      dataValue.undefined
-    ui.live "displays" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "available" fn (s:ui.Scope) -> ui.Value
-      (dataValue.gt (dataValue.get (ui.lookup s "displays") "length") (dataValue.num 0.0))
-    ui.live "percent" fn (s:ui.Scope) -> ui.Value
-      mut _q_t27 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "available")
-        _q_t27 = (dataValue.get (dataValue.get_idx (ui.lookup s "displays") (dataValue.num 0.0)) "value")
-      else
-        _q_t27 = (dataValue.num 0.0)
-      _q_t27
-    ui.live "known" fn (s:ui.Scope) -> ui.Value
-      mut _q_t28 = (ui.lookup s "available")
-      if dataValue.truthy _q_t28
-        _q_t28 = (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.get_idx (ui.lookup s "displays") (dataValue.num 0.0)) "ready")))
-      _q_t28
-    ui.live "dryRun" fn (s:ui.Scope) -> ui.Value
-      (dataValue.seq (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "HEARTH_BRIGHTNESS_DRYRUN")]) (dataValue.str "1"))
+      locals = rootScope
+      value24 = new_obj
+      obj_put value24 "temperature" (readField (lookup context scopeObject locals "root") "temperature")
+      obj_put locals "s" (object value24)
+      if truthy (gt (readField (lookup context scopeObject locals "root") "overrideUntil") (call_method (lookup context scopeObject locals "Date") "now" []))
+        value25 = new_obj
+        obj_put value25 "on" (readField (lookup context scopeObject locals "root") "nightLight")
+        obj_put value25 "until" (readField (lookup context scopeObject locals "root") "overrideUntil")
+        writeField (lookup context scopeObject locals "s") "override" (object value25)
+      call_method (lookup context scopeObject locals "state") "setText" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "s"), nullValue, (num 2.0)])]
+      undefined
+    displays: arr []
+    available:
+      (gt (readField (ui.lookup s "displays") "length") (num 0.0))
+    percent:
+      value27 = if truthy (ui.lookup s "available") then (readField (get_idx (ui.lookup s "displays") (num 0.0)) "value") else (num 0.0)
+      value27
+    known:
+      mut value28 = (ui.lookup s "available")
+      if truthy value28
+        value28 = (lnot (lnot (readField (get_idx (ui.lookup s "displays") (num 0.0)) "ready")))
+      value28
+    dryRun:
+      (seq (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_BRIGHTNESS_DRYRUN")]) (str "1"))
     ui.bind "nightLight" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      (dataValue.invoke context scopeObject locals "scheduledNight" [])
-    ui.num "temperature" 4500.0
-    ui.num "minTemperature" 2500.0
-    ui.num "maxTemperature" 6500.0
-    ui.live "ddcInfo" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "backlightInfo" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "ddcEnabled" fn (s:ui.Scope) -> ui.Value
-      mut _q_t30 = (dataValue.sne (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "HEARTH_NO_DDC")]) (dataValue.str "1"))
-      if dataValue.truthy _q_t30
-        _q_t30 = (dataValue.sne (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "ARBOR_BACKEND")]) (dataValue.str "headless"))
-      mut _q_t29 = _q_t30
-      if dataValue.truthy _q_t29
-        _q_t29 = (dataValue.sne (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "HEARTH_SESSION_DRYRUN")]) (dataValue.str "1"))
-      _q_t29
-    ui.live "cfg" fn (s:ui.Scope) -> ui.Value
-      mut _q_t31 = (dataValue.get (ui.lookup s "Settings") "nightShift")
-      if not (dataValue.truthy _q_t31)
-        _q_t32 = dataValue.new_obj
-        _q_t31 = (dataValue.object _q_t32)
-      _q_t31
-    ui.live "scheduleOn" fn (s:ui.Scope) -> ui.Value
-      (dataValue.seq (dataValue.get (ui.lookup s "cfg") "schedule") (dataValue.str "custom"))
-    ui.live "nightStartHour" fn (s:ui.Scope) -> ui.Value
-      mut _q_t33 = dataValue.undefined
-      if dataValue.truthy (dataValue.sne (dataValue.get (ui.lookup s "cfg") "from") dataValue.undefined)
-        _q_t33 = (dataValue.get (ui.lookup s "cfg") "from")
-      else
-        _q_t33 = (dataValue.num 19.0)
-      _q_t33
-    ui.live "nightEndHour" fn (s:ui.Scope) -> ui.Value
-      mut _q_t34 = dataValue.undefined
-      if dataValue.truthy (dataValue.sne (dataValue.get (ui.lookup s "cfg") "to") dataValue.undefined)
-        _q_t34 = (dataValue.get (ui.lookup s "cfg") "to")
-      else
-        _q_t34 = (dataValue.num 7.0)
-      _q_t34
-    ui.num "overrideUntil" 0.0
-    ui.flag "stateRead" false
+      locals = rootScope
+      (invoke context scopeObject locals "scheduledNight" [])
+    temperature: 4500.0
+    minTemperature: 2500.0
+    maxTemperature: 6500.0
+    ddcInfo: arr []
+    backlightInfo: arr []
+    ddcEnabled:
+      mut value30 = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_NO_DDC")]) (str "1"))
+      if truthy value30
+        value30 = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "ARBOR_BACKEND")]) (str "headless"))
+      mut value29 = value30
+      if truthy value29
+        value29 = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_SESSION_DRYRUN")]) (str "1"))
+      value29
+    cfg:
+      value31 = objectOrEmpty (readField (ui.lookup s "Settings") "nightShift")
+      value31
+    scheduleOn:
+      (seq (readField (ui.lookup s "cfg") "schedule") (str "custom"))
+    nightStartHour:
+      value33 = if truthy (sne (readField (ui.lookup s "cfg") "from") undefined) then (readField (ui.lookup s "cfg") "from") else (num 19.0)
+      value33
+    nightEndHour:
+      value34 = if truthy (sne (readField (ui.lookup s "cfg") "to") undefined) then (readField (ui.lookup s "cfg") "to") else (num 7.0)
+      value34
+    overrideUntil: 0.0
+    stateRead: false
     ui.on "scheduleOnChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "followSchedule" [])
-      dataValue.undefined
+      locals = rootScope
+      invoke context scopeObject locals "followSchedule" []
+      undefined
     ui.on "nightStartHourChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "followSchedule" [])
-      dataValue.undefined
+      locals = rootScope
+      invoke context scopeObject locals "followSchedule" []
+      undefined
     ui.on "nightEndHourChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "followSchedule" [])
-      dataValue.undefined
-    ui.Widget "IpcHandler"
+      locals = rootScope
+      invoke context scopeObject locals "followSchedule" []
+      undefined
+    IpcHandler
       ui.method "up" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "step" [(dataValue.num 5.0), (dataValue.bool true)])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "step" [(num 5.0), (bool true)]
+        undefined
       ui.method "down" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "step" [(dataValue.neg (dataValue.num 5.0)), (dataValue.bool true)])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "step" [(neg (num 5.0)), (bool true)]
+        undefined
       ui.method "set" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "percent" (dataValue.arg arguments 0)
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "setAll" [(dataValue.lookup context scopeObject locals "percent"), (dataValue.bool true)])
-        dataValue.undefined
+        locals = rootScope
+        obj_put locals "percent" (arg arguments 0)
+        call_method (lookup context scopeObject locals "root") "setAll" [(lookup context scopeObject locals "percent"), (bool true)]
+        undefined
       ui.method "get" get
       ui.method "refresh" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "refresh" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "refresh" []
+        undefined
       ui.method "toggleNightLight" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "setNightLight" [(dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightLight"))])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "setNightLight" [(lnot (readField (lookup context scopeObject locals "root") "nightLight"))]
+        undefined
       ui.method "nightLightOn" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "setNightLight" [(dataValue.bool true)])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "setNightLight" [(bool true)]
+        undefined
       ui.method "nightLightOff" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "setNightLight" [(dataValue.bool false)])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "setNightLight" [(bool false)]
+        undefined
       ui.method "setTemperature" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "kelvin" (dataValue.arg arguments 0)
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "setTemperature" [(dataValue.lookup context scopeObject locals "kelvin")])
-        dataValue.undefined
-      ui.text "target" "brightness"
-    ui.Widget "Process"
-      ui.id "detect"
-      ui.live "command" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "ddc-detect")])
-      ui.live "running" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "ddcEnabled")
+        locals = rootScope
+        obj_put locals "kelvin" (arg arguments 0)
+        call_method (lookup context scopeObject locals "root") "setTemperature" [(lookup context scopeObject locals "kelvin")]
+        undefined
+      target: "brightness"
+    Process
+      @id detect
+      command: arr [(str "hearth-sys"), (str "ddc-detect")]
+      running: readField (ui.lookup s "root") "ddcEnabled"
       ui.reference "stdout" 3
-      ui.Widget "StdioCollector"
+      StdioCollector
         ui.on "streamFinished" StdioCollector_streamFinished2
-    ui.Widget "Process"
-      ui.id "listBacklights"
-      ui.live "command" fn (s:ui.Scope) -> ui.Value
-        (dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "ls"), (dataValue.str "/sys/class/backlight")])
-      ui.flag "running" true
+    Process
+      @id listBacklights
+      command:
+        (arr [(str "hearth-sys"), (str "ls"), (str "/sys/class/backlight")])
+      running: true
       ui.reference "stdout" 5
-      ui.Widget "StdioCollector"
+      StdioCollector
         ui.on "streamFinished" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "backlightInfo" (dataValue.call_method (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "split" [(dataValue.str "\n")]) "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.arg invocation.args 0)))]) "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = StdioCollector_streamFinishedCallback2 context scopeObject locals invocation.args))]))
-          dataValue.undefined
-    ui.Widget "Instantiator"
-      ui.id "ddcInst"
-      ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "ddcInfo")
-      ui.delegate "delegate" "Brightness__Device" buildBrightness__Device_delegate
-      ui.action "objectAdded" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "root") "collect" []))
-      ui.action "objectRemoved" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "root") "collect" []))
-    ui.Widget "Instantiator"
-      ui.id "blInst"
-      ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "backlightInfo")
-      ui.delegate "delegate" "Brightness__Device" buildBrightness__Device_delegate2
-      ui.action "objectAdded" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "root") "collect" []))
-      ui.action "objectRemoved" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "root") "collect" []))
-    ui.Widget "Process"
-      ui.id "gammastep"
-    ui.Widget "Timer"
-      ui.id "tempDebounce"
-      ui.num "interval" 150.0
+          locals = rootScope
+          writeField (lookup context scopeObject locals "root") "backlightInfo" (call_method (call_method (call_method (lookup context scopeObject locals "text") "split" [(str "\n")]) "filter" [(fun "" (fn (invocation:Call) -> Value = (arg invocation.args 0)))]) "map" [(fun "" (fn (invocation:Call) -> Value = StdioCollector_streamFinishedCallback2 context scopeObject locals invocation.args))])
+          undefined
+    Instantiator
+      @id ddcInst
+      model: readField (ui.lookup s "root") "ddcInfo"
+      ui.delegate "delegate" "Brightness.Device" buildBrightnessDevice_delegate
+      ui.action "objectAdded" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "collect" []))
+      ui.action "objectRemoved" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "collect" []))
+    Instantiator
+      @id blInst
+      model: readField (ui.lookup s "root") "backlightInfo"
+      ui.delegate "delegate" "Brightness.Device" buildBrightnessDevice_delegate2
+      ui.action "objectAdded" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "collect" []))
+      ui.action "objectRemoved" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "collect" []))
+    Process
+      @id gammastep
+    Timer
+      @id tempDebounce
+      interval: 150.0
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "root") "nightLight")
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "applyNightLight" [])
-        dataValue.undefined
-    ui.Widget "Timer"
-      ui.property "last" "bool" (dataValue.bool false)
-      ui.live "last" (fn (s:ui.Scope) -> ui.Value = dataValue.call_method (ui.lookup s "root") "scheduledNight" [])
-      ui.num "interval" 60000.0
-      ui.flag "running" true
-      ui.flag "repeat" true
+        locals = rootScope
+        if truthy (readField (lookup context scopeObject locals "root") "nightLight")
+          call_method (lookup context scopeObject locals "root") "applyNightLight" []
+        undefined
+    Timer
+      @property last: bool = (bool false)
+      last: call_method (ui.lookup s "root") "scheduledNight" []
+      interval: 60000.0
+      running: true
+      repeat: true
       ui.on "triggered" Timer_triggered
-    ui.Widget "FileView"
-      ui.id "state"
-      ui.live "path" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Quickshell") "statePath" [(dataValue.str "brightness.json")])
-      ui.flag "printErrors" false
+    FileView
+      @id state
+      path:
+        (call_method (ui.lookup s "Quickshell") "statePath" [(str "brightness.json")])
+      printErrors: false
       ui.on "loaded" state_loaded
-      ui.action "loadFailed" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "root") "stateReady" []))
+      ui.action "loadFailed" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "stateReady" []))
 
 pub def register -> ()
   ui_items.init
-  ui_core.register_component "Brightness__Device" "Scope" buildBrightness__Device_Device
+  ui_core.register_component "Brightness.Device" "Scope" buildBrightnessDevice_Device
   ui_core.begin_create
-  _q_s = build_Brightness (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
-  ui_core.register_singleton "Brightness" _q_s
+  local_s = build_Brightness (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
+  ui_core.register_singleton "Brightness" local_s
   ui_core.end_create

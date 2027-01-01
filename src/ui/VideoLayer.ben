@@ -1,119 +1,109 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, truthy, lnot, get, lookup, undefined, call_method
+from ui_values import str, bool, num, seq, invoke, add, set, obj_put
+from ui_values import arg
 
 
-pub def sync context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "root") "source"))
-    return dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "root") "paused")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "player") "pause" [])
+pub def sync context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (lnot (get (lookup context scopeObject locals "root") "source"))
+    return undefined
+  if truthy (get (lookup context scopeObject locals "root") "paused")
+    call_method (lookup context scopeObject locals "player") "pause" []
   else
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "player") "play" [])
-  dataValue.undefined
+    call_method (lookup context scopeObject locals "player") "play" []
+  undefined
 
 pub def build_VideoLayer buildRequest:ui_core.BuildReq -> i64
   ui.mount "VideoLayer" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "root"
-    ui.property "source" "string" (dataValue.str "")
-    ui.property "fit" "string" (dataValue.str "")
-    ui.property "paused" "bool" (dataValue.bool false)
-    ui.property "rate" "real" (dataValue.num 0.0)
-    ui.readonly "playing" "bool" (dataValue.bool false)
-    ui.property "firstFrame" "bool" (dataValue.bool false)
+  Item
+    @id root
+    @property source: string = (str "")
+    @property fit: string = (str "")
+    @property paused: bool = (bool false)
+    @property rate: real = (num 0.0)
+    @readonly playing: bool = (bool false)
+    @property firstFrame: bool = (bool false)
     ui.method "sync" sync
-    ui.text "source" ""
-    ui.text "fit" "fill"
-    ui.flag "paused" false
-    ui.num "rate" 1.0
-    ui.live "playing" fn (s:ui.Scope) -> ui.Value
-      mut _q_t0 = (dataValue.seq (dataValue.get (ui.lookup s "player") "playbackState") (dataValue.get (ui.lookup s "MediaPlayer") "PlayingState"))
-      if dataValue.truthy _q_t0
-        _q_t0 = (dataValue.get (ui.lookup s "player") "hasVideo")
-      _q_t0
-    ui.flag "firstFrame" false
+    source: ""
+    fit: "fill"
+    paused: false
+    rate: 1.0
+    playing:
+      mut value0 = (seq (get (ui.lookup s "player") "playbackState") (get (ui.lookup s "MediaPlayer") "PlayingState"))
+      if truthy value0
+        value0 = (get (ui.lookup s "player") "hasVideo")
+      value0
+    firstFrame: false
     ui.on "pausedChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "sync" [])
-      dataValue.undefined
+      locals = rootScope
+      invoke context scopeObject locals "sync" []
+      undefined
     ui.on "completed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "sync" [])
-      dataValue.undefined
-    ui.Widget "MediaPlayer"
-      ui.id "player"
-      ui.live "source" fn (s:ui.Scope) -> ui.Value
-        mut _q_t1 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "root") "source")
-          _q_t1 = (dataValue.add (dataValue.str "file://") (dataValue.get (ui.lookup s "root") "source"))
-        else
-          _q_t1 = (dataValue.str "")
-        _q_t1
-      ui.live "loops" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "MediaPlayer") "Infinite")
-      ui.live "videoOutput" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "out")
-      ui.live "playbackRate" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "rate")
+      locals = rootScope
+      invoke context scopeObject locals "sync" []
+      undefined
+    MediaPlayer
+      @id player
+      source:
+        value1 = if truthy (get (ui.lookup s "root") "source") then (add (str "file://") (get (ui.lookup s "root") "source")) else (str "")
+        value1
+      loops: get (ui.lookup s "MediaPlayer") "Infinite"
+      videoOutput: ui.lookup s "out"
+      playbackRate: get (ui.lookup s "root") "rate"
       ui.on "sourceChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "firstFrame" (dataValue.bool false))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "sync" [])
-        dataValue.undefined
+        locals = rootScope
+        set (lookup context scopeObject locals "root") "firstFrame" (bool false)
+        call_method (lookup context scopeObject locals "root") "sync" []
+        undefined
       ui.on "mediaStatusChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t2 = (dataValue.seq (dataValue.lookup context scopeObject locals "mediaStatus") (dataValue.get (dataValue.lookup context scopeObject locals "MediaPlayer") "BufferedMedia"))
-        if not (dataValue.truthy _q_t2)
-          _q_t2 = (dataValue.seq (dataValue.lookup context scopeObject locals "mediaStatus") (dataValue.get (dataValue.lookup context scopeObject locals "MediaPlayer") "LoadedMedia"))
-        if dataValue.truthy _q_t2
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "sync" [])
-        if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "mediaStatus") (dataValue.get (dataValue.lookup context scopeObject locals "MediaPlayer") "InvalidMedia"))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "console") "warn" [(dataValue.str "hearth wallpaper: can't play"), (dataValue.get (dataValue.lookup context scopeObject locals "root") "source"), (dataValue.lookup context scopeObject locals "errorString")])
-        dataValue.undefined
+        locals = rootScope
+        mut value2 = (seq (lookup context scopeObject locals "mediaStatus") (get (lookup context scopeObject locals "MediaPlayer") "BufferedMedia"))
+        if not (truthy value2)
+          value2 = (seq (lookup context scopeObject locals "mediaStatus") (get (lookup context scopeObject locals "MediaPlayer") "LoadedMedia"))
+        if truthy value2
+          call_method (lookup context scopeObject locals "root") "sync" []
+        if truthy (seq (lookup context scopeObject locals "mediaStatus") (get (lookup context scopeObject locals "MediaPlayer") "InvalidMedia"))
+          call_method (lookup context scopeObject locals "console") "warn" [(str "hearth wallpaper: can't play"), (get (lookup context scopeObject locals "root") "source"), (lookup context scopeObject locals "errorString")]
+        undefined
       ui.on "playbackStateChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "playbackState") (dataValue.get (dataValue.lookup context scopeObject locals "MediaPlayer") "PlayingState"))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "firstTimer") "restart" [])
-        dataValue.undefined
+        locals = rootScope
+        if truthy (seq (lookup context scopeObject locals "playbackState") (get (lookup context scopeObject locals "MediaPlayer") "PlayingState"))
+          call_method (lookup context scopeObject locals "firstTimer") "restart" []
+        undefined
       ui.on "errorOccurred" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "e" (dataValue.arg arguments 0)
-        dataValue.obj_put locals "s" (dataValue.arg arguments 1)
-        (dataValue.call_method (dataValue.lookup context scopeObject locals "console") "warn" [(dataValue.str "hearth wallpaper: video:"), (dataValue.lookup context scopeObject locals "s")])
-    ui.Widget "Timer"
-      ui.id "firstTimer"
-      ui.num "interval" 250.0
-      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "root") "firstFrame" (dataValue.bool true)))
-    ui.Widget "VideoOutput"
-      ui.id "out"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "fillMode" fn (s:ui.Scope) -> ui.Value
-        mut _q_t3 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "root") "fit") (dataValue.str "fit"))
-          _q_t3 = (dataValue.get (ui.lookup s "VideoOutput") "PreserveAspectFit")
+        locals = rootScope
+        obj_put locals "e" (arg arguments 0)
+        obj_put locals "s" (arg arguments 1)
+        (call_method (lookup context scopeObject locals "console") "warn" [(str "hearth wallpaper: video:"), (lookup context scopeObject locals "s")])
+    Timer
+      @id firstTimer
+      interval: 250.0
+      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "root") "firstFrame" (bool true)))
+    VideoOutput
+      @id out
+      anchors.fill: ui.lookup s "parent"
+      fillMode:
+        mut value3 = undefined
+        if truthy (seq (get (ui.lookup s "root") "fit") (str "fit"))
+          value3 = (get (ui.lookup s "VideoOutput") "PreserveAspectFit")
         else
-          mut _q_t4 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "root") "fit") (dataValue.str "stretch"))
-            _q_t4 = (dataValue.get (ui.lookup s "VideoOutput") "Stretch")
-          else
-            _q_t4 = (dataValue.get (ui.lookup s "VideoOutput") "PreserveAspectCrop")
-          _q_t3 = _q_t4
-        _q_t3
-      ui.live "opacity" fn (s:ui.Scope) -> ui.Value
-        mut _q_t5 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "root") "firstFrame")
-          _q_t5 = (dataValue.num 1.0)
-        else
-          _q_t5 = (dataValue.num 0.0)
-        _q_t5
-      ui.Widget "Behavior"
+          value4 = if truthy (seq (get (ui.lookup s "root") "fit") (str "stretch")) then (get (ui.lookup s "VideoOutput") "Stretch") else (get (ui.lookup s "VideoOutput") "PreserveAspectCrop")
+          value3 = value4
+        value3
+      opacity:
+        value5 = if truthy (get (ui.lookup s "root") "firstFrame") then (num 1.0) else (num 0.0)
+        value5
+      Behavior
         ui.reference "animation" 5
-        ui.Widget "NumberAnimation"
-          ui.num "duration" 600.0
+        NumberAnimation
+          duration: 600.0
           ui.reference "target" 3
-          ui.text "property" "opacity"
+          property: "opacity"
 
 pub def register -> ()
   ui_items.init

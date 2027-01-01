@@ -1,35 +1,32 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import get, call_method, truthy, add, str, rootScope, obj_put, arg
+from ui_values import seq, lookup, undefined
 
 
 pub def build_Recording buildRequest:ui_core.BuildReq -> i64
   ui.mount "Recording" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Indicator"
-    ui.id "root"
-    ui.live "shown" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Screenshots") "recording")
-    ui.text "icon" "media-playback-stop"
-    ui.live "text" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Screenshots") "formatDuration" [(dataValue.get (ui.lookup s "Screenshots") "recordSeconds")])
-    ui.live "textColor" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "bad")
-    ui.flag "monochrome" false
-    ui.text "tooltip" "Stop recording"
-    ui.live "tooltipSub" fn (s:ui.Scope) -> ui.Value
-      mut _q_t0 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "Screenshots") "recordWhat")
-        _q_t0 = (dataValue.add (dataValue.get (ui.lookup s "Screenshots") "recordWhat") (dataValue.str " · "))
-      else
-        _q_t0 = (dataValue.str "")
-      (dataValue.add (dataValue.add _q_t0 (dataValue.str "saved to ")) (dataValue.call_method (ui.lookup s "Screenshots") "opt" [(dataValue.str "recordFolder")]))
+  Indicator
+    @id root
+    shown: get (ui.lookup s "Screenshots") "recording"
+    icon: "media-playback-stop"
+    text:
+      (call_method (ui.lookup s "Screenshots") "formatDuration" [(get (ui.lookup s "Screenshots") "recordSeconds")])
+    textColor: get (ui.lookup s "Theme") "bad"
+    monochrome: false
+    tooltip: "Stop recording"
+    tooltipSub:
+      value0 = if truthy (get (ui.lookup s "Screenshots") "recordWhat") then (add (get (ui.lookup s "Screenshots") "recordWhat") (str " · ")) else (str "")
+      (add (add value0 (str "saved to ")) (call_method (ui.lookup s "Screenshots") "opt" [(str "recordFolder")]))
     ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "mouse" (dataValue.arg arguments 0)
-      if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "mouse") "button") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "LeftButton"))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Screenshots") "stopRecording" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "mouse" (arg arguments 0)
+      if truthy (seq (get (lookup context scopeObject locals "mouse") "button") (get (lookup context scopeObject locals "Qt") "LeftButton"))
+        call_method (lookup context scopeObject locals "Screenshots") "stopRecording" []
+      undefined
 
 pub def register -> ()
   ui_items.init

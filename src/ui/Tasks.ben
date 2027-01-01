@@ -1,7 +1,8 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import rootScope, obj_put, arg, call_method, lookup, sub, num, truthy
+from ui_values import undefined, lnot, get, nullValue, str
 
 
 pub def buildTaskButton_delegate buildRequest:ui_core.BuildReq -> i64
@@ -14,39 +15,31 @@ pub def build_Tasks buildRequest:ui_core.BuildReq -> i64
   ui.mount "Tasks" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Row"
-    ui.id "root"
-    ui.num "spacing" 2.0
-    ui.Widget "IpcHandler"
+  Row
+    @id root
+    spacing: 2.0
+    IpcHandler
       ui.method "activate" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "n" (dataValue.arg arguments 0)
-        dataValue.obj_put locals "item" (dataValue.call_method (dataValue.lookup context scopeObject locals "repeater") "itemAt" [(dataValue.sub (dataValue.lookup context scopeObject locals "n") (dataValue.num 1.0))])
-        if dataValue.truthy (dataValue.lookup context scopeObject locals "item")
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "item") "trigger" [])
-        dataValue.undefined
-      ui.live "target" fn (s:ui.Scope) -> ui.Value
-        mut _q_t0 = (dataValue.lnot (dataValue.get (ui.lookup s "Settings") "mac"))
-        if dataValue.truthy _q_t0
-          mut _q_t1 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "root") "QsWindow") "window")
-            _q_t1 = (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "root") "QsWindow") "window") "screen")
-          else
-            _q_t1 = dataValue.nullValue
-          _q_t0 = (dataValue.call_method (ui.lookup s "ShellState") "isActiveScreen" [_q_t1])
-        mut _q_t2 = dataValue.undefined
-        if dataValue.truthy _q_t0
-          _q_t2 = (dataValue.str "tasks")
-        else
-          _q_t2 = (dataValue.str "")
-        _q_t2
-    ui.Widget "Repeater"
-      ui.id "repeater"
+        locals = rootScope
+        obj_put locals "n" (arg arguments 0)
+        obj_put locals "item" (call_method (lookup context scopeObject locals "repeater") "itemAt" [(sub (lookup context scopeObject locals "n") (num 1.0))])
+        if truthy (lookup context scopeObject locals "item")
+          call_method (lookup context scopeObject locals "item") "trigger" []
+        undefined
+      target:
+        mut value0 = (lnot (get (ui.lookup s "Settings") "mac"))
+        if truthy value0
+          value1 = if truthy (get (get (ui.lookup s "root") "QsWindow") "window") then (get (get (get (ui.lookup s "root") "QsWindow") "window") "screen") else nullValue
+          value0 = (call_method (ui.lookup s "ShellState") "isActiveScreen" [value1])
+        value2 = if truthy value0 then (str "tasks") else (str "")
+        value2
+    Repeater
+      @id repeater
       ui.reference "model" 3
       ui.delegate "delegate" "TaskButton" buildTaskButton_delegate
-      ui.Widget "ScriptModel"
-        ui.live "values" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "TaskGroups") "groups")
-        ui.text "objectProp" "key"
+      ScriptModel
+        values: get (ui.lookup s "TaskGroups") "groups"
+        objectProp: "key"
 
 pub def register -> ()
   ui_items.init

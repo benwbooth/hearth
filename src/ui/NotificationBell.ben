@@ -1,93 +1,73 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, sub, get, lookup, num, bool, truthy
+from ui_values import str, undefined, gt, seq, add, obj_put, arg, call_method
+from ui_values import invoke
 
 
-pub def badgeText_font_pointSize context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "smallFontSize") (dataValue.num 1.0))
+pub def badgeText_font_pointSize context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (sub (get (lookup context scopeObject locals "Theme") "smallFontSize") (num 1.0))
 
 pub def build_NotificationBell buildRequest:ui_core.BuildReq -> i64
   ui.mount "NotificationBell" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "BarButton"
-    ui.id "root"
-    ui.readonly "count" "int" (dataValue.num 0.0)
-    ui.readonly "dnd" "bool" (dataValue.bool false)
-    ui.live "count" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Notifications") "count")
-    ui.live "dnd" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Notifications") "dnd")
-    ui.num "implicitWidth" 30.0
-    ui.live "icon" fn (s:ui.Scope) -> ui.Value
-      mut _q_t0 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "root") "dnd")
-        _q_t0 = (dataValue.str "notifications-disabled")
+  BarButton
+    @id root
+    @readonly count: int = (num 0.0)
+    @readonly dnd: bool = (bool false)
+    count: get (ui.lookup s "Notifications") "count"
+    dnd: get (ui.lookup s "Notifications") "dnd"
+    implicitWidth: 30.0
+    icon:
+      value0 = if truthy (get (ui.lookup s "root") "dnd") then (str "notifications-disabled") else (str "notifications")
+      value0
+    tooltip:
+      value1 = if truthy (get (ui.lookup s "root") "dnd") then (str "Notification Center (Do Not Disturb is on)") else (str "Notification Center")
+      value1
+    tooltipSub:
+      mut value2 = undefined
+      if truthy (gt (get (ui.lookup s "root") "count") (num 0.0))
+        value3 = if truthy (seq (get (ui.lookup s "root") "count") (num 1.0)) then (str "1 notification") else (add (get (ui.lookup s "root") "count") (str " notifications"))
+        value2 = value3
       else
-        _q_t0 = (dataValue.str "notifications")
-      _q_t0
-    ui.live "tooltip" fn (s:ui.Scope) -> ui.Value
-      mut _q_t1 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "root") "dnd")
-        _q_t1 = (dataValue.str "Notification Center (Do Not Disturb is on)")
-      else
-        _q_t1 = (dataValue.str "Notification Center")
-      _q_t1
-    ui.live "tooltipSub" fn (s:ui.Scope) -> ui.Value
-      mut _q_t2 = dataValue.undefined
-      if dataValue.truthy (dataValue.gt (dataValue.get (ui.lookup s "root") "count") (dataValue.num 0.0))
-        mut _q_t3 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "root") "count") (dataValue.num 1.0))
-          _q_t3 = (dataValue.str "1 notification")
-        else
-          _q_t3 = (dataValue.add (dataValue.get (ui.lookup s "root") "count") (dataValue.str " notifications"))
-        _q_t2 = _q_t3
-      else
-        _q_t2 = (dataValue.str "No notifications")
-      (dataValue.add _q_t2 (dataValue.str " · middle-click: Do Not Disturb"))
-    ui.live "active" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Notifications") "centerOpen")
+        value2 = (str "No notifications")
+      (add value2 (str " · middle-click: Do Not Disturb"))
+    active: get (ui.lookup s "Notifications") "centerOpen"
     ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "mouse" (dataValue.arg arguments 0)
-      if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "mouse") "button") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "MiddleButton"))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Notifications") "toggleDnd" [])
+      locals = rootScope
+      obj_put locals "mouse" (arg arguments 0)
+      if truthy (seq (get (lookup context scopeObject locals "mouse") "button") (get (lookup context scopeObject locals "Qt") "MiddleButton"))
+        call_method (lookup context scopeObject locals "Notifications") "toggleDnd" []
       else
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Notifications") "toggleCenter" [])
-      dataValue.undefined
-    ui.Widget "Rectangle"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.gt (dataValue.get (ui.lookup s "root") "count") (dataValue.num 0.0))
-      ui.live "parent" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "root")
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.live "top" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "top") "anchors"
-      ui.value "rightMargin" (dataValue.num 2.0) "anchors"
-      ui.value "topMargin" (dataValue.num 8.0) "anchors"
-      ui.explicit "height"
-      ui.num "height" 14.0
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 14.0), (dataValue.add (dataValue.get (ui.lookup s "badgeText") "implicitWidth") (dataValue.num 6.0))])
-      ui.num "radius" 7.0
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        mut _q_t4 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "root") "dnd")
-          _q_t4 = (dataValue.get (ui.lookup s "Theme") "fgDim")
-        else
-          _q_t4 = (dataValue.get (ui.lookup s "Theme") "accent")
-        _q_t4
-      ui.Widget "Label"
-        ui.id "badgeText"
-        ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
+        call_method (lookup context scopeObject locals "Notifications") "toggleCenter" []
+      undefined
+    Rectangle
+      visible: gt (get (ui.lookup s "root") "count") (num 0.0)
+      parent: ui.lookup s "root"
+      anchors.right: get (ui.lookup s "parent") "right"
+      anchors.top: get (ui.lookup s "parent") "top"
+      ui.value "rightMargin" (num 2.0) "anchors"
+      ui.value "topMargin" (num 8.0) "anchors"
+      height: 14.0
+      width:
+        (call_method (ui.lookup s "Math") "max" [(num 14.0), (add (get (ui.lookup s "badgeText") "implicitWidth") (num 6.0))])
+      radius: 7.0
+      color:
+        value4 = if truthy (get (ui.lookup s "root") "dnd") then (get (ui.lookup s "Theme") "fgDim") else (get (ui.lookup s "Theme") "accent")
+        value4
+      Label
+        @id badgeText
+        anchors.centerIn: ui.lookup s "parent"
         ui.bind "text" fn (context:i64, scopeObject:i64) -> ui.Value
-          locals = dataValue.rootScope
-          mut _q_t5 = dataValue.undefined
-          if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.lookup context scopeObject locals "root") "count") (dataValue.num 99.0))
-            _q_t5 = (dataValue.str "99+")
-          else
-            _q_t5 = (dataValue.invoke context scopeObject locals "String" [(dataValue.get (dataValue.lookup context scopeObject locals "root") "count")])
-          _q_t5
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "bg")
+          locals = rootScope
+          value5 = if truthy (gt (get (lookup context scopeObject locals "root") "count") (num 99.0)) then (str "99+") else (invoke context scopeObject locals "String" [(get (lookup context scopeObject locals "root") "count")])
+          value5
+        color: get (ui.lookup s "Theme") "bg"
         ui.bind "pointSize" badgeText_font_pointSize "font"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "Bold") "font"
+        font.weight: get (ui.lookup s "Font") "Bold"
 
 pub def register -> ()
   ui_items.init

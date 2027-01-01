@@ -1,827 +1,806 @@
+from ui_values import orDefault
 import bridge
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, call_method, lookup, truthy, lnot
+from ui_values import arr, new_regexp, Call, childScope, fun, for_of_values, get, str
+from ui_values import invoke, add, new_obj, object, construct, num, undefined, seq
+from ui_values import get_idx, lt, to_i64, to_str, Object, nullValue, set, bool
 
 
-pub def _q_fn_1 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "s" (dataValue.arg arguments 0)
-  onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-    callbackScope1 = dataValue.childScope locals
-    dataValue.obj_put callbackScope1 "w" (dataValue.arg inputs1.args 0)
-    (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject callbackScope1 "s") "toLowerCase" []) "includes" [(dataValue.lookup context scopeObject callbackScope1 "w")])
-  (dataValue.call_method (dataValue.lookup context scopeObject locals "words") "every" [(dataValue.fun "" onResult1)])
+pub def search context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "text" (arg arguments 0)
+  obj_put locals "q" (call_method (call_method (lookup context scopeObject locals "text") "trim" []) "toLowerCase" [])
+  if truthy (lnot (lookup context scopeObject locals "q"))
+    return (arr [])
+  obj_put locals "words" (call_method (lookup context scopeObject locals "q") "split" [(new_regexp "\\s+" "")])
+  onResultStage11 = fn (replyStage11:Call) -> Value
+    replyScopeStage11 = childScope locals
+    obj_put replyScopeStage11 "s" (arg replyStage11.args 0)
+    onResult1 = fn (inputs1:Call) -> Value
+      callbackScope1 = childScope replyScopeStage11
+      obj_put callbackScope1 "w" (arg inputs1.args 0)
+      (call_method (call_method (lookup context scopeObject callbackScope1 "s") "toLowerCase" []) "includes" [(lookup context scopeObject callbackScope1 "w")])
+    (call_method (lookup context scopeObject replyScopeStage11 "words") "every" [(fun "" onResult1)])
+  obj_put locals "hit" (fun "" onResultStage11)
+  obj_put locals "out" (arr [])
+  for value0 in for_of_values (lookup context scopeObject locals "actions")
+    obj_put locals "a" value0
+    mut value2 = (lnot (get (lookup context scopeObject locals "a") "benosOnly"))
+    if not (truthy value2)
+      value2 = (get (lookup context scopeObject locals "Benos") "isBenos")
+    mut value1 = value2
+    if truthy value1
+      value3 = orDefault (get (lookup context scopeObject locals "a") "keys") (str "")
+      value1 = (invoke context scopeObject locals "hit" [(add (add (get (lookup context scopeObject locals "a") "title") (str " ")) value3)])
+    if truthy value1
+      value4 = new_obj
+      obj_put value4 "title" (get (lookup context scopeObject locals "a") "title")
+      value5 = orDefault (get (lookup context scopeObject locals "a") "keys") (str "")
+      obj_put value4 "keys" value5
+      obj_put value4 "kind" (str "action")
+      obj_put value4 "item" (lookup context scopeObject locals "a")
+      call_method (lookup context scopeObject locals "out") "push" [(object value4)]
+  onResult2 = fn (inputs2:Call) -> Value
+    callbackScope2 = childScope locals
+    obj_put callbackScope2 "r" (arg inputs2.args 0)
+    (call_method (get (lookup context scopeObject callbackScope2 "r") "title") "toLowerCase" [])
+  obj_put locals "seen" (construct (lookup context scopeObject locals "Set") [(call_method (lookup context scopeObject locals "out") "map" [(fun "" onResult2)])])
+  for value6 in for_of_values (lookup context scopeObject locals "shortcuts")
+    obj_put locals "s" value6
+    mut value7 = (invoke context scopeObject locals "hit" [(add (add (add (add (get (lookup context scopeObject locals "s") "title") (str " ")) (get (lookup context scopeObject locals "s") "keys")) (str " ")) (get (lookup context scopeObject locals "s") "group"))])
+    if truthy value7
+      value7 = (lnot (call_method (lookup context scopeObject locals "seen") "has" [(call_method (get (lookup context scopeObject locals "s") "title") "toLowerCase" [])]))
+    if truthy value7
+      value8 = new_obj
+      obj_put value8 "title" (get (lookup context scopeObject locals "s") "title")
+      obj_put value8 "keys" (get (lookup context scopeObject locals "s") "keys")
+      obj_put value8 "kind" (str "shortcut")
+      obj_put value8 "item" (lookup context scopeObject locals "s")
+      call_method (lookup context scopeObject locals "out") "push" [(object value8)]
+  for value9 in for_of_values (lookup context scopeObject locals "gestures")
+    obj_put locals "g" value9
+    if truthy (invoke context scopeObject locals "hit" [(add (add (add (get (lookup context scopeObject locals "g") "title") (str " ")) (get (lookup context scopeObject locals "g") "keys")) (str " gesture trackpad"))])
+      value10 = new_obj
+      obj_put value10 "title" (get (lookup context scopeObject locals "g") "title")
+      obj_put value10 "keys" (get (lookup context scopeObject locals "g") "keys")
+      obj_put value10 "kind" (str "gesture")
+      obj_put value10 "item" (lookup context scopeObject locals "g")
+      call_method (lookup context scopeObject locals "out") "push" [(object value10)]
+  return (call_method (lookup context scopeObject locals "out") "slice" [(num 0.0), (num 12.0)])
+  undefined
 
-pub def search context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "text" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "q" (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "trim" []) "toLowerCase" [])
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "q"))
-    return (dataValue.arr [])
-  dataValue.obj_put locals "words" (dataValue.call_method (dataValue.lookup context scopeObject locals "q") "split" [(dataValue.new_regexp "\\s+" "")])
-  dataValue.obj_put locals "hit" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = _q_fn_1 context scopeObject locals invocation.args))
-  dataValue.obj_put locals "out" (dataValue.arr [])
-  for _q_t0 in dataValue.for_of_values (dataValue.lookup context scopeObject locals "actions")
-    dataValue.obj_put locals "a" _q_t0
-    mut _q_t2 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "a") "benosOnly"))
-    if not (dataValue.truthy _q_t2)
-      _q_t2 = (dataValue.get (dataValue.lookup context scopeObject locals "Benos") "isBenos")
-    mut _q_t1 = _q_t2
-    if dataValue.truthy _q_t1
-      mut _q_t3 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "keys")
-      if not (dataValue.truthy _q_t3)
-        _q_t3 = (dataValue.str "")
-      _q_t1 = (dataValue.invoke context scopeObject locals "hit" [(dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "a") "title") (dataValue.str " ")) _q_t3)])
-    if dataValue.truthy _q_t1
-      _q_t4 = dataValue.new_obj
-      dataValue.obj_put _q_t4 "title" (dataValue.get (dataValue.lookup context scopeObject locals "a") "title")
-      mut _q_t5 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "keys")
-      if not (dataValue.truthy _q_t5)
-        _q_t5 = (dataValue.str "")
-      dataValue.obj_put _q_t4 "keys" _q_t5
-      dataValue.obj_put _q_t4 "kind" (dataValue.str "action")
-      dataValue.obj_put _q_t4 "item" (dataValue.lookup context scopeObject locals "a")
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "out") "push" [(dataValue.object _q_t4)])
-  onResult2 = fn (inputs2:dataValue.Call) -> dataValue.Value
-    callbackScope2 = dataValue.childScope locals
-    dataValue.obj_put callbackScope2 "r" (dataValue.arg inputs2.args 0)
-    (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject callbackScope2 "r") "title") "toLowerCase" [])
-  dataValue.obj_put locals "seen" (dataValue.construct (dataValue.lookup context scopeObject locals "Set") [(dataValue.call_method (dataValue.lookup context scopeObject locals "out") "map" [(dataValue.fun "" onResult2)])])
-  for _q_t6 in dataValue.for_of_values (dataValue.lookup context scopeObject locals "shortcuts")
-    dataValue.obj_put locals "s" _q_t6
-    mut _q_t7 = (dataValue.invoke context scopeObject locals "hit" [(dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "s") "title") (dataValue.str " ")) (dataValue.get (dataValue.lookup context scopeObject locals "s") "keys")) (dataValue.str " ")) (dataValue.get (dataValue.lookup context scopeObject locals "s") "group"))])
-    if dataValue.truthy _q_t7
-      _q_t7 = (dataValue.lnot (dataValue.call_method (dataValue.lookup context scopeObject locals "seen") "has" [(dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "s") "title") "toLowerCase" [])]))
-    if dataValue.truthy _q_t7
-      _q_t8 = dataValue.new_obj
-      dataValue.obj_put _q_t8 "title" (dataValue.get (dataValue.lookup context scopeObject locals "s") "title")
-      dataValue.obj_put _q_t8 "keys" (dataValue.get (dataValue.lookup context scopeObject locals "s") "keys")
-      dataValue.obj_put _q_t8 "kind" (dataValue.str "shortcut")
-      dataValue.obj_put _q_t8 "item" (dataValue.lookup context scopeObject locals "s")
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "out") "push" [(dataValue.object _q_t8)])
-  for _q_t9 in dataValue.for_of_values (dataValue.lookup context scopeObject locals "gestures")
-    dataValue.obj_put locals "g" _q_t9
-    if dataValue.truthy (dataValue.invoke context scopeObject locals "hit" [(dataValue.add (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "g") "title") (dataValue.str " ")) (dataValue.get (dataValue.lookup context scopeObject locals "g") "keys")) (dataValue.str " gesture trackpad"))])
-      _q_t10 = dataValue.new_obj
-      dataValue.obj_put _q_t10 "title" (dataValue.get (dataValue.lookup context scopeObject locals "g") "title")
-      dataValue.obj_put _q_t10 "keys" (dataValue.get (dataValue.lookup context scopeObject locals "g") "keys")
-      dataValue.obj_put _q_t10 "kind" (dataValue.str "gesture")
-      dataValue.obj_put _q_t10 "item" (dataValue.lookup context scopeObject locals "g")
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "out") "push" [(dataValue.object _q_t10)])
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "out") "slice" [(dataValue.num 0.0), (dataValue.num 12.0)])
-  dataValue.undefined
-
-pub def activate context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "r" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "a" (dataValue.get (dataValue.lookup context scopeObject locals "r") "item")
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "r") "kind") (dataValue.str "action"))
-    if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "run")
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "a") "run" [])
+pub def activate context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "r" (arg arguments 0)
+  obj_put locals "a" (get (lookup context scopeObject locals "r") "item")
+  if truthy (seq (get (lookup context scopeObject locals "r") "kind") (str "action"))
+    if truthy (get (lookup context scopeObject locals "a") "run")
+      call_method (lookup context scopeObject locals "a") "run" []
     else
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "pane")
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Settings") "openRequested" [(dataValue.get (dataValue.lookup context scopeObject locals "a") "pane")])
+      if truthy (get (lookup context scopeObject locals "a") "pane")
+        call_method (lookup context scopeObject locals "Settings") "openRequested" [(get (lookup context scopeObject locals "a") "pane")]
       else
-        if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "guide")
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "guideRequested" [(dataValue.get (dataValue.lookup context scopeObject locals "a") "guide"), (dataValue.str "")])
+        if truthy (get (lookup context scopeObject locals "a") "guide")
+          call_method (lookup context scopeObject locals "root") "guideRequested" [(get (lookup context scopeObject locals "a") "guide"), (str "")]
   else
-    mut _q_t11 = dataValue.undefined
-    if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "r") "kind") (dataValue.str "gesture"))
-      _q_t11 = (dataValue.str "gestures")
-    else
-      _q_t11 = (dataValue.str "shortcuts")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "guideRequested" [_q_t11, (dataValue.get (dataValue.lookup context scopeObject locals "r") "title")])
-  dataValue.undefined
+    value11 = if truthy (seq (get (lookup context scopeObject locals "r") "kind") (str "gesture")) then (str "gestures") else (str "shortcuts")
+    call_method (lookup context scopeObject locals "root") "guideRequested" [value11, (get (lookup context scopeObject locals "r") "title")]
+  undefined
 
-pub def groupFor context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "action" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "a" (dataValue.call_method (dataValue.lookup context scopeObject locals "action") "toLowerCase" [])
-  if dataValue.truthy (dataValue.call_method (dataValue.new_regexp "screenshot" "") "test" [(dataValue.lookup context scopeObject locals "a")])
-    return (dataValue.str "Screenshots")
-  if dataValue.truthy (dataValue.call_method (dataValue.new_regexp "^zoom-|reduce-motion" "") "test" [(dataValue.lookup context scopeObject locals "a")])
-    return (dataValue.str "Accessibility")
-  if dataValue.truthy (dataValue.call_method (dataValue.new_regexp "workspace|overview|monitor" "") "test" [(dataValue.lookup context scopeObject locals "a")])
-    return (dataValue.str "Workspaces & Overview")
-  if dataValue.truthy (dataValue.call_method (dataValue.new_regexp "spawn|launch" "") "test" [(dataValue.lookup context scopeObject locals "a")])
-    return (dataValue.str "Apps & Launcher")
-  if dataValue.truthy (dataValue.call_method (dataValue.new_regexp "quit|power|lock|session|hotkey|inhibit" "") "test" [(dataValue.lookup context scopeObject locals "a")])
-    return (dataValue.str "System")
-  return (dataValue.str "Windows")
-  dataValue.undefined
+pub def groupFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "action" (arg arguments 0)
+  obj_put locals "a" (call_method (lookup context scopeObject locals "action") "toLowerCase" [])
+  if truthy (call_method (new_regexp "screenshot" "") "test" [(lookup context scopeObject locals "a")])
+    return (str "Screenshots")
+  if truthy (call_method (new_regexp "^zoom-|reduce-motion" "") "test" [(lookup context scopeObject locals "a")])
+    return (str "Accessibility")
+  if truthy (call_method (new_regexp "workspace|overview|monitor" "") "test" [(lookup context scopeObject locals "a")])
+    return (str "Workspaces & Overview")
+  if truthy (call_method (new_regexp "spawn|launch" "") "test" [(lookup context scopeObject locals "a")])
+    return (str "Apps & Launcher")
+  if truthy (call_method (new_regexp "quit|power|lock|session|hotkey|inhibit" "") "test" [(lookup context scopeObject locals "a")])
+    return (str "System")
+  return (str "Windows")
+  undefined
 
-pub def humanAction context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "action" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "m" (dataValue.call_method (dataValue.lookup context scopeObject locals "action") "match" [(dataValue.new_regexp "^spawn(?:-sh)?\\s+(.*)\$" "")])
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "m")
-    return (dataValue.add (dataValue.str "Run ") (dataValue.call_method (dataValue.call_method (dataValue.get_idx (dataValue.call_method (dataValue.call_method (dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 1.0)) "replace" [(dataValue.new_regexp "\"" "g"), (dataValue.str "")]) "split" [(dataValue.str " ")]) (dataValue.num 0.0)) "split" [(dataValue.str "/")]) "pop" []))
-  dataValue.obj_put locals "s" (dataValue.call_method (dataValue.get_idx (dataValue.call_method (dataValue.lookup context scopeObject locals "action") "split" [(dataValue.new_regexp "\\s+" "")]) (dataValue.num 0.0)) "replace" [(dataValue.new_regexp "-" "g"), (dataValue.str " ")])
-  return (dataValue.add (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "s") "charAt" [(dataValue.num 0.0)]) "toUpperCase" []) (dataValue.call_method (dataValue.lookup context scopeObject locals "s") "slice" [(dataValue.num 1.0)]))
-  dataValue.undefined
+pub def humanAction context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "action" (arg arguments 0)
+  obj_put locals "m" (call_method (lookup context scopeObject locals "action") "match" [(new_regexp "^spawn(?:-sh)?\\s+(.*)\$" "")])
+  if truthy (lookup context scopeObject locals "m")
+    return (add (str "Run ") (call_method (call_method (get_idx (call_method (call_method (get_idx (lookup context scopeObject locals "m") (num 1.0)) "replace" [(new_regexp "\"" "g"), (str "")]) "split" [(str " ")]) (num 0.0)) "split" [(str "/")]) "pop" []))
+  obj_put locals "s" (call_method (get_idx (call_method (lookup context scopeObject locals "action") "split" [(new_regexp "\\s+" "")]) (num 0.0)) "replace" [(new_regexp "-" "g"), (str " ")])
+  return (add (call_method (call_method (lookup context scopeObject locals "s") "charAt" [(num 0.0)]) "toUpperCase" []) (call_method (lookup context scopeObject locals "s") "slice" [(num 1.0)]))
+  undefined
 
-pub def parseArbor context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "text" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "out" (dataValue.arr [])
-  dataValue.obj_put locals "start" (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "search" [(dataValue.new_regexp "^\\s*binds\\s*\\{" "m")])
-  if dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "start") (dataValue.num 0.0))
-    return (dataValue.lookup context scopeObject locals "out")
-  _q_open = dataValue.to_i64 (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "indexOf" [(dataValue.str "{"), (dataValue.lookup context scopeObject locals "start")])
-  _q_txt = dataValue.to_str (dataValue.lookup context scopeObject locals "text")
-  dataValue.obj_put locals "body" (dataValue.str (if _q_open >= 0 then bridge.extract_kdl_binds_body _q_txt (_q_open + 1) false else ""))
-  for _q_t20 in dataValue.for_of_values (dataValue.call_method (dataValue.lookup context scopeObject locals "body") "split" [(dataValue.str "\n")])
-    dataValue.obj_put locals "raw" _q_t20
-    dataValue.obj_put locals "line" (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "raw") "replace" [(dataValue.new_regexp "\\/\\/.*\$" ""), (dataValue.str "")]) "trim" [])
-    dataValue.obj_put locals "m" (dataValue.call_method (dataValue.lookup context scopeObject locals "line") "match" [(dataValue.new_regexp "^([A-Za-z0-9_+]+)\\s*(.*?)\\{\\s*(.*?);?\\s*\\}" "")])
-    if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "m"))
+pub def parseArbor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "text" (arg arguments 0)
+  obj_put locals "out" (arr [])
+  obj_put locals "start" (call_method (lookup context scopeObject locals "text") "search" [(new_regexp "^\\s*binds\\s*\\{" "m")])
+  if truthy (lt (lookup context scopeObject locals "start") (num 0.0))
+    return (lookup context scopeObject locals "out")
+  local_open = to_i64 (call_method (lookup context scopeObject locals "text") "indexOf" [(str "{"), (lookup context scopeObject locals "start")])
+  local_txt = to_str (lookup context scopeObject locals "text")
+  obj_put locals "body" (str (if local_open >= 0 then bridge.extract_kdl_binds_body local_txt (local_open + 1) false else ""))
+  for value20 in for_of_values (call_method (lookup context scopeObject locals "body") "split" [(str "\n")])
+    obj_put locals "raw" value20
+    obj_put locals "line" (call_method (call_method (lookup context scopeObject locals "raw") "replace" [(new_regexp "\\/\\/.*\$" ""), (str "")]) "trim" [])
+    obj_put locals "m" (call_method (lookup context scopeObject locals "line") "match" [(new_regexp "^([A-Za-z0-9_+]+)\\s*(.*?)\\{\\s*(.*?);?\\s*\\}" "")])
+    if truthy (lnot (lookup context scopeObject locals "m"))
       continue
-    dataValue.obj_put locals "keys" (dataValue.call_method (dataValue.call_method (dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 1.0)) "replace" [(dataValue.new_regexp "Mod\\+" ""), (dataValue.str "Super+")]) "replace" [(dataValue.new_regexp "\\+" "g"), (dataValue.str "+")])
-    dataValue.obj_put locals "props" (dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 2.0))
-    dataValue.obj_put locals "action" (dataValue.call_method (dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 3.0)) "trim" [])
-    dataValue.obj_put locals "t" (dataValue.call_method (dataValue.lookup context scopeObject locals "props") "match" [(dataValue.new_regexp "hotkey-overlay-title=\"([^\"]*)\"" "")])
-    if dataValue.truthy (dataValue.call_method (dataValue.new_regexp "hotkey-overlay-title=null" "") "test" [(dataValue.lookup context scopeObject locals "props")])
+    obj_put locals "keys" (call_method (call_method (get_idx (lookup context scopeObject locals "m") (num 1.0)) "replace" [(new_regexp "Mod\\+" ""), (str "Super+")]) "replace" [(new_regexp "\\+" "g"), (str "+")])
+    obj_put locals "props" (get_idx (lookup context scopeObject locals "m") (num 2.0))
+    obj_put locals "action" (call_method (get_idx (lookup context scopeObject locals "m") (num 3.0)) "trim" [])
+    obj_put locals "t" (call_method (lookup context scopeObject locals "props") "match" [(new_regexp "hotkey-overlay-title=\"([^\"]*)\"" "")])
+    if truthy (call_method (new_regexp "hotkey-overlay-title=null" "") "test" [(lookup context scopeObject locals "props")])
       continue
-    mut _q_t21 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "t")
-      _q_t21 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "t") (dataValue.num 1.0))
-    else
-      _q_t21 = (dataValue.invoke context scopeObject locals "humanAction" [(dataValue.lookup context scopeObject locals "action")])
-    dataValue.obj_put locals "title" _q_t21
-    _q_t22 = dataValue.new_obj
-    dataValue.obj_put _q_t22 "group" (dataValue.invoke context scopeObject locals "groupFor" [(dataValue.lookup context scopeObject locals "action")])
-    dataValue.obj_put _q_t22 "title" (dataValue.lookup context scopeObject locals "title")
-    dataValue.obj_put _q_t22 "keys" (dataValue.lookup context scopeObject locals "keys")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "out") "push" [(dataValue.object _q_t22)])
-  return (dataValue.lookup context scopeObject locals "out")
-  dataValue.undefined
+    value21 = if truthy (lookup context scopeObject locals "t") then (get_idx (lookup context scopeObject locals "t") (num 1.0)) else (invoke context scopeObject locals "humanAction" [(lookup context scopeObject locals "action")])
+    obj_put locals "title" value21
+    value22 = new_obj
+    obj_put value22 "group" (invoke context scopeObject locals "groupFor" [(lookup context scopeObject locals "action")])
+    obj_put value22 "title" (lookup context scopeObject locals "title")
+    obj_put value22 "keys" (lookup context scopeObject locals "keys")
+    call_method (lookup context scopeObject locals "out") "push" [(object value22)]
+  return (lookup context scopeObject locals "out")
+  undefined
 
-pub def search2 context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "text" (dataValue.arg arguments 0)
-  onResult3 = fn (inputs3:dataValue.Call) -> dataValue.Value
-    callbackScope3 = dataValue.childScope locals
-    dataValue.obj_put callbackScope3 "r" (dataValue.arg inputs3.args 0)
-    (dataValue.arr [(dataValue.get (dataValue.lookup context scopeObject callbackScope3 "r") "title"), (dataValue.get (dataValue.lookup context scopeObject callbackScope3 "r") "keys")])
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "search" [(dataValue.lookup context scopeObject locals "text")]) "map" [(dataValue.fun "" onResult3)])])
-  dataValue.undefined
+pub def search2 context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "text" (arg arguments 0)
+  onResult3 = fn (inputs3:Call) -> Value
+    callbackScope3 = childScope locals
+    obj_put callbackScope3 "r" (arg inputs3.args 0)
+    (arr [(get (lookup context scopeObject callbackScope3 "r") "title"), (get (lookup context scopeObject callbackScope3 "r") "keys")])
+  return (call_method (lookup context scopeObject locals "JSON") "stringify" [(call_method (call_method (lookup context scopeObject locals "root") "search" [(lookup context scopeObject locals "text")]) "map" [(fun "" onResult3)])])
+  undefined
 
-pub def bind_actions_20Callback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  (dataValue.call_method (dataValue.lookup context scopeObject locals "Quickshell") "execDetached" [(dataValue.arr [(dataValue.str "arbor"), (dataValue.str "msg"), (dataValue.str "action"), (dataValue.str "reload-binary")])])
+pub def bind_actions_20Callback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  (call_method (lookup context scopeObject locals "Quickshell") "execDetached" [(arr [(str "arbor"), (str "msg"), (str "action"), (str "reload-binary")])])
 
-pub def bind_actions_20Callback2 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  (dataValue.call_method (dataValue.lookup context scopeObject locals "Calendar") "newEvent" [(dataValue.get (dataValue.lookup context scopeObject locals "Calendar") "today")])
+pub def bind_actions_20Callback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  (call_method (lookup context scopeObject locals "Calendar") "newEvent" [(get (lookup context scopeObject locals "Calendar") "today")])
 
-pub def root_value_actions context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _q_t37 = dataValue.new_obj
-  dataValue.obj_put _q_t37 "title" (dataValue.str "Lock screen")
-  dataValue.obj_put _q_t37 "keys" (dataValue.str "Super+L")
-  dataValue.obj_put _q_t37 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Session") "run" [(dataValue.str "lock")])))
-  _q_t38 = dataValue.new_obj
-  dataValue.obj_put _q_t38 "title" (dataValue.str "Sleep")
-  dataValue.obj_put _q_t38 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Session") "run" [(dataValue.str "suspend")])))
-  _q_t39 = dataValue.new_obj
-  dataValue.obj_put _q_t39 "title" (dataValue.str "Hibernate…: save everything to disk and power off; it all comes back when you turn the computer on (where the system supports it)")
-  dataValue.obj_put _q_t39 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Session") "request" [(dataValue.str "hibernate")])))
-  _q_t40 = dataValue.new_obj
-  dataValue.obj_put _q_t40 "title" (dataValue.str "Restart…")
-  dataValue.obj_put _q_t40 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Session") "request" [(dataValue.str "reboot")])))
-  _q_t41 = dataValue.new_obj
-  dataValue.obj_put _q_t41 "title" (dataValue.str "Shut down…")
-  dataValue.obj_put _q_t41 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Session") "request" [(dataValue.str "poweroff")])))
-  _q_t42 = dataValue.new_obj
-  dataValue.obj_put _q_t42 "title" (dataValue.str "Log out…")
-  dataValue.obj_put _q_t42 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Session") "request" [(dataValue.str "logout")])))
-  _q_t43 = dataValue.new_obj
-  dataValue.obj_put _q_t43 "title" (dataValue.str "Restart the window manager (arbor) without logging out: Qt/KDE apps stay open and in place, other apps (browsers, Electron, GTK) reopen, the menu bar restarts")
-  dataValue.obj_put _q_t43 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = bind_actions_20Callback context scopeObject locals invocation.args))
-  _q_t44 = dataValue.new_obj
-  dataValue.obj_put _q_t44 "title" (dataValue.str "New arbor builds (devloop) switch in automatically the same way; to stop that: touch ~/.local/state/devloop/arbor/no-reload (delete the file to turn it back on)")
-  _q_t45 = dataValue.new_obj
-  dataValue.obj_put _q_t45 "title" (dataValue.str "Window zones: snap the focused window into zone 1 … 9 (FancyZones)")
-  dataValue.obj_put _q_t45 "keys" (dataValue.str "Super+Ctrl+1 … 9")
-  _q_t46 = dataValue.new_obj
-  dataValue.obj_put _q_t46 "title" (dataValue.str "Window zones: hold Shift while dragging a window to drop it into the zone under the pointer")
-  dataValue.obj_put _q_t46 "keys" (dataValue.str "Shift+drag")
-  _q_t47 = dataValue.new_obj
-  dataValue.obj_put _q_t47 "title" (dataValue.str "Window zones: next zone layout (the tray's zones picker lists and edits them)")
-  dataValue.obj_put _q_t47 "keys" (dataValue.str "Super+Ctrl+PgDn")
-  dataValue.obj_put _q_t47 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "ArborZones") "setLayout" [(dataValue.str ""), (dataValue.str "next")])))
-  _q_t48 = dataValue.new_obj
-  dataValue.obj_put _q_t48 "title" (dataValue.str "Window zones: previous zone layout")
-  dataValue.obj_put _q_t48 "keys" (dataValue.str "Super+Ctrl+PgUp")
-  dataValue.obj_put _q_t48 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "ArborZones") "setLayout" [(dataValue.str ""), (dataValue.str "prev")])))
-  _q_t49 = dataValue.new_obj
-  dataValue.obj_put _q_t49 "title" (dataValue.str "Window zones: show the zones of this display")
-  dataValue.obj_put _q_t49 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "ArborZones") "toggleOverlay" [])))
-  _q_t50 = dataValue.new_obj
-  dataValue.obj_put _q_t50 "title" (dataValue.str "Window zones: make or edit a zone layout (drag zones, resize by edges and corners, split, fill gaps, grid, snapping, undo)")
-  dataValue.obj_put _q_t50 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "ZoneEditor") "edit" [dataValue.nullValue, (dataValue.str "")])))
-  _q_t51 = dataValue.new_obj
-  dataValue.obj_put _q_t51 "title" (dataValue.str "Take a screenshot: region, window, screen or all screens (Spectacle)")
-  dataValue.obj_put _q_t51 "keys" (dataValue.str "Print")
-  dataValue.obj_put _q_t51 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Screenshots") "overlayRequested" [(dataValue.str "")])))
-  _q_t52 = dataValue.new_obj
-  dataValue.obj_put _q_t52 "title" (dataValue.str "Screenshot of the whole screen")
-  dataValue.obj_put _q_t52 "keys" (dataValue.str "Shift+Print")
-  dataValue.obj_put _q_t52 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Screenshots") "captureScreen" [])))
-  _q_t53 = dataValue.new_obj
-  dataValue.obj_put _q_t53 "title" (dataValue.str "Screenshot of the active window")
-  dataValue.obj_put _q_t53 "keys" (dataValue.str "Super+Print, Alt+Print")
-  dataValue.obj_put _q_t53 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Screenshots") "captureActiveWindow" [])))
-  _q_t54 = dataValue.new_obj
-  dataValue.obj_put _q_t54 "title" (dataValue.str "Screenshot of a region")
-  dataValue.obj_put _q_t54 "keys" (dataValue.str "Super+Shift+Print, Super+Shift+S")
-  dataValue.obj_put _q_t54 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Screenshots") "overlayRequested" [(dataValue.str "region")])))
-  _q_t55 = dataValue.new_obj
-  dataValue.obj_put _q_t55 "title" (dataValue.str "Record the screen, a window or a region (video); stop from the menu bar")
-  dataValue.obj_put _q_t55 "keys" (dataValue.str "Super+Shift+R")
-  dataValue.obj_put _q_t55 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Screenshots") "overlayRequested" [(dataValue.str "record")])))
-  _q_t56 = dataValue.new_obj
-  dataValue.obj_put _q_t56 "title" (dataValue.str "Screenshot tool: drag a region, handles resize, arrows nudge (Shift resizes), Enter takes it, Esc cancels; R W S A switch mode")
-  dataValue.obj_put _q_t56 "keys" (dataValue.str "Print")
-  _q_t57 = dataValue.new_obj
-  dataValue.obj_put _q_t57 "title" (dataValue.str "Screenshot window: mark up with arrows, boxes, text, numbers, blur; Ctrl+C copies, Ctrl+S saves, Ctrl+P prints, drag the picture into an app")
-  dataValue.obj_put _q_t57 "keys" (dataValue.str "Ctrl+C, Ctrl+S, Ctrl+P, Ctrl+Z")
-  _q_t58 = dataValue.new_obj
-  dataValue.obj_put _q_t58 "title" (dataValue.str "Settings: screenshots: what Print does, folder, file name, format, copy/save right away, pointer, window shadow, recordings")
-  dataValue.obj_put _q_t58 "pane" (dataValue.str "screenshots")
-  _q_t59 = dataValue.new_obj
-  dataValue.obj_put _q_t59 "title" (dataValue.str "Search: apps, documents, folders, pictures, settings; calculate and convert units")
-  dataValue.obj_put _q_t59 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t59 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "toggle" [])))
-  _q_t60 = dataValue.new_obj
-  dataValue.obj_put _q_t60 "title" (dataValue.str "Search keys: ↑ ↓ choose, Tab or Ctrl+↑ Ctrl+↓ jump between groups, Enter opens, Ctrl+Enter shows the file in the file manager, Ctrl+C copies, Ctrl+K more actions, Esc clears then closes")
-  dataValue.obj_put _q_t60 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t60 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "toggle" [])))
-  _q_t61 = dataValue.new_obj
-  dataValue.obj_put _q_t61 "title" (dataValue.str "Search actions: Ctrl+K or right-click a result for everything you can do with it (app actions, add to Dock, copy, move to trash, pin, close a window, next track, favorites)")
-  dataValue.obj_put _q_t61 "keys" (dataValue.str "Ctrl+K")
-  dataValue.obj_put _q_t61 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "toggle" [])))
-  _q_t62 = dataValue.new_obj
-  dataValue.obj_put _q_t62 "title" (dataValue.str "Search favorites: Ctrl+K > Add to Favorites; they show when the search field is empty")
-  dataValue.obj_put _q_t62 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t62 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "toggle" [])))
-  _q_t63 = dataValue.new_obj
-  dataValue.obj_put _q_t63 "title" (dataValue.str "Clipboard history in Search: type “clip ” and what to look for; Enter copies, Ctrl+K pins or deletes")
-  dataValue.obj_put _q_t63 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t63 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "openMode" [(dataValue.str "clip")])))
-  _q_t64 = dataValue.new_obj
-  dataValue.obj_put _q_t64 "title" (dataValue.str "Switch windows from Search: type “win ” and part of a title or app; Ctrl+K minimizes or closes")
-  dataValue.obj_put _q_t64 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t64 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "openMode" [(dataValue.str "win")])))
-  _q_t65 = dataValue.new_obj
-  dataValue.obj_put _q_t65 "title" (dataValue.str "Media players in Search: type “media ”; Enter plays or pauses, Ctrl+K next or previous track")
-  dataValue.obj_put _q_t65 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t65 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "openMode" [(dataValue.str "media")])))
-  _q_t66 = dataValue.new_obj
-  dataValue.obj_put _q_t66 "title" (dataValue.str "Lock, sleep, restart, shut down or log out from Search: type the command's name")
-  dataValue.obj_put _q_t66 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t66 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "toggle" [])))
-  _q_t67 = dataValue.new_obj
-  dataValue.obj_put _q_t67 "title" (dataValue.str "Emoji and symbols in Search: type “emoji ” and a word (laugh, heart, arrow); Enter copies, Shift+Enter pastes")
-  dataValue.obj_put _q_t67 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t67 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "openMode" [(dataValue.str "emoji")])))
-  _q_t68 = dataValue.new_obj
-  dataValue.obj_put _q_t68 "title" (dataValue.str "Snippets: text you use often (address, signature), found by name or keyword in Search or “snip ”; {date} and {time} are filled in")
-  dataValue.obj_put _q_t68 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "openMode" [(dataValue.str "snip")])))
-  _q_t69 = dataValue.new_obj
-  dataValue.obj_put _q_t69 "title" (dataValue.str "Settings: Search: snippets, quicklinks, aliases, script commands, Enter pastes")
-  dataValue.obj_put _q_t69 "pane" (dataValue.str "search")
-  _q_t70 = dataValue.new_obj
-  dataValue.obj_put _q_t70 "title" (dataValue.str "Quicklinks: a keyword and what to look for opens a web search: gh, yt, wiki, ddg, nixpkgs, nixopt, maps (add your own in Settings > Search)")
-  dataValue.obj_put _q_t70 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t70 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "toggle" [])))
-  _q_t71 = dataValue.new_obj
-  dataValue.obj_put _q_t71 "title" (dataValue.str "Calculator history in Search: “calc ” lists results you copied")
-  dataValue.obj_put _q_t71 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t71 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "openMode" [(dataValue.str "calc")])))
-  _q_t72 = dataValue.new_obj
-  dataValue.obj_put _q_t72 "title" (dataValue.str "Quit or force quit a process from Search: type “kill ” and its name")
-  dataValue.obj_put _q_t72 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t72 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "openMode" [(dataValue.str "kill")])))
-  _q_t73 = dataValue.new_obj
-  dataValue.obj_put _q_t73 "title" (dataValue.str "Browse fonts in Search: type “font ” and a name; the preview shows it")
-  dataValue.obj_put _q_t73 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t73 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "openMode" [(dataValue.str "font")])))
-  _q_t74 = dataValue.new_obj
-  dataValue.obj_put _q_t74 "title" (dataValue.str "Browser bookmarks in Search (Brave, Chrome, Chromium, Vivaldi, Edge): type “bm ”")
-  dataValue.obj_put _q_t74 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t74 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "openMode" [(dataValue.str "bm")])))
-  _q_t75 = dataValue.new_obj
-  dataValue.obj_put _q_t75 "title" (dataValue.str "Aliases in Search: Ctrl+K > Set Alias… gives a result a short word that finds it first (ff for Firefox)")
-  dataValue.obj_put _q_t75 "keys" (dataValue.str "Ctrl+K")
-  dataValue.obj_put _q_t75 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "toggle" [])))
-  _q_t76 = dataValue.new_obj
-  dataValue.obj_put _q_t76 "title" (dataValue.str "Script commands: scripts in ~/.config/hearth/scripts show up in Search; “# title: Name” names one")
-  dataValue.obj_put _q_t76 "pane" (dataValue.str "search")
-  _q_t77 = dataValue.new_obj
-  dataValue.obj_put _q_t77 "title" (dataValue.str "Search words: kind:pdf, kind:image, kind:folder, date:today, date:yesterday, date:2026-11-20")
-  dataValue.obj_put _q_t77 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t77 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "toggle" [])))
-  _q_t78 = dataValue.new_obj
-  dataValue.obj_put _q_t78 "title" (dataValue.str "Calculator and conversions in Search: 2^10, 15% of 80, 5 ft to m, 72F in C, 100 USD in EUR (Return copies the result)")
-  dataValue.obj_put _q_t78 "keys" (dataValue.str "Super+Space")
-  dataValue.obj_put _q_t78 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Search") "toggle" [])))
-  _q_t79 = dataValue.new_obj
-  dataValue.obj_put _q_t79 "title" (dataValue.str "Settings: Search: which folders are searched, what's left out (privacy), result groups, web suggestions, rebuild the index")
-  dataValue.obj_put _q_t79 "pane" (dataValue.str "search")
-  _q_t80 = dataValue.new_obj
-  dataValue.obj_put _q_t80 "title" (dataValue.str "Settings: Appearance: light or dark mode for the desktop and apps (Auto switches at 7:00 and 19:00), accent colour, glass")
-  dataValue.obj_put _q_t80 "pane" (dataValue.str "appearance")
-  _q_t81 = dataValue.new_obj
-  dataValue.obj_put _q_t81 "title" (dataValue.str "Speak selected text: select text in any app and press the key to hear it read aloud (in Settings > Voice's voice); press again to stop. No need to copy: it reads what's selected (the middle-click selection). F13 does the same (a keyboard's spare key: keystone programs the Kinesis Game Bank keys to send it)")
-  dataValue.obj_put _q_t81 "keys" (dataValue.str "Super+Esc")
-  dataValue.obj_put _q_t81 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Voice") "speakSelection" [])))
-  _q_t82 = dataValue.new_obj
-  dataValue.obj_put _q_t82 "title" (dataValue.str "Voice assistant (like Siri): press, speak, it stops when you stop talking: open apps and files, find documents, volume, weather, dark mode…")
-  dataValue.obj_put _q_t82 "keys" (dataValue.str "Super+Alt+Space")
-  dataValue.obj_put _q_t82 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Voice") "toggle" [])))
-  _q_t83 = dataValue.new_obj
-  dataValue.obj_put _q_t83 "title" (dataValue.str "Settings: voice assistant: shortcut, language, Whisper model, pause length, spoken replies (Piper voices), glowing edge, sounds")
-  dataValue.obj_put _q_t83 "pane" (dataValue.str "voice")
-  _q_t84 = dataValue.new_obj
-  dataValue.obj_put _q_t84 "title" (dataValue.str "Assistant menu (the sparkle next to Control Center): ask by voice or by typing, the last answer, switch the assistant's model, see graphics memory (VRAM) and load or unload AI models")
-  dataValue.obj_put _q_t84 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "ShellState") "openIndicator" [(dataValue.str "ai")])))
-  _q_t85 = dataValue.new_obj
-  dataValue.obj_put _q_t85 "title" (dataValue.str "AI models: GPU % and graphics memory %, which models are loaded and how much memory each takes, every installed model by category (language, speech to text, text to speech, image, video, audio, embeddings, vision), install more (Ollama, Magnitude, Hugging Face), unload or keep loaded")
-  dataValue.obj_put _q_t85 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "ShellState") "openIndicator" [(dataValue.str "ai")])))
-  _q_t86 = dataValue.new_obj
-  dataValue.obj_put _q_t86 "title" (dataValue.str "Assistant can use the computer (read windows, click, type) and run terminal commands, asking first with Allow / Deny")
-  dataValue.obj_put _q_t86 "pane" (dataValue.str "ai")
-  _q_t87 = dataValue.new_obj
-  dataValue.obj_put _q_t87 "title" (dataValue.str "Assistant can work in the Turbine editor (open files, type, menus) through Turbine's own tools, asking first")
-  dataValue.obj_put _q_t87 "pane" (dataValue.str "ai")
-  _q_t88 = dataValue.new_obj
-  dataValue.obj_put _q_t88 "title" (dataValue.str "Settings: AI: unload unused models after a few minutes, make room for new requests by unloading idle models")
-  dataValue.obj_put _q_t88 "pane" (dataValue.str "ai")
-  _q_t89 = dataValue.new_obj
-  dataValue.obj_put _q_t89 "title" (dataValue.str "Settings: AI: Apps: let apps such as Tessera use hearth's models (an OpenAI-compatible server on this computer), their default and fast models")
-  dataValue.obj_put _q_t89 "pane" (dataValue.str "ai")
-  _q_t90 = dataValue.new_obj
-  dataValue.obj_put _q_t90 "title" (dataValue.str "Settings: AI: installed and loaded models (Ollama, llama.cpp), download or delete models, the assistant's model, cloud AI (Claude Code, Codex, Gemini), unload when full screen")
-  dataValue.obj_put _q_t90 "pane" (dataValue.str "ai")
-  _q_t91 = dataValue.new_obj
-  dataValue.obj_put _q_t91 "title" (dataValue.str "Launchpad: every installed app in a full-screen grid, grouped (Internet, Office, Games…); type to search, Enter opens the first match")
-  dataValue.obj_put _q_t91 "keys" (dataValue.str "Super+F4")
-  dataValue.obj_put _q_t91 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Launchpad") "show" [])))
-  _q_t92 = dataValue.new_obj
-  dataValue.obj_put _q_t92 "title" (dataValue.str "Launchpad keys: arrows choose, Enter opens, Page Up/Down scroll, Esc clears the search then closes")
-  dataValue.obj_put _q_t92 "keys" (dataValue.str "Super+F4")
-  dataValue.obj_put _q_t92 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Launchpad") "show" [])))
-  _q_t93 = dataValue.new_obj
-  dataValue.obj_put _q_t93 "title" (dataValue.str "Add an app to the Dock: drag it from the Launchpad onto the Dock, or right-click it there for Add to Dock")
-  dataValue.obj_put _q_t93 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Launchpad") "show" [])))
-  _q_t94 = dataValue.new_obj
-  dataValue.obj_put _q_t94 "title" (dataValue.str "Remove an app from the Dock: drag it out of the Dock until it says Remove, or right-click it for Remove from Dock")
-  _q_t95 = dataValue.new_obj
-  dataValue.obj_put _q_t95 "title" (dataValue.str "Settings: Launchpad: arrange apps by kind, by name, most used or in your own groups; icon size; Launchpad icon in the Dock")
-  dataValue.obj_put _q_t95 "pane" (dataValue.str "dock")
-  _q_t96 = dataValue.new_obj
-  dataValue.obj_put _q_t96 "title" (dataValue.str "Launchpad: arrange apps by kind, by name, most used, or your own way (the button next to Search)")
-  dataValue.obj_put _q_t96 "keys" (dataValue.str "Super+F4")
-  dataValue.obj_put _q_t96 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Launchpad") "show" [])))
-  _q_t97 = dataValue.new_obj
-  dataValue.obj_put _q_t97 "title" (dataValue.str "Launchpad: rearrange apps by dragging them between others or onto a group's title (switches to your own arrangement)")
-  dataValue.obj_put _q_t97 "keys" (dataValue.str "Super+F4")
-  dataValue.obj_put _q_t97 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Launchpad") "show" [])))
-  _q_t98 = dataValue.new_obj
-  dataValue.obj_put _q_t98 "title" (dataValue.str "Launchpad groups: right-click a group's title to rename it, add a group or a subgroup, move it up or down, or delete it (its apps stay); click a title to fold it")
-  dataValue.obj_put _q_t98 "keys" (dataValue.str "Right-click")
-  dataValue.obj_put _q_t98 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Launchpad") "show" [])))
-  _q_t99 = dataValue.new_obj
-  dataValue.obj_put _q_t99 "title" (dataValue.str "Show all windows (overview)")
-  dataValue.obj_put _q_t99 "keys" (dataValue.str "Super+W")
-  dataValue.obj_put _q_t99 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "ShellState") "overviewRequested" [])))
-  _q_t100 = dataValue.new_obj
-  dataValue.obj_put _q_t100 "title" (dataValue.str "Upcoming (Matinee): new episodes, movie releases and sports coming up, by day, week or month; click one to open it in Matinee (shows once the Matinee app is signed in)")
-  dataValue.obj_put _q_t100 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "ShellState") "openIndicator" [(dataValue.str "upcoming")])))
-  _q_t101 = dataValue.new_obj
-  dataValue.obj_put _q_t101 "title" (dataValue.str "Control Center: Wi-Fi, Bluetooth, Focus, Dark Mode, brightness, sound, now playing")
-  dataValue.obj_put _q_t101 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "ShellState") "openIndicator" [(dataValue.str "controlcenter")])))
-  _q_t102 = dataValue.new_obj
-  dataValue.obj_put _q_t102 "title" (dataValue.str "Volume and brightness slider: appears at the top right when the level changes (keys, or scrolling on the menu bar item); drag or click it to set the level, scroll on it to step; it stays while the pointer is on it")
-  _q_t103 = dataValue.new_obj
-  dataValue.obj_put _q_t103 "title" (dataValue.str "Volume chime: a pop on every volume change, so you hear the new level (turn off in Settings > Sound)")
-  dataValue.obj_put _q_t103 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Settings") "openRequested" [(dataValue.str "sound")])))
-  _q_t104 = dataValue.new_obj
-  dataValue.obj_put _q_t104 "title" (dataValue.str "Use menus with the keyboard: arrows, Enter, Esc, type a letter")
-  dataValue.obj_put _q_t104 "keys" (dataValue.str "↑ ↓ ← → Enter Esc")
-  dataValue.obj_put _q_t104 "guide" (dataValue.str "shortcuts")
-  _q_t105 = dataValue.new_obj
-  dataValue.obj_put _q_t105 "title" (dataValue.str "Choose from a menu in one go: press a title, drag, release")
-  dataValue.obj_put _q_t105 "guide" (dataValue.str "shortcuts")
-  _q_t106 = dataValue.new_obj
-  dataValue.obj_put _q_t106 "title" (dataValue.str "The app's own menus (File, Edit, View…) are in the menu bar, next to the app's name in bold (global menu: Qt, KDE, GTK, LibreOffice, Brave/Chrome; Electron and X11 apps when they run on X11)")
-  _q_t107 = dataValue.new_obj
-  dataValue.obj_put _q_t107 "title" (dataValue.str "App-name menu: About, New Window, Close Window, Hide, Hide Others, Show All, Quit")
-  _q_t108 = dataValue.new_obj
-  dataValue.obj_put _q_t108 "title" (dataValue.str "Window menu: Minimize, Zoom, Full Screen, Float, move to another workspace, switch between the app's windows")
-  _q_t109 = dataValue.new_obj
-  dataValue.obj_put _q_t109 "title" (dataValue.str "Settings: pointer (macOS-style or Breeze)")
-  dataValue.obj_put _q_t109 "pane" (dataValue.str "appearance")
-  _q_t110 = dataValue.new_obj
-  dataValue.obj_put _q_t110 "title" (dataValue.str "Settings: monochrome menu bar icons, menu bar style")
-  dataValue.obj_put _q_t110 "pane" (dataValue.str "menubar")
-  _q_t111 = dataValue.new_obj
-  dataValue.obj_put _q_t111 "title" (dataValue.str "Settings: Date & Time: time zone, 24-hour time, date format (ISO), show the time zone")
-  dataValue.obj_put _q_t111 "pane" (dataValue.str "datetime")
-  _q_t112 = dataValue.new_obj
-  dataValue.obj_put _q_t112 "title" (dataValue.str "Change the menu bar clock's date and time format: 24-hour, ISO 8601 (2026-11-20), seconds, or your own format (also: right-click the clock)")
-  dataValue.obj_put _q_t112 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "BarItems") "openSettings" [(dataValue.str "clock")])))
-  _q_t113 = dataValue.new_obj
-  dataValue.obj_put _q_t113 "title" (dataValue.str "A window opened behind the one you're using: a banner says so; click it to bring the window to the front (Settings > Notifications > Windows that open behind)")
-  dataValue.obj_put _q_t113 "keys" (dataValue.str "Click")
-  _q_t114 = dataValue.new_obj
-  dataValue.obj_put _q_t114 "title" (dataValue.str "About this picture: the wallpaper's title in the top-right corner of the desktop and on the lock screen; click it to read its story in your browser (from the lock screen, once you unlock)")
-  dataValue.obj_put _q_t114 "keys" (dataValue.str "Click")
-  _q_t115 = dataValue.new_obj
-  dataValue.obj_put _q_t115 "title" (dataValue.str "Rearrange app icons in the menu bar (tray): hold Ctrl and drag an icon left or right, or around the ⌃ dropdown; the order is remembered")
-  dataValue.obj_put _q_t115 "keys" (dataValue.str "Ctrl+drag")
-  _q_t116 = dataValue.new_obj
-  dataValue.obj_put _q_t116 "title" (dataValue.str "Rearrange the menu bar: hold Ctrl (or Super) and drag an item left or right (like Cmd-drag on a Mac); drag it below the bar to hide it")
-  dataValue.obj_put _q_t116 "keys" (dataValue.str "Ctrl+drag")
-  _q_t117 = dataValue.new_obj
-  dataValue.obj_put _q_t117 "title" (dataValue.str "Edit Menu Bar: drag menu bar items without holding Ctrl, Done when finished")
-  dataValue.obj_put _q_t117 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.set (dataValue.lookup context scopeObject locals "BarItems") "editing" (dataValue.bool true))))
-  _q_t118 = dataValue.new_obj
-  dataValue.obj_put _q_t118 "title" (dataValue.str "Menu bar item menu: right-click an item for Hide This Item, Show Only in the ⌃ Menu, Edit Menu Bar, Menu Bar Settings…")
-  dataValue.obj_put _q_t118 "keys" (dataValue.str "Right-click")
-  _q_t119 = dataValue.new_obj
-  dataValue.obj_put _q_t119 "title" (dataValue.str "Settings: menu bar items: show, hide, reorder, only in the ⌃ menu; each treetop graph (CPU, memory, GPU, VRAM, disk, network, temperatures) as graph or number; workspace map size")
-  dataValue.obj_put _q_t119 "pane" (dataValue.str "menubar")
-  _q_t120 = dataValue.new_obj
-  dataValue.obj_put _q_t120 "title" (dataValue.str "Show a hidden menu bar item again (weather, battery, workspace map, treetop graphs…)")
-  dataValue.obj_put _q_t120 "pane" (dataValue.str "menubar")
-  _q_t121 = dataValue.new_obj
-  dataValue.obj_put _q_t121 "title" (dataValue.str "Settings: clock date and time format: 24-hour, seconds, date style (short, long, numeric, ISO) or your own format")
-  dataValue.obj_put _q_t121 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "BarItems") "openSettings" [(dataValue.str "clock")])))
-  _q_t122 = dataValue.new_obj
-  dataValue.obj_put _q_t122 "title" (dataValue.str "Settings: Dock show delay, hide delay, slide animation")
-  dataValue.obj_put _q_t122 "pane" (dataValue.str "dock")
-  _q_t123 = dataValue.new_obj
-  dataValue.obj_put _q_t123 "title" (dataValue.str "Settings: appearance, light/dark mode, accent colour")
-  dataValue.obj_put _q_t123 "pane" (dataValue.str "appearance")
-  _q_t124 = dataValue.new_obj
-  dataValue.obj_put _q_t124 "title" (dataValue.str "Settings: transparency and blur")
-  dataValue.obj_put _q_t124 "pane" (dataValue.str "appearance")
-  _q_t125 = dataValue.new_obj
-  dataValue.obj_put _q_t125 "title" (dataValue.str "Settings: menu bar, clock, logo, calendar from Almanac, next event")
-  dataValue.obj_put _q_t125 "pane" (dataValue.str "menubar")
-  _q_t126 = dataValue.new_obj
-  dataValue.obj_put _q_t126 "title" (dataValue.str "Calendar: click the clock for this month, today's and tomorrow's events from Almanac; click a day for its events, an event to open it in Almanac")
-  _q_t127 = dataValue.new_obj
-  dataValue.obj_put _q_t127 "title" (dataValue.str "New calendar event: click the clock, pick a day, New Event… (opens Almanac)")
-  dataValue.obj_put _q_t127 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = bind_actions_20Callback2 context scopeObject locals invocation.args))
-  _q_t128 = dataValue.new_obj
-  dataValue.obj_put _q_t128 "title" (dataValue.str "Menu bar too full (laptop, many app icons): what doesn't fit moves into the ⌃ menu at its right; choose what may move in Settings")
-  dataValue.obj_put _q_t128 "pane" (dataValue.str "menubar")
-  _q_t129 = dataValue.new_obj
-  dataValue.obj_put _q_t129 "title" (dataValue.str "Settings: Dock size, magnification, position, hiding")
-  dataValue.obj_put _q_t129 "pane" (dataValue.str "dock")
-  _q_t130 = dataValue.new_obj
-  dataValue.obj_put _q_t130 "title" (dataValue.str "Settings: Dock: minimize effect: Genie pours the window into the Dock (like macOS), Scale shrinks it, None; minimize into the app's icon")
-  dataValue.obj_put _q_t130 "pane" (dataValue.str "dock")
-  _q_t131 = dataValue.new_obj
-  dataValue.obj_put _q_t131 "title" (dataValue.str "Settings: switch between Mac layout and classic panel")
-  dataValue.obj_put _q_t131 "pane" (dataValue.str "layout")
-  _q_t132 = dataValue.new_obj
-  dataValue.obj_put _q_t132 "title" (dataValue.str "Settings: wallpaper: pictures of the day (Bing, NASA, Wikimedia, Windows Spotlight, Earth View…), dynamic, video, shaders, Wallpaper Engine, slideshows")
-  dataValue.obj_put _q_t132 "pane" (dataValue.str "wallpaper")
-  _q_t133 = dataValue.new_obj
-  dataValue.obj_put _q_t133 "title" (dataValue.str "Settings: wallpaper fit, smart crop, per display, lock screen and login screen picture")
-  dataValue.obj_put _q_t133 "pane" (dataValue.str "wallpaper")
-  _q_t134 = dataValue.new_obj
-  dataValue.obj_put _q_t134 "title" (dataValue.str "Settings: animated wallpaper: still image only, frame rate, pause when covered, full screen, on battery")
-  dataValue.obj_put _q_t134 "pane" (dataValue.str "wallpaper")
-  _q_t135 = dataValue.new_obj
-  dataValue.obj_put _q_t135 "title" (dataValue.str "Settings: wallpaper from the web: Wallhaven, Reddit, Unsplash, Pexels, Flickr (API keys)")
-  dataValue.obj_put _q_t135 "pane" (dataValue.str "wallpaper")
-  _q_t136 = dataValue.new_obj
-  dataValue.obj_put _q_t136 "title" (dataValue.str "Next wallpaper (picture of the day or slideshow)")
-  dataValue.obj_put _q_t136 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Wallpaper") "next" [(dataValue.str "")])))
-  _q_t137 = dataValue.new_obj
-  dataValue.obj_put _q_t137 "title" (dataValue.str "Previous wallpaper (earlier picture of the day)")
-  dataValue.obj_put _q_t137 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Wallpaper") "previous" [(dataValue.str "")])))
-  _q_t138 = dataValue.new_obj
-  dataValue.obj_put _q_t138 "title" (dataValue.str "About this wallpaper: title, credit, save a copy")
-  dataValue.obj_put _q_t138 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Wallpaper") "infoRequested" [])))
-  _q_t139 = dataValue.new_obj
-  dataValue.obj_put _q_t139 "title" (dataValue.str "Settings: night light")
-  dataValue.obj_put _q_t139 "pane" (dataValue.str "night")
-  _q_t140 = dataValue.new_obj
-  dataValue.obj_put _q_t140 "title" (dataValue.str "Settings: notifications, Do Not Disturb, banner time, urgent notifications, group by app")
-  dataValue.obj_put _q_t140 "pane" (dataValue.str "notifications")
-  _q_t141 = dataValue.new_obj
-  dataValue.obj_put _q_t141 "title" (dataValue.str "Notification Center: your notifications, stacked by app (click the bell in the menu bar)")
-  dataValue.obj_put _q_t141 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Notifications") "openCenter" [])))
-  _q_t142 = dataValue.new_obj
-  dataValue.obj_put _q_t142 "title" (dataValue.str "Notification Center: click a stack to see all of an app's notifications; Show less stacks them again, ✕ clears them")
-  _q_t143 = dataValue.new_obj
-  dataValue.obj_put _q_t143 "title" (dataValue.str "Notifications: click one to open it, hover and click ✕ to clear it, drag a banner to the right to put it away")
-  _q_t144 = dataValue.new_obj
-  dataValue.obj_put _q_t144 "title" (dataValue.str "Do Not Disturb: turn banners off (middle-click the bell, or Control Center > Focus)")
-  dataValue.obj_put _q_t144 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Notifications") "toggleDnd" [])))
-  _q_t145 = dataValue.new_obj
-  dataValue.obj_put _q_t145 "title" (dataValue.str "Clear all notifications")
-  dataValue.obj_put _q_t145 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Notifications") "clearAll" [])))
-  _q_t146 = dataValue.new_obj
-  dataValue.obj_put _q_t146 "title" (dataValue.str "Send a test notification")
-  dataValue.obj_put _q_t146 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Notifications") "sendTest" [])))
-  _q_t147 = dataValue.new_obj
-  dataValue.obj_put _q_t147 "title" (dataValue.str "Clipboard history: copy something you copied earlier (paste, Klipper)")
-  dataValue.obj_put _q_t147 "keys" (dataValue.str "Super+V")
-  dataValue.obj_put _q_t147 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Clipboard") "toggleRequested" [])))
-  _q_t148 = dataValue.new_obj
-  dataValue.obj_put _q_t148 "title" (dataValue.str "Clipboard: in the history, ↑ ↓ choose, Return copies, Delete removes, Ctrl+P pins, Ctrl+E edits, Ctrl+O opens a link")
-  dataValue.obj_put _q_t148 "keys" (dataValue.str "Super+V")
-  dataValue.obj_put _q_t148 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Clipboard") "toggleRequested" [])))
-  _q_t149 = dataValue.new_obj
-  dataValue.obj_put _q_t149 "title" (dataValue.str "Settings: clipboard history size, pictures, passwords, apps to ignore, clear on logout")
-  dataValue.obj_put _q_t149 "pane" (dataValue.str "clipboard")
-  _q_t150 = dataValue.new_obj
-  dataValue.obj_put _q_t150 "title" (dataValue.str "Settings: Bluetooth: turn it on or off, connect, disconnect or forget your devices, pair new headphones, keyboards and mice")
-  dataValue.obj_put _q_t150 "pane" (dataValue.str "bluetooth")
-  _q_t151 = dataValue.new_obj
-  dataValue.obj_put _q_t151 "title" (dataValue.str "Settings: Printers: add a printer (found on the network, USB or by IP address; no driver needed for AirPrint / IPP Everywhere), make it the default, pause, remove, print queue, test page, paper size, two-sided, colour")
-  dataValue.obj_put _q_t151 "pane" (dataValue.str "printers")
-  _q_t152 = dataValue.new_obj
-  dataValue.obj_put _q_t152 "title" (dataValue.str "Settings: Printers: add a printer by its IP address or host name, or pick a driver for an old printer")
-  dataValue.obj_put _q_t152 "pane" (dataValue.str "printers:add")
-  _q_t153 = dataValue.new_obj
-  dataValue.obj_put _q_t153 "title" (dataValue.str "Settings: displays: resolution, refresh rate, scale, arrangement, rotation, HDR, adaptive sync")
-  dataValue.obj_put _q_t153 "pane" (dataValue.str "displays")
-  _q_t154 = dataValue.new_obj
-  dataValue.obj_put _q_t154 "title" (dataValue.str "Settings: keyboard layouts, input sources (type Chinese, Japanese, Korean…), key repeat, Num Lock")
-  dataValue.obj_put _q_t154 "pane" (dataValue.str "keyboard")
-  _q_t155 = dataValue.new_obj
-  dataValue.obj_put _q_t155 "title" (dataValue.str "Settings: input sources: add input methods for Chinese (Pinyin, Wubi, Cangjie), Japanese (Mozc), Korean (Hangul), their switch shortcuts, one source per window, candidates in a column")
-  dataValue.obj_put _q_t155 "pane" (dataValue.str "keyboard")
-  _q_t156 = dataValue.new_obj
-  dataValue.obj_put _q_t156 "title" (dataValue.str "Type Chinese, Japanese or Korean: switch to the last input source and back (hold Ctrl and press Space again to step through them)")
-  mut _q_t157 = (dataValue.call_method (dataValue.lookup context scopeObject locals "InputMethods") "prettyKey" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "InputMethods") "cfg") "switchKey")])
-  if not (dataValue.truthy _q_t157)
-    _q_t157 = (dataValue.str "Input menu")
-  dataValue.obj_put _q_t156 "keys" _q_t157
-  dataValue.obj_put _q_t156 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "InputMethods") "step" [(dataValue.num 1.0)])))
-  _q_t158 = dataValue.new_obj
-  dataValue.obj_put _q_t158 "title" (dataValue.str "Next input source in the Input menu")
-  mut _q_t159 = (dataValue.call_method (dataValue.lookup context scopeObject locals "InputMethods") "prettyKey" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "InputMethods") "cfg") "nextKey")])
-  if not (dataValue.truthy _q_t159)
-    _q_t159 = (dataValue.str "Input menu")
-  dataValue.obj_put _q_t158 "keys" _q_t159
-  dataValue.obj_put _q_t158 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "InputMethods") "step" [(dataValue.num 1.0)])))
-  _q_t160 = dataValue.new_obj
-  dataValue.obj_put _q_t160 "title" (dataValue.str "Input menu: see and choose the keyboard layout or input method you type with (scroll on it to switch)")
-  dataValue.obj_put _q_t160 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "ShellState") "openIndicator" [(dataValue.str "input")])))
-  _q_t161 = dataValue.new_obj
-  dataValue.obj_put _q_t161 "title" (dataValue.str "Settings: change keyboard shortcuts, add your own, app shortcuts")
-  dataValue.obj_put _q_t161 "pane" (dataValue.str "shortcuts")
-  _q_t162 = dataValue.new_obj
-  dataValue.obj_put _q_t162 "title" (dataValue.str "Settings: window rules: open an app docked or floating, on a workspace, size, title bar, opacity")
-  dataValue.obj_put _q_t162 "pane" (dataValue.str "windowrules")
-  _q_t163 = dataValue.new_obj
-  dataValue.obj_put _q_t163 "title" (dataValue.str "Settings: hot corners (Mission Control, Show Desktop, Lock Screen… from a screen corner)")
-  dataValue.obj_put _q_t163 "pane" (dataValue.str "hotcorners")
-  _q_t164 = dataValue.new_obj
-  dataValue.obj_put _q_t164 "title" (dataValue.str "Settings: sleep, screen off and lock times, password after sleep, power button")
-  dataValue.obj_put _q_t164 "pane" (dataValue.str "power")
-  _q_t165 = dataValue.new_obj
-  dataValue.obj_put _q_t165 "title" (dataValue.str "Settings: users & accounts: your picture (login and lock screen avatar, photo, webcam, monogram) and full name")
-  dataValue.obj_put _q_t165 "pane" (dataValue.str "users")
-  _q_t166 = dataValue.new_obj
-  dataValue.obj_put _q_t166 "title" (dataValue.str "Settings: lock screen: require password after, fingerprint, clock and date, now playing, notifications, animated wallpaper, screen off")
-  dataValue.obj_put _q_t166 "pane" (dataValue.str "lockscreen")
-  _q_t167 = dataValue.new_obj
-  dataValue.obj_put _q_t167 "title" (dataValue.str "Lock screen: type your password (any key or click shows the field), Return unlocks, Esc clears; or touch the fingerprint reader")
-  dataValue.obj_put _q_t167 "keys" (dataValue.str "Super+L")
-  _q_t168 = dataValue.new_obj
-  dataValue.obj_put _q_t168 "title" (dataValue.str "Lock screen stuck (hearth crashed while locked)? Ctrl+Alt+F2, log in, run hearth-recover-lock, then switch back")
-  dataValue.obj_put _q_t168 "keys" (dataValue.str "Ctrl+Alt+F2")
-  _q_t169 = dataValue.new_obj
-  dataValue.obj_put _q_t169 "title" (dataValue.str "Keyboard shortcuts")
-  dataValue.obj_put _q_t169 "keys" (dataValue.str "Super+/")
-  dataValue.obj_put _q_t169 "guide" (dataValue.str "shortcuts")
-  _q_t170 = dataValue.new_obj
-  dataValue.obj_put _q_t170 "title" (dataValue.str "Trackpad gestures")
-  dataValue.obj_put _q_t170 "guide" (dataValue.str "gestures")
-  _q_t171 = dataValue.new_obj
-  dataValue.obj_put _q_t171 "title" (dataValue.str "How windows work")
-  dataValue.obj_put _q_t171 "guide" (dataValue.str "windows")
-  _q_t172 = dataValue.new_obj
-  dataValue.obj_put _q_t172 "title" (dataValue.str "Docking tutorial: learn to dock windows side by side, tabs, the camera, saved views (hands-on, five minutes)")
-  dataValue.obj_put _q_t172 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Docking") "tutorialRequested" [])))
-  _q_t173 = dataValue.new_obj
-  dataValue.obj_put _q_t173 "title" (dataValue.str "Settings: docking: turn docking on or off (tiling, TrellisWM style), pinch to zoom anywhere, camera keys, apps that never dock")
-  dataValue.obj_put _q_t173 "pane" (dataValue.str "docking")
-  _q_t174 = dataValue.new_obj
-  dataValue.obj_put _q_t174 "title" (dataValue.str "Dock a window: drag its title bar onto the edge of another window or of the screen (docking on)")
-  dataValue.obj_put _q_t174 "keys" (dataValue.str "Drag to an edge")
-  dataValue.obj_put _q_t174 "pane" (dataValue.str "docking")
-  _q_t175 = dataValue.new_obj
-  dataValue.obj_put _q_t175 "title" (dataValue.str "Tab group: drag a window onto the middle of a docked window and wait, then let go")
-  dataValue.obj_put _q_t175 "keys" (dataValue.str "Drag to the middle")
-  _q_t176 = dataValue.new_obj
-  dataValue.obj_put _q_t176 "title" (dataValue.str "Resize docked windows: drag the gap between them")
-  dataValue.obj_put _q_t176 "keys" (dataValue.str "Drag the gap")
-  _q_t177 = dataValue.new_obj
-  dataValue.obj_put _q_t177 "title" (dataValue.str "Dock or float the window you're in")
-  dataValue.obj_put _q_t177 "keys" (dataValue.str "Super+D")
-  _q_t178 = dataValue.new_obj
-  dataValue.obj_put _q_t178 "title" (dataValue.str "Docking: show everything docked (zoom out all the way)")
-  dataValue.obj_put _q_t178 "keys" (dataValue.str "Super+Ctrl+Alt+Space")
-  dataValue.obj_put _q_t178 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Docking") "showAll" [])))
-  _q_t179 = dataValue.new_obj
-  dataValue.obj_put _q_t179 "title" (dataValue.str "Docking: step out a level / step in a level")
-  dataValue.obj_put _q_t179 "keys" (dataValue.str "Super+Ctrl+Alt+Up / Super+Ctrl+Alt+Down")
-  dataValue.obj_put _q_t179 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Docking") "zoomOut" [])))
-  _q_t180 = dataValue.new_obj
-  dataValue.obj_put _q_t180 "title" (dataValue.str "Docking: neighbouring window left / right / above / below")
-  dataValue.obj_put _q_t180 "keys" (dataValue.str "Super+Ctrl+Alt+Left / Right, Super+Ctrl+Alt+Shift+Up / Down")
-  _q_t181 = dataValue.new_obj
-  dataValue.obj_put _q_t181 "title" (dataValue.str "Docking: camera back / forward")
-  dataValue.obj_put _q_t181 "keys" (dataValue.str "Super+Ctrl+Alt+[ / Super+Ctrl+Alt+]")
-  dataValue.obj_put _q_t181 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Docking") "back" [])))
-  _q_t182 = dataValue.new_obj
-  dataValue.obj_put _q_t182 "title" (dataValue.str "Docking: the window you're in on its own (again to go back), or double-click its title bar")
-  dataValue.obj_put _q_t182 "keys" (dataValue.str "Super+Ctrl+Alt+Return")
-  _q_t183 = dataValue.new_obj
-  dataValue.obj_put _q_t183 "title" (dataValue.str "Docking: save this view as 1 … 9")
-  dataValue.obj_put _q_t183 "keys" (dataValue.str "Super+Ctrl+Alt+Shift+1 … 9")
-  dataValue.obj_put _q_t183 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Docking") "saveView" [(dataValue.num 1.0)])))
-  _q_t184 = dataValue.new_obj
-  dataValue.obj_put _q_t184 "title" (dataValue.str "Docking: go to saved view 1 … 9")
-  dataValue.obj_put _q_t184 "keys" (dataValue.str "Super+Ctrl+Alt+1 … 9")
-  _q_t185 = dataValue.new_obj
-  dataValue.obj_put _q_t185 "title" (dataValue.str "Docking: hide or show the floating windows (the Desktop)")
-  dataValue.obj_put _q_t185 "keys" (dataValue.str "Super+Ctrl+Alt+D")
-  dataValue.obj_put _q_t185 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Docking") "toggleDesktop" [])))
-  _q_t186 = dataValue.new_obj
-  dataValue.obj_put _q_t186 "title" (dataValue.str "Docking: zoom to a rectangle you drag")
-  dataValue.obj_put _q_t186 "keys" (dataValue.str "Super+Shift+drag")
-  dataValue.obj_put _q_t186 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Docking") "zoomToRectangle" [])))
-  _q_t187 = dataValue.new_obj
-  dataValue.obj_put _q_t187 "title" (dataValue.str "Docking: split with a new file manager window")
-  dataValue.obj_put _q_t187 "keys" (dataValue.str "Super+Ctrl+Alt+N")
-  dataValue.obj_put _q_t187 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Docking") "splitWithFileManager" [])))
-  _q_t188 = dataValue.new_obj
-  dataValue.obj_put _q_t188 "title" (dataValue.str "Docking: Arrange Windows (dock every floating window in a grid)")
-  dataValue.obj_put _q_t188 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Docking") "arrange" [])))
-  _q_t189 = dataValue.new_obj
-  dataValue.obj_put _q_t189 "title" (dataValue.str "Docking: Float All Windows (undock everything, back to ordinary windows)")
-  dataValue.obj_put _q_t189 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Docking") "floatAll" [])))
-  _q_t190 = dataValue.new_obj
-  dataValue.obj_put _q_t190 "title" (dataValue.str "Docking: equal sizes for the docked windows")
-  dataValue.obj_put _q_t190 "run" (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.call_method (dataValue.lookup context scopeObject locals "Docking") "balance" [])))
-  _q_t191 = dataValue.new_obj
-  dataValue.obj_put _q_t191 "title" (dataValue.str "Settings: passwords & keys: see, copy, change or delete saved passwords, add one, lock the keyring, SSH key passphrases")
-  dataValue.obj_put _q_t191 "pane" (dataValue.str "passwords")
-  _q_t192 = dataValue.new_obj
-  dataValue.obj_put _q_t192 "title" (dataValue.str "Settings: benOS: system updates, switch, generations, rollback, store garbage collection, home & Flatpak sync")
-  dataValue.obj_put _q_t192 "pane" (dataValue.str "benos")
-  dataValue.obj_put _q_t192 "benosOnly" (dataValue.bool true)
-  _q_t193 = dataValue.new_obj
-  dataValue.obj_put _q_t193 "title" (dataValue.str "Saved passwords: unlock the keyring, change its password")
-  dataValue.obj_put _q_t193 "guide" (dataValue.str "passwords")
-  _q_t194 = dataValue.new_obj
-  dataValue.obj_put _q_t194 "title" (dataValue.str "App requests: camera/location permission, Open With, print, share your name, add web app, dark mode in apps")
-  dataValue.obj_put _q_t194 "guide" (dataValue.str "requests")
-  _q_t195 = dataValue.new_obj
-  dataValue.obj_put _q_t195 "title" (dataValue.str "Getting started")
-  dataValue.obj_put _q_t195 "guide" (dataValue.str "welcome")
-  (dataValue.arr [(dataValue.object _q_t37), (dataValue.object _q_t38), (dataValue.object _q_t39), (dataValue.object _q_t40), (dataValue.object _q_t41), (dataValue.object _q_t42), (dataValue.object _q_t43), (dataValue.object _q_t44), (dataValue.object _q_t45), (dataValue.object _q_t46), (dataValue.object _q_t47), (dataValue.object _q_t48), (dataValue.object _q_t49), (dataValue.object _q_t50), (dataValue.object _q_t51), (dataValue.object _q_t52), (dataValue.object _q_t53), (dataValue.object _q_t54), (dataValue.object _q_t55), (dataValue.object _q_t56), (dataValue.object _q_t57), (dataValue.object _q_t58), (dataValue.object _q_t59), (dataValue.object _q_t60), (dataValue.object _q_t61), (dataValue.object _q_t62), (dataValue.object _q_t63), (dataValue.object _q_t64), (dataValue.object _q_t65), (dataValue.object _q_t66), (dataValue.object _q_t67), (dataValue.object _q_t68), (dataValue.object _q_t69), (dataValue.object _q_t70), (dataValue.object _q_t71), (dataValue.object _q_t72), (dataValue.object _q_t73), (dataValue.object _q_t74), (dataValue.object _q_t75), (dataValue.object _q_t76), (dataValue.object _q_t77), (dataValue.object _q_t78), (dataValue.object _q_t79), (dataValue.object _q_t80), (dataValue.object _q_t81), (dataValue.object _q_t82), (dataValue.object _q_t83), (dataValue.object _q_t84), (dataValue.object _q_t85), (dataValue.object _q_t86), (dataValue.object _q_t87), (dataValue.object _q_t88), (dataValue.object _q_t89), (dataValue.object _q_t90), (dataValue.object _q_t91), (dataValue.object _q_t92), (dataValue.object _q_t93), (dataValue.object _q_t94), (dataValue.object _q_t95), (dataValue.object _q_t96), (dataValue.object _q_t97), (dataValue.object _q_t98), (dataValue.object _q_t99), (dataValue.object _q_t100), (dataValue.object _q_t101), (dataValue.object _q_t102), (dataValue.object _q_t103), (dataValue.object _q_t104), (dataValue.object _q_t105), (dataValue.object _q_t106), (dataValue.object _q_t107), (dataValue.object _q_t108), (dataValue.object _q_t109), (dataValue.object _q_t110), (dataValue.object _q_t111), (dataValue.object _q_t112), (dataValue.object _q_t113), (dataValue.object _q_t114), (dataValue.object _q_t115), (dataValue.object _q_t116), (dataValue.object _q_t117), (dataValue.object _q_t118), (dataValue.object _q_t119), (dataValue.object _q_t120), (dataValue.object _q_t121), (dataValue.object _q_t122), (dataValue.object _q_t123), (dataValue.object _q_t124), (dataValue.object _q_t125), (dataValue.object _q_t126), (dataValue.object _q_t127), (dataValue.object _q_t128), (dataValue.object _q_t129), (dataValue.object _q_t130), (dataValue.object _q_t131), (dataValue.object _q_t132), (dataValue.object _q_t133), (dataValue.object _q_t134), (dataValue.object _q_t135), (dataValue.object _q_t136), (dataValue.object _q_t137), (dataValue.object _q_t138), (dataValue.object _q_t139), (dataValue.object _q_t140), (dataValue.object _q_t141), (dataValue.object _q_t142), (dataValue.object _q_t143), (dataValue.object _q_t144), (dataValue.object _q_t145), (dataValue.object _q_t146), (dataValue.object _q_t147), (dataValue.object _q_t148), (dataValue.object _q_t149), (dataValue.object _q_t150), (dataValue.object _q_t151), (dataValue.object _q_t152), (dataValue.object _q_t153), (dataValue.object _q_t154), (dataValue.object _q_t155), (dataValue.object _q_t156), (dataValue.object _q_t158), (dataValue.object _q_t160), (dataValue.object _q_t161), (dataValue.object _q_t162), (dataValue.object _q_t163), (dataValue.object _q_t164), (dataValue.object _q_t165), (dataValue.object _q_t166), (dataValue.object _q_t167), (dataValue.object _q_t168), (dataValue.object _q_t169), (dataValue.object _q_t170), (dataValue.object _q_t171), (dataValue.object _q_t172), (dataValue.object _q_t173), (dataValue.object _q_t174), (dataValue.object _q_t175), (dataValue.object _q_t176), (dataValue.object _q_t177), (dataValue.object _q_t178), (dataValue.object _q_t179), (dataValue.object _q_t180), (dataValue.object _q_t181), (dataValue.object _q_t182), (dataValue.object _q_t183), (dataValue.object _q_t184), (dataValue.object _q_t185), (dataValue.object _q_t186), (dataValue.object _q_t187), (dataValue.object _q_t188), (dataValue.object _q_t189), (dataValue.object _q_t190), (dataValue.object _q_t191), (dataValue.object _q_t192), (dataValue.object _q_t193), (dataValue.object _q_t194), (dataValue.object _q_t195)])
+pub def root_value_actions context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value37 = new_obj
+  obj_put value37 "title" (str "Lock screen")
+  obj_put value37 "keys" (str "Super+L")
+  obj_put value37 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Session") "run" [(str "lock")])))
+  value38 = new_obj
+  obj_put value38 "title" (str "Sleep")
+  obj_put value38 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Session") "run" [(str "suspend")])))
+  value39 = new_obj
+  obj_put value39 "title" (str "Hibernate…: save everything to disk and power off; it all comes back when you turn the computer on (where the system supports it)")
+  obj_put value39 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Session") "request" [(str "hibernate")])))
+  value40 = new_obj
+  obj_put value40 "title" (str "Restart…")
+  obj_put value40 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Session") "request" [(str "reboot")])))
+  value41 = new_obj
+  obj_put value41 "title" (str "Shut down…")
+  obj_put value41 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Session") "request" [(str "poweroff")])))
+  value42 = new_obj
+  obj_put value42 "title" (str "Log out…")
+  obj_put value42 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Session") "request" [(str "logout")])))
+  value43 = new_obj
+  obj_put value43 "title" (str "Restart the window manager (arbor) without logging out: Qt/KDE apps stay open and in place, other apps (browsers, Electron, GTK) reopen, the menu bar restarts")
+  obj_put value43 "run" (fun "" (fn (invocation:Call) -> Value = bind_actions_20Callback context scopeObject locals invocation.args))
+  value44 = new_obj
+  obj_put value44 "title" (str "New arbor builds (devloop) switch in automatically the same way; to stop that: touch ~/.local/state/devloop/arbor/no-reload (delete the file to turn it back on)")
+  value45 = new_obj
+  obj_put value45 "title" (str "Window zones: snap the focused window into zone 1 … 9 (FancyZones)")
+  obj_put value45 "keys" (str "Super+Ctrl+1 … 9")
+  value46 = new_obj
+  obj_put value46 "title" (str "Window zones: hold Shift while dragging a window to drop it into the zone under the pointer")
+  obj_put value46 "keys" (str "Shift+drag")
+  value47 = new_obj
+  obj_put value47 "title" (str "Window zones: next zone layout (the tray's zones picker lists and edits them)")
+  obj_put value47 "keys" (str "Super+Ctrl+PgDn")
+  obj_put value47 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "ArborZones") "setLayout" [(str ""), (str "next")])))
+  value48 = new_obj
+  obj_put value48 "title" (str "Window zones: previous zone layout")
+  obj_put value48 "keys" (str "Super+Ctrl+PgUp")
+  obj_put value48 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "ArborZones") "setLayout" [(str ""), (str "prev")])))
+  value49 = new_obj
+  obj_put value49 "title" (str "Window zones: show the zones of this display")
+  obj_put value49 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "ArborZones") "toggleOverlay" [])))
+  value50 = new_obj
+  obj_put value50 "title" (str "Window zones: make or edit a zone layout (drag zones, resize by edges and corners, split, fill gaps, grid, snapping, undo)")
+  obj_put value50 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "ZoneEditor") "edit" [nullValue, (str "")])))
+  value51 = new_obj
+  obj_put value51 "title" (str "Take a screenshot: region, window, screen or all screens (Spectacle)")
+  obj_put value51 "keys" (str "Print")
+  obj_put value51 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Screenshots") "overlayRequested" [(str "")])))
+  value52 = new_obj
+  obj_put value52 "title" (str "Screenshot of the whole screen")
+  obj_put value52 "keys" (str "Shift+Print")
+  obj_put value52 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Screenshots") "captureScreen" [])))
+  value53 = new_obj
+  obj_put value53 "title" (str "Screenshot of the active window")
+  obj_put value53 "keys" (str "Super+Print, Alt+Print")
+  obj_put value53 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Screenshots") "captureActiveWindow" [])))
+  value54 = new_obj
+  obj_put value54 "title" (str "Screenshot of a region")
+  obj_put value54 "keys" (str "Super+Shift+Print, Super+Shift+S")
+  obj_put value54 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Screenshots") "overlayRequested" [(str "region")])))
+  value55 = new_obj
+  obj_put value55 "title" (str "Record the screen, a window or a region (video); stop from the menu bar")
+  obj_put value55 "keys" (str "Super+Shift+R")
+  obj_put value55 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Screenshots") "overlayRequested" [(str "record")])))
+  value56 = new_obj
+  obj_put value56 "title" (str "Screenshot tool: drag a region, handles resize, arrows nudge (Shift resizes), Enter takes it, Esc cancels; R W S A switch mode")
+  obj_put value56 "keys" (str "Print")
+  value57 = new_obj
+  obj_put value57 "title" (str "Screenshot window: mark up with arrows, boxes, text, numbers, blur; Ctrl+C copies, Ctrl+S saves, Ctrl+P prints, drag the picture into an app")
+  obj_put value57 "keys" (str "Ctrl+C, Ctrl+S, Ctrl+P, Ctrl+Z")
+  value58 = new_obj
+  obj_put value58 "title" (str "Settings: screenshots: what Print does, folder, file name, format, copy/save right away, pointer, window shadow, recordings")
+  obj_put value58 "pane" (str "screenshots")
+  value59 = new_obj
+  obj_put value59 "title" (str "Search: apps, documents, folders, pictures, settings; calculate and convert units")
+  obj_put value59 "keys" (str "Super+Space")
+  obj_put value59 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "toggle" [])))
+  value60 = new_obj
+  obj_put value60 "title" (str "Search keys: ↑ ↓ choose, Tab or Ctrl+↑ Ctrl+↓ jump between groups, Enter opens, Ctrl+Enter shows the file in the file manager, Ctrl+C copies, Ctrl+K more actions, Esc clears then closes")
+  obj_put value60 "keys" (str "Super+Space")
+  obj_put value60 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "toggle" [])))
+  value61 = new_obj
+  obj_put value61 "title" (str "Search actions: Ctrl+K or right-click a result for everything you can do with it (app actions, add to Dock, copy, move to trash, pin, close a window, next track, favorites)")
+  obj_put value61 "keys" (str "Ctrl+K")
+  obj_put value61 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "toggle" [])))
+  value62 = new_obj
+  obj_put value62 "title" (str "Search favorites: Ctrl+K > Add to Favorites; they show when the search field is empty")
+  obj_put value62 "keys" (str "Super+Space")
+  obj_put value62 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "toggle" [])))
+  value63 = new_obj
+  obj_put value63 "title" (str "Clipboard history in Search: type “clip ” and what to look for; Enter copies, Ctrl+K pins or deletes")
+  obj_put value63 "keys" (str "Super+Space")
+  obj_put value63 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "openMode" [(str "clip")])))
+  value64 = new_obj
+  obj_put value64 "title" (str "Switch windows from Search: type “win ” and part of a title or app; Ctrl+K minimizes or closes")
+  obj_put value64 "keys" (str "Super+Space")
+  obj_put value64 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "openMode" [(str "win")])))
+  value65 = new_obj
+  obj_put value65 "title" (str "Media players in Search: type “media ”; Enter plays or pauses, Ctrl+K next or previous track")
+  obj_put value65 "keys" (str "Super+Space")
+  obj_put value65 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "openMode" [(str "media")])))
+  value66 = new_obj
+  obj_put value66 "title" (str "Lock, sleep, restart, shut down or log out from Search: type the command's name")
+  obj_put value66 "keys" (str "Super+Space")
+  obj_put value66 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "toggle" [])))
+  value67 = new_obj
+  obj_put value67 "title" (str "Emoji and symbols in Search: type “emoji ” and a word (laugh, heart, arrow); Enter copies, Shift+Enter pastes")
+  obj_put value67 "keys" (str "Super+Space")
+  obj_put value67 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "openMode" [(str "emoji")])))
+  value68 = new_obj
+  obj_put value68 "title" (str "Snippets: text you use often (address, signature), found by name or keyword in Search or “snip ”; {date} and {time} are filled in")
+  obj_put value68 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "openMode" [(str "snip")])))
+  value69 = new_obj
+  obj_put value69 "title" (str "Settings: Search: snippets, quicklinks, aliases, script commands, Enter pastes")
+  obj_put value69 "pane" (str "search")
+  value70 = new_obj
+  obj_put value70 "title" (str "Quicklinks: a keyword and what to look for opens a web search: gh, yt, wiki, ddg, nixpkgs, nixopt, maps (add your own in Settings > Search)")
+  obj_put value70 "keys" (str "Super+Space")
+  obj_put value70 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "toggle" [])))
+  value71 = new_obj
+  obj_put value71 "title" (str "Calculator history in Search: “calc ” lists results you copied")
+  obj_put value71 "keys" (str "Super+Space")
+  obj_put value71 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "openMode" [(str "calc")])))
+  value72 = new_obj
+  obj_put value72 "title" (str "Quit or force quit a process from Search: type “kill ” and its name")
+  obj_put value72 "keys" (str "Super+Space")
+  obj_put value72 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "openMode" [(str "kill")])))
+  value73 = new_obj
+  obj_put value73 "title" (str "Browse fonts in Search: type “font ” and a name; the preview shows it")
+  obj_put value73 "keys" (str "Super+Space")
+  obj_put value73 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "openMode" [(str "font")])))
+  value74 = new_obj
+  obj_put value74 "title" (str "Browser bookmarks in Search (Brave, Chrome, Chromium, Vivaldi, Edge): type “bm ”")
+  obj_put value74 "keys" (str "Super+Space")
+  obj_put value74 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "openMode" [(str "bm")])))
+  value75 = new_obj
+  obj_put value75 "title" (str "Aliases in Search: Ctrl+K > Set Alias… gives a result a short word that finds it first (ff for Firefox)")
+  obj_put value75 "keys" (str "Ctrl+K")
+  obj_put value75 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "toggle" [])))
+  value76 = new_obj
+  obj_put value76 "title" (str "Script commands: scripts in ~/.config/hearth/scripts show up in Search; “# title: Name” names one")
+  obj_put value76 "pane" (str "search")
+  value77 = new_obj
+  obj_put value77 "title" (str "Search words: kind:pdf, kind:image, kind:folder, date:today, date:yesterday, date:2026-11-20")
+  obj_put value77 "keys" (str "Super+Space")
+  obj_put value77 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "toggle" [])))
+  value78 = new_obj
+  obj_put value78 "title" (str "Calculator and conversions in Search: 2^10, 15% of 80, 5 ft to m, 72F in C, 100 USD in EUR (Return copies the result)")
+  obj_put value78 "keys" (str "Super+Space")
+  obj_put value78 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Search") "toggle" [])))
+  value79 = new_obj
+  obj_put value79 "title" (str "Settings: Search: which folders are searched, what's left out (privacy), result groups, web suggestions, rebuild the index")
+  obj_put value79 "pane" (str "search")
+  value80 = new_obj
+  obj_put value80 "title" (str "Settings: Appearance: light or dark mode for the desktop and apps (Auto switches at 7:00 and 19:00), accent colour, glass")
+  obj_put value80 "pane" (str "appearance")
+  value81 = new_obj
+  obj_put value81 "title" (str "Speak selected text: select text in any app and press the key to hear it read aloud (in Settings > Voice's voice); press again to stop. No need to copy: it reads what's selected (the middle-click selection). F13 does the same (a keyboard's spare key: keystone programs the Kinesis Game Bank keys to send it)")
+  obj_put value81 "keys" (str "Super+Esc")
+  obj_put value81 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Voice") "speakSelection" [])))
+  value82 = new_obj
+  obj_put value82 "title" (str "Voice assistant (like Siri): press, speak, it stops when you stop talking: open apps and files, find documents, volume, weather, dark mode…")
+  obj_put value82 "keys" (str "Super+Alt+Space")
+  obj_put value82 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Voice") "toggle" [])))
+  value83 = new_obj
+  obj_put value83 "title" (str "Settings: voice assistant: shortcut, language, Whisper model, pause length, spoken replies (Piper voices), glowing edge, sounds")
+  obj_put value83 "pane" (str "voice")
+  value84 = new_obj
+  obj_put value84 "title" (str "Assistant menu (the sparkle next to Control Center): ask by voice or by typing, the last answer, switch the assistant's model, see graphics memory (VRAM) and load or unload AI models")
+  obj_put value84 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "ShellState") "openIndicator" [(str "ai")])))
+  value85 = new_obj
+  obj_put value85 "title" (str "AI models: GPU % and graphics memory %, which models are loaded and how much memory each takes, every installed model by category (language, speech to text, text to speech, image, video, audio, embeddings, vision), install more (Ollama, Magnitude, Hugging Face), unload or keep loaded")
+  obj_put value85 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "ShellState") "openIndicator" [(str "ai")])))
+  value86 = new_obj
+  obj_put value86 "title" (str "Assistant can use the computer (read windows, click, type) and run terminal commands, asking first with Allow / Deny")
+  obj_put value86 "pane" (str "ai")
+  value87 = new_obj
+  obj_put value87 "title" (str "Assistant can work in the Turbine editor (open files, type, menus) through Turbine's own tools, asking first")
+  obj_put value87 "pane" (str "ai")
+  value88 = new_obj
+  obj_put value88 "title" (str "Settings: AI: unload unused models after a few minutes, make room for new requests by unloading idle models")
+  obj_put value88 "pane" (str "ai")
+  value89 = new_obj
+  obj_put value89 "title" (str "Settings: AI: Apps: let apps such as Tessera use hearth's models (an OpenAI-compatible server on this computer), their default and fast models")
+  obj_put value89 "pane" (str "ai")
+  value90 = new_obj
+  obj_put value90 "title" (str "Settings: AI: installed and loaded models (Ollama, llama.cpp), download or delete models, the assistant's model, cloud AI (Claude Code, Codex, Gemini), unload when full screen")
+  obj_put value90 "pane" (str "ai")
+  value91 = new_obj
+  obj_put value91 "title" (str "Launchpad: every installed app in a full-screen grid, grouped (Internet, Office, Games…); type to search, Enter opens the first match")
+  obj_put value91 "keys" (str "Super+F4")
+  obj_put value91 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Launchpad") "show" [])))
+  value92 = new_obj
+  obj_put value92 "title" (str "Launchpad keys: arrows choose, Enter opens, Page Up/Down scroll, Esc clears the search then closes")
+  obj_put value92 "keys" (str "Super+F4")
+  obj_put value92 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Launchpad") "show" [])))
+  value93 = new_obj
+  obj_put value93 "title" (str "Add an app to the Dock: drag it from the Launchpad onto the Dock, or right-click it there for Add to Dock")
+  obj_put value93 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Launchpad") "show" [])))
+  value94 = new_obj
+  obj_put value94 "title" (str "Remove an app from the Dock: drag it out of the Dock until it says Remove, or right-click it for Remove from Dock")
+  value95 = new_obj
+  obj_put value95 "title" (str "Settings: Launchpad: arrange apps by kind, by name, most used or in your own groups; icon size; Launchpad icon in the Dock")
+  obj_put value95 "pane" (str "dock")
+  value96 = new_obj
+  obj_put value96 "title" (str "Launchpad: arrange apps by kind, by name, most used, or your own way (the button next to Search)")
+  obj_put value96 "keys" (str "Super+F4")
+  obj_put value96 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Launchpad") "show" [])))
+  value97 = new_obj
+  obj_put value97 "title" (str "Launchpad: rearrange apps by dragging them between others or onto a group's title (switches to your own arrangement)")
+  obj_put value97 "keys" (str "Super+F4")
+  obj_put value97 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Launchpad") "show" [])))
+  value98 = new_obj
+  obj_put value98 "title" (str "Launchpad groups: right-click a group's title to rename it, add a group or a subgroup, move it up or down, or delete it (its apps stay); click a title to fold it")
+  obj_put value98 "keys" (str "Right-click")
+  obj_put value98 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Launchpad") "show" [])))
+  value99 = new_obj
+  obj_put value99 "title" (str "Show all windows (overview)")
+  obj_put value99 "keys" (str "Super+W")
+  obj_put value99 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "ShellState") "overviewRequested" [])))
+  value100 = new_obj
+  obj_put value100 "title" (str "Upcoming (Matinee): new episodes, movie releases and sports coming up, by day, week or month; click one to open it in Matinee (shows once the Matinee app is signed in)")
+  obj_put value100 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "ShellState") "openIndicator" [(str "upcoming")])))
+  value101 = new_obj
+  obj_put value101 "title" (str "Control Center: Wi-Fi, Bluetooth, Focus, Dark Mode, brightness, sound, now playing")
+  obj_put value101 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "ShellState") "openIndicator" [(str "controlcenter")])))
+  value102 = new_obj
+  obj_put value102 "title" (str "Volume and brightness slider: appears at the top right when the level changes (keys, or scrolling on the menu bar item); drag or click it to set the level, scroll on it to step; it stays while the pointer is on it")
+  value103 = new_obj
+  obj_put value103 "title" (str "Volume chime: a pop on every volume change, so you hear the new level (turn off in Settings > Sound)")
+  obj_put value103 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Settings") "openRequested" [(str "sound")])))
+  value104 = new_obj
+  obj_put value104 "title" (str "Use menus with the keyboard: arrows, Enter, Esc, type a letter")
+  obj_put value104 "keys" (str "↑ ↓ ← → Enter Esc")
+  obj_put value104 "guide" (str "shortcuts")
+  value105 = new_obj
+  obj_put value105 "title" (str "Choose from a menu in one go: press a title, drag, release")
+  obj_put value105 "guide" (str "shortcuts")
+  value106 = new_obj
+  obj_put value106 "title" (str "The app's own menus (File, Edit, View…) are in the menu bar, next to the app's name in bold (global menu: Qt, KDE, GTK, LibreOffice, Brave/Chrome; Electron and X11 apps when they run on X11)")
+  value107 = new_obj
+  obj_put value107 "title" (str "App-name menu: About, New Window, Close Window, Hide, Hide Others, Show All, Quit")
+  value108 = new_obj
+  obj_put value108 "title" (str "Window menu: Minimize, Zoom, Full Screen, Float, move to another workspace, switch between the app's windows")
+  value109 = new_obj
+  obj_put value109 "title" (str "Settings: pointer (macOS-style or Breeze)")
+  obj_put value109 "pane" (str "appearance")
+  value110 = new_obj
+  obj_put value110 "title" (str "Settings: monochrome menu bar icons, menu bar style")
+  obj_put value110 "pane" (str "menubar")
+  value111 = new_obj
+  obj_put value111 "title" (str "Settings: Date & Time: time zone, 24-hour time, date format (ISO), show the time zone")
+  obj_put value111 "pane" (str "datetime")
+  value112 = new_obj
+  obj_put value112 "title" (str "Change the menu bar clock's date and time format: 24-hour, ISO 8601 (2026-11-20), seconds, or your own format (also: right-click the clock)")
+  obj_put value112 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "BarItems") "openSettings" [(str "clock")])))
+  value113 = new_obj
+  obj_put value113 "title" (str "A window opened behind the one you're using: a banner says so; click it to bring the window to the front (Settings > Notifications > Windows that open behind)")
+  obj_put value113 "keys" (str "Click")
+  value114 = new_obj
+  obj_put value114 "title" (str "About this picture: the wallpaper's title in the top-right corner of the desktop and on the lock screen; click it to read its story in your browser (from the lock screen, once you unlock)")
+  obj_put value114 "keys" (str "Click")
+  value115 = new_obj
+  obj_put value115 "title" (str "Rearrange app icons in the menu bar (tray): hold Ctrl and drag an icon left or right, or around the ⌃ dropdown; the order is remembered")
+  obj_put value115 "keys" (str "Ctrl+drag")
+  value116 = new_obj
+  obj_put value116 "title" (str "Rearrange the menu bar: hold Ctrl (or Super) and drag an item left or right (like Cmd-drag on a Mac); drag it below the bar to hide it")
+  obj_put value116 "keys" (str "Ctrl+drag")
+  value117 = new_obj
+  obj_put value117 "title" (str "Edit Menu Bar: drag menu bar items without holding Ctrl, Done when finished")
+  obj_put value117 "run" (fun "" (fn (invocation:Call) -> Value = (set (lookup context scopeObject locals "BarItems") "editing" (bool true))))
+  value118 = new_obj
+  obj_put value118 "title" (str "Menu bar item menu: right-click an item for Hide This Item, Show Only in the ⌃ Menu, Edit Menu Bar, Menu Bar Settings…")
+  obj_put value118 "keys" (str "Right-click")
+  value119 = new_obj
+  obj_put value119 "title" (str "Settings: menu bar items: show, hide, reorder, only in the ⌃ menu; each treetop graph (CPU, memory, GPU, VRAM, disk, network, temperatures) as graph or number; workspace map size")
+  obj_put value119 "pane" (str "menubar")
+  value120 = new_obj
+  obj_put value120 "title" (str "Show a hidden menu bar item again (weather, battery, workspace map, treetop graphs…)")
+  obj_put value120 "pane" (str "menubar")
+  value121 = new_obj
+  obj_put value121 "title" (str "Settings: clock date and time format: 24-hour, seconds, date style (short, long, numeric, ISO) or your own format")
+  obj_put value121 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "BarItems") "openSettings" [(str "clock")])))
+  value122 = new_obj
+  obj_put value122 "title" (str "Settings: Dock show delay, hide delay, slide animation")
+  obj_put value122 "pane" (str "dock")
+  value123 = new_obj
+  obj_put value123 "title" (str "Settings: appearance, light/dark mode, accent colour")
+  obj_put value123 "pane" (str "appearance")
+  value124 = new_obj
+  obj_put value124 "title" (str "Settings: transparency and blur")
+  obj_put value124 "pane" (str "appearance")
+  value125 = new_obj
+  obj_put value125 "title" (str "Settings: menu bar, clock, logo, calendar from Almanac, next event")
+  obj_put value125 "pane" (str "menubar")
+  value126 = new_obj
+  obj_put value126 "title" (str "Calendar: click the clock for this month, today's and tomorrow's events from Almanac; click a day for its events, an event to open it in Almanac")
+  value127 = new_obj
+  obj_put value127 "title" (str "New calendar event: click the clock, pick a day, New Event… (opens Almanac)")
+  obj_put value127 "run" (fun "" (fn (invocation:Call) -> Value = bind_actions_20Callback2 context scopeObject locals invocation.args))
+  value128 = new_obj
+  obj_put value128 "title" (str "Menu bar too full (laptop, many app icons): what doesn't fit moves into the ⌃ menu at its right; choose what may move in Settings")
+  obj_put value128 "pane" (str "menubar")
+  value129 = new_obj
+  obj_put value129 "title" (str "Settings: Dock size, magnification, position, hiding")
+  obj_put value129 "pane" (str "dock")
+  value130 = new_obj
+  obj_put value130 "title" (str "Settings: Dock: minimize effect: Genie pours the window into the Dock (like macOS), Scale shrinks it, None; minimize into the app's icon")
+  obj_put value130 "pane" (str "dock")
+  value131 = new_obj
+  obj_put value131 "title" (str "Settings: switch between Mac layout and classic panel")
+  obj_put value131 "pane" (str "layout")
+  value132 = new_obj
+  obj_put value132 "title" (str "Settings: wallpaper: pictures of the day (Bing, NASA, Wikimedia, Windows Spotlight, Earth View…), dynamic, video, shaders, Wallpaper Engine, slideshows")
+  obj_put value132 "pane" (str "wallpaper")
+  value133 = new_obj
+  obj_put value133 "title" (str "Settings: wallpaper fit, smart crop, per display, lock screen and login screen picture")
+  obj_put value133 "pane" (str "wallpaper")
+  value134 = new_obj
+  obj_put value134 "title" (str "Settings: animated wallpaper: still image only, frame rate, pause when covered, full screen, on battery")
+  obj_put value134 "pane" (str "wallpaper")
+  value135 = new_obj
+  obj_put value135 "title" (str "Settings: wallpaper from the web: Wallhaven, Reddit, Unsplash, Pexels, Flickr (API keys)")
+  obj_put value135 "pane" (str "wallpaper")
+  value136 = new_obj
+  obj_put value136 "title" (str "Next wallpaper (picture of the day or slideshow)")
+  obj_put value136 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Wallpaper") "next" [(str "")])))
+  value137 = new_obj
+  obj_put value137 "title" (str "Previous wallpaper (earlier picture of the day)")
+  obj_put value137 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Wallpaper") "previous" [(str "")])))
+  value138 = new_obj
+  obj_put value138 "title" (str "About this wallpaper: title, credit, save a copy")
+  obj_put value138 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Wallpaper") "infoRequested" [])))
+  value139 = new_obj
+  obj_put value139 "title" (str "Settings: night light")
+  obj_put value139 "pane" (str "night")
+  value140 = new_obj
+  obj_put value140 "title" (str "Settings: notifications, Do Not Disturb, banner time, urgent notifications, group by app")
+  obj_put value140 "pane" (str "notifications")
+  value141 = new_obj
+  obj_put value141 "title" (str "Notification Center: your notifications, stacked by app (click the bell in the menu bar)")
+  obj_put value141 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Notifications") "openCenter" [])))
+  value142 = new_obj
+  obj_put value142 "title" (str "Notification Center: click a stack to see all of an app's notifications; Show less stacks them again, ✕ clears them")
+  value143 = new_obj
+  obj_put value143 "title" (str "Notifications: click one to open it, hover and click ✕ to clear it, drag a banner to the right to put it away")
+  value144 = new_obj
+  obj_put value144 "title" (str "Do Not Disturb: turn banners off (middle-click the bell, or Control Center > Focus)")
+  obj_put value144 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Notifications") "toggleDnd" [])))
+  value145 = new_obj
+  obj_put value145 "title" (str "Clear all notifications")
+  obj_put value145 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Notifications") "clearAll" [])))
+  value146 = new_obj
+  obj_put value146 "title" (str "Send a test notification")
+  obj_put value146 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Notifications") "sendTest" [])))
+  value147 = new_obj
+  obj_put value147 "title" (str "Clipboard history: copy something you copied earlier (paste, Klipper)")
+  obj_put value147 "keys" (str "Super+V")
+  obj_put value147 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Clipboard") "toggleRequested" [])))
+  value148 = new_obj
+  obj_put value148 "title" (str "Clipboard: in the history, ↑ ↓ choose, Return copies, Delete removes, Ctrl+P pins, Ctrl+E edits, Ctrl+O opens a link")
+  obj_put value148 "keys" (str "Super+V")
+  obj_put value148 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Clipboard") "toggleRequested" [])))
+  value149 = new_obj
+  obj_put value149 "title" (str "Settings: clipboard history size, pictures, passwords, apps to ignore, clear on logout")
+  obj_put value149 "pane" (str "clipboard")
+  value150 = new_obj
+  obj_put value150 "title" (str "Settings: Bluetooth: turn it on or off, connect, disconnect or forget your devices, pair new headphones, keyboards and mice")
+  obj_put value150 "pane" (str "bluetooth")
+  value151 = new_obj
+  obj_put value151 "title" (str "Settings: Printers: add a printer (found on the network, USB or by IP address; no driver needed for AirPrint / IPP Everywhere), make it the default, pause, remove, print queue, test page, paper size, two-sided, colour")
+  obj_put value151 "pane" (str "printers")
+  value152 = new_obj
+  obj_put value152 "title" (str "Settings: Printers: add a printer by its IP address or host name, or pick a driver for an old printer")
+  obj_put value152 "pane" (str "printers:add")
+  value153 = new_obj
+  obj_put value153 "title" (str "Settings: displays: resolution, refresh rate, scale, arrangement, rotation, HDR, adaptive sync")
+  obj_put value153 "pane" (str "displays")
+  value154 = new_obj
+  obj_put value154 "title" (str "Settings: keyboard layouts, input sources (type Chinese, Japanese, Korean…), key repeat, Num Lock")
+  obj_put value154 "pane" (str "keyboard")
+  value155 = new_obj
+  obj_put value155 "title" (str "Settings: input sources: add input methods for Chinese (Pinyin, Wubi, Cangjie), Japanese (Mozc), Korean (Hangul), their switch shortcuts, one source per window, candidates in a column")
+  obj_put value155 "pane" (str "keyboard")
+  value156 = new_obj
+  obj_put value156 "title" (str "Type Chinese, Japanese or Korean: switch to the last input source and back (hold Ctrl and press Space again to step through them)")
+  value157 = orDefault (call_method (lookup context scopeObject locals "InputMethods") "prettyKey" [(get (get (lookup context scopeObject locals "InputMethods") "cfg") "switchKey")]) (str "Input menu")
+  obj_put value156 "keys" value157
+  obj_put value156 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "InputMethods") "step" [(num 1.0)])))
+  value158 = new_obj
+  obj_put value158 "title" (str "Next input source in the Input menu")
+  value159 = orDefault (call_method (lookup context scopeObject locals "InputMethods") "prettyKey" [(get (get (lookup context scopeObject locals "InputMethods") "cfg") "nextKey")]) (str "Input menu")
+  obj_put value158 "keys" value159
+  obj_put value158 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "InputMethods") "step" [(num 1.0)])))
+  value160 = new_obj
+  obj_put value160 "title" (str "Input menu: see and choose the keyboard layout or input method you type with (scroll on it to switch)")
+  obj_put value160 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "ShellState") "openIndicator" [(str "input")])))
+  value161 = new_obj
+  obj_put value161 "title" (str "Settings: change keyboard shortcuts, add your own, app shortcuts")
+  obj_put value161 "pane" (str "shortcuts")
+  value162 = new_obj
+  obj_put value162 "title" (str "Settings: window rules: open an app docked or floating, on a workspace, size, title bar, opacity")
+  obj_put value162 "pane" (str "windowrules")
+  value163 = new_obj
+  obj_put value163 "title" (str "Settings: hot corners (Mission Control, Show Desktop, Lock Screen… from a screen corner)")
+  obj_put value163 "pane" (str "hotcorners")
+  value164 = new_obj
+  obj_put value164 "title" (str "Settings: sleep, screen off and lock times, password after sleep, power button")
+  obj_put value164 "pane" (str "power")
+  value165 = new_obj
+  obj_put value165 "title" (str "Settings: users & accounts: your picture (login and lock screen avatar, photo, webcam, monogram) and full name")
+  obj_put value165 "pane" (str "users")
+  value166 = new_obj
+  obj_put value166 "title" (str "Settings: lock screen: require password after, fingerprint, clock and date, now playing, notifications, animated wallpaper, screen off")
+  obj_put value166 "pane" (str "lockscreen")
+  value167 = new_obj
+  obj_put value167 "title" (str "Lock screen: type your password (any key or click shows the field), Return unlocks, Esc clears; or touch the fingerprint reader")
+  obj_put value167 "keys" (str "Super+L")
+  value168 = new_obj
+  obj_put value168 "title" (str "Lock screen stuck (hearth crashed while locked)? Ctrl+Alt+F2, log in, run hearth-recover-lock, then switch back")
+  obj_put value168 "keys" (str "Ctrl+Alt+F2")
+  value169 = new_obj
+  obj_put value169 "title" (str "Keyboard shortcuts")
+  obj_put value169 "keys" (str "Super+/")
+  obj_put value169 "guide" (str "shortcuts")
+  value170 = new_obj
+  obj_put value170 "title" (str "Trackpad gestures")
+  obj_put value170 "guide" (str "gestures")
+  value171 = new_obj
+  obj_put value171 "title" (str "How windows work")
+  obj_put value171 "guide" (str "windows")
+  value172 = new_obj
+  obj_put value172 "title" (str "Docking tutorial: learn to dock windows side by side, tabs, the camera, saved views (hands-on, five minutes)")
+  obj_put value172 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Docking") "tutorialRequested" [])))
+  value173 = new_obj
+  obj_put value173 "title" (str "Settings: docking: turn docking on or off (tiling, TrellisWM style), pinch to zoom anywhere, camera keys, apps that never dock")
+  obj_put value173 "pane" (str "docking")
+  value174 = new_obj
+  obj_put value174 "title" (str "Dock a window: drag its title bar onto the edge of another window or of the screen (docking on)")
+  obj_put value174 "keys" (str "Drag to an edge")
+  obj_put value174 "pane" (str "docking")
+  value175 = new_obj
+  obj_put value175 "title" (str "Tab group: drag a window onto the middle of a docked window and wait, then let go")
+  obj_put value175 "keys" (str "Drag to the middle")
+  value176 = new_obj
+  obj_put value176 "title" (str "Resize docked windows: drag the gap between them")
+  obj_put value176 "keys" (str "Drag the gap")
+  value177 = new_obj
+  obj_put value177 "title" (str "Dock or float the window you're in")
+  obj_put value177 "keys" (str "Super+D")
+  value178 = new_obj
+  obj_put value178 "title" (str "Docking: show everything docked (zoom out all the way)")
+  obj_put value178 "keys" (str "Super+Ctrl+Alt+Space")
+  obj_put value178 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Docking") "showAll" [])))
+  value179 = new_obj
+  obj_put value179 "title" (str "Docking: step out a level / step in a level")
+  obj_put value179 "keys" (str "Super+Ctrl+Alt+Up / Super+Ctrl+Alt+Down")
+  obj_put value179 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Docking") "zoomOut" [])))
+  value180 = new_obj
+  obj_put value180 "title" (str "Docking: neighbouring window left / right / above / below")
+  obj_put value180 "keys" (str "Super+Ctrl+Alt+Left / Right, Super+Ctrl+Alt+Shift+Up / Down")
+  value181 = new_obj
+  obj_put value181 "title" (str "Docking: camera back / forward")
+  obj_put value181 "keys" (str "Super+Ctrl+Alt+[ / Super+Ctrl+Alt+]")
+  obj_put value181 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Docking") "back" [])))
+  value182 = new_obj
+  obj_put value182 "title" (str "Docking: the window you're in on its own (again to go back), or double-click its title bar")
+  obj_put value182 "keys" (str "Super+Ctrl+Alt+Return")
+  value183 = new_obj
+  obj_put value183 "title" (str "Docking: save this view as 1 … 9")
+  obj_put value183 "keys" (str "Super+Ctrl+Alt+Shift+1 … 9")
+  obj_put value183 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Docking") "saveView" [(num 1.0)])))
+  value184 = new_obj
+  obj_put value184 "title" (str "Docking: go to saved view 1 … 9")
+  obj_put value184 "keys" (str "Super+Ctrl+Alt+1 … 9")
+  value185 = new_obj
+  obj_put value185 "title" (str "Docking: hide or show the floating windows (the Desktop)")
+  obj_put value185 "keys" (str "Super+Ctrl+Alt+D")
+  obj_put value185 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Docking") "toggleDesktop" [])))
+  value186 = new_obj
+  obj_put value186 "title" (str "Docking: zoom to a rectangle you drag")
+  obj_put value186 "keys" (str "Super+Shift+drag")
+  obj_put value186 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Docking") "zoomToRectangle" [])))
+  value187 = new_obj
+  obj_put value187 "title" (str "Docking: split with a new file manager window")
+  obj_put value187 "keys" (str "Super+Ctrl+Alt+N")
+  obj_put value187 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Docking") "splitWithFileManager" [])))
+  value188 = new_obj
+  obj_put value188 "title" (str "Docking: Arrange Windows (dock every floating window in a grid)")
+  obj_put value188 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Docking") "arrange" [])))
+  value189 = new_obj
+  obj_put value189 "title" (str "Docking: Float All Windows (undock everything, back to ordinary windows)")
+  obj_put value189 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Docking") "floatAll" [])))
+  value190 = new_obj
+  obj_put value190 "title" (str "Docking: equal sizes for the docked windows")
+  obj_put value190 "run" (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Docking") "balance" [])))
+  value191 = new_obj
+  obj_put value191 "title" (str "Settings: passwords & keys: see, copy, change or delete saved passwords, add one, lock the keyring, SSH key passphrases")
+  obj_put value191 "pane" (str "passwords")
+  value192 = new_obj
+  obj_put value192 "title" (str "Settings: benOS: system updates, switch, generations, rollback, store garbage collection, home & Flatpak sync")
+  obj_put value192 "pane" (str "benos")
+  obj_put value192 "benosOnly" (bool true)
+  value193 = new_obj
+  obj_put value193 "title" (str "Saved passwords: unlock the keyring, change its password")
+  obj_put value193 "guide" (str "passwords")
+  value194 = new_obj
+  obj_put value194 "title" (str "App requests: camera/location permission, Open With, print, share your name, add web app, dark mode in apps")
+  obj_put value194 "guide" (str "requests")
+  value195 = new_obj
+  obj_put value195 "title" (str "Getting started")
+  obj_put value195 "guide" (str "welcome")
+  (arr [(object value37), (object value38), (object value39), (object value40), (object value41), (object value42), (object value43), (object value44), (object value45), (object value46), (object value47), (object value48), (object value49), (object value50), (object value51), (object value52), (object value53), (object value54), (object value55), (object value56), (object value57), (object value58), (object value59), (object value60), (object value61), (object value62), (object value63), (object value64), (object value65), (object value66), (object value67), (object value68), (object value69), (object value70), (object value71), (object value72), (object value73), (object value74), (object value75), (object value76), (object value77), (object value78), (object value79), (object value80), (object value81), (object value82), (object value83), (object value84), (object value85), (object value86), (object value87), (object value88), (object value89), (object value90), (object value91), (object value92), (object value93), (object value94), (object value95), (object value96), (object value97), (object value98), (object value99), (object value100), (object value101), (object value102), (object value103), (object value104), (object value105), (object value106), (object value107), (object value108), (object value109), (object value110), (object value111), (object value112), (object value113), (object value114), (object value115), (object value116), (object value117), (object value118), (object value119), (object value120), (object value121), (object value122), (object value123), (object value124), (object value125), (object value126), (object value127), (object value128), (object value129), (object value130), (object value131), (object value132), (object value133), (object value134), (object value135), (object value136), (object value137), (object value138), (object value139), (object value140), (object value141), (object value142), (object value143), (object value144), (object value145), (object value146), (object value147), (object value148), (object value149), (object value150), (object value151), (object value152), (object value153), (object value154), (object value155), (object value156), (object value158), (object value160), (object value161), (object value162), (object value163), (object value164), (object value165), (object value166), (object value167), (object value168), (object value169), (object value170), (object value171), (object value172), (object value173), (object value174), (object value175), (object value176), (object value177), (object value178), (object value179), (object value180), (object value181), (object value182), (object value183), (object value184), (object value185), (object value186), (object value187), (object value188), (object value189), (object value190), (object value191), (object value192), (object value193), (object value194), (object value195)])
 
 pub def build_Help buildRequest:ui_core.BuildReq -> i64
   ui.mount "Help" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Singleton"
-    ui.id "root"
-    ui.readonly "menuShortcuts" "var" (dataValue.undefined)
-    ui.readonly "gestures" "var" (dataValue.undefined)
-    ui.property "arborShortcuts" "var" (dataValue.undefined)
-    ui.readonly "arborBuiltins" "var" (dataValue.undefined)
-    ui.readonly "arborList" "var" (dataValue.undefined)
-    ui.readonly "shortcuts" "var" (dataValue.undefined)
-    ui.readonly "actions" "var" (dataValue.undefined)
-    ui.readonly "arborConfig" "string" (dataValue.str "")
+  Singleton
+    @id root
+    @readonly menuShortcuts: var = (undefined)
+    @readonly gestures: var = (undefined)
+    @property arborShortcuts: var = (undefined)
+    @readonly arborBuiltins: var = (undefined)
+    @readonly arborList: var = (undefined)
+    @readonly shortcuts: var = (undefined)
+    @readonly actions: var = (undefined)
+    @readonly arborConfig: string = (str "")
     ui.signal "guideRequested" ["page", "query"]
     ui.method "search" search
     ui.method "activate" activate
     ui.method "groupFor" groupFor
     ui.method "humanAction" humanAction
     ui.method "parseArbor" parseArbor
-    ui.live "menuShortcuts" fn (s:ui.Scope) -> ui.Value
-      _q_t23 = dataValue.new_obj
-      dataValue.obj_put _q_t23 "group" (dataValue.str "Menus")
-      dataValue.obj_put _q_t23 "title" (dataValue.str "Move through an open menu; Left/Right go to the next menu or into a submenu")
-      dataValue.obj_put _q_t23 "keys" (dataValue.str "Arrow keys")
-      _q_t24 = dataValue.new_obj
-      dataValue.obj_put _q_t24 "group" (dataValue.str "Menus")
-      dataValue.obj_put _q_t24 "title" (dataValue.str "Choose the selected menu item")
-      dataValue.obj_put _q_t24 "keys" (dataValue.str "Return, Space")
-      _q_t25 = dataValue.new_obj
-      dataValue.obj_put _q_t25 "group" (dataValue.str "Menus")
-      dataValue.obj_put _q_t25 "title" (dataValue.str "Close the menu (or the submenu)")
-      dataValue.obj_put _q_t25 "keys" (dataValue.str "Esc")
-      _q_t26 = dataValue.new_obj
-      dataValue.obj_put _q_t26 "group" (dataValue.str "Menus")
-      dataValue.obj_put _q_t26 "title" (dataValue.str "Jump to the menu item starting with a letter")
-      dataValue.obj_put _q_t26 "keys" (dataValue.str "Type the letter")
-      _q_t27 = dataValue.new_obj
-      dataValue.obj_put _q_t27 "group" (dataValue.str "Menus")
-      dataValue.obj_put _q_t27 "title" (dataValue.str "Choose from a menu in one go")
-      dataValue.obj_put _q_t27 "keys" (dataValue.str "Press a menu title, drag to the item, release")
-      (dataValue.arr [(dataValue.object _q_t23), (dataValue.object _q_t24), (dataValue.object _q_t25), (dataValue.object _q_t26), (dataValue.object _q_t27)])
-    ui.live "gestures" fn (s:ui.Scope) -> ui.Value
-      _q_t28 = dataValue.new_obj
-      dataValue.obj_put _q_t28 "title" (dataValue.str "Open the overview (all windows)")
-      dataValue.obj_put _q_t28 "keys" (dataValue.str "Swipe up with 3 or 4 fingers")
-      _q_t29 = dataValue.new_obj
-      dataValue.obj_put _q_t29 "title" (dataValue.str "Close the overview")
-      dataValue.obj_put _q_t29 "keys" (dataValue.str "Swipe down with 3 or 4 fingers")
-      _q_t30 = dataValue.new_obj
-      dataValue.obj_put _q_t30 "title" (dataValue.str "Switch workspace")
-      dataValue.obj_put _q_t30 "keys" (dataValue.str "Swipe left or right with 3 or 4 fingers")
-      _q_t31 = dataValue.new_obj
-      dataValue.obj_put _q_t31 "title" (dataValue.str "Scroll")
-      dataValue.obj_put _q_t31 "keys" (dataValue.str "Two fingers up or down")
-      _q_t32 = dataValue.new_obj
-      dataValue.obj_put _q_t32 "title" (dataValue.str "Right-click")
-      dataValue.obj_put _q_t32 "keys" (dataValue.str "Tap with two fingers")
-      (dataValue.arr [(dataValue.object _q_t28), (dataValue.object _q_t29), (dataValue.object _q_t30), (dataValue.object _q_t31), (dataValue.object _q_t32)])
-    ui.live "arborShortcuts" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "arborBuiltins" fn (s:ui.Scope) -> ui.Value
-      _q_t33 = dataValue.new_obj
-      dataValue.obj_put _q_t33 "group" (dataValue.str "Windows")
-      dataValue.obj_put _q_t33 "title" (dataValue.str "Switch windows (hold Alt, press Tab again to go further)")
-      dataValue.obj_put _q_t33 "keys" (dataValue.str "Alt+Tab, Super+Tab")
-      _q_t34 = dataValue.new_obj
-      dataValue.obj_put _q_t34 "group" (dataValue.str "Windows")
-      dataValue.obj_put _q_t34 "title" (dataValue.str "Switch back the other way")
-      dataValue.obj_put _q_t34 "keys" (dataValue.str "Alt+Shift+Tab")
-      _q_t35 = dataValue.new_obj
-      dataValue.obj_put _q_t35 "group" (dataValue.str "Windows")
-      dataValue.obj_put _q_t35 "title" (dataValue.str "Switch between windows of the same app")
-      dataValue.obj_put _q_t35 "keys" (dataValue.str "Alt+`")
-      (dataValue.arr [(dataValue.object _q_t33), (dataValue.object _q_t34), (dataValue.object _q_t35)])
-    ui.live "arborList" fn (s:ui.Scope) -> ui.Value
-      mut _q_t36 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "Binds") "helpList") "length")
-        _q_t36 = (dataValue.get (ui.lookup s "Binds") "helpList")
-      else
-        _q_t36 = (ui.lookup s "arborShortcuts")
-      _q_t36
-    ui.live "shortcuts" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "arborBuiltins") "concat" [(ui.lookup s "arborList"), (ui.lookup s "menuShortcuts")])
+    menuShortcuts:
+      value23 = new_obj
+      obj_put value23 "group" (str "Menus")
+      obj_put value23 "title" (str "Move through an open menu; Left/Right go to the next menu or into a submenu")
+      obj_put value23 "keys" (str "Arrow keys")
+      value24 = new_obj
+      obj_put value24 "group" (str "Menus")
+      obj_put value24 "title" (str "Choose the selected menu item")
+      obj_put value24 "keys" (str "Return, Space")
+      value25 = new_obj
+      obj_put value25 "group" (str "Menus")
+      obj_put value25 "title" (str "Close the menu (or the submenu)")
+      obj_put value25 "keys" (str "Esc")
+      value26 = new_obj
+      obj_put value26 "group" (str "Menus")
+      obj_put value26 "title" (str "Jump to the menu item starting with a letter")
+      obj_put value26 "keys" (str "Type the letter")
+      value27 = new_obj
+      obj_put value27 "group" (str "Menus")
+      obj_put value27 "title" (str "Choose from a menu in one go")
+      obj_put value27 "keys" (str "Press a menu title, drag to the item, release")
+      (arr [(object value23), (object value24), (object value25), (object value26), (object value27)])
+    gestures:
+      value28 = new_obj
+      obj_put value28 "title" (str "Open the overview (all windows)")
+      obj_put value28 "keys" (str "Swipe up with 3 or 4 fingers")
+      value29 = new_obj
+      obj_put value29 "title" (str "Close the overview")
+      obj_put value29 "keys" (str "Swipe down with 3 or 4 fingers")
+      value30 = new_obj
+      obj_put value30 "title" (str "Switch workspace")
+      obj_put value30 "keys" (str "Swipe left or right with 3 or 4 fingers")
+      value31 = new_obj
+      obj_put value31 "title" (str "Scroll")
+      obj_put value31 "keys" (str "Two fingers up or down")
+      value32 = new_obj
+      obj_put value32 "title" (str "Right-click")
+      obj_put value32 "keys" (str "Tap with two fingers")
+      (arr [(object value28), (object value29), (object value30), (object value31), (object value32)])
+    arborShortcuts: arr []
+    arborBuiltins:
+      value33 = new_obj
+      obj_put value33 "group" (str "Windows")
+      obj_put value33 "title" (str "Switch windows (hold Alt, press Tab again to go further)")
+      obj_put value33 "keys" (str "Alt+Tab, Super+Tab")
+      value34 = new_obj
+      obj_put value34 "group" (str "Windows")
+      obj_put value34 "title" (str "Switch back the other way")
+      obj_put value34 "keys" (str "Alt+Shift+Tab")
+      value35 = new_obj
+      obj_put value35 "group" (str "Windows")
+      obj_put value35 "title" (str "Switch between windows of the same app")
+      obj_put value35 "keys" (str "Alt+`")
+      (arr [(object value33), (object value34), (object value35)])
+    arborList:
+      value36 = if truthy (get (get (ui.lookup s "Binds") "helpList") "length") then (get (ui.lookup s "Binds") "helpList") else (ui.lookup s "arborShortcuts")
+      value36
+    shortcuts:
+      (call_method (ui.lookup s "arborBuiltins") "concat" [(ui.lookup s "arborList"), (ui.lookup s "menuShortcuts")])
     ui.bind "actions" root_value_actions
-    ui.live "arborConfig" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ArborConfig") "mainConfig")
-    ui.Widget "IpcHandler"
+    arborConfig: get (ui.lookup s "ArborConfig") "mainConfig"
+    IpcHandler
       ui.method "shortcuts" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "guideRequested" [(dataValue.str "shortcuts"), (dataValue.str "")])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "guideRequested" [(str "shortcuts"), (str "")]
+        undefined
       ui.method "gestures" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "guideRequested" [(dataValue.str "gestures"), (dataValue.str "")])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "guideRequested" [(str "gestures"), (str "")]
+        undefined
       ui.method "windows" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "guideRequested" [(dataValue.str "windows"), (dataValue.str "")])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "guideRequested" [(str "windows"), (str "")]
+        undefined
       ui.method "welcome" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "guideRequested" [(dataValue.str "welcome"), (dataValue.str "")])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "guideRequested" [(str "welcome"), (str "")]
+        undefined
       ui.method "search" search2
-      ui.text "target" "help"
-    ui.Widget "FileView"
-      ui.live "path" fn (s:ui.Scope) -> ui.Value
-        mut _q_t196 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "Compositor") "isArbor")
-          _q_t196 = (dataValue.get (ui.lookup s "root") "arborConfig")
-        else
-          _q_t196 = (dataValue.str "")
-        _q_t196
-      ui.flag "watchChanges" true
-      ui.flag "printErrors" false
+      target: "help"
+    FileView
+      path:
+        value196 = if truthy (get (ui.lookup s "Compositor") "isArbor") then (get (ui.lookup s "root") "arborConfig") else (str "")
+        value196
+      watchChanges: true
+      printErrors: false
       ui.on "fileChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.invoke context scopeObject locals "reload" [])
-        dataValue.undefined
+        locals = rootScope
+        invoke context scopeObject locals "reload" []
+        undefined
       ui.on "loaded" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "arborShortcuts" (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "parseArbor" [(dataValue.invoke context scopeObject locals "text" [])]))
-        dataValue.undefined
+        locals = rootScope
+        set (lookup context scopeObject locals "root") "arborShortcuts" (call_method (lookup context scopeObject locals "root") "parseArbor" [(invoke context scopeObject locals "text" [])])
+        undefined
 
 pub def register -> ()
   ui_items.init
   ui_core.begin_create
-  _q_s = build_Help (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
-  ui_core.register_singleton "Help" _q_s
+  local_s = build_Help (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
+  ui_core.register_singleton "Help" local_s
   ui_core.end_create

@@ -1,321 +1,278 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Object, Value, childScope, get, lookup, call_method, undefined, rootScope
+from ui_values import mul, num, truthy, add, lnot, arr, obj_put, invoke
+from ui_values import seq, str, bool, get_idx, nullValue, div, fun, Call
+from ui_values import arg, set, assign, gt, sne, new_regexp
 
 
-pub def win_pausedCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  _ = (dataValue.get (dataValue.lookup context scopeObject locals "Wallpaper") "covered")
-  _ = dataValue.undefined
-  _ = (dataValue.get (dataValue.lookup context scopeObject locals "Wallpaper") "pauseReason")
-  _ = dataValue.undefined
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "Wallpaper") "paused" [(dataValue.lookup context scopeObject locals "output")])
-  dataValue.undefined
+pub def win_pausedCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  get (lookup context scopeObject locals "Wallpaper") "covered"
+  get (lookup context scopeObject locals "Wallpaper") "pauseReason"
+  return (call_method (lookup context scopeObject locals "Wallpaper") "paused" [(lookup context scopeObject locals "output")])
+  undefined
 
-pub def about_anchors_rightMargin context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.mul (dataValue.num 12.0) (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "pt"))])
+pub def about_anchors_rightMargin context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (call_method (lookup context scopeObject locals "Math") "round" [(mul (num 12.0) (get (lookup context scopeObject locals "Theme") "pt"))])
 
-pub def about_anchors_topMargin context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t10 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "Settings") "mac")
-    _q_t10 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "menuBarHeight")
+pub def about_anchors_topMargin context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value10 = if truthy (get (lookup context scopeObject locals "Settings") "mac") then (get (lookup context scopeObject locals "Theme") "menuBarHeight") else (num 0.0)
+  (add value10 (call_method (lookup context scopeObject locals "Math") "round" [(mul (num 10.0) (get (lookup context scopeObject locals "Theme") "pt"))]))
+
+pub def Rectangle_border_color context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (call_method (lookup context scopeObject locals "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.18)])
+
+pub def Label_font_pointSize context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (add (get (lookup context scopeObject locals "Theme") "smallFontSize") (num 1.0))
+
+pub def we_commandCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  if truthy (lnot (lookup context scopeObject locals "path"))
+    return (arr [])
+  obj_put locals "c" (get (lookup context scopeObject locals "Wallpaper") "cfg")
+  value18 = orDefault (invoke context scopeObject locals "Number" [(get (lookup context scopeObject locals "c") "fps")]) (num 30.0)
+  value19 = if truthy (seq (get (get (lookup context scopeObject locals "win") "view") "fit") (str "fit")) then (str "fit") else (str "fill")
+  obj_put locals "a" (arr [(str "linux-wallpaperengine"), (str "--screen-root"), (get (lookup context scopeObject locals "win") "output"), (str "--bg"), (lookup context scopeObject locals "path"), (str "--fps"), (invoke context scopeObject locals "String" [(call_method (lookup context scopeObject locals "Math") "max" [(num 1.0), (call_method (lookup context scopeObject locals "Math") "min" [(num 144.0), value18])])]), (str "--scaling"), value19, (str "--no-fullscreen-pause"), (str "--disable-mouse")])
+  if truthy (get (lookup context scopeObject locals "c") "weAudio")
+    value20 = orDefault (invoke context scopeObject locals "Number" [(get (lookup context scopeObject locals "c") "weVolume")]) (num 15.0)
+    call_method (lookup context scopeObject locals "a") "push" [(str "--volume"), (invoke context scopeObject locals "String" [value20]), (str "--noautomute")]
   else
-    _q_t10 = (dataValue.num 0.0)
-  (dataValue.add _q_t10 (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.mul (dataValue.num 10.0) (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "pt"))]))
-
-pub def Rectangle_border_color context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "rgba" [(dataValue.num 1.0), (dataValue.num 1.0), (dataValue.num 1.0), (dataValue.num 0.18)])
-
-pub def Label_font_pointSize context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "smallFontSize") (dataValue.num 1.0))
-
-pub def we_commandCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "path"))
-    return (dataValue.arr [])
-  dataValue.obj_put locals "c" (dataValue.get (dataValue.lookup context scopeObject locals "Wallpaper") "cfg")
-  mut _q_t18 = (dataValue.invoke context scopeObject locals "Number" [(dataValue.get (dataValue.lookup context scopeObject locals "c") "fps")])
-  if not (dataValue.truthy _q_t18)
-    _q_t18 = (dataValue.num 30.0)
-  mut _q_t19 = dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "win") "view") "fit") (dataValue.str "fit"))
-    _q_t19 = (dataValue.str "fit")
-  else
-    _q_t19 = (dataValue.str "fill")
-  dataValue.obj_put locals "a" (dataValue.arr [(dataValue.str "linux-wallpaperengine"), (dataValue.str "--screen-root"), (dataValue.get (dataValue.lookup context scopeObject locals "win") "output"), (dataValue.str "--bg"), (dataValue.lookup context scopeObject locals "path"), (dataValue.str "--fps"), (dataValue.invoke context scopeObject locals "String" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 1.0), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.num 144.0), _q_t18])])]), (dataValue.str "--scaling"), _q_t19, (dataValue.str "--no-fullscreen-pause"), (dataValue.str "--disable-mouse")])
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "c") "weAudio")
-    mut _q_t20 = (dataValue.invoke context scopeObject locals "Number" [(dataValue.get (dataValue.lookup context scopeObject locals "c") "weVolume")])
-    if not (dataValue.truthy _q_t20)
-      _q_t20 = (dataValue.num 15.0)
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "a") "push" [(dataValue.str "--volume"), (dataValue.invoke context scopeObject locals "String" [_q_t20]), (dataValue.str "--noautomute")])
-  else
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "a") "push" [(dataValue.str "--silent")])
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "Wallpaper") "weAssets")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "a") "push" [(dataValue.str "--assets-dir"), (dataValue.get (dataValue.lookup context scopeObject locals "Wallpaper") "weAssets")])
-  return (dataValue.lookup context scopeObject locals "a")
-  dataValue.undefined
+    call_method (lookup context scopeObject locals "a") "push" [(str "--silent")]
+  if truthy (get (lookup context scopeObject locals "Wallpaper") "weAssets")
+    call_method (lookup context scopeObject locals "a") "push" [(str "--assets-dir"), (get (lookup context scopeObject locals "Wallpaper") "weAssets")]
+  return (lookup context scopeObject locals "a")
+  undefined
 
 pub def build_Background buildRequest:ui_core.BuildReq -> i64
   ui.mount "Background" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "PanelWindow"
-    ui.id "win"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.readonly "output" "string" (dataValue.str "")
-    ui.readonly "view" "var" (dataValue.undefined)
-    ui.readonly "kind" "string" (dataValue.str "")
-    ui.readonly "paused" "bool" (dataValue.bool false)
-    ui.readonly "px" "var" (dataValue.undefined)
-    ui.live "output" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "name")
-    ui.live "view" fn (s:ui.Scope) -> ui.Value
-      mut _q_t0 = (dataValue.get_idx (dataValue.get (ui.lookup s "Wallpaper") "views") (ui.lookup s "output"))
-      if not (dataValue.truthy _q_t0)
-        _q_t0 = dataValue.nullValue
-      _q_t0
-    ui.live "kind" fn (s:ui.Scope) -> ui.Value
-      mut _q_t1 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "view")
-        _q_t1 = (dataValue.get (ui.lookup s "view") "kind")
-      else
-        _q_t1 = (dataValue.str "still")
-      _q_t1
+  PanelWindow
+    @id win
+    @property modelData: var = (undefined)
+    @readonly output: string = (str "")
+    @readonly view: var = (undefined)
+    @readonly kind: string = (str "")
+    @readonly paused: bool = (bool false)
+    @readonly px: var = (undefined)
+    output: get (ui.lookup s "modelData") "name"
+    view:
+      value0 = orDefault (get_idx (get (ui.lookup s "Wallpaper") "views") (ui.lookup s "output")) nullValue
+      value0
+    kind:
+      value1 = if truthy (ui.lookup s "view") then (get (ui.lookup s "view") "kind") else (str "still")
+      value1
     ui.bind "paused" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (win_pausedCallback context scopeObject locals [])
-    ui.live "px" fn (s:ui.Scope) -> ui.Value
-      mut _q_t2 = (dataValue.get (ui.lookup s "modelData") "devicePixelRatio")
-      if not (dataValue.truthy _q_t2)
-        _q_t2 = (dataValue.num 1.0)
-      mut _q_t3 = (dataValue.get (ui.lookup s "modelData") "devicePixelRatio")
-      if not (dataValue.truthy _q_t3)
-        _q_t3 = (dataValue.num 1.0)
-      (dataValue.call_method (ui.lookup s "Qt") "size" [(dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (ui.lookup s "width") _q_t2)]), (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (ui.lookup s "height") _q_t3)])])
-    ui.live "screen" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "modelData")
-    ui.Attached "WlrLayershell"
-      ui.live "layer" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "WlrLayer") "Background")
-    ui.Attached "WlrLayershell"
-      ui.text "namespace" "hearth-wallpaper"
-    ui.Attached "WlrLayershell"
-      ui.live "keyboardFocus" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "WlrKeyboardFocus") "None")
-    ui.live "exclusionMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ExclusionMode") "Ignore")
-    ui.value "top" (dataValue.bool true) "anchors"
-    ui.value "bottom" (dataValue.bool true) "anchors"
-    ui.value "left" (dataValue.bool true) "anchors"
-    ui.value "right" (dataValue.bool true) "anchors"
-    ui.text "color" "transparent"
-    ui.live "visible" fn (s:ui.Scope) -> ui.Value
-      mut _q_t7 = (dataValue.seq (ui.lookup s "kind") (dataValue.str "we"))
-      if dataValue.truthy _q_t7
-        _q_t7 = (dataValue.get (ui.lookup s "we") "up")
-      (dataValue.lnot _q_t7)
+    px:
+      value2 = orDefault (get (ui.lookup s "modelData") "devicePixelRatio") (num 1.0)
+      value3 = orDefault (get (ui.lookup s "modelData") "devicePixelRatio") (num 1.0)
+      (call_method (ui.lookup s "Qt") "size" [(call_method (ui.lookup s "Math") "round" [(mul (ui.lookup s "width") value2)]), (call_method (ui.lookup s "Math") "round" [(mul (ui.lookup s "height") value3)])])
+    screen: ui.lookup s "modelData"
+    @attached WlrLayershell
+      layer: get (ui.lookup s "WlrLayer") "Background"
+    @attached WlrLayershell
+      namespace: "hearth-wallpaper"
+    @attached WlrLayershell
+      keyboardFocus: get (ui.lookup s "WlrKeyboardFocus") "None"
+    exclusionMode: get (ui.lookup s "ExclusionMode") "Ignore"
+    ui.value "top" (bool true) "anchors"
+    ui.value "bottom" (bool true) "anchors"
+    ui.value "left" (bool true) "anchors"
+    ui.value "right" (bool true) "anchors"
+    color: "transparent"
+    visible:
+      mut value7 = (seq (ui.lookup s "kind") (str "we"))
+      if truthy value7
+        value7 = (get (ui.lookup s "we") "up")
+      (lnot value7)
     ui.reference "mask" 1
-    ui.Widget "Region"
-      ui.live "item" fn (s:ui.Scope) -> ui.Value
-        mut _q_t8 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "about") "visible")
-          _q_t8 = (ui.lookup s "about")
-        else
-          _q_t8 = dataValue.nullValue
-        _q_t8
-    ui.Widget "WallpaperView"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "view" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "win") "view")
-      ui.live "px" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "win") "px")
-      ui.live "paused" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "win") "paused")
-      ui.flag "posters" true
-    ui.Widget "MouseArea"
-      ui.id "about"
-      ui.readonly "meta" "var" (dataValue.undefined)
-      ui.live "meta" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Wallpaper") "about" [(dataValue.get (ui.lookup s "win") "view")])
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t9 = (dataValue.lnot (dataValue.lnot (ui.lookup s "meta")))
-        if dataValue.truthy _q_t9
-          _q_t9 = (dataValue.seq (dataValue.get (ui.lookup s "win") "kind") (dataValue.str "still"))
-        _q_t9
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.live "top" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "top") "anchors"
+    Region
+      item:
+        value8 = if truthy (get (ui.lookup s "about") "visible") then (ui.lookup s "about") else nullValue
+        value8
+    WallpaperView
+      anchors.fill: ui.lookup s "parent"
+      view: get (ui.lookup s "win") "view"
+      px: get (ui.lookup s "win") "px"
+      paused: get (ui.lookup s "win") "paused"
+      posters: true
+    MouseArea
+      @id about
+      @readonly meta: var = (undefined)
+      meta:
+        (call_method (ui.lookup s "Wallpaper") "about" [(get (ui.lookup s "win") "view")])
+      visible:
+        mut value9 = (lnot (lnot (ui.lookup s "meta")))
+        if truthy value9
+          value9 = (seq (get (ui.lookup s "win") "kind") (str "still"))
+        value9
+      anchors.right: get (ui.lookup s "parent") "right"
+      anchors.top: get (ui.lookup s "parent") "top"
       ui.bind "rightMargin" about_anchors_rightMargin "anchors"
       ui.bind "topMargin" about_anchors_topMargin "anchors"
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.get (ui.lookup s "aboutRow") "implicitWidth") (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 20.0) (dataValue.get (ui.lookup s "Theme") "pt"))]))
-      ui.explicit "height"
-      ui.live "height" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 26.0) (dataValue.get (ui.lookup s "Theme") "pt"))])
-      ui.flag "hoverEnabled" true
-      ui.live "cursorShape" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "PointingHandCursor")
+      width:
+        (add (get (ui.lookup s "aboutRow") "implicitWidth") (call_method (ui.lookup s "Math") "round" [(mul (num 20.0) (get (ui.lookup s "Theme") "pt"))]))
+      height:
+        (call_method (ui.lookup s "Math") "round" [(mul (num 26.0) (get (ui.lookup s "Theme") "pt"))])
+      hoverEnabled: true
+      cursorShape: get (ui.lookup s "Qt") "PointingHandCursor"
       ui.reference "transform" 4
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "Wallpaper") "openLink" [(dataValue.get (ui.lookup s "meta") "link")]))
-      ui.Widget "Translate"
-        ui.num "x" 0.001
-        ui.num "y" 0.001
-      ui.Widget "Rectangle"
-        ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.div (ui.lookup s "height") (dataValue.num 2.0))
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          mut _q_t11 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "about") "containsMouse")
-            _q_t11 = (dataValue.num 0.55)
-          else
-            _q_t11 = (dataValue.num 0.35)
-          (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.0), _q_t11])
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "Wallpaper") "openLink" [(get (ui.lookup s "meta") "link")]))
+      Translate
+        x: 0.001
+        y: 0.001
+      Rectangle
+        anchors.fill: ui.lookup s "parent"
+        radius: div (ui.lookup s "height") (num 2.0)
+        color:
+          value11 = if truthy (get (ui.lookup s "about") "containsMouse") then (num 0.55) else (num 0.35)
+          (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), value11])
         ui.bind "color" Rectangle_border_color "border"
-        ui.Widget "Behavior"
+        Behavior
           ui.reference "animation" 7
-          ui.Widget "ColorAnimation"
-            ui.num "duration" 120.0
+          ColorAnimation
+            duration: 120.0
             ui.reference "target" 5
-            ui.text "property" "color"
-      ui.Widget "Row"
-        ui.id "aboutRow"
-        ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.live "spacing" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 6.0) (dataValue.get (ui.lookup s "Theme") "pt"))])
-        ui.Widget "Label"
-          ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-          ui.text "text" "ⓘ"
-          ui.text "color" "white"
+            property: "color"
+      Row
+        @id aboutRow
+        anchors.centerIn: ui.lookup s "parent"
+        spacing:
+          (call_method (ui.lookup s "Math") "round" [(mul (num 6.0) (get (ui.lookup s "Theme") "pt"))])
+        Label
+          anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+          text: "ⓘ"
+          color: "white"
           ui.bind "pointSize" Label_font_pointSize "font"
-        ui.Widget "Label"
-          ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-          ui.explicit "width"
-          ui.live "width" fn (s:ui.Scope) -> ui.Value
-            (dataValue.call_method (ui.lookup s "Math") "min" [(ui.lookup s "implicitWidth"), (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 360.0) (dataValue.get (ui.lookup s "Theme") "pt"))])])
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t12 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "about") "meta")
-              mut _q_t13 = (dataValue.get (dataValue.get (ui.lookup s "about") "meta") "title")
-              if not (dataValue.truthy _q_t13)
-                _q_t13 = (dataValue.str "About this picture")
-              _q_t12 = _q_t13
+        Label
+          anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+          width:
+            (call_method (ui.lookup s "Math") "min" [(ui.lookup s "implicitWidth"), (call_method (ui.lookup s "Math") "round" [(mul (num 360.0) (get (ui.lookup s "Theme") "pt"))])])
+          text:
+            mut value12 = undefined
+            if truthy (get (ui.lookup s "about") "meta")
+              value13 = orDefault (get (get (ui.lookup s "about") "meta") "title") (str "About this picture")
+              value12 = value13
             else
-              _q_t12 = (dataValue.str "")
-            _q_t12
-          ui.text "color" "white"
-          ui.live "pointSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "smallFontSize") "font"
-      ui.Widget "Tooltip"
-        ui.live "anchorItem" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "about")
-        ui.live "hovered" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "about") "containsMouse")
-        ui.text "text" "Learn about this picture"
+              value12 = (str "")
+            value12
+          color: "white"
+          font.pointSize: get (ui.lookup s "Theme") "smallFontSize"
+      Tooltip
+        anchorItem: ui.lookup s "about"
+        hovered: get (ui.lookup s "about") "containsMouse"
+        text: "Learn about this picture"
         ui.bind "subtext" fn (context:i64, scopeObject:i64) -> ui.Value
-          locals = dataValue.rootScope
-          mut _q_t14 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "about") "meta")
-            _q_t14 = (dataValue.add (dataValue.call_method (dataValue.call_method (dataValue.arr [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "about") "meta") "copyright"), (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "about") "meta") "source")]) "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.lnot (dataValue.lnot (dataValue.arg invocation.args 0)))))]) "join" [(dataValue.str " · ")]) (dataValue.str "\nOpens in your browser"))
-          else
-            _q_t14 = (dataValue.str "")
-          _q_t14
-    ui.Widget "Item"
-      ui.id "we"
-      ui.property "up" "bool" (dataValue.bool false)
-      ui.readonly "path" "string" (dataValue.str "")
-      ui.readonly "command" "var" (dataValue.undefined)
-      ui.readonly "stop" "bool" (dataValue.bool false)
-      ui.flag "up" false
-      ui.live "path" fn (s:ui.Scope) -> ui.Value
-        mut _q_t15 = (dataValue.seq (dataValue.get (ui.lookup s "win") "kind") (dataValue.str "we"))
-        if dataValue.truthy _q_t15
-          _q_t15 = (dataValue.get (ui.lookup s "win") "view")
-        mut _q_t16 = dataValue.undefined
-        if dataValue.truthy _q_t15
-          mut _q_t17 = (dataValue.get (dataValue.get (ui.lookup s "win") "view") "wePath")
-          if not (dataValue.truthy _q_t17)
-            _q_t17 = (dataValue.str "")
-          _q_t16 = _q_t17
+          locals = rootScope
+          value14 = if truthy (get (lookup context scopeObject locals "about") "meta") then (add (call_method (call_method (arr [(get (get (lookup context scopeObject locals "about") "meta") "copyright"), (get (get (lookup context scopeObject locals "about") "meta") "source")]) "filter" [(fun "" (fn (invocation:Call) -> Value = (lnot (lnot (arg invocation.args 0)))))]) "join" [(str " · ")]) (str "\nOpens in your browser")) else (str "")
+          value14
+    Item
+      @id we
+      @property up: bool = (bool false)
+      @readonly path: string = (str "")
+      @readonly command: var = (undefined)
+      @readonly stop: bool = (bool false)
+      up: false
+      path:
+        mut value15 = (seq (get (ui.lookup s "win") "kind") (str "we"))
+        if truthy value15
+          value15 = (get (ui.lookup s "win") "view")
+        mut value16 = undefined
+        if truthy value15
+          value17 = orDefault (get (get (ui.lookup s "win") "view") "wePath") (str "")
+          value16 = value17
         else
-          _q_t16 = (dataValue.str "")
-        _q_t16
+          value16 = (str "")
+        value16
       ui.bind "command" fn (context:i64, scopeObject:i64) -> ui.Value
-        locals = dataValue.rootScope
+        locals = rootScope
         (we_commandCallback context scopeObject locals [])
-      ui.live "stop" fn (s:ui.Scope) -> ui.Value
-        mut _q_t21 = (dataValue.get (ui.lookup s "win") "paused")
-        if dataValue.truthy _q_t21
-          _q_t21 = (dataValue.get (ui.lookup s "proc") "running")
-        _q_t21
+      stop:
+        mut value21 = (get (ui.lookup s "win") "paused")
+        if truthy value21
+          value21 = (get (ui.lookup s "proc") "running")
+        value21
       ui.on "commandChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "proc") "running" (dataValue.bool false))
-        _ = (dataValue.assign context scopeObject locals "up" (dataValue.bool false))
-        if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "command") "length")
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "restart") "restart" [])
-        dataValue.undefined
+        locals = rootScope
+        set (lookup context scopeObject locals "proc") "running" (bool false)
+        assign context scopeObject locals "up" (bool false)
+        if truthy (get (lookup context scopeObject locals "command") "length")
+          call_method (lookup context scopeObject locals "restart") "restart" []
+        undefined
       ui.on "stopChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "proc") "processId")
-          mut _q_t22 = dataValue.undefined
-          if dataValue.truthy (dataValue.lookup context scopeObject locals "stop")
-            _q_t22 = (dataValue.str "-STOP")
-          else
-            _q_t22 = (dataValue.str "-CONT")
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Quickshell") "execDetached" [(dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "kill"), _q_t22, (dataValue.invoke context scopeObject locals "String" [(dataValue.get (dataValue.lookup context scopeObject locals "proc") "processId")])])])
-        dataValue.undefined
+        locals = rootScope
+        if truthy (get (lookup context scopeObject locals "proc") "processId")
+          value22 = if truthy (lookup context scopeObject locals "stop") then (str "-STOP") else (str "-CONT")
+          call_method (lookup context scopeObject locals "Quickshell") "execDetached" [(arr [(str "hearth-sys"), (str "kill"), value22, (invoke context scopeObject locals "String" [(get (lookup context scopeObject locals "proc") "processId")])])]
+        undefined
       ui.on "destruction" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t23 = (dataValue.get (dataValue.lookup context scopeObject locals "proc") "running")
-        if dataValue.truthy _q_t23
-          _q_t23 = (dataValue.get (dataValue.lookup context scopeObject locals "proc") "processId")
-        if dataValue.truthy _q_t23
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Quickshell") "execDetached" [(dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "kill"), (dataValue.str "-CONT"), (dataValue.invoke context scopeObject locals "String" [(dataValue.get (dataValue.lookup context scopeObject locals "proc") "processId")])])])
-        dataValue.undefined
-      ui.Widget "Timer"
-        ui.id "restart"
-        ui.num "interval" 300.0
+        locals = rootScope
+        mut value23 = (get (lookup context scopeObject locals "proc") "running")
+        if truthy value23
+          value23 = (get (lookup context scopeObject locals "proc") "processId")
+        if truthy value23
+          call_method (lookup context scopeObject locals "Quickshell") "execDetached" [(arr [(str "hearth-sys"), (str "kill"), (str "-CONT"), (invoke context scopeObject locals "String" [(get (lookup context scopeObject locals "proc") "processId")])])]
+        undefined
+      Timer
+        @id restart
+        interval: 300.0
         ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "proc") "running" (dataValue.gt (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "we") "command") "length") (dataValue.num 0.0)))
-          dataValue.undefined
-      ui.Widget "Process"
-        ui.id "proc"
-        ui.live "command" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "we") "command")
+          locals = rootScope
+          set (lookup context scopeObject locals "proc") "running" (gt (get (get (lookup context scopeObject locals "we") "command") "length") (num 0.0))
+          undefined
+      Process
+        @id proc
+        command: get (ui.lookup s "we") "command"
         ui.reference "stderr" 15
-        ui.action "started" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "upTimer") "restart" []))
+        ui.action "started" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "upTimer") "restart" []))
         ui.on "exited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "code" (dataValue.arg arguments 0)
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "we") "up" (dataValue.bool false))
-          mut _q_t26 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "we") "command") "length")
-          if dataValue.truthy _q_t26
-            _q_t26 = (dataValue.sne (dataValue.lookup context scopeObject locals "code") (dataValue.num 0.0))
-          mut _q_t25 = _q_t26
-          if dataValue.truthy _q_t25
-            _q_t25 = (dataValue.sne (dataValue.lookup context scopeObject locals "code") (dataValue.num 15.0))
-          mut _q_t24 = _q_t25
-          if dataValue.truthy _q_t24
-            _q_t24 = (dataValue.sne (dataValue.lookup context scopeObject locals "code") (dataValue.num 143.0))
-          if dataValue.truthy _q_t24
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "console") "warn" [(dataValue.str "hearth wallpaper: linux-wallpaperengine exited"), (dataValue.lookup context scopeObject locals "code")])
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "retry") "start" [])
-          dataValue.undefined
-        ui.Widget "SplitParser"
+          locals = rootScope
+          obj_put locals "code" (arg arguments 0)
+          set (lookup context scopeObject locals "we") "up" (bool false)
+          mut value26 = (get (get (lookup context scopeObject locals "we") "command") "length")
+          if truthy value26
+            value26 = (sne (lookup context scopeObject locals "code") (num 0.0))
+          mut value25 = value26
+          if truthy value25
+            value25 = (sne (lookup context scopeObject locals "code") (num 15.0))
+          mut value24 = value25
+          if truthy value24
+            value24 = (sne (lookup context scopeObject locals "code") (num 143.0))
+          if truthy value24
+            call_method (lookup context scopeObject locals "console") "warn" [(str "hearth wallpaper: linux-wallpaperengine exited"), (lookup context scopeObject locals "code")]
+            call_method (lookup context scopeObject locals "retry") "start" []
+          undefined
+        SplitParser
           ui.on "read" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            dataValue.obj_put locals "l" (dataValue.arg arguments 0)
-            if dataValue.truthy (dataValue.call_method (dataValue.new_regexp "error|fail" "i") "test" [(dataValue.lookup context scopeObject locals "l")])
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "console") "warn" [(dataValue.str "linux-wallpaperengine:"), (dataValue.lookup context scopeObject locals "l")])
-            dataValue.undefined
-      ui.Widget "Timer"
-        ui.id "upTimer"
-        ui.num "interval" 4000.0
-        ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "we") "up" (dataValue.get (ui.lookup s "proc") "running")))
-      ui.Widget "Timer"
-        ui.id "retry"
-        ui.num "interval" 15000.0
+            locals = rootScope
+            obj_put locals "l" (arg arguments 0)
+            if truthy (call_method (new_regexp "error|fail" "i") "test" [(lookup context scopeObject locals "l")])
+              call_method (lookup context scopeObject locals "console") "warn" [(str "linux-wallpaperengine:"), (lookup context scopeObject locals "l")]
+            undefined
+      Timer
+        @id upTimer
+        interval: 4000.0
+        ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "we") "up" (get (ui.lookup s "proc") "running")))
+      Timer
+        @id retry
+        interval: 15000.0
         ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          mut _q_t27 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "we") "command") "length")
-          if dataValue.truthy _q_t27
-            _q_t27 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "proc") "running"))
-          if dataValue.truthy _q_t27
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "proc") "running" (dataValue.bool true))
-          dataValue.undefined
+          locals = rootScope
+          mut value27 = (get (get (lookup context scopeObject locals "we") "command") "length")
+          if truthy value27
+            value27 = (lnot (get (lookup context scopeObject locals "proc") "running"))
+          if truthy value27
+            set (lookup context scopeObject locals "proc") "running" (bool true)
+          undefined
 
 pub def register -> ()
   ui_items.init

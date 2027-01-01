@@ -1,73 +1,67 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, ge, call_method, lookup, num
+from ui_values import undefined, str, truthy, arr, fun, Call, sne, assign
+from ui_values import set, bool, add, invoke, get
 
 
-pub def isOn context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "id" (dataValue.arg arguments 0)
-  return (dataValue.ge (dataValue.call_method (dataValue.lookup context scopeObject locals "ids") "indexOf" [(dataValue.lookup context scopeObject locals "id")]) (dataValue.num 0.0))
-  dataValue.undefined
+pub def isOn context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "id" (arg arguments 0)
+  return (ge (call_method (lookup context scopeObject locals "ids") "indexOf" [(lookup context scopeObject locals "id")]) (num 0.0))
+  undefined
 
 pub def build_Autostart buildRequest:ui_core.BuildReq -> i64
   ui.mount "Autostart" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Singleton"
-    ui.id "root"
-    ui.property "ids" "var" (dataValue.undefined)
-    ui.readonly "dir" "string" (dataValue.str "")
+  Singleton
+    @id root
+    @property ids: var = (undefined)
+    @readonly dir: string = (str "")
     ui.method "isOn" isOn
     ui.method "set" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "id" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "on" (dataValue.arg arguments 1)
-      mut _q_t0 = dataValue.undefined
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "on")
-        _q_t0 = (dataValue.call_method (dataValue.lookup context scopeObject locals "ids") "concat" [(dataValue.arr [(dataValue.lookup context scopeObject locals "id")])])
-      else
-        _q_t0 = (dataValue.call_method (dataValue.lookup context scopeObject locals "ids") "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.sne (dataValue.arg invocation.args 0) (dataValue.lookup context scopeObject locals "id"))))])
-      _ = (dataValue.assign context scopeObject locals "ids" _q_t0)
-      mut _q_t1 = dataValue.undefined
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "on")
-        _q_t1 = (dataValue.str "on")
-      else
-        _q_t1 = (dataValue.str "off")
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "writer") "command" (dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "autostart"), _q_t1, (dataValue.lookup context scopeObject locals "id")]))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "writer") "running" (dataValue.bool true))
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "id" (arg arguments 0)
+      obj_put locals "on" (arg arguments 1)
+      value0 = if truthy (lookup context scopeObject locals "on") then (call_method (lookup context scopeObject locals "ids") "concat" [(arr [(lookup context scopeObject locals "id")])]) else (call_method (lookup context scopeObject locals "ids") "filter" [(fun "" (fn (invocation:Call) -> Value = (sne (arg invocation.args 0) (lookup context scopeObject locals "id"))))])
+      assign context scopeObject locals "ids" value0
+      value1 = if truthy (lookup context scopeObject locals "on") then (str "on") else (str "off")
+      set (lookup context scopeObject locals "writer") "command" (arr [(str "hearth-sys"), (str "autostart"), value1, (lookup context scopeObject locals "id")])
+      set (lookup context scopeObject locals "writer") "running" (bool true)
+      undefined
     ui.method "refresh" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "lister") "running" (dataValue.bool true))
-      dataValue.undefined
-    ui.live "ids" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "dir" fn (s:ui.Scope) -> ui.Value
-      mut _q_t2 = (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "XDG_CONFIG_HOME")])
-      if not (dataValue.truthy _q_t2)
-        _q_t2 = (dataValue.add (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "HOME")]) (dataValue.str "/.config"))
-      (dataValue.add _q_t2 (dataValue.str "/autostart"))
+      locals = rootScope
+      set (lookup context scopeObject locals "lister") "running" (bool true)
+      undefined
+    ids: arr []
+    dir:
+      mut value2 = (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_CONFIG_HOME")])
+      if not (truthy value2)
+        value2 = (add (call_method (ui.lookup s "Quickshell") "env" [(str "HOME")]) (str "/.config"))
+      (add value2 (str "/autostart"))
     ui.on "completed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "refresh" [])
-      dataValue.undefined
-    ui.Widget "Process"
-      ui.id "writer"
-      ui.action "exited" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "root") "refresh" []))
-    ui.Widget "Process"
-      ui.id "lister"
-      ui.live "command" fn (s:ui.Scope) -> ui.Value
-        (dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "ls"), (dataValue.get (ui.lookup s "root") "dir"), (dataValue.str ".desktop")])
+      locals = rootScope
+      invoke context scopeObject locals "refresh" []
+      undefined
+    Process
+      @id writer
+      ui.action "exited" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "refresh" []))
+    Process
+      @id lister
+      command:
+        (arr [(str "hearth-sys"), (str "ls"), (get (ui.lookup s "root") "dir"), (str ".desktop")])
       ui.reference "stdout" 3
-      ui.Widget "StdioCollector"
+      StdioCollector
         ui.on "streamFinished" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "ids" (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "split" [(dataValue.str "\n")]) "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.sne (dataValue.arg invocation.args 0) (dataValue.str ""))))]))
-          dataValue.undefined
+          locals = rootScope
+          set (lookup context scopeObject locals "root") "ids" (call_method (call_method (lookup context scopeObject locals "text") "split" [(str "\n")]) "filter" [(fun "" (fn (invocation:Call) -> Value = (sne (arg invocation.args 0) (str ""))))])
+          undefined
 
 pub def register -> ()
   ui_items.init
   ui_core.begin_create
-  _q_s = build_Autostart (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
-  ui_core.register_singleton "Autostart" _q_s
+  local_s = build_Autostart (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
+  ui_core.register_singleton "Autostart" local_s
   ui_core.end_create

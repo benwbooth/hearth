@@ -1,478 +1,418 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, truthy, lnot, get, lookup
+from ui_values import undefined, lt, sub, call_method, num, add, set, ge
+from ui_values import str, bool, assign, new_obj, object, arr, seq, for_of_values
+from ui_values import get_idx, new_regexp, invoke, Call, childScope, fun, nullValue, sne
 
 
-pub def w_exited context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "code" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "status" (dataValue.arg arguments 1)
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "w") "wanted"))
-    return dataValue.undefined
-  mut _q_t4 = dataValue.undefined
-  if dataValue.truthy (dataValue.lt (dataValue.sub (dataValue.call_method (dataValue.lookup context scopeObject locals "Date") "now" []) (dataValue.get (dataValue.lookup context scopeObject locals "w") "startedAt")) (dataValue.num 3000.0))
-    _q_t4 = (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "w") "quickFails") (dataValue.num 1.0))
-  else
-    _q_t4 = (dataValue.num 0.0)
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "w") "quickFails" _q_t4)
-  if dataValue.truthy (dataValue.ge (dataValue.get (dataValue.lookup context scopeObject locals "w") "quickFails") (dataValue.num 3.0))
-    mut _q_t5 = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "err") "text") "trim" [])
-    if not (dataValue.truthy _q_t5)
-      _q_t5 = (dataValue.add (dataValue.add (dataValue.str "the clipboard watcher stopped (exit ") (dataValue.lookup context scopeObject locals "code")) (dataValue.str ")"))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "w") "failing" [_q_t5])
-  mut _q_t6 = dataValue.undefined
-  if dataValue.truthy (dataValue.ge (dataValue.get (dataValue.lookup context scopeObject locals "w") "quickFails") (dataValue.num 3.0))
-    _q_t6 = (dataValue.num 30000.0)
-  else
-    _q_t6 = (dataValue.num 1000.0)
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "restart") "interval" _q_t6)
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "restart") "restart" [])
-  dataValue.undefined
+pub def w_exited context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "code" (arg arguments 0)
+  obj_put locals "status" (arg arguments 1)
+  if truthy (lnot (get (lookup context scopeObject locals "w") "wanted"))
+    return undefined
+  value4 = if truthy (lt (sub (call_method (lookup context scopeObject locals "Date") "now" []) (get (lookup context scopeObject locals "w") "startedAt")) (num 3000.0)) then (add (get (lookup context scopeObject locals "w") "quickFails") (num 1.0)) else (num 0.0)
+  set (lookup context scopeObject locals "w") "quickFails" value4
+  if truthy (ge (get (lookup context scopeObject locals "w") "quickFails") (num 3.0))
+    mut value5 = (call_method (get (lookup context scopeObject locals "err") "text") "trim" [])
+    if not (truthy value5)
+      value5 = (add (add (str "the clipboard watcher stopped (exit ") (lookup context scopeObject locals "code")) (str ")"))
+    call_method (lookup context scopeObject locals "w") "failing" [value5]
+  value6 = if truthy (ge (get (lookup context scopeObject locals "w") "quickFails") (num 3.0)) then (num 30000.0) else (num 1000.0)
+  set (lookup context scopeObject locals "restart") "interval" value6
+  call_method (lookup context scopeObject locals "restart") "restart" []
+  undefined
 
-pub def buildClipboard__Watcher_Watcher buildRequest:ui_core.BuildReq -> i64
+pub def buildClipboardWatcher_Watcher buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Process"
-    ui.id "w"
-    ui.property "primary" "bool" (dataValue.bool false)
-    ui.property "textOnly" "bool" (dataValue.bool false)
-    ui.property "env" "var" (dataValue.undefined)
-    ui.property "wanted" "bool" (dataValue.bool false)
-    ui.property "quickFails" "int" (dataValue.num 0.0)
-    ui.property "startedAt" "double" (dataValue.num 0.0)
-    ui.property "restart" "var" (dataValue.undefined)
+  Process
+    @id w
+    @property primary: bool = (bool false)
+    @property textOnly: bool = (bool false)
+    @property env: var = (undefined)
+    @property wanted: bool = (bool false)
+    @property quickFails: int = (num 0.0)
+    @property startedAt: double = (num 0.0)
+    @property restart: var = (undefined)
     ui.signal "stored" []
     ui.signal "failing" ["why"]
     ui.method "apply" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "on" (dataValue.arg arguments 0)
-      _ = (dataValue.assign context scopeObject locals "wanted" (dataValue.lookup context scopeObject locals "on"))
-      _ = (dataValue.assign context scopeObject locals "quickFails" (dataValue.num 0.0))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "restart") "interval" (dataValue.num 300.0))
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "running")
-        _ = (dataValue.assign context scopeObject locals "running" (dataValue.bool false))
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "on")
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "restart") "restart" [])
-      dataValue.undefined
-    ui.flag "primary" false
-    ui.flag "textOnly" false
-    ui.live "env" fn (s:ui.Scope) -> ui.Value
-      _q_t0 = dataValue.new_obj
-      (dataValue.object _q_t0)
-    ui.flag "wanted" false
-    ui.num "quickFails" 0.0
-    ui.num "startedAt" 0.0
+      locals = rootScope
+      obj_put locals "on" (arg arguments 0)
+      assign context scopeObject locals "wanted" (lookup context scopeObject locals "on")
+      assign context scopeObject locals "quickFails" (num 0.0)
+      set (lookup context scopeObject locals "restart") "interval" (num 300.0)
+      if truthy (lookup context scopeObject locals "running")
+        assign context scopeObject locals "running" (bool false)
+      if truthy (lookup context scopeObject locals "on")
+        call_method (lookup context scopeObject locals "restart") "restart" []
+      undefined
+    primary: false
+    textOnly: false
+    env:
+      value0 = new_obj
+      (object value0)
+    wanted: false
+    quickFails: 0.0
+    startedAt: 0.0
     ui.reference "restart" 1
-    ui.live "command" fn (s:ui.Scope) -> ui.Value
-      mut _q_t2 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "primary")
-        _q_t2 = (dataValue.arr [(dataValue.str "--primary")])
-      else
-        _q_t2 = (dataValue.arr [])
-      mut _q_t3 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "textOnly")
-        _q_t3 = (dataValue.arr [(dataValue.str "--text-only")])
-      else
-        _q_t3 = (dataValue.arr [])
-      (dataValue.call_method (dataValue.call_method (dataValue.arr [(dataValue.str "hearth-clipboard"), (dataValue.str "watch")]) "concat" [_q_t2]) "concat" [_q_t3])
-    ui.live "environment" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "env")
+    command:
+      value2 = if truthy (ui.lookup s "primary") then (arr [(str "--primary")]) else (arr [])
+      value3 = if truthy (ui.lookup s "textOnly") then (arr [(str "--text-only")]) else (arr [])
+      (call_method (call_method (arr [(str "hearth-clipboard"), (str "watch")]) "concat" [value2]) "concat" [value3])
+    environment: ui.lookup s "env"
     ui.reference "stdout" 2
     ui.reference "stderr" 3
     ui.on "runningChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "running")
-        _ = (dataValue.assign context scopeObject locals "startedAt" (dataValue.call_method (dataValue.lookup context scopeObject locals "Date") "now" []))
-      dataValue.undefined
+      locals = rootScope
+      if truthy (lookup context scopeObject locals "running")
+        assign context scopeObject locals "startedAt" (call_method (lookup context scopeObject locals "Date") "now" [])
+      undefined
     ui.on "exited" w_exited
     ui.on "destruction" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "wanted" (dataValue.bool false))
-      _ = (dataValue.assign context scopeObject locals "running" (dataValue.bool false))
-      dataValue.undefined
-    ui.Widget "Timer"
-      ui.num "interval" 300.0
+      locals = rootScope
+      assign context scopeObject locals "wanted" (bool false)
+      assign context scopeObject locals "running" (bool false)
+      undefined
+    Timer
+      interval: 300.0
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t1 = (dataValue.get (dataValue.lookup context scopeObject locals "w") "wanted")
-        if dataValue.truthy _q_t1
-          _q_t1 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "w") "running"))
-        if dataValue.truthy _q_t1
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "w") "running" (dataValue.bool true))
-        dataValue.undefined
-    ui.Widget "SplitParser"
+        locals = rootScope
+        mut value1 = (get (lookup context scopeObject locals "w") "wanted")
+        if truthy value1
+          value1 = (lnot (get (lookup context scopeObject locals "w") "running"))
+        if truthy value1
+          set (lookup context scopeObject locals "w") "running" (bool true)
+        undefined
+    SplitParser
       ui.on "read" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "line" (dataValue.arg arguments 0)
-        if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "line") (dataValue.str "stored"))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "w") "stored" [])
-        dataValue.undefined
-    ui.Widget "StdioCollector"
-      ui.id "err"
+        locals = rootScope
+        obj_put locals "line" (arg arguments 0)
+        if truthy (seq (lookup context scopeObject locals "line") (str "stored"))
+          call_method (lookup context scopeObject locals "w") "stored" []
+        undefined
+    StdioCollector
+      @id err
 
-pub def parse context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "text" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "out" (dataValue.arr [])
-  for _q_t7 in dataValue.for_of_values (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "split" [(dataValue.str "\n")])
-    dataValue.obj_put locals "line" _q_t7
-    if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "line"))
+pub def parse context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "text" (arg arguments 0)
+  obj_put locals "out" (arr [])
+  for value7 in for_of_values (call_method (lookup context scopeObject locals "text") "split" [(str "\n")])
+    obj_put locals "line" value7
+    if truthy (lnot (lookup context scopeObject locals "line"))
       continue
-    dataValue.obj_put locals "f" (dataValue.call_method (dataValue.lookup context scopeObject locals "line") "split" [(dataValue.str "\t")])
-    if dataValue.truthy (dataValue.lt (dataValue.get (dataValue.lookup context scopeObject locals "f") "length") (dataValue.num 3.0))
+    obj_put locals "f" (call_method (lookup context scopeObject locals "line") "split" [(str "\t")])
+    if truthy (lt (get (lookup context scopeObject locals "f") "length") (num 3.0))
       continue
-    dataValue.obj_put locals "kind" (dataValue.get_idx (dataValue.lookup context scopeObject locals "f") (dataValue.num 0.0))
-    dataValue.obj_put locals "id" (dataValue.get_idx (dataValue.lookup context scopeObject locals "f") (dataValue.num 1.0))
-    dataValue.obj_put locals "prev" (dataValue.get_idx (dataValue.lookup context scopeObject locals "f") (dataValue.num 2.0))
-    mut _q_t8 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "f") (dataValue.num 3.0))
-    if not (dataValue.truthy _q_t8)
-      _q_t8 = (dataValue.str "")
-    dataValue.obj_put locals "thumb" _q_t8
-    dataValue.obj_put locals "m" (dataValue.call_method (dataValue.lookup context scopeObject locals "prev") "match" [(dataValue.new_regexp "^\\[\\[ binary data (.+) ([a-z]+) (\\d+)x(\\d+) \\]\\]\$" "")])
-    _q_t9 = dataValue.new_obj
-    dataValue.obj_put _q_t9 "key" (dataValue.add (dataValue.lookup context scopeObject locals "kind") (dataValue.lookup context scopeObject locals "id"))
-    dataValue.obj_put _q_t9 "kind" (dataValue.lookup context scopeObject locals "kind")
-    dataValue.obj_put _q_t9 "id" (dataValue.lookup context scopeObject locals "id")
-    dataValue.obj_put _q_t9 "pinned" (dataValue.seq (dataValue.lookup context scopeObject locals "kind") (dataValue.str "p"))
-    dataValue.obj_put _q_t9 "text" (dataValue.lookup context scopeObject locals "prev")
-    dataValue.obj_put _q_t9 "image" (dataValue.lnot (dataValue.lnot (dataValue.lookup context scopeObject locals "m")))
-    dataValue.obj_put _q_t9 "thumb" (dataValue.lookup context scopeObject locals "thumb")
-    mut _q_t10 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "m")
-      _q_t10 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 2.0))
+    obj_put locals "kind" (get_idx (lookup context scopeObject locals "f") (num 0.0))
+    obj_put locals "id" (get_idx (lookup context scopeObject locals "f") (num 1.0))
+    obj_put locals "prev" (get_idx (lookup context scopeObject locals "f") (num 2.0))
+    value8 = orDefault (get_idx (lookup context scopeObject locals "f") (num 3.0)) (str "")
+    obj_put locals "thumb" value8
+    obj_put locals "m" (call_method (lookup context scopeObject locals "prev") "match" [(new_regexp "^\\[\\[ binary data (.+) ([a-z]+) (\\d+)x(\\d+) \\]\\]\$" "")])
+    value9 = new_obj
+    obj_put value9 "key" (add (lookup context scopeObject locals "kind") (lookup context scopeObject locals "id"))
+    obj_put value9 "kind" (lookup context scopeObject locals "kind")
+    obj_put value9 "id" (lookup context scopeObject locals "id")
+    obj_put value9 "pinned" (seq (lookup context scopeObject locals "kind") (str "p"))
+    obj_put value9 "text" (lookup context scopeObject locals "prev")
+    obj_put value9 "image" (lnot (lnot (lookup context scopeObject locals "m")))
+    obj_put value9 "thumb" (lookup context scopeObject locals "thumb")
+    value10 = if truthy (lookup context scopeObject locals "m") then (get_idx (lookup context scopeObject locals "m") (num 2.0)) else (str "")
+    obj_put value9 "fmt" value10
+    value11 = if truthy (lookup context scopeObject locals "m") then (get_idx (lookup context scopeObject locals "m") (num 1.0)) else (str "")
+    obj_put value9 "size" value11
+    value12 = if truthy (lookup context scopeObject locals "m") then (invoke context scopeObject locals "Number" [(get_idx (lookup context scopeObject locals "m") (num 3.0))]) else (num 0.0)
+    obj_put value9 "w" value12
+    value13 = if truthy (lookup context scopeObject locals "m") then (invoke context scopeObject locals "Number" [(get_idx (lookup context scopeObject locals "m") (num 4.0))]) else (num 0.0)
+    obj_put value9 "h" value13
+    value14 = if truthy (lookup context scopeObject locals "m") then (add (add (get_idx (lookup context scopeObject locals "m") (num 3.0)) (str "×")) (get_idx (lookup context scopeObject locals "m") (num 4.0))) else (str "")
+    obj_put value9 "dims" value14
+    obj_put value9 "url" (str "")
+    obj_put value9 "path" (str "")
+    obj_put locals "it" (object value9)
+    if truthy (lookup context scopeObject locals "m")
+      set (lookup context scopeObject locals "it") "text" (add (add (add (add (add (add (str "Image ") (get (lookup context scopeObject locals "it") "dims")) (str " (")) (call_method (get (lookup context scopeObject locals "it") "fmt") "toUpperCase" [])) (str ", ")) (get (lookup context scopeObject locals "it") "size")) (str ")"))
     else
-      _q_t10 = (dataValue.str "")
-    dataValue.obj_put _q_t9 "fmt" _q_t10
-    mut _q_t11 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "m")
-      _q_t11 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 1.0))
-    else
-      _q_t11 = (dataValue.str "")
-    dataValue.obj_put _q_t9 "size" _q_t11
-    mut _q_t12 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "m")
-      _q_t12 = (dataValue.invoke context scopeObject locals "Number" [(dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 3.0))])
-    else
-      _q_t12 = (dataValue.num 0.0)
-    dataValue.obj_put _q_t9 "w" _q_t12
-    mut _q_t13 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "m")
-      _q_t13 = (dataValue.invoke context scopeObject locals "Number" [(dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 4.0))])
-    else
-      _q_t13 = (dataValue.num 0.0)
-    dataValue.obj_put _q_t9 "h" _q_t13
-    mut _q_t14 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "m")
-      _q_t14 = (dataValue.add (dataValue.add (dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 3.0)) (dataValue.str "×")) (dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 4.0)))
-    else
-      _q_t14 = (dataValue.str "")
-    dataValue.obj_put _q_t9 "dims" _q_t14
-    dataValue.obj_put _q_t9 "url" (dataValue.str "")
-    dataValue.obj_put _q_t9 "path" (dataValue.str "")
-    dataValue.obj_put locals "it" (dataValue.object _q_t9)
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "m")
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "it") "text" (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Image ") (dataValue.get (dataValue.lookup context scopeObject locals "it") "dims")) (dataValue.str " (")) (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "it") "fmt") "toUpperCase" [])) (dataValue.str ", ")) (dataValue.get (dataValue.lookup context scopeObject locals "it") "size")) (dataValue.str ")")))
-    else
-      mut _q_t15 = (dataValue.call_method (dataValue.new_regexp "^(https?|ftp):\\/\\/\\S+\$" "i") "test" [(dataValue.lookup context scopeObject locals "prev")])
-      if not (dataValue.truthy _q_t15)
-        _q_t15 = (dataValue.call_method (dataValue.new_regexp "^www\\.\\S+\\.\\S+\$" "i") "test" [(dataValue.lookup context scopeObject locals "prev")])
-      if dataValue.truthy _q_t15
-        mut _q_t16 = dataValue.undefined
-        if dataValue.truthy (dataValue.call_method (dataValue.new_regexp "^www\\." "i") "test" [(dataValue.lookup context scopeObject locals "prev")])
-          _q_t16 = (dataValue.add (dataValue.str "https://") (dataValue.lookup context scopeObject locals "prev"))
-        else
-          _q_t16 = (dataValue.lookup context scopeObject locals "prev")
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "it") "url" _q_t16)
+      mut value15 = (call_method (new_regexp "^(https?|ftp):\\/\\/\\S+\$" "i") "test" [(lookup context scopeObject locals "prev")])
+      if not (truthy value15)
+        value15 = (call_method (new_regexp "^www\\.\\S+\\.\\S+\$" "i") "test" [(lookup context scopeObject locals "prev")])
+      if truthy value15
+        value16 = if truthy (call_method (new_regexp "^www\\." "i") "test" [(lookup context scopeObject locals "prev")]) then (add (str "https://") (lookup context scopeObject locals "prev")) else (lookup context scopeObject locals "prev")
+        set (lookup context scopeObject locals "it") "url" value16
       else
-        mut _q_t17 = (dataValue.call_method (dataValue.new_regexp "^(file:\\/\\/|~\\/|\\/)\\S+\$" "") "test" [(dataValue.lookup context scopeObject locals "prev")])
-        if dataValue.truthy _q_t17
-          _q_t17 = (dataValue.lnot (dataValue.call_method (dataValue.new_regexp "…\$" "") "test" [(dataValue.lookup context scopeObject locals "prev")]))
-        if dataValue.truthy _q_t17
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "it") "path" (dataValue.call_method (dataValue.lookup context scopeObject locals "prev") "replace" [(dataValue.new_regexp "^~\\/" ""), (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "root") "home") (dataValue.str "/"))]))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "out") "push" [(dataValue.lookup context scopeObject locals "it")])
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "items" (dataValue.lookup context scopeObject locals "out"))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "loaded" (dataValue.bool true))
-  dataValue.undefined
+        mut value17 = (call_method (new_regexp "^(file:\\/\\/|~\\/|\\/)\\S+\$" "") "test" [(lookup context scopeObject locals "prev")])
+        if truthy value17
+          value17 = (lnot (call_method (new_regexp "…\$" "") "test" [(lookup context scopeObject locals "prev")]))
+        if truthy value17
+          set (lookup context scopeObject locals "it") "path" (call_method (lookup context scopeObject locals "prev") "replace" [(new_regexp "^~\\/" ""), (add (get (lookup context scopeObject locals "root") "home") (str "/"))])
+    call_method (lookup context scopeObject locals "out") "push" [(lookup context scopeObject locals "it")]
+  set (lookup context scopeObject locals "root") "items" (lookup context scopeObject locals "out")
+  set (lookup context scopeObject locals "root") "loaded" (bool true)
+  undefined
 
-pub def refresh context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "lister") "running")
-    _ = (dataValue.assign context scopeObject locals "refreshAgain" (dataValue.bool true))
-    return dataValue.undefined
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "lister") "running" (dataValue.bool true))
-  dataValue.undefined
+pub def refresh context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (get (lookup context scopeObject locals "lister") "running")
+    assign context scopeObject locals "refreshAgain" (bool true)
+    return undefined
+  set (lookup context scopeObject locals "lister") "running" (bool true)
+  undefined
 
-pub def next context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "queue") "length"))
-    _ = (dataValue.invoke context scopeObject locals "refresh" [])
-    return dataValue.undefined
-  dataValue.obj_put locals "job" (dataValue.get_idx (dataValue.lookup context scopeObject locals "queue") (dataValue.num 0.0))
-  _ = (dataValue.assign context scopeObject locals "queue" (dataValue.call_method (dataValue.lookup context scopeObject locals "queue") "slice" [(dataValue.num 1.0)]))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "actor") "job" (dataValue.lookup context scopeObject locals "job"))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "actor") "command" (dataValue.call_method (dataValue.arr [(dataValue.str "hearth-clipboard")]) "concat" [(dataValue.get (dataValue.lookup context scopeObject locals "job") "args")]))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "actor") "running" (dataValue.bool true))
-  dataValue.undefined
+pub def next context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (lnot (get (lookup context scopeObject locals "queue") "length"))
+    invoke context scopeObject locals "refresh" []
+    return undefined
+  obj_put locals "job" (get_idx (lookup context scopeObject locals "queue") (num 0.0))
+  assign context scopeObject locals "queue" (call_method (lookup context scopeObject locals "queue") "slice" [(num 1.0)])
+  set (lookup context scopeObject locals "actor") "job" (lookup context scopeObject locals "job")
+  set (lookup context scopeObject locals "actor") "command" (call_method (arr [(str "hearth-clipboard")]) "concat" [(get (lookup context scopeObject locals "job") "args")])
+  set (lookup context scopeObject locals "actor") "running" (bool true)
+  undefined
 
-pub def list context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-    callbackScope1 = dataValue.childScope locals
-    dataValue.obj_put callbackScope1 "i" (dataValue.arg inputs1.args 0)
-    (dataValue.arr [(dataValue.get (dataValue.lookup context scopeObject callbackScope1 "i") "key"), (dataValue.get (dataValue.lookup context scopeObject callbackScope1 "i") "text")])
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "root") "items") "map" [(dataValue.fun "" onResult1)])])
-  dataValue.undefined
+pub def list context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  onResult1 = fn (inputs1:Call) -> Value
+    callbackScope1 = childScope locals
+    obj_put callbackScope1 "i" (arg inputs1.args 0)
+    (arr [(get (lookup context scopeObject callbackScope1 "i") "key"), (get (lookup context scopeObject callbackScope1 "i") "text")])
+  return (call_method (lookup context scopeObject locals "JSON") "stringify" [(call_method (get (lookup context scopeObject locals "root") "items") "map" [(fun "" onResult1)])])
+  undefined
 
 pub def build_Clipboard buildRequest:ui_core.BuildReq -> i64
   ui.mount "Clipboard" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Singleton"
-    ui.id "root"
-    ui.component "Watcher" "Clipboard__Watcher" buildClipboard__Watcher_Watcher
-    ui.readonly "cfg" "var" (dataValue.undefined)
-    ui.readonly "enabled" "bool" (dataValue.bool false)
-    ui.readonly "historySize" "int" (dataValue.num 0.0)
-    ui.readonly "home" "string" (dataValue.str "")
-    ui.readonly "cacheDir" "string" (dataValue.str "")
-    ui.readonly "stateDir" "string" (dataValue.str "")
-    ui.readonly "runtimeDir" "string" (dataValue.str "")
-    ui.readonly "historyDb" "string" (dataValue.str "")
-    ui.readonly "pinsDb" "string" (dataValue.str "")
-    ui.readonly "thumbDir" "string" (dataValue.str "")
-    ui.readonly "helperEnv" "var" (dataValue.undefined)
-    ui.property "items" "var" (dataValue.undefined)
-    ui.property "loaded" "bool" (dataValue.bool false)
-    ui.property "error" "string" (dataValue.str "")
-    ui.readonly "watchKey" "string" (dataValue.str "")
-    ui.property "refreshAgain" "bool" (dataValue.bool false)
-    ui.property "queue" "var" (dataValue.undefined)
+  Singleton
+    @id root
+    ui.component "Watcher" "Clipboard.Watcher" buildClipboardWatcher_Watcher
+    @readonly cfg: var = (undefined)
+    @readonly enabled: bool = (bool false)
+    @readonly historySize: int = (num 0.0)
+    @readonly home: string = (str "")
+    @readonly cacheDir: string = (str "")
+    @readonly stateDir: string = (str "")
+    @readonly runtimeDir: string = (str "")
+    @readonly historyDb: string = (str "")
+    @readonly pinsDb: string = (str "")
+    @readonly thumbDir: string = (str "")
+    @readonly helperEnv: var = (undefined)
+    @property items: var = (undefined)
+    @property loaded: bool = (bool false)
+    @property error: string = (str "")
+    @readonly watchKey: string = (str "")
+    @property refreshAgain: bool = (bool false)
+    @property queue: var = (undefined)
     ui.signal "toggleRequested" []
     ui.signal "openRequested" []
     ui.signal "closeRequested" []
     ui.method "parse" parse
     ui.method "refresh" refresh
     ui.method "run" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "args" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "then" (dataValue.arg arguments 1)
-      _q_t18 = dataValue.new_obj
-      dataValue.obj_put _q_t18 "args" (dataValue.lookup context scopeObject locals "args")
-      mut _q_t19 = (dataValue.lookup context scopeObject locals "then")
-      if not (dataValue.truthy _q_t19)
-        _q_t19 = dataValue.nullValue
-      dataValue.obj_put _q_t18 "then" _q_t19
-      _ = (dataValue.assign context scopeObject locals "queue" (dataValue.call_method (dataValue.lookup context scopeObject locals "queue") "concat" [(dataValue.arr [(dataValue.object _q_t18)])]))
-      if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "actor") "running"))
-        _ = (dataValue.invoke context scopeObject locals "next" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "args" (arg arguments 0)
+      obj_put locals "then" (arg arguments 1)
+      value18 = new_obj
+      obj_put value18 "args" (lookup context scopeObject locals "args")
+      value19 = orDefault (lookup context scopeObject locals "then") nullValue
+      obj_put value18 "then" value19
+      assign context scopeObject locals "queue" (call_method (lookup context scopeObject locals "queue") "concat" [(arr [(object value18)])])
+      if truthy (lnot (get (lookup context scopeObject locals "actor") "running"))
+        invoke context scopeObject locals "next" []
+      undefined
     ui.method "next" next
     ui.method "copy" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "it" (dataValue.arg arguments 0)
-      _ = (dataValue.invoke context scopeObject locals "run" [(dataValue.arr [(dataValue.str "copy"), (dataValue.get (dataValue.lookup context scopeObject locals "it") "kind"), (dataValue.get (dataValue.lookup context scopeObject locals "it") "id")])])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "it" (arg arguments 0)
+      invoke context scopeObject locals "run" [(arr [(str "copy"), (get (lookup context scopeObject locals "it") "kind"), (get (lookup context scopeObject locals "it") "id")])]
+      undefined
     ui.method "remove" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "it" (dataValue.arg arguments 0)
-      _ = (dataValue.assign context scopeObject locals "items" (dataValue.call_method (dataValue.lookup context scopeObject locals "items") "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.sne (dataValue.get (dataValue.arg invocation.args 0) "key") (dataValue.get (dataValue.lookup context scopeObject locals "it") "key"))))]))
-      _ = (dataValue.invoke context scopeObject locals "run" [(dataValue.arr [(dataValue.str "delete"), (dataValue.get (dataValue.lookup context scopeObject locals "it") "kind"), (dataValue.get (dataValue.lookup context scopeObject locals "it") "id")])])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "it" (arg arguments 0)
+      assign context scopeObject locals "items" (call_method (lookup context scopeObject locals "items") "filter" [(fun "" (fn (invocation:Call) -> Value = (sne (get (arg invocation.args 0) "key") (get (lookup context scopeObject locals "it") "key"))))])
+      invoke context scopeObject locals "run" [(arr [(str "delete"), (get (lookup context scopeObject locals "it") "kind"), (get (lookup context scopeObject locals "it") "id")])]
+      undefined
     ui.method "pin" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "it" (dataValue.arg arguments 0)
-      mut _q_t20 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "it") "pinned")
-        _q_t20 = (dataValue.str "unpin")
-      else
-        _q_t20 = (dataValue.str "pin")
-      _ = (dataValue.invoke context scopeObject locals "run" [(dataValue.arr [_q_t20, (dataValue.get (dataValue.lookup context scopeObject locals "it") "id")])])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "it" (arg arguments 0)
+      value20 = if truthy (get (lookup context scopeObject locals "it") "pinned") then (str "unpin") else (str "pin")
+      invoke context scopeObject locals "run" [(arr [value20, (get (lookup context scopeObject locals "it") "id")])]
+      undefined
     ui.method "clear" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "items" (dataValue.call_method (dataValue.lookup context scopeObject locals "items") "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.get (dataValue.arg invocation.args 0) "pinned")))]))
-      _ = (dataValue.invoke context scopeObject locals "run" [(dataValue.arr [(dataValue.str "wipe")])])
-      dataValue.undefined
+      locals = rootScope
+      assign context scopeObject locals "items" (call_method (lookup context scopeObject locals "items") "filter" [(fun "" (fn (invocation:Call) -> Value = (get (arg invocation.args 0) "pinned")))])
+      invoke context scopeObject locals "run" [(arr [(str "wipe")])]
+      undefined
     ui.method "fullText" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "it" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "cb" (dataValue.arg arguments 1)
-      _ = (dataValue.invoke context scopeObject locals "run" [(dataValue.arr [(dataValue.str "decode"), (dataValue.get (dataValue.lookup context scopeObject locals "it") "kind"), (dataValue.get (dataValue.lookup context scopeObject locals "it") "id")]), (dataValue.lookup context scopeObject locals "cb")])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "it" (arg arguments 0)
+      obj_put locals "cb" (arg arguments 1)
+      invoke context scopeObject locals "run" [(arr [(str "decode"), (get (lookup context scopeObject locals "it") "kind"), (get (lookup context scopeObject locals "it") "id")]), (lookup context scopeObject locals "cb")]
+      undefined
     ui.method "copyText" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "text" (dataValue.arg arguments 0)
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Quickshell") "execDetached" [(dataValue.arr [(dataValue.str "hearth-clipboard"), (dataValue.str "copy-text"), (dataValue.lookup context scopeObject locals "text")])])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "text" (arg arguments 0)
+      call_method (lookup context scopeObject locals "Quickshell") "execDetached" [(arr [(str "hearth-clipboard"), (str "copy-text"), (lookup context scopeObject locals "text")])]
+      undefined
     ui.method "open" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "it" (dataValue.arg arguments 0)
-      mut _q_t21 = (dataValue.get (dataValue.lookup context scopeObject locals "it") "url")
-      if not (dataValue.truthy _q_t21)
-        _q_t21 = (dataValue.get (dataValue.lookup context scopeObject locals "it") "path")
-      if dataValue.truthy _q_t21
-        mut _q_t22 = (dataValue.get (dataValue.lookup context scopeObject locals "it") "url")
-        if not (dataValue.truthy _q_t22)
-          _q_t22 = (dataValue.get (dataValue.lookup context scopeObject locals "it") "path")
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Launch") "open" [_q_t22])
-      dataValue.undefined
-    ui.live "cfg" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Settings") "clipboard")
-    ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-      (dataValue.sne (dataValue.get (ui.lookup s "cfg") "enabled") (dataValue.bool false))
+      locals = rootScope
+      obj_put locals "it" (arg arguments 0)
+      mut value21 = (get (lookup context scopeObject locals "it") "url")
+      if not (truthy value21)
+        value21 = (get (lookup context scopeObject locals "it") "path")
+      if truthy value21
+        mut value22 = (get (lookup context scopeObject locals "it") "url")
+        if not (truthy value22)
+          value22 = (get (lookup context scopeObject locals "it") "path")
+        call_method (lookup context scopeObject locals "Launch") "open" [value22]
+      undefined
+    cfg: get (ui.lookup s "Settings") "clipboard"
+    enabled:
+      (sne (get (ui.lookup s "cfg") "enabled") (bool false))
     ui.bind "historySize" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t23 = (dataValue.invoke context scopeObject locals "Number" [(dataValue.get (dataValue.lookup context scopeObject locals "cfg") "historySize")])
-      if not (dataValue.truthy _q_t23)
-        _q_t23 = (dataValue.num 100.0)
-      (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 5.0), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.num 5000.0), _q_t23])])
-    ui.live "home" (fn (s:ui.Scope) -> ui.Value = dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "HOME")])
-    ui.live "cacheDir" fn (s:ui.Scope) -> ui.Value
-      mut _q_t24 = (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "XDG_CACHE_HOME")])
-      if not (dataValue.truthy _q_t24)
-        _q_t24 = (dataValue.add (ui.lookup s "home") (dataValue.str "/.cache"))
-      (dataValue.add _q_t24 (dataValue.str "/hearth"))
-    ui.live "stateDir" fn (s:ui.Scope) -> ui.Value
-      mut _q_t25 = (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "XDG_STATE_HOME")])
-      if not (dataValue.truthy _q_t25)
-        _q_t25 = (dataValue.add (ui.lookup s "home") (dataValue.str "/.local/state"))
-      (dataValue.add _q_t25 (dataValue.str "/hearth"))
-    ui.live "runtimeDir" fn (s:ui.Scope) -> ui.Value
-      mut _q_t26 = (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "XDG_RUNTIME_DIR")])
-      if not (dataValue.truthy _q_t26)
-        _q_t26 = (dataValue.str "/tmp")
-      _q_t26
-    ui.live "historyDb" fn (s:ui.Scope) -> ui.Value
-      mut _q_t27 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "cfg") "clearOnLogout")
-        _q_t27 = (dataValue.add (ui.lookup s "runtimeDir") (dataValue.str "/hearth/clipboard.db"))
-      else
-        _q_t27 = (dataValue.add (ui.lookup s "cacheDir") (dataValue.str "/clipboard.db"))
-      _q_t27
-    ui.live "pinsDb" (fn (s:ui.Scope) -> ui.Value = dataValue.add (ui.lookup s "stateDir") (dataValue.str "/clipboard-pins.db"))
-    ui.live "thumbDir" (fn (s:ui.Scope) -> ui.Value = dataValue.add (ui.lookup s "cacheDir") (dataValue.str "/clipboard-thumbs"))
+      locals = rootScope
+      value23 = orDefault (invoke context scopeObject locals "Number" [(get (lookup context scopeObject locals "cfg") "historySize")]) (num 100.0)
+      (call_method (lookup context scopeObject locals "Math") "max" [(num 5.0), (call_method (lookup context scopeObject locals "Math") "min" [(num 5000.0), value23])])
+    home: call_method (ui.lookup s "Quickshell") "env" [(str "HOME")]
+    cacheDir:
+      mut value24 = (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_CACHE_HOME")])
+      if not (truthy value24)
+        value24 = (add (ui.lookup s "home") (str "/.cache"))
+      (add value24 (str "/hearth"))
+    stateDir:
+      mut value25 = (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_STATE_HOME")])
+      if not (truthy value25)
+        value25 = (add (ui.lookup s "home") (str "/.local/state"))
+      (add value25 (str "/hearth"))
+    runtimeDir:
+      value26 = orDefault (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_RUNTIME_DIR")]) (str "/tmp")
+      value26
+    historyDb:
+      value27 = if truthy (get (ui.lookup s "cfg") "clearOnLogout") then (add (ui.lookup s "runtimeDir") (str "/hearth/clipboard.db")) else (add (ui.lookup s "cacheDir") (str "/clipboard.db"))
+      value27
+    pinsDb: add (ui.lookup s "stateDir") (str "/clipboard-pins.db")
+    thumbDir: add (ui.lookup s "cacheDir") (str "/clipboard-thumbs")
     ui.bind "helperEnv" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      _q_t28 = dataValue.new_obj
-      dataValue.obj_put _q_t28 "HEARTH_CLIP_DB" (dataValue.get (dataValue.lookup context scopeObject locals "root") "historyDb")
-      dataValue.obj_put _q_t28 "HEARTH_CLIP_PINS" (dataValue.get (dataValue.lookup context scopeObject locals "root") "pinsDb")
-      dataValue.obj_put _q_t28 "HEARTH_CLIP_THUMBS" (dataValue.get (dataValue.lookup context scopeObject locals "root") "thumbDir")
-      dataValue.obj_put _q_t28 "HEARTH_CLIP_MAX" (dataValue.invoke context scopeObject locals "String" [(dataValue.get (dataValue.lookup context scopeObject locals "root") "historySize")])
-      mut _q_t29 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "cfg") "ignoreSecrets") (dataValue.bool false))
-        _q_t29 = (dataValue.str "0")
-      else
-        _q_t29 = (dataValue.str "1")
-      dataValue.obj_put _q_t28 "HEARTH_CLIP_SECRETS" _q_t29
-      mut _q_t30 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "cfg") "ignoreApps")
-      if not (dataValue.truthy _q_t30)
-        _q_t30 = (dataValue.arr [])
-      dataValue.obj_put _q_t28 "HEARTH_CLIP_IGNORE" (dataValue.call_method (dataValue.call_method (dataValue.arr []) "concat" [_q_t30]) "join" [(dataValue.str "\n")])
-      (dataValue.object _q_t28)
-    ui.live "items" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.flag "loaded" false
-    ui.text "error" ""
-    ui.live "watchKey" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "JSON") "stringify" [(dataValue.arr [(ui.lookup s "enabled"), (dataValue.get (ui.lookup s "cfg") "images"), (dataValue.get (ui.lookup s "cfg") "primary"), (ui.lookup s "helperEnv")])])
-    ui.flag "refreshAgain" false
-    ui.live "queue" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.action "watchKeyChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "applySoon") "restart" []))
-    ui.action "completed" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "applySoon") "start" []))
-    ui.Widget "Clipboard__Watcher"
-      ui.id "clipWatch"
-      ui.live "textOnly" fn (s:ui.Scope) -> ui.Value
-        (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "root") "cfg") "images") (dataValue.bool false))
-      ui.live "env" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "helperEnv")
-      ui.action "stored" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "refreshSoon") "restart" []))
+      locals = rootScope
+      value28 = new_obj
+      obj_put value28 "HEARTH_CLIP_DB" (get (lookup context scopeObject locals "root") "historyDb")
+      obj_put value28 "HEARTH_CLIP_PINS" (get (lookup context scopeObject locals "root") "pinsDb")
+      obj_put value28 "HEARTH_CLIP_THUMBS" (get (lookup context scopeObject locals "root") "thumbDir")
+      obj_put value28 "HEARTH_CLIP_MAX" (invoke context scopeObject locals "String" [(get (lookup context scopeObject locals "root") "historySize")])
+      value29 = if truthy (seq (get (get (lookup context scopeObject locals "root") "cfg") "ignoreSecrets") (bool false)) then (str "0") else (str "1")
+      obj_put value28 "HEARTH_CLIP_SECRETS" value29
+      mut value30 = (get (get (lookup context scopeObject locals "root") "cfg") "ignoreApps")
+      if not (truthy value30)
+        value30 = (arr [])
+      obj_put value28 "HEARTH_CLIP_IGNORE" (call_method (call_method (arr []) "concat" [value30]) "join" [(str "\n")])
+      (object value28)
+    items: arr []
+    loaded: false
+    error: ""
+    watchKey:
+      (call_method (ui.lookup s "JSON") "stringify" [(arr [(ui.lookup s "enabled"), (get (ui.lookup s "cfg") "images"), (get (ui.lookup s "cfg") "primary"), (ui.lookup s "helperEnv")])])
+    refreshAgain: false
+    queue: arr []
+    ui.action "watchKeyChanged" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "applySoon") "restart" []))
+    ui.action "completed" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "applySoon") "start" []))
+    Clipboard.Watcher
+      @id clipWatch
+      textOnly:
+        (seq (get (get (ui.lookup s "root") "cfg") "images") (bool false))
+      env: get (ui.lookup s "root") "helperEnv"
+      ui.action "stored" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "refreshSoon") "restart" []))
       ui.on "failing" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "why" (dataValue.arg arguments 0)
-        (dataValue.set (dataValue.lookup context scopeObject locals "root") "error" (dataValue.lookup context scopeObject locals "why"))
-    ui.Widget "Clipboard__Watcher"
-      ui.id "primaryWatch"
-      ui.flag "primary" true
-      ui.flag "textOnly" true
-      ui.live "env" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "helperEnv")
-      ui.action "stored" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "refreshSoon") "restart" []))
-    ui.Widget "Timer"
-      ui.id "applySoon"
-      ui.num "interval" 200.0
+        locals = rootScope
+        obj_put locals "why" (arg arguments 0)
+        (set (lookup context scopeObject locals "root") "error" (lookup context scopeObject locals "why"))
+    Clipboard.Watcher
+      @id primaryWatch
+      primary: true
+      textOnly: true
+      env: get (ui.lookup s "root") "helperEnv"
+      ui.action "stored" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "refreshSoon") "restart" []))
+    Timer
+      @id applySoon
+      interval: 200.0
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "error" (dataValue.str ""))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "clipWatch") "apply" [(dataValue.get (dataValue.lookup context scopeObject locals "root") "enabled")])
-        mut _q_t31 = (dataValue.get (dataValue.lookup context scopeObject locals "root") "enabled")
-        if dataValue.truthy _q_t31
-          _q_t31 = (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "cfg") "primary")))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "primaryWatch") "apply" [_q_t31])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "refresh" [])
-        dataValue.undefined
-    ui.Widget "Timer"
-      ui.id "refreshSoon"
-      ui.num "interval" 150.0
-      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "root") "refresh" []))
-    ui.Widget "Process"
-      ui.id "lister"
-      ui.live "command" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [(dataValue.str "hearth-clipboard"), (dataValue.str "list")])
-      ui.live "environment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "helperEnv")
+        locals = rootScope
+        set (lookup context scopeObject locals "root") "error" (str "")
+        call_method (lookup context scopeObject locals "clipWatch") "apply" [(get (lookup context scopeObject locals "root") "enabled")]
+        mut value31 = (get (lookup context scopeObject locals "root") "enabled")
+        if truthy value31
+          value31 = (lnot (lnot (get (get (lookup context scopeObject locals "root") "cfg") "primary")))
+        call_method (lookup context scopeObject locals "primaryWatch") "apply" [value31]
+        call_method (lookup context scopeObject locals "root") "refresh" []
+        undefined
+    Timer
+      @id refreshSoon
+      interval: 150.0
+      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "refresh" []))
+    Process
+      @id lister
+      command: arr [(str "hearth-clipboard"), (str "list")]
+      environment: get (ui.lookup s "root") "helperEnv"
       ui.reference "stdout" 6
       ui.on "exited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "root") "refreshAgain")
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "refreshAgain" (dataValue.bool false))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "refresh" [])
-        dataValue.undefined
-      ui.Widget "StdioCollector"
-        ui.action "streamFinished" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "root") "parse" [(ui.lookup s "text")]))
-    ui.Widget "Process"
-      ui.id "actor"
-      ui.property "job" "var" (dataValue.undefined)
-      ui.value "job" (dataValue.nullValue)
-      ui.live "environment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "helperEnv")
+        locals = rootScope
+        if truthy (get (lookup context scopeObject locals "root") "refreshAgain")
+          set (lookup context scopeObject locals "root") "refreshAgain" (bool false)
+          call_method (lookup context scopeObject locals "root") "refresh" []
+        undefined
+      StdioCollector
+        ui.action "streamFinished" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "parse" [(ui.lookup s "text")]))
+    Process
+      @id actor
+      @property job: var = (undefined)
+      ui.value "job" (nullValue)
+      environment: get (ui.lookup s "root") "helperEnv"
       ui.reference "stdout" 8
       ui.on "exited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "code" (dataValue.arg arguments 0)
-        dataValue.obj_put locals "status" (dataValue.arg arguments 1)
-        dataValue.obj_put locals "j" (dataValue.get (dataValue.lookup context scopeObject locals "actor") "job")
-        mut _q_t32 = (dataValue.lookup context scopeObject locals "j")
-        if dataValue.truthy _q_t32
-          _q_t32 = (dataValue.get (dataValue.lookup context scopeObject locals "j") "then")
-        if dataValue.truthy _q_t32
-          mut _q_t33 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "code") (dataValue.num 0.0))
-            _q_t33 = (dataValue.get (dataValue.lookup context scopeObject locals "actorOut") "text")
-          else
-            _q_t33 = dataValue.nullValue
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "j") "then" [_q_t33])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "next" [])
-        dataValue.undefined
-      ui.Widget "StdioCollector"
-        ui.id "actorOut"
-    ui.Widget "IpcHandler"
+        locals = rootScope
+        obj_put locals "code" (arg arguments 0)
+        obj_put locals "status" (arg arguments 1)
+        obj_put locals "j" (get (lookup context scopeObject locals "actor") "job")
+        mut value32 = (lookup context scopeObject locals "j")
+        if truthy value32
+          value32 = (get (lookup context scopeObject locals "j") "then")
+        if truthy value32
+          value33 = if truthy (seq (lookup context scopeObject locals "code") (num 0.0)) then (get (lookup context scopeObject locals "actorOut") "text") else nullValue
+          call_method (lookup context scopeObject locals "j") "then" [value33]
+        call_method (lookup context scopeObject locals "root") "next" []
+        undefined
+      StdioCollector
+        @id actorOut
+    IpcHandler
       ui.method "toggle" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "toggleRequested" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "toggleRequested" []
+        undefined
       ui.method "open" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "openRequested" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "openRequested" []
+        undefined
       ui.method "close" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "closeRequested" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "closeRequested" []
+        undefined
       ui.method "clear" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "clear" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "root") "clear" []
+        undefined
       ui.method "list" list
-      ui.text "target" "clipboard"
+      target: "clipboard"
 
 pub def register -> ()
   ui_items.init
-  ui_core.register_component "Clipboard__Watcher" "Process" buildClipboard__Watcher_Watcher
+  ui_core.register_component "Clipboard.Watcher" "Process" buildClipboardWatcher_Watcher
   ui_core.begin_create
-  _q_s = build_Clipboard (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
-  ui_core.register_singleton "Clipboard" _q_s
+  local_s = build_Clipboard (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
+  ui_core.register_singleton "Clipboard" local_s
   ui_core.end_create

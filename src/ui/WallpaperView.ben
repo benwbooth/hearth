@@ -1,270 +1,229 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, call_method, lookup, mul, get, Object, childScope
+from ui_values import obj_put, arg, undefined, num, invoke, truthy, lt, bool
+from ui_values import assign, str, div, lnot, set, add, sub, fun
+from ui_values import Call, nullValue, le, seq, sne
 
 
-pub def sh_layer_textureSize context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "size" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.mul (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "px") "width") (dataValue.lookup context scopeObject locals "q"))]), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.mul (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "px") "height") (dataValue.lookup context scopeObject locals "q"))])])
+pub def sh_layer_textureSize context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (call_method (lookup context scopeObject locals "Qt") "size" [(call_method (lookup context scopeObject locals "Math") "round" [(mul (get (get (lookup context scopeObject locals "root") "px") "width") (lookup context scopeObject locals "q"))]), (call_method (lookup context scopeObject locals "Math") "round" [(mul (get (get (lookup context scopeObject locals "root") "px") "height") (lookup context scopeObject locals "q"))])])
 
-pub def Timer_triggeredCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "r" (dataValue.arg arguments 0)
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "r") "saveToFile" [(dataValue.lookup context scopeObject locals "path")])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Wallpaper") "setPoster" [(dataValue.lookup context scopeObject locals "key"), (dataValue.lookup context scopeObject locals "path")])
-  dataValue.undefined
+pub def Timer_triggeredCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "r" (arg arguments 0)
+  call_method (lookup context scopeObject locals "r") "saveToFile" [(lookup context scopeObject locals "path")]
+  call_method (lookup context scopeObject locals "Wallpaper") "setPoster" [(lookup context scopeObject locals "key"), (lookup context scopeObject locals "path")]
+  undefined
 
 pub def buildItem_sourceComponent buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "sh"
-    ui.readonly "q" "real" (dataValue.num 0.0)
+  Item
+    @id sh
+    @readonly q: real = (num 0.0)
     ui.bind "q" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t0 = (dataValue.invoke context scopeObject locals "Number" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "Wallpaper") "cfg") "shaderScale")])
-      if not (dataValue.truthy _q_t0)
-        _q_t0 = (dataValue.num 0.5)
-      (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 0.25), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.num 1.0), _q_t0])])
-    ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.lt (ui.lookup s "q") (dataValue.num 1.0)) "layer"
-    ui.value "smooth" (dataValue.bool true) "layer"
+      locals = rootScope
+      value0 = orDefault (invoke context scopeObject locals "Number" [(get (get (lookup context scopeObject locals "Wallpaper") "cfg") "shaderScale")]) (num 0.5)
+      (call_method (lookup context scopeObject locals "Math") "max" [(num 0.25), (call_method (lookup context scopeObject locals "Math") "min" [(num 1.0), value0])])
+    layer.enabled: lt (ui.lookup s "q") (num 1.0)
+    ui.value "smooth" (bool true) "layer"
     ui.bind "textureSize" sh_layer_textureSize "layer"
-    ui.num "opacity" 0.0
+    opacity: 0.0
     ui.on "completed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "opacity" (dataValue.num 1.0))
-      dataValue.undefined
-    ui.Widget "Behavior"
+      locals = rootScope
+      assign context scopeObject locals "opacity" (num 1.0)
+      undefined
+    Behavior
       ui.reference "animation" 2
-      ui.Widget "NumberAnimation"
-        ui.num "duration" 900.0
+      NumberAnimation
+        duration: 900.0
         ui.reference "target" 0
-        ui.text "property" "opacity"
-    ui.Widget "ShaderEffect"
-      ui.id "fx"
-      ui.property "iTime" "real" (dataValue.num 0.0)
-      ui.property "res" "var" (dataValue.undefined)
-      ui.property "dark" "real" (dataValue.num 0.0)
-      ui.live "iTime" fn (s:ui.Scope) -> ui.Value
-        mut _q_t1 = (dataValue.get (dataValue.get (ui.lookup s "Wallpaper") "st") "shaderTime")
-        if not (dataValue.truthy _q_t1)
-          _q_t1 = (dataValue.num 0.0)
-        _q_t1
-      ui.live "res" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Qt") "size" [(dataValue.mul (dataValue.get (dataValue.get (ui.lookup s "root") "px") "width") (dataValue.get (ui.lookup s "sh") "q")), (dataValue.mul (dataValue.get (dataValue.get (ui.lookup s "root") "px") "height") (dataValue.get (ui.lookup s "sh") "q"))])
-      ui.live "dark" fn (s:ui.Scope) -> ui.Value
-        mut _q_t2 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "Theme") "dark")
-          _q_t2 = (dataValue.num 1.0)
-        else
-          _q_t2 = (dataValue.num 0.0)
-        _q_t2
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "fragmentShader" fn (s:ui.Scope) -> ui.Value
-        mut _q_t3 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "root") "view")
-          _q_t3 = (dataValue.get (dataValue.get (ui.lookup s "root") "view") "shader")
-        else
-          _q_t3 = (dataValue.str "")
-        _q_t3
-    ui.Widget "Timer"
-      ui.property "last" "double" (dataValue.num 0.0)
-      ui.num "last" 0.0
+        property: "opacity"
+    ShaderEffect
+      @id fx
+      @property iTime: real = (num 0.0)
+      @property res: var = (undefined)
+      @property dark: real = (num 0.0)
+      iTime:
+        value1 = orDefault (get (get (ui.lookup s "Wallpaper") "st") "shaderTime") (num 0.0)
+        value1
+      res:
+        (call_method (ui.lookup s "Qt") "size" [(mul (get (get (ui.lookup s "root") "px") "width") (get (ui.lookup s "sh") "q")), (mul (get (get (ui.lookup s "root") "px") "height") (get (ui.lookup s "sh") "q"))])
+      dark:
+        value2 = if truthy (get (ui.lookup s "Theme") "dark") then (num 1.0) else (num 0.0)
+        value2
+      anchors.fill: ui.lookup s "parent"
+      fragmentShader:
+        value3 = if truthy (get (ui.lookup s "root") "view") then (get (get (ui.lookup s "root") "view") "shader") else (str "")
+        value3
+    Timer
+      @property last: double = (num 0.0)
+      last: 0.0
       ui.bind "interval" fn (context:i64, scopeObject:i64) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t4 = (dataValue.invoke context scopeObject locals "Number" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "Wallpaper") "cfg") "fps")])
-        if not (dataValue.truthy _q_t4)
-          _q_t4 = (dataValue.num 30.0)
-        (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.div (dataValue.num 1000.0) (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 1.0), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.num 144.0), _q_t4])]))])
-      ui.live "running" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "root") "held"))
-      ui.flag "repeat" true
+        locals = rootScope
+        value4 = orDefault (invoke context scopeObject locals "Number" [(get (get (lookup context scopeObject locals "Wallpaper") "cfg") "fps")]) (num 30.0)
+        (call_method (lookup context scopeObject locals "Math") "round" [(div (num 1000.0) (call_method (lookup context scopeObject locals "Math") "max" [(num 1.0), (call_method (lookup context scopeObject locals "Math") "min" [(num 144.0), value4])]))])
+      running: lnot (get (ui.lookup s "root") "held")
+      repeat: true
       ui.on "runningChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.assign context scopeObject locals "last" (dataValue.call_method (dataValue.lookup context scopeObject locals "Date") "now" []))
-        dataValue.undefined
+        locals = rootScope
+        assign context scopeObject locals "last" (call_method (lookup context scopeObject locals "Date") "now" [])
+        undefined
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "now" (dataValue.call_method (dataValue.lookup context scopeObject locals "Date") "now" [])
-        _q_t6 = (dataValue.lookup context scopeObject locals "fx")
-        mut _q_t5 = dataValue.get _q_t6 "iTime"
-        _q_t5 = dataValue.set _q_t6 "iTime" (dataValue.add _q_t5 (dataValue.mul (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.num 0.25), (dataValue.div (dataValue.sub (dataValue.lookup context scopeObject locals "now") (dataValue.lookup context scopeObject locals "last")) (dataValue.num 1000.0))]) (dataValue.get (dataValue.lookup context scopeObject locals "root") "speed")))
-        _ = _q_t5
-        _ = (dataValue.assign context scopeObject locals "last" (dataValue.lookup context scopeObject locals "now"))
-        dataValue.undefined
-    ui.Widget "Timer"
-      ui.num "interval" 1500.0
-      ui.live "running" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "posters")
+        locals = rootScope
+        obj_put locals "now" (call_method (lookup context scopeObject locals "Date") "now" [])
+        value6 = (lookup context scopeObject locals "fx")
+        mut value5 = get value6 "iTime"
+        value5 = set value6 "iTime" (add value5 (mul (call_method (lookup context scopeObject locals "Math") "min" [(num 0.25), (div (sub (lookup context scopeObject locals "now") (lookup context scopeObject locals "last")) (num 1000.0))]) (get (lookup context scopeObject locals "root") "speed")))
+        assign context scopeObject locals "last" (lookup context scopeObject locals "now")
+        undefined
+    Timer
+      interval: 1500.0
+      running: get (ui.lookup s "root") "posters"
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "path" (dataValue.call_method (dataValue.lookup context scopeObject locals "Wallpaper") "shaderPosterPath" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "view") "shaderPath")])
-        dataValue.obj_put locals "key" (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "view") "shaderPath")
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "sh") "grabToImage" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = Timer_triggeredCallback context scopeObject locals invocation.args)), (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "size" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.num 1920.0), (dataValue.get (dataValue.lookup context scopeObject locals "root") "width")]), (dataValue.div (dataValue.mul (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.num 1920.0), (dataValue.get (dataValue.lookup context scopeObject locals "root") "width")]) (dataValue.get (dataValue.lookup context scopeObject locals "root") "height")) (dataValue.get (dataValue.lookup context scopeObject locals "root") "width"))])])
-        dataValue.undefined
+        locals = rootScope
+        obj_put locals "path" (call_method (lookup context scopeObject locals "Wallpaper") "shaderPosterPath" [(get (get (lookup context scopeObject locals "root") "view") "shaderPath")])
+        obj_put locals "key" (get (get (lookup context scopeObject locals "root") "view") "shaderPath")
+        call_method (lookup context scopeObject locals "sh") "grabToImage" [(fun "" (fn (invocation:Call) -> Value = Timer_triggeredCallback context scopeObject locals invocation.args)), (call_method (lookup context scopeObject locals "Qt") "size" [(call_method (lookup context scopeObject locals "Math") "min" [(num 1920.0), (get (lookup context scopeObject locals "root") "width")]), (div (mul (call_method (lookup context scopeObject locals "Math") "min" [(num 1920.0), (get (lookup context scopeObject locals "root") "width")]) (get (lookup context scopeObject locals "root") "height")) (get (lookup context scopeObject locals "root") "width"))])]
+        undefined
 
-pub def video_loadedCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  mut _q_t19 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "root") "view")
-    mut _q_t20 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "view") "video")
-    if not (dataValue.truthy _q_t20)
-      _q_t20 = (dataValue.str "")
-    _q_t19 = _q_t20
+pub def video_loadedCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  mut value19 = undefined
+  if truthy (get (lookup context scopeObject locals "root") "view")
+    value20 = orDefault (get (get (lookup context scopeObject locals "root") "view") "video") (str "")
+    value19 = value20
   else
-    _q_t19 = (dataValue.str "")
-  _q_t19
+    value19 = (str "")
+  value19
 
 pub def build_WallpaperView buildRequest:ui_core.BuildReq -> i64
   ui.mount "WallpaperView" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "root"
-    ui.property "view" "var" (dataValue.undefined)
-    ui.property "px" "var" (dataValue.undefined)
-    ui.property "paused" "bool" (dataValue.bool false)
-    ui.property "speed" "real" (dataValue.num 0.0)
-    ui.property "posters" "bool" (dataValue.bool false)
-    ui.property "fadeFirst" "bool" (dataValue.bool false)
-    ui.readonly "kind" "string" (dataValue.str "")
-    ui.readonly "held" "bool" (dataValue.bool false)
-    ui.readonly "ready" "bool" (dataValue.bool false)
+  Item
+    @id root
+    @property view: var = (undefined)
+    @property px: var = (undefined)
+    @property paused: bool = (bool false)
+    @property speed: real = (num 0.0)
+    @property posters: bool = (bool false)
+    @property fadeFirst: bool = (bool false)
+    @readonly kind: string = (str "")
+    @readonly held: bool = (bool false)
+    @readonly ready: bool = (bool false)
     ui.factoryId "sh" "Item" buildItem_sourceComponent
-    ui.value "view" (dataValue.nullValue)
-    ui.live "px" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Qt") "size" [(ui.lookup s "width"), (ui.lookup s "height")])
-    ui.flag "paused" false
-    ui.num "speed" 1.0
-    ui.flag "posters" false
-    ui.flag "fadeFirst" true
-    ui.live "kind" fn (s:ui.Scope) -> ui.Value
-      mut _q_t7 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "view")
-        _q_t7 = (dataValue.get (ui.lookup s "view") "kind")
-      else
-        _q_t7 = (dataValue.str "still")
-      _q_t7
-    ui.live "held" fn (s:ui.Scope) -> ui.Value
-      mut _q_t8 = (ui.lookup s "paused")
-      if not (dataValue.truthy _q_t8)
-        _q_t8 = (dataValue.le (ui.lookup s "speed") (dataValue.num 0.001))
-      _q_t8
-    ui.live "ready" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "still") "ready")
-    ui.Widget "StillLayer"
-      ui.id "lower"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t9 = (dataValue.get (ui.lookup s "root") "view")
-        if dataValue.truthy _q_t9
-          _q_t9 = (dataValue.get (dataValue.get (ui.lookup s "root") "view") "fileA")
-        (dataValue.lnot (dataValue.lnot _q_t9))
-      ui.live "source" fn (s:ui.Scope) -> ui.Value
-        mut _q_t10 = (dataValue.get (ui.lookup s "root") "view")
-        if dataValue.truthy _q_t10
-          _q_t10 = (dataValue.get (dataValue.get (ui.lookup s "root") "view") "fileA")
-        mut _q_t11 = dataValue.undefined
-        if dataValue.truthy _q_t10
-          _q_t11 = (dataValue.get (dataValue.get (ui.lookup s "root") "view") "fileA")
-        else
-          _q_t11 = (dataValue.str "")
-        _q_t11
-      ui.live "fit" fn (s:ui.Scope) -> ui.Value
-        mut _q_t12 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "root") "view")
-          _q_t12 = (dataValue.get (dataValue.get (ui.lookup s "root") "view") "fit")
-        else
-          _q_t12 = (dataValue.str "fill")
-        _q_t12
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "px")
-      ui.live "fadeFirst" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "fadeFirst")
-    ui.Widget "StillLayer"
-      ui.id "still"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "source" fn (s:ui.Scope) -> ui.Value
-        mut _q_t13 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "root") "view")
-          _q_t13 = (dataValue.get (dataValue.get (ui.lookup s "root") "view") "file")
-        else
-          _q_t13 = (dataValue.str "")
-        _q_t13
-      ui.live "fit" fn (s:ui.Scope) -> ui.Value
-        mut _q_t14 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "root") "view")
-          _q_t14 = (dataValue.get (dataValue.get (ui.lookup s "root") "view") "fit")
-        else
-          _q_t14 = (dataValue.str "fill")
-        _q_t14
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "px")
-      ui.num "fadeMs" 1200.0
-      ui.live "fadeFirst" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "fadeFirst")
-      ui.live "opacity" fn (s:ui.Scope) -> ui.Value
-        mut _q_t15 = (dataValue.get (ui.lookup s "root") "view")
-        if dataValue.truthy _q_t15
-          _q_t15 = (dataValue.get (dataValue.get (ui.lookup s "root") "view") "fileA")
-        mut _q_t16 = dataValue.undefined
-        if dataValue.truthy _q_t15
-          _q_t16 = (dataValue.get (dataValue.get (ui.lookup s "root") "view") "blend")
-        else
-          _q_t16 = (dataValue.num 1.0)
-        _q_t16
+    ui.value "view" (nullValue)
+    px:
+      (call_method (ui.lookup s "Qt") "size" [(ui.lookup s "width"), (ui.lookup s "height")])
+    paused: false
+    speed: 1.0
+    posters: false
+    fadeFirst: true
+    kind:
+      value7 = if truthy (ui.lookup s "view") then (get (ui.lookup s "view") "kind") else (str "still")
+      value7
+    held:
+      mut value8 = (ui.lookup s "paused")
+      if not (truthy value8)
+        value8 = (le (ui.lookup s "speed") (num 0.001))
+      value8
+    ready: get (ui.lookup s "still") "ready"
+    StillLayer
+      @id lower
+      anchors.fill: ui.lookup s "parent"
+      visible:
+        mut value9 = (get (ui.lookup s "root") "view")
+        if truthy value9
+          value9 = (get (get (ui.lookup s "root") "view") "fileA")
+        (lnot (lnot value9))
+      source:
+        mut value10 = (get (ui.lookup s "root") "view")
+        if truthy value10
+          value10 = (get (get (ui.lookup s "root") "view") "fileA")
+        value11 = if truthy value10 then (get (get (ui.lookup s "root") "view") "fileA") else (str "")
+        value11
+      fit:
+        value12 = if truthy (get (ui.lookup s "root") "view") then (get (get (ui.lookup s "root") "view") "fit") else (str "fill")
+        value12
+      pixelSize: get (ui.lookup s "root") "px"
+      fadeFirst: get (ui.lookup s "root") "fadeFirst"
+    StillLayer
+      @id still
+      anchors.fill: ui.lookup s "parent"
+      source:
+        value13 = if truthy (get (ui.lookup s "root") "view") then (get (get (ui.lookup s "root") "view") "file") else (str "")
+        value13
+      fit:
+        value14 = if truthy (get (ui.lookup s "root") "view") then (get (get (ui.lookup s "root") "view") "fit") else (str "fill")
+        value14
+      pixelSize: get (ui.lookup s "root") "px"
+      fadeMs: 1200.0
+      fadeFirst: get (ui.lookup s "root") "fadeFirst"
+      opacity:
+        mut value15 = (get (ui.lookup s "root") "view")
+        if truthy value15
+          value15 = (get (get (ui.lookup s "root") "view") "fileA")
+        value16 = if truthy value15 then (get (get (ui.lookup s "root") "view") "blend") else (num 1.0)
+        value16
       ui.on "readyChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t17 = (dataValue.lookup context scopeObject locals "ready")
-        if dataValue.truthy _q_t17
-          _q_t17 = (dataValue.get (dataValue.lookup context scopeObject locals "root") "posters")
-        if dataValue.truthy _q_t17
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Wallpaper") "backgroundReady" [])
-        dataValue.undefined
-      ui.Widget "Behavior"
+        locals = rootScope
+        mut value17 = (lookup context scopeObject locals "ready")
+        if truthy value17
+          value17 = (get (lookup context scopeObject locals "root") "posters")
+        if truthy value17
+          call_method (lookup context scopeObject locals "Wallpaper") "backgroundReady" []
+        undefined
+      Behavior
         ui.reference "animation" 4
-        ui.Widget "NumberAnimation"
-          ui.num "duration" 2500.0
+        NumberAnimation
+          duration: 2500.0
           ui.reference "target" 2
-          ui.text "property" "opacity"
-    ui.Widget "Loader"
-      ui.id "video"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "active" fn (s:ui.Scope) -> ui.Value
-        mut _q_t18 = (dataValue.seq (dataValue.get (ui.lookup s "root") "kind") (dataValue.str "video"))
-        if dataValue.truthy _q_t18
-          _q_t18 = (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "root") "view") "video")))
-        _q_t18
-      ui.text "source" "VideoLayer.qml"
+          property: "opacity"
+    Loader
+      @id video
+      anchors.fill: ui.lookup s "parent"
+      active:
+        mut value18 = (seq (get (ui.lookup s "root") "kind") (str "video"))
+        if truthy value18
+          value18 = (lnot (lnot (get (get (ui.lookup s "root") "view") "video")))
+        value18
+      source: "VideoLayer.qml"
       ui.on "loaded" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "item") "source" (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "binding" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = video_loadedCallback context scopeObject locals invocation.args))]))
-        dataValue.undefined
-      ui.Widget "Binding"
-        ui.live "target" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "video") "item")
-        ui.text "property" "paused"
-        ui.live "value" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "held")
-        ui.live "when" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "video") "item") dataValue.nullValue)
-      ui.Widget "Binding"
-        ui.live "target" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "video") "item")
-        ui.text "property" "rate"
-        ui.live "value" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 0.1), (dataValue.get (ui.lookup s "root") "speed")])
-        ui.live "when" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "video") "item") dataValue.nullValue)
-      ui.Widget "Binding"
-        ui.live "target" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "video") "item")
-        ui.text "property" "fit"
-        ui.live "value" fn (s:ui.Scope) -> ui.Value
-          mut _q_t21 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "root") "view")
-            _q_t21 = (dataValue.get (dataValue.get (ui.lookup s "root") "view") "fit")
-          else
-            _q_t21 = (dataValue.str "fill")
-          _q_t21
-        ui.live "when" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "video") "item") dataValue.nullValue)
-    ui.Widget "Loader"
-      ui.id "shader"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "active" fn (s:ui.Scope) -> ui.Value
-        mut _q_t22 = (dataValue.seq (dataValue.get (ui.lookup s "root") "kind") (dataValue.str "shader"))
-        if dataValue.truthy _q_t22
-          _q_t22 = (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "root") "view") "shader")))
-        _q_t22
+        locals = rootScope
+        set (lookup context scopeObject locals "item") "source" (call_method (lookup context scopeObject locals "Qt") "binding" [(fun "" (fn (invocation:Call) -> Value = video_loadedCallback context scopeObject locals invocation.args))])
+        undefined
+      Binding
+        target: get (ui.lookup s "video") "item"
+        property: "paused"
+        value: get (ui.lookup s "root") "held"
+        when: sne (get (ui.lookup s "video") "item") nullValue
+      Binding
+        target: get (ui.lookup s "video") "item"
+        property: "rate"
+        value:
+          (call_method (ui.lookup s "Math") "max" [(num 0.1), (get (ui.lookup s "root") "speed")])
+        when: sne (get (ui.lookup s "video") "item") nullValue
+      Binding
+        target: get (ui.lookup s "video") "item"
+        property: "fit"
+        value:
+          value21 = if truthy (get (ui.lookup s "root") "view") then (get (get (ui.lookup s "root") "view") "fit") else (str "fill")
+          value21
+        when: sne (get (ui.lookup s "video") "item") nullValue
+    Loader
+      @id shader
+      anchors.fill: ui.lookup s "parent"
+      active:
+        mut value22 = (seq (get (ui.lookup s "root") "kind") (str "shader"))
+        if truthy value22
+          value22 = (lnot (lnot (get (get (ui.lookup s "root") "view") "shader")))
+        value22
       ui.delegate "sourceComponent" "Item" buildItem_sourceComponent
 
 pub def register -> ()

@@ -1,34 +1,35 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import get, sne, bool, rootScope, obj_put, arg, call_method, lookup
+from ui_values import str
 
 
 pub def build_SoundPane buildRequest:ui_core.BuildReq -> i64
   ui.mount "SoundPane" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "ColumnLayout"
-    ui.id "pane"
-    ui.num "spacing" 14.0
-    ui.Widget "Label"
-      ui.text "text" "Choose your speakers and set their volume from the volume icon in the menu bar, or from Control Center."
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgDim")
-      ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-    ui.Widget "SettingsGroup"
-      ui.Widget "SettingsRow"
-        ui.text "label" "Play feedback when volume is changed"
-        ui.text "note" "A short pop each time the volume goes up or down (volume keys, scrolling on the volume icon, the sliders), so you hear the new level, like macOS."
-        ui.Widget "Toggle"
-          ui.live "checked" fn (s:ui.Scope) -> ui.Value
-            (dataValue.sne (dataValue.get (dataValue.get (ui.lookup s "Settings") "sound") "volumeFeedback") (dataValue.bool false))
+  ColumnLayout
+    @id pane
+    spacing: 14.0
+    Label
+      text: "Choose your speakers and set their volume from the volume icon in the menu bar, or from Control Center."
+      color: get (ui.lookup s "Theme") "fgDim"
+      wrapMode: get (ui.lookup s "Text") "Wrap"
+      elide: get (ui.lookup s "Text") "ElideNone"
+    SettingsGroup
+      SettingsRow
+        label: "Play feedback when volume is changed"
+        note: "A short pop each time the volume goes up or down (volume keys, scrolling on the volume icon, the sliders), so you hear the new level, like macOS."
+        Toggle
+          checked:
+            (sne (get (get (ui.lookup s "Settings") "sound") "volumeFeedback") (bool false))
           ui.on "toggled" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            dataValue.obj_put locals "c" (dataValue.arg arguments 0)
-            (dataValue.call_method (dataValue.lookup context scopeObject locals "Settings") "set" [(dataValue.str "sound.volumeFeedback"), (dataValue.lookup context scopeObject locals "c")])
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
+            locals = rootScope
+            obj_put locals "c" (arg arguments 0)
+            (call_method (lookup context scopeObject locals "Settings") "set" [(str "sound.volumeFeedback"), (lookup context scopeObject locals "c")])
+      @attached Layout
+        fillWidth: true
 
 pub def register -> ()
   ui_items.init

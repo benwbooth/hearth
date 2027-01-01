@@ -1,99 +1,94 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Object, Value, childScope, lookup, obj_put, call_method, get, num
+from ui_values import undefined, color, div, rootScope, to_num, add, set, bool
 
 
-pub def root_areaCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  _ = (dataValue.lookup context scopeObject locals "x")
-  _ = dataValue.undefined
-  _ = (dataValue.lookup context scopeObject locals "y")
-  _ = dataValue.undefined
-  _ = (dataValue.lookup context scopeObject locals "width")
-  _ = dataValue.undefined
-  _ = (dataValue.lookup context scopeObject locals "height")
-  _ = dataValue.undefined
-  _ = (dataValue.lookup context scopeObject locals "tick")
-  _ = dataValue.undefined
-  dataValue.obj_put locals "p" (dataValue.call_method (dataValue.lookup context scopeObject locals "root") "mapToItem" [(dataValue.get (dataValue.lookup context scopeObject locals "root") "backdrop"), (dataValue.num 0.0), (dataValue.num 0.0)])
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "rect" [(dataValue.get (dataValue.lookup context scopeObject locals "p") "x"), (dataValue.get (dataValue.lookup context scopeObject locals "p") "y"), (dataValue.get (dataValue.lookup context scopeObject locals "root") "width"), (dataValue.get (dataValue.lookup context scopeObject locals "root") "height")])
-  dataValue.undefined
+pub def root_areaCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  lookup context scopeObject locals "x"
+  lookup context scopeObject locals "y"
+  lookup context scopeObject locals "width"
+  lookup context scopeObject locals "height"
+  lookup context scopeObject locals "tick"
+  obj_put locals "p" (call_method (lookup context scopeObject locals "root") "mapToItem" [(get (lookup context scopeObject locals "root") "backdrop"), (num 0.0), (num 0.0)])
+  return (call_method (lookup context scopeObject locals "Qt") "rect" [(get (lookup context scopeObject locals "p") "x"), (get (lookup context scopeObject locals "p") "y"), (get (lookup context scopeObject locals "root") "width"), (get (lookup context scopeObject locals "root") "height")])
+  undefined
 
 pub def build_LockGlass buildRequest:ui_core.BuildReq -> i64
   ui.mount "LockGlass" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "root"
-    ui.property "backdrop" "var" (dataValue.undefined)
-    ui.property "radius" "real" (dataValue.num 0.0)
-    ui.property "tint" "color" (dataValue.color 0)
-    ui.property "blur" "real" (dataValue.num 0.0)
-    ui.property "tick" "int" (dataValue.num 0.0)
-    ui.readonly "area" "var" (dataValue.undefined)
+  Item
+    @id root
+    @property backdrop: var = (undefined)
+    @property radius: real = (num 0.0)
+    @property tint: color = (color 0)
+    @property blur: real = (num 0.0)
+    @property tick: int = (num 0.0)
+    @readonly area: var = (undefined)
     ui.alias "content" "holder" "data"
     ui.defaultProperty "content"
-    ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.div (ui.lookup s "height") (dataValue.num 2.0))
-    ui.live "tint" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 1.0), (dataValue.num 1.0), (dataValue.num 1.0), (dataValue.num 0.14)])
-    ui.num "blur" 1.0
-    ui.num "tick" 0.0
+    radius: div (ui.lookup s "height") (num 2.0)
+    tint:
+      (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.14)])
+    blur: 1.0
+    tick: 0.0
     ui.bind "area" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (root_areaCallback context scopeObject locals [])
-    ui.Widget "Timer"
-      ui.num "interval" 150.0
-      ui.flag "repeat" true
-      ui.live "running" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "visible")
+    Timer
+      interval: 150.0
+      repeat: true
+      running: get (ui.lookup s "root") "visible"
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _q_t3 = (dataValue.lookup context scopeObject locals "root")
-        _q_t1 = dataValue.num (dataValue.to_num (dataValue.get _q_t3 "tick"))
-        _q_t2 = dataValue.add _q_t1 (dataValue.num 1.0)
-        _ = dataValue.set _q_t3 "tick" _q_t2
-        _ = _q_t1
-        dataValue.undefined
-    ui.Widget "Item"
-      ui.id "blurred"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.value "enabled" (dataValue.bool true) "layer"
+        locals = rootScope
+        value3 = (lookup context scopeObject locals "root")
+        value1 = num (to_num (get value3 "tick"))
+        value2 = add value1 (num 1.0)
+        set value3 "tick" value2
+        undefined
+    Item
+      @id blurred
+      anchors.fill: ui.lookup s "parent"
+      ui.value "enabled" (bool true) "layer"
       ui.reference "effect" 3 "layer"
-      ui.Widget "MultiEffect"
-        ui.flag "maskEnabled" true
-        ui.live "maskSource" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "shape")
-        ui.num "maskThresholdMin" 0.5
-        ui.num "maskSpreadAtMin" 1.0
-      ui.Widget "ShaderEffectSource"
-        ui.id "patch"
-        ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.live "sourceItem" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "backdrop")
-        ui.live "sourceRect" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "area")
-        ui.flag "visible" false
-      ui.Widget "MultiEffect"
-        ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.live "source" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "patch")
-        ui.flag "autoPaddingEnabled" false
-        ui.flag "blurEnabled" true
-        ui.live "blur" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "blur")
-        ui.num "blurMax" 48.0
-        ui.num "saturation" 0.25
-        ui.num "brightness" 0.02
-    ui.Widget "Rectangle"
-      ui.id "shape"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "radius")
-      ui.flag "visible" false
-      ui.value "enabled" (dataValue.bool true) "layer"
-    ui.Widget "GlassFrame"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "radius")
-      ui.live "tint" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "root") "tint")
-      ui.flag "shadow" false
-      ui.flag "compositorGlass" false
-    ui.Widget "Item"
-      ui.id "holder"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
+      MultiEffect
+        maskEnabled: true
+        maskSource: ui.lookup s "shape"
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 1.0
+      ShaderEffectSource
+        @id patch
+        anchors.fill: ui.lookup s "parent"
+        sourceItem: get (ui.lookup s "root") "backdrop"
+        sourceRect: get (ui.lookup s "root") "area"
+        visible: false
+      MultiEffect
+        anchors.fill: ui.lookup s "parent"
+        source: ui.lookup s "patch"
+        autoPaddingEnabled: false
+        blurEnabled: true
+        blur: get (ui.lookup s "root") "blur"
+        blurMax: 48.0
+        saturation: 0.25
+        brightness: 0.02
+    Rectangle
+      @id shape
+      anchors.fill: ui.lookup s "parent"
+      radius: get (ui.lookup s "root") "radius"
+      visible: false
+      ui.value "enabled" (bool true) "layer"
+    GlassFrame
+      anchors.fill: ui.lookup s "parent"
+      radius: get (ui.lookup s "root") "radius"
+      tint: get (ui.lookup s "root") "tint"
+      shadow: false
+      compositorGlass: false
+    Item
+      @id holder
+      anchors.fill: ui.lookup s "parent"
 
 pub def register -> ()
   ui_items.init

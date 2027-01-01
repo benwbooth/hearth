@@ -1,118 +1,117 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, call_method, lookup, str, truthy, lnot
+from ui_values import undefined, arr, add, new_obj, mul, get as readField, num, opt_get
+from ui_values import object, lt, assign, sub, bool, sne, neg, set
+from ui_values import arg, div
 
 
-pub def play context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "dir" (dataValue.call_method (dataValue.lookup context scopeObject locals "Quickshell") "env" [(dataValue.str "HEARTH_SOUND_DIR")])
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "dir"))
-    return dataValue.undefined
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Quickshell") "execDetached" [(dataValue.arr [(dataValue.str "hearth-sys"), (dataValue.str "play"), (dataValue.add (dataValue.lookup context scopeObject locals "dir") (dataValue.str "/audio-volume-change.oga"))])])
-  dataValue.undefined
+pub def play context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "dir" (call_method (lookup context scopeObject locals "Quickshell") "env" [(str "HEARTH_SOUND_DIR")])
+  if truthy (lnot (lookup context scopeObject locals "dir"))
+    return undefined
+  call_method (lookup context scopeObject locals "Quickshell") "execDetached" [(arr [(str "hearth-sys"), (str "play"), (add (lookup context scopeObject locals "dir") (str "/audio-volume-change.oga"))])]
+  undefined
 
-pub def get context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  _q_t0 = dataValue.new_obj
-  dataValue.obj_put _q_t0 "volume" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.mul (dataValue.get (dataValue.lookup context scopeObject locals "root") "volume") (dataValue.num 100.0))])
-  dataValue.obj_put _q_t0 "muted" (dataValue.lnot (dataValue.lnot (dataValue.opt_get (dataValue.opt_get (dataValue.get (dataValue.lookup context scopeObject locals "root") "sink") "audio") "muted")))
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.object _q_t0)])
-  dataValue.undefined
+pub def get context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  value0 = new_obj
+  obj_put value0 "volume" (call_method (lookup context scopeObject locals "Math") "round" [(mul (readField (lookup context scopeObject locals "root") "volume") (num 100.0))])
+  obj_put value0 "muted" (lnot (lnot (opt_get (opt_get (readField (lookup context scopeObject locals "root") "sink") "audio") "muted")))
+  return (call_method (lookup context scopeObject locals "JSON") "stringify" [(object value0)])
+  undefined
 
-pub def root_volumeChanged context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "v" (dataValue.lookup context scopeObject locals "volume")
-  mut _q_t4 = (dataValue.lnot (dataValue.lookup context scopeObject locals "armed"))
-  if not (dataValue.truthy _q_t4)
-    _q_t4 = (dataValue.lt (dataValue.lookup context scopeObject locals "v") (dataValue.num 0.0))
-  if dataValue.truthy _q_t4
-    _ = (dataValue.assign context scopeObject locals "last" (dataValue.lookup context scopeObject locals "v"))
-    return dataValue.undefined
-  if dataValue.truthy (dataValue.lt (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "abs" [(dataValue.sub (dataValue.lookup context scopeObject locals "v") (dataValue.lookup context scopeObject locals "last"))]) (dataValue.num 0.004))
-    return dataValue.undefined
-  _ = (dataValue.assign context scopeObject locals "last" (dataValue.lookup context scopeObject locals "v"))
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "enabled"))
-    return dataValue.undefined
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "settle") "restart" [])
-  dataValue.undefined
+pub def root_volumeChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "v" (lookup context scopeObject locals "volume")
+  mut value4 = (lnot (lookup context scopeObject locals "armed"))
+  if not (truthy value4)
+    value4 = (lt (lookup context scopeObject locals "v") (num 0.0))
+  if truthy value4
+    assign context scopeObject locals "last" (lookup context scopeObject locals "v")
+    return undefined
+  if truthy (lt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (lookup context scopeObject locals "v") (lookup context scopeObject locals "last"))]) (num 0.004))
+    return undefined
+  assign context scopeObject locals "last" (lookup context scopeObject locals "v")
+  if truthy (lnot (lookup context scopeObject locals "enabled"))
+    return undefined
+  call_method (lookup context scopeObject locals "settle") "restart" []
+  undefined
 
 pub def build_VolumeFeedback buildRequest:ui_core.BuildReq -> i64
   ui.mount "VolumeFeedback" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Singleton"
-    ui.id "root"
-    ui.readonly "enabled" "bool" (dataValue.bool false)
-    ui.readonly "sink" "var" (dataValue.undefined)
-    ui.readonly "volume" "real" (dataValue.num 0.0)
-    ui.property "last" "real" (dataValue.num 0.0)
-    ui.property "armed" "bool" (dataValue.bool false)
+  Singleton
+    @id root
+    @readonly enabled: bool = (bool false)
+    @readonly sink: var = (undefined)
+    @readonly volume: real = (num 0.0)
+    @property last: real = (num 0.0)
+    @property armed: bool = (bool false)
     ui.method "play" play
-    ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-      mut _q_t1 = (dataValue.sne (dataValue.get (dataValue.get (ui.lookup s "Settings") "sound") "volumeFeedback") (dataValue.bool false))
-      if dataValue.truthy _q_t1
-        _q_t1 = (dataValue.sne (dataValue.call_method (ui.lookup s "Quickshell") "env" [(dataValue.str "HEARTH_SESSION_DRYRUN")]) (dataValue.str "1"))
-      _q_t1
-    ui.live "sink" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Pipewire") "defaultAudioSink")
-    ui.live "volume" fn (s:ui.Scope) -> ui.Value
-      mut _q_t2 = (ui.lookup s "sink")
-      if dataValue.truthy _q_t2
-        _q_t2 = (dataValue.get (ui.lookup s "sink") "audio")
-      mut _q_t3 = dataValue.undefined
-      if dataValue.truthy _q_t2
-        _q_t3 = (dataValue.get (dataValue.get (ui.lookup s "sink") "audio") "volume")
-      else
-        _q_t3 = (dataValue.neg (dataValue.num 1.0))
-      _q_t3
-    ui.live "last" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-    ui.flag "armed" false
+    enabled:
+      mut value1 = (sne (readField (readField (ui.lookup s "Settings") "sound") "volumeFeedback") (bool false))
+      if truthy value1
+        value1 = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_SESSION_DRYRUN")]) (str "1"))
+      value1
+    sink: readField (ui.lookup s "Pipewire") "defaultAudioSink"
+    volume:
+      mut value2 = (ui.lookup s "sink")
+      if truthy value2
+        value2 = (readField (ui.lookup s "sink") "audio")
+      value3 = if truthy value2 then (readField (readField (ui.lookup s "sink") "audio") "volume") else (neg (num 1.0))
+      value3
+    last: neg (num 1.0)
+    armed: false
     ui.on "sinkChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "armed" (dataValue.bool false))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "arm") "restart" [])
-      dataValue.undefined
+      locals = rootScope
+      assign context scopeObject locals "armed" (bool false)
+      call_method (lookup context scopeObject locals "arm") "restart" []
+      undefined
     ui.on "volumeChanged" root_volumeChanged
-    ui.Widget "PwObjectTracker"
-      ui.live "objects" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [(dataValue.get (ui.lookup s "root") "sink")])
-    ui.Widget "Timer"
-      ui.id "arm"
-      ui.num "interval" 1500.0
-      ui.flag "running" true
+    PwObjectTracker
+      objects: arr [(readField (ui.lookup s "root") "sink")]
+    Timer
+      @id arm
+      interval: 1500.0
+      running: true
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "last" (dataValue.get (dataValue.lookup context scopeObject locals "root") "volume"))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "root") "armed" (dataValue.bool true))
-        dataValue.undefined
-    ui.Widget "Timer"
-      ui.id "settle"
-      ui.num "interval" 150.0
-      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "root") "play" []))
-    ui.Widget "IpcHandler"
+        locals = rootScope
+        set (lookup context scopeObject locals "root") "last" (readField (lookup context scopeObject locals "root") "volume")
+        set (lookup context scopeObject locals "root") "armed" (bool true)
+        undefined
+    Timer
+      @id settle
+      interval: 150.0
+      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "play" []))
+    IpcHandler
       ui.method "set" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "percent" (dataValue.arg arguments 0)
-        if dataValue.truthy (dataValue.opt_get (dataValue.get (dataValue.lookup context scopeObject locals "root") "sink") "audio")
-          _ = (dataValue.set (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "sink") "audio") "volume" (dataValue.div (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 0.0), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.num 150.0), (dataValue.lookup context scopeObject locals "percent")])]) (dataValue.num 100.0)))
-        dataValue.undefined
+        locals = rootScope
+        obj_put locals "percent" (arg arguments 0)
+        if truthy (opt_get (readField (lookup context scopeObject locals "root") "sink") "audio")
+          set (readField (readField (lookup context scopeObject locals "root") "sink") "audio") "volume" (div (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (call_method (lookup context scopeObject locals "Math") "min" [(num 150.0), (lookup context scopeObject locals "percent")])]) (num 100.0))
+        undefined
       ui.method "change" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "delta" (dataValue.arg arguments 0)
-        if dataValue.truthy (dataValue.opt_get (dataValue.get (dataValue.lookup context scopeObject locals "root") "sink") "audio")
-          _ = (dataValue.set (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "sink") "audio") "volume" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 0.0), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.num 1.5), (dataValue.add (dataValue.get (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "sink") "audio") "volume") (dataValue.div (dataValue.lookup context scopeObject locals "delta") (dataValue.num 100.0)))])]))
-        dataValue.undefined
+        locals = rootScope
+        obj_put locals "delta" (arg arguments 0)
+        if truthy (opt_get (readField (lookup context scopeObject locals "root") "sink") "audio")
+          set (readField (readField (lookup context scopeObject locals "root") "sink") "audio") "volume" (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (call_method (lookup context scopeObject locals "Math") "min" [(num 1.5), (add (readField (readField (readField (lookup context scopeObject locals "root") "sink") "audio") "volume") (div (lookup context scopeObject locals "delta") (num 100.0)))])])
+        undefined
       ui.method "mute" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "on" (dataValue.arg arguments 0)
-        if dataValue.truthy (dataValue.opt_get (dataValue.get (dataValue.lookup context scopeObject locals "root") "sink") "audio")
-          _ = (dataValue.set (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "root") "sink") "audio") "muted" (dataValue.lookup context scopeObject locals "on"))
-        dataValue.undefined
+        locals = rootScope
+        obj_put locals "on" (arg arguments 0)
+        if truthy (opt_get (readField (lookup context scopeObject locals "root") "sink") "audio")
+          set (readField (readField (lookup context scopeObject locals "root") "sink") "audio") "muted" (lookup context scopeObject locals "on")
+        undefined
       ui.method "get" get
-      ui.text "target" "volume"
+      target: "volume"
 
 pub def register -> ()
   ui_items.init
   ui_core.begin_create
-  _q_s = build_VolumeFeedback (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
-  ui_core.register_singleton "VolumeFeedback" _q_s
+  local_s = build_VolumeFeedback (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
+  ui_core.register_singleton "VolumeFeedback" local_s
   ui_core.end_create

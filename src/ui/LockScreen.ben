@@ -1,45 +1,46 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, lnot, lookup, truthy, get, call_method, str
+from ui_values import undefined, sne, set
 
 
-pub def lock_lockedChanged context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t1 = (dataValue.lnot (dataValue.lookup context scopeObject locals "locked"))
-  if dataValue.truthy _q_t1
-    _q_t1 = (dataValue.get (dataValue.lookup context scopeObject locals "Lock") "locked")
-  mut _q_t0 = _q_t1
-  if dataValue.truthy _q_t0
-    _q_t0 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "Lock") "unlocking"))
-  if dataValue.truthy _q_t0
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "console") "warn" [(dataValue.str "hearth lock: the compositor ended the lock")])
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Lock") "compositorEnded" [])
-  dataValue.undefined
+pub def lock_lockedChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  mut value1 = (lnot (lookup context scopeObject locals "locked"))
+  if truthy value1
+    value1 = (get (lookup context scopeObject locals "Lock") "locked")
+  mut value0 = value1
+  if truthy value0
+    value0 = (lnot (get (lookup context scopeObject locals "Lock") "unlocking"))
+  if truthy value0
+    call_method (lookup context scopeObject locals "console") "warn" [(str "hearth lock: the compositor ended the lock")]
+    call_method (lookup context scopeObject locals "Lock") "compositorEnded" []
+  undefined
 
 pub def build_LockScreen buildRequest:ui_core.BuildReq -> i64
   ui.mount "LockScreen" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Scope"
-    ui.Widget "Connections"
-      ui.live "target" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "Lock")
-      ui.connection "lockedChanged" fn (context:i64, scopeObject:i64, arguments:Array[dataValue.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        if dataValue.truthy (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "lock") "locked") (dataValue.get (dataValue.lookup context scopeObject locals "Lock") "locked"))
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "lock") "locked" (dataValue.get (dataValue.lookup context scopeObject locals "Lock") "locked"))
-        dataValue.undefined
-    ui.Widget "WlSessionLock"
-      ui.id "lock"
-      ui.flag "locked" false
+  Scope
+    Connections
+      target: ui.lookup s "Lock"
+      ui.connection "lockedChanged" fn (context:i64, scopeObject:i64, arguments:Array[Value]) -> ui.Value
+        locals = rootScope
+        if truthy (sne (get (lookup context scopeObject locals "lock") "locked") (get (lookup context scopeObject locals "Lock") "locked"))
+          set (lookup context scopeObject locals "lock") "locked" (get (lookup context scopeObject locals "Lock") "locked")
+        undefined
+    WlSessionLock
+      @id lock
+      locked: false
       ui.on "lockedChanged" lock_lockedChanged
-      ui.action "secureChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "Lock") "secure" (ui.lookup s "secure")))
-      ui.Widget "WlSessionLockSurface"
-        ui.id "surf"
-        ui.text "color" "black"
-        ui.Widget "LockSurface"
-          ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-          ui.live "screen" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "surf") "screen")
+      ui.action "secureChanged" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "Lock") "secure" (ui.lookup s "secure")))
+      WlSessionLockSurface
+        @id surf
+        color: "black"
+        LockSurface
+          anchors.fill: ui.lookup s "parent"
+          screen: get (ui.lookup s "surf") "screen"
 
 pub def register -> ()
   ui_items.init
