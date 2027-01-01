@@ -769,7 +769,30 @@ pub fn openai_chat(url: &str, model: &str, messages: &[Value], tools: &[Value], 
         // assistant can think less than a coding session does.
         set(&mut body, "chat_template_kwargs", json!({"reasoning_effort": r}));
     }
-    let r = http(url, Some(&body), 180.0, None).map_err(http_err)?;
+    let r = match http(url, Some(&body), 180.0, None) {
+        Ok(r) => r,
+        Err(HttpError::Status(400 | 500, _, ref raw))
+            if body.has("chat_template_kwargs")
+                && String::from_utf8_lossy(raw).to_lowercase().contains("reasoning") =>
+        {
+            // Some Jinja templates (e.g. Qwen4) only accept specific effort names
+            // (xhigh/high/low/off) and throw 500 on "minimal" or "medium".
+            if reasoning != Some("low") {
+                set(&mut body, "chat_template_kwargs", json!({"reasoning_effort": "low"}));
+                match http(url, Some(&body), 180.0, None) {
+                    Ok(r) => r,
+                    Err(_) => {
+                        if let Some(m) = body.as_object_mut() { m.remove("chat_template_kwargs"); }
+                        http(url, Some(&body), 180.0, None).map_err(http_err)?
+                    }
+                }
+            } else {
+                if let Some(m) = body.as_object_mut() { m.remove("chat_template_kwargs"); }
+                http(url, Some(&body), 180.0, None).map_err(http_err)?
+            }
+        }
+        Err(e) => return Err(http_err(e)),
+    };
     let choice = r.arr("choices").first().cloned().unwrap_or_else(obj);
     let msg = if choice.g("message").is_object() { choice["message"].clone() } else { obj() };
     let mut calls = Vec::new();

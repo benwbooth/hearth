@@ -137,11 +137,21 @@ pub fn gguf_meta(path: &str) -> Map<String, Value> {
             let val: Value = if t == 8 {
                 Value::from(rstr(&mut f)?)
             } else if t == 9 {
-                // An array: skip numeric ones, stop at string arrays.
+                // An array: skip numeric ones and small string arrays (e.g.
+                // general.tags), stop at large string arrays (tokenizer vocab).
                 f.read_exact(&mut b4).ok()?;
                 let et = u32::from_le_bytes(b4);
                 f.read_exact(&mut b8).ok()?;
                 let n = u64::from_le_bytes(b8);
+                if et == 8 && n <= 256 {
+                    for _ in 0..n {
+                        f.read_exact(&mut b8).ok()?;
+                        let slen = u64::from_le_bytes(b8);
+                        if slen > 1 << 16 { return None; }
+                        f.seek(SeekFrom::Current(slen as i64)).ok()?;
+                    }
+                    continue;
+                }
                 let Some(sz) = gguf_size(et) else { break };
                 f.seek(SeekFrom::Current((sz * n) as i64)).ok()?;
                 continue;
@@ -203,7 +213,7 @@ fn part_split(stem: &str) -> Option<(String, String)> {
 }
 
 pub fn scan_gguf(dirs: &[String], source: &str) -> Vec<Value> {
-    let skip = re!(r"(?i)mmproj|dspark|dflash|draft|-mtp\b|imatrix|\.vocab");
+    let skip = re!(r"(?i)mmproj|dspark|dflash|draft|-mtp\b|-ngram\b|imatrix|\.vocab");
     let mut out = Vec::new();
     for d in dirs {
         let d = expanduser(d);
@@ -979,9 +989,11 @@ mod tests {
         let mut b: Vec<u8> = b"GGUF".to_vec();
         b.extend(3u32.to_le_bytes());
         b.extend(0u64.to_le_bytes());
-        b.extend(3u64.to_le_bytes());
+        b.extend(4u64.to_le_bytes());
         let s = |b: &mut Vec<u8>, x: &str| { b.extend((x.len() as u64).to_le_bytes()); b.extend(x.as_bytes()); };
         s(&mut b, "general.architecture"); b.extend(8u32.to_le_bytes()); s(&mut b, "qwen3");
+        // Small string array (like general.tags) must be skipped rather than stopping before context_length.
+        s(&mut b, "general.tags"); b.extend(9u32.to_le_bytes()); b.extend(8u32.to_le_bytes()); b.extend(1u64.to_le_bytes()); s(&mut b, "code");
         s(&mut b, "qwen3.context_length"); b.extend(4u32.to_le_bytes()); b.extend(40960u32.to_le_bytes());
         s(&mut b, "tokenizer.ggml.model"); b.extend(8u32.to_le_bytes()); s(&mut b, "gpt2");
         std::fs::write(&p, &b).unwrap();
