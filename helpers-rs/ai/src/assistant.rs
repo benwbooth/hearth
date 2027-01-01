@@ -131,12 +131,26 @@ pub fn describe_action(name: &str, a: &Value) -> String {
         };
     }
     match name {
+        "launch_app" => {
+            let app = if truthy(a.g("name")) { py_str(&a["name"]) } else { or("app", "an app") };
+            format!("open {app}")
+        }
         "click" => {
             let what = if truthy(a.g("name")) { py_str(&a["name"]) } else if truthy(a.g("text")) { py_str(&a["text"]) } else { String::new() };
             format!("click {}", if what.is_empty() { "on the screen".to_string() } else { format!("“{what}”") })
         }
+        "click_window" => format!("click in window {}", or("window_id", "the window")),
+        "send_keys" => format!("press {}", if truthy(a.g("keys")) { py_str(&a["keys"]) } else { or("chords", "keys") }),
         "type_text" => format!("type “{}”", cut60(&py_str(a.get("text").unwrap_or(&Value::from(""))))),
         "press_key" => format!("press {}", if truthy(a.g("key")) { py_str(&a["key"]) } else { or("keys", "a key") }),
+        "resize_window" => format!("resize window {}", or("window_id", "the window")),
+        "window_state" => format!("change state of window {}", or("window_id", "the window")),
+        "diff_screenshots" => "compare screenshots".to_string(),
+        "set_thought" => {
+            let t = if truthy(a.g("task")) { py_str(&a["task"]) } else { or("thought", "working") };
+            format!("update HUD: {}", cut60(&t))
+        }
+        "stress_test_app" => format!("stress test {}", or("app", "an app")),
         _ => name.replace('_', " "),
     }
 }
@@ -152,10 +166,12 @@ pub fn system_prompt(computer: bool, commands: bool, turbine: bool) -> String {
                   screen-reading ones; call turbine_look first and after each change, and save when you edit. ";
     }
     if computer {
-        extra += "You can use the computer like the user does: list_apps and get_app_state read what's on screen \
-                  (get_app_state lists a window's controls as text with element_index numbers; call it before acting \
-                  and again after to check), and click, type_text, press_key, scroll, set_value and perform_action act \
-                  on it (prefer element_index from the latest get_app_state). Open apps with launch_app first. \
+        extra += "You can use the computer like the user does via Arbor-native computer use (ben-computer-use): \
+                  list_apps, list_windows, focused_window, screenshot and diff_screenshots inspect what's on screen; \
+                  launch_app, click_window, send_keys, type_text, resize_window, window_state and stress_test_app \
+                  act on apps and windows (if using the legacy backend, get_app_state, click, press_key, scroll, \
+                  set_value and perform_action are also available). Always call set_thought(task, thought) before \
+                  taking actions so the live Skydive HUD shows what you are working on and thinking. \
                   Keep going until the task is done, then say briefly what you did. ";
     }
     if commands {
@@ -289,8 +305,10 @@ pub fn media(action: &str, player: &str) -> String {
 /// hearth's own tools do, by hand. Everything else needs runCommands "allow".
 const CLAUDE_COMMANDS: &[&str] = &["playerctl", "wpctl", "qalc", "xdg-open", "gtk-launch", "hearth-search", "date",
                                    "busctl --user call org.freedesktop.FileManager1"];
-const CLAUDE_NOTE: &str = "Tools: the computer-use tools (list_apps, get_app_state, click, type_text, press_key, ...) read and work \
-    the user's apps; get_app_state lists a window's controls, and a screenshot shows what it doesn't. \
+const CLAUDE_NOTE: &str = "Tools: the Arbor-native computer-use tools (list_apps, list_windows, focused_window, launch_app, \
+    click_window, send_keys, type_text, resize_window, window_state, screenshot, diff_screenshots, set_thought, \
+    stress_test_app; or legacy get_app_state/click/press_key) read and work the user's apps. Call \
+    set_thought(task, thought) before actions so the live Skydive HUD shows what you're working on and thinking. \
     With Bash you can run: playerctl (music and videos over MPRIS: playerctl -p spotify play, pause, \
     next, metadata; use it for plain play/pause/skip), xdg-open 'spotify:search:<words>' (Spotify's \
     search; then click a result), wpctl (volume: wpctl set-volume \
@@ -794,7 +812,7 @@ impl Assistant {
 }
 
 fn reasoning(cfg: &Value) -> Option<String> {
-    let r = gs(cfg, "assistantReasoning", "minimal");
+    let r = gs(cfg, "assistantReasoning", "low");
     if r.is_empty() { None } else { Some(r) }
 }
 
@@ -816,8 +834,15 @@ mod tests {
         assert_eq!(describe_action("click", &json!({"name": "OK"})), "click “OK”");
         assert_eq!(describe_action("click", &json!({})), "click on the screen");
         assert_eq!(describe_action("scroll", &json!({})), "scroll");
+        assert_eq!(describe_action("click_window", &json!({"window_id": 7})), "click in window 7");
+        assert_eq!(describe_action("send_keys", &json!({"keys": "Ctrl+S"})), "press Ctrl+S");
+        assert_eq!(describe_action("diff_screenshots", &json!({})), "compare screenshots");
+        assert_eq!(describe_action("set_thought", &json!({"task": "Open settings"})), "update HUD: Open settings");
+        assert_eq!(describe_action("stress_test_app", &json!({"app": "kog"})), "stress test kog");
         assert_eq!(title("spotify"), "Spotify");
-        assert!(system_prompt(true, true, true).contains("turbine_look"));
+        let sp = system_prompt(true, true, true);
+        assert!(sp.contains("turbine_look"));
+        assert!(sp.contains("set_thought"));
     }
 
     #[test]

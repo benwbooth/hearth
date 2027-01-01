@@ -41,6 +41,8 @@
 //!   {"cmd": "remove", "key": "<installed key>"}          (provider delete, or files to the trash)
 //!   {"cmd": "loadKey"|"unloadKey", "key": "<installed or loaded key>"}
 //!   {"cmd": "pin", "key": "...", "on": true}              never unload it automatically
+//!   {"cmd": "computerUseHud", "enabled": true|false}      start/stop ben-computer-use Skydive HUD
+//!   {"cmd": "stressTest", "app": "all"|"<name>", "mode": "window"|"headless"|"live"}  run ben-computer-use stress suite
 //!
 //! Settings come from settings.json `ai` (Settings > AI). Cloud CLIs are used
 //! only when `ai.allowCloud` is on.
@@ -400,6 +402,106 @@ fn server(req: Value) {
     emit(&full_state(watching()));
 }
 
+fn computer_use_hud(req: Value) {
+    let enabled = req.t("enabled");
+    emit(&json!({"type": "setting", "path": "ai.computerUseHud", "value": enabled}));
+    let Some(bin) = crate::mcp::ben_computer_bin() else {
+        let err = "ben-computer-use isn't installed";
+        emit(&json!({"type": "computerUseHud", "enabled": enabled, "ok": false, "error": err}));
+        emit(&json!({"type": "done", "cmd": "computerUseHud", "error": err}));
+        return;
+    };
+    let verb = if enabled { "start" } else { "stop" };
+    let argv = vec![bin, "hud".into(), verb.into()];
+    let (ok, err) = match run_opts(&argv, Opts { timeout: 10.0, new_session: true, ..Default::default() }) {
+        Ok(r) if r.code == 0 => (true, String::new()),
+        Ok(r) => {
+            let msg = last_line(if !r.stderr.trim().is_empty() { &r.stderr } else { &r.stdout }, &format!("exit {}", r.code));
+            (false, msg)
+        }
+        Err(e) => (false, format!("{e:#}")),
+    };
+    emit(&json!({"type": "computerUseHud", "enabled": enabled, "ok": ok, "error": err}));
+    emit(&json!({"type": "done", "cmd": "computerUseHud", "error": err}));
+}
+
+fn stress_test(req: Value) {
+    let app_raw = req.s("app").trim().to_string();
+    let app = if app_raw.is_empty() { "all".to_string() } else { app_raw };
+    let mode = match req.s("mode") {
+        "window" => "window",
+        "live" => "live",
+        "headless" => "headless",
+        _ => if req.t("live") { "live" } else { "headless" },
+    };
+    emit(&json!({"type": "stressTest", "status": "running", "app": app, "mode": mode, "done": false}));
+    let Some(bin) = crate::mcp::ben_computer_bin() else {
+        let err = "ben-computer-use isn't installed";
+        emit(&json!({"type": "stressTest", "status": "failed", "ok": false, "app": app, "mode": mode,
+                     "summary": err, "error": err, "done": true}));
+        return;
+    };
+    let mut cmd = std::process::Command::new(&bin);
+    cmd.arg("stress");
+    if app == "all" {
+        cmd.arg("--all");
+    } else {
+        cmd.args(["--apps", &app]);
+    }
+    match mode {
+        "window" => { cmd.arg("--window"); }
+        "live" => { cmd.arg("--live"); }
+        _ => {}
+    }
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    new_session(&mut cmd);
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let err = format!("{e:#}");
+            emit(&json!({"type": "stressTest", "status": "failed", "ok": false, "app": app, "mode": mode,
+                         "summary": err, "error": err, "done": true}));
+            return;
+        }
+    };
+    let stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let err_t = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = std::io::Read::read_to_string(&mut stderr, &mut s);
+        s
+    });
+    let mut last_out = String::new();
+    for line in std::io::BufReader::new(stdout).lines() {
+        let Ok(line) = line else { break };
+        let trimmed = line.trim();
+        if trimmed.is_empty() { continue; }
+        last_out = trimmed.to_string();
+        emit(&json!({"type": "stressTest", "status": "progress", "app": app, "mode": mode,
+                     "line": trimmed, "done": false}));
+    }
+    let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+    let err_text = err_t.join().unwrap_or_default();
+    let ok = code == 0;
+    let err = if ok {
+        String::new()
+    } else {
+        last_line(if !err_text.trim().is_empty() { &err_text } else { &last_out }, &format!("exit {code}"))
+    };
+    let summary = if !last_out.is_empty() {
+        last_out
+    } else if ok {
+        format!("Stress tests passed ({app}, {mode})")
+    } else {
+        format!("Stress tests failed: {err}")
+    };
+    emit(&json!({"type": "stressTest", "status": if ok { "passed" } else { "failed" },
+                 "ok": ok, "code": code, "app": app, "mode": mode,
+                 "summary": summary, "error": err, "done": true}));
+}
+
 /// The memory manager looks every 5 s (2 s while a UI watches); the shell
 /// gets the state every 30 s unless it watches.
 fn poller(serve_apps: bool) {
@@ -454,7 +556,7 @@ pub fn main(args: Vec<String>) -> Result<i32> {
         let Ok(req) = serde_json::from_str::<Value>(&line) else { continue };
         if !req.is_object() { continue; }
         let cmd = req.s("cmd").to_string();
-        if test_shell && ["load", "unload", "unloadAll", "delete", "pull", "server", "loadKey", "unloadKey", "remove", "install"].contains(&cmd.as_str()) {
+        if test_shell && ["load", "unload", "unloadAll", "delete", "pull", "server", "loadKey", "unloadKey", "remove", "install", "computerUseHud", "stressTest"].contains(&cmd.as_str()) {
             emit(&json!({"type": "done", "cmd": cmd, "provider": req.g("provider"), "model": req.g("model"),
                          "error": "not in a test session"}));
             continue;
@@ -476,6 +578,8 @@ pub fn main(args: Vec<String>) -> Result<i32> {
             "catalog" => bg(move || catalog(req)),
             "install" => bg(move || install(req)),
             "server" => bg(move || server(req)),
+            "computerUseHud" => bg(move || computer_use_hud(req)),
+            "stressTest" => bg(move || stress_test(req)),
             "ask" => {
                 ASST.cancelled.lock().unwrap().remove(&num_i(req.g("id")));
                 bg(move || ASST.ask(&req));

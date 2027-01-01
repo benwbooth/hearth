@@ -1,8 +1,9 @@
-//! MCP tool servers the assistant uses: the computer-use server Codex uses
-//! (codex-computer-use-linux) and the Turbine editor's (`turbine mcp`), plus
-//! the trimming of their results and schemas (each tool's description and
-//! each result is part of the next prompt, and a local model reads prompts
-//! at a few hundred tokens a second).
+//! MCP tool servers the assistant uses: Arbor-native computer use
+//! (`ben-computer-use serve --live`, with `codex-computer-use-linux` as
+//! fallback) and the Turbine editor's (`turbine mcp`), plus trimming of
+//! legacy results and schemas (each tool's description and each result is
+//! part of the next prompt, and a local model reads prompts at a few hundred
+//! tokens a second).
 
 use crate::util::*;
 use serde_json::{json, Map, Value};
@@ -27,15 +28,34 @@ pub enum Flavor {
     Turbine,
 }
 
-/// System setup, and window geometry the assistant has no use for. Each
-/// tool's description is part of every prompt, and a local model reads
-/// prompts at a few hundred tokens a second, so fewer tools answer sooner.
+/// System setup, and window geometry the assistant has no use for when using
+/// the legacy codex-computer-use-linux backend. Each tool's description is
+/// part of every prompt, and a local model reads prompts at a few hundred
+/// tokens a second, so fewer tools answer sooner.
 /// list_windows needs a GNOME Shell backend (arbor has none): list_apps.
 pub const COMPUTER_HIDDEN: &[&str] = &["doctor", "setup_accessibility", "setup_window_targeting", "move_window",
                                         "resize_window", "drag", "focused_window", "list_windows"];
+pub const BEN_COMPUTER_BIN: &str = "ben-computer-use";
 pub const COMPUTER_BIN: &str = "codex-computer-use-linux";
+/// Read-only tools on ben-computer-use (Arbor native).
+const BEN_COMPUTER_READONLY: &[&str] = &[
+    "list_apps", "list_windows", "list_outputs", "focused_window",
+    "screenshot", "diff_screenshots", "session_status", "clipboard_get", "set_thought",
+];
 /// turbine mcp sends no annotations
 const TURBINE_READONLY: &[&str] = &["look", "read", "wait"];
+
+/// Resolve `ben-computer-use` on PATH or at `$HOME/.local/bin/ben-computer-use`.
+pub fn ben_computer_bin() -> Option<String> {
+    if let Some(p) = which(BEN_COMPUTER_BIN) {
+        return Some(p);
+    }
+    let local = format!("{}/.local/bin/{BEN_COMPUTER_BIN}", home());
+    if is_file(&local) && executable(&local) {
+        return Some(local);
+    }
+    None
+}
 
 type Waiting = Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>;
 
@@ -46,6 +66,7 @@ struct Inner {
     defs: Vec<Value>,             // MCP tool definitions
     readonly: HashSet<String>,    // their names (unprefixed)
     sock: Option<String>,         // Turbine's socket the server talks to
+    is_ben_computer: bool,        // true when running ben-computer-use
 }
 
 /// Client for a stdio MCP tool server: one process, started on first use.
@@ -75,7 +96,13 @@ impl Mcp {
     /// argv of the server, or None when it can't run now.
     pub fn command(&self) -> Option<Vec<String>> {
         match self.flavor {
-            Flavor::Computer => which(COMPUTER_BIN).map(|e| vec![e, "mcp".into()]),
+            Flavor::Computer => {
+                if let Some(e) = ben_computer_bin() {
+                    Some(vec![e, "serve".into(), "--live".into()])
+                } else {
+                    which(COMPUTER_BIN).map(|e| vec![e, "mcp".into()])
+                }
+            }
             Flavor::Turbine => {
                 let exe = which("turbine")?;
                 let sock = self.inner.lock().unwrap().sock.clone()?;
@@ -93,8 +120,12 @@ impl Mcp {
 
     fn is_readonly(&self, t: &Value) -> bool {
         match self.flavor {
-            // A screenshot changes nothing, whatever its annotation says.
-            Flavor::Computer => t.g("annotations").t("readOnlyHint") || t.s("name") == "screenshot",
+            // A screenshot or ben-computer-use query changes nothing, whatever its annotation says.
+            Flavor::Computer => {
+                t.g("annotations").t("readOnlyHint")
+                    || t.s("name") == "screenshot"
+                    || BEN_COMPUTER_READONLY.contains(&t.s("name"))
+            }
             Flavor::Turbine => TURBINE_READONLY.contains(&t.s("name")),
         }
     }
@@ -161,6 +192,7 @@ impl Mcp {
         }
         if self.running() { return Ok(true); }
         let Some(argv) = self.command() else { return Ok(false) };
+        let is_ben = self.flavor == Flavor::Computer && basename(&argv[0]) == BEN_COMPUTER_BIN;
         let mut cmd = Command::new(&argv[0]);
         cmd.args(&argv[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         new_session(&mut cmd);
@@ -171,6 +203,7 @@ impl Mcp {
             let mut i = self.inner.lock().unwrap();
             i.child = Some(child);
             i.stdin = stdin;
+            i.is_ben_computer = is_ben;
         }
         let waiting = self.waiting.clone();
         std::thread::spawn(move || {
@@ -185,8 +218,9 @@ impl Mcp {
                                       "clientInfo": {"name": "hearth", "version": "1"}}), 20.0)?;
         self.write(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
         let tools = self.rpc("tools/list", Value::Null, 20.0)?;
-        let defs: Vec<Value> = tools.arr("tools").iter().filter(|t| !self.hidden().contains(&t.s("name")))
-            .map(hide_fixed_params).collect();
+        let hidden = if is_ben { &[] } else { self.hidden() };
+        let defs: Vec<Value> = tools.arr("tools").iter().filter(|t| !hidden.contains(&t.s("name")))
+            .map(|t| if is_ben { t.clone() } else { hide_fixed_params(t) }).collect();
         let ro: HashSet<String> = defs.iter().filter(|t| self.is_readonly(t)).map(|t| t.s("name").to_string()).collect();
         let mut i = self.inner.lock().unwrap();
         i.defs = defs;
@@ -238,10 +272,10 @@ impl Mcp {
         let name = self.unprefixed(name).to_string();
         self.start()?;
         let mut args = if args.is_object() { args.clone() } else { json!({}) };
-        let computer = self.flavor == Flavor::Computer;
-        if computer && name == "get_app_state" { args = app_state_args(&args); }
+        let is_codex_computer = self.flavor == Flavor::Computer && !self.inner.lock().unwrap().is_ben_computer;
+        if is_codex_computer && name == "get_app_state" { args = app_state_args(&args); }
         let mut r: Option<Value> = None;
-        if computer {
+        if is_codex_computer {
             if let Some(act) = click_as_action(&name, &args) {
                 let got = self.rpc("tools/call", json!({"name": "perform_action", "arguments": act}), 90.0)?;
                 if !action_failed(&got) { r = Some(got); }
@@ -256,7 +290,12 @@ impl Mcp {
             }
         }
         if truthy(r.g("structuredContent")) && texts.is_empty() { texts.push(dumps(&r["structuredContent"], &PY)); }
-        let mut text = compact_result(texts.join("\n").trim(), &name, 4000);
+        let joined = texts.join("\n");
+        let mut text = if is_codex_computer {
+            compact_result(joined.trim(), &name, 4000)
+        } else {
+            joined.trim().to_string()
+        };
         if text.is_empty() { text = if r.t("isError") { "Error.".into() } else { "Done.".into() }; }
         let n = text.chars().count();
         if n > 6000 {
@@ -516,7 +555,8 @@ pub fn hide_fixed_params(t: &Value) -> Value {
 /// screenshot; Claude saved it to a file and dug through it with jq for
 /// 15 s), images only from the screenshot tool.
 pub fn computer_mcp_proxy() -> anyhow::Result<()> {
-    let argv = COMPUTER.command().ok_or_else(|| anyhow::anyhow!("{COMPUTER_BIN} isn't installed"))?;
+    let argv = COMPUTER.command().ok_or_else(|| anyhow::anyhow!("neither {BEN_COMPUTER_BIN} nor {COMPUTER_BIN} is installed"))?;
+    let is_ben = basename(&argv[0]) == BEN_COMPUTER_BIN;
     let mut child = Command::new(&argv[0]).args(&argv[1..]).stdin(Stdio::piped()).stdout(Stdio::piped())
         .stderr(Stdio::null()).spawn()?;
     let stdin = Arc::new(Mutex::new(child.stdin.take().unwrap()));
@@ -538,6 +578,11 @@ pub fn computer_mcp_proxy() -> anyhow::Result<()> {
             let mut out = std::io::stdout();
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
+                if is_ben {
+                    let _ = writeln!(out, "{line}");
+                    let _ = out.flush();
+                    continue;
+                }
                 let Ok(mut m) = serde_json::from_str::<Value>(&line) else { continue };
                 let id = idkey(&m);
                 if let Some(orig) = clicks.lock().unwrap().remove(&id) {
@@ -576,25 +621,27 @@ pub fn computer_mcp_proxy() -> anyhow::Result<()> {
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let mut out = format!("{line}\n");
-        if let Ok(mut m) = serde_json::from_str::<Value>(&line) {
-            if m.s("method") == "tools/call" {
-                let id = idkey(&m);
-                let mut params = if m.g("params").is_object() { m["params"].clone() } else { json!({}) };
-                calls.lock().unwrap().insert(id.clone(), params.s("name").to_string());
-                if params.s("name") == "get_app_state" {
-                    let a = app_state_args(params.g("arguments"));
-                    set(&mut params, "arguments", a);
-                    set(&mut m, "params", params.clone());
-                    out = format!("{}\n", dumps(&m, &PY));
-                }
-                if let Some(act) = click_as_action(params.s("name"), params.g("arguments")) {
-                    clicks.lock().unwrap().insert(id, out.clone());
-                    let mut p2 = params.clone();
-                    set(&mut p2, "name", "perform_action");
-                    set(&mut p2, "arguments", act);
-                    let mut m2 = m.clone();
-                    set(&mut m2, "params", p2);
-                    out = format!("{}\n", dumps(&m2, &PY));
+        if !is_ben {
+            if let Ok(mut m) = serde_json::from_str::<Value>(&line) {
+                if m.s("method") == "tools/call" {
+                    let id = idkey(&m);
+                    let mut params = if m.g("params").is_object() { m["params"].clone() } else { json!({}) };
+                    calls.lock().unwrap().insert(id.clone(), params.s("name").to_string());
+                    if params.s("name") == "get_app_state" {
+                        let a = app_state_args(params.g("arguments"));
+                        set(&mut params, "arguments", a);
+                        set(&mut m, "params", params.clone());
+                        out = format!("{}\n", dumps(&m, &PY));
+                    }
+                    if let Some(act) = click_as_action(params.s("name"), params.g("arguments")) {
+                        clicks.lock().unwrap().insert(id, out.clone());
+                        let mut p2 = params.clone();
+                        set(&mut p2, "name", "perform_action");
+                        set(&mut p2, "arguments", act);
+                        let mut m2 = m.clone();
+                        set(&mut m2, "params", p2);
+                        out = format!("{}\n", dumps(&m2, &PY));
+                    }
                 }
             }
         }
@@ -655,5 +702,16 @@ mod tests {
         assert_eq!(s, json!({"type": "object", "properties": {"a": {"type": "string", "description": "d"}}}));
         let t = hide_fixed_params(&json!({"name": "get_app_state", "inputSchema": {"properties": {"app": {}, "max_depth": {}}}}));
         assert_eq!(t["inputSchema"]["properties"], json!({"app": {}}));
+    }
+
+    #[test]
+    fn ben_computer_readonly_tools() {
+        for name in ["list_apps", "list_windows", "list_outputs", "focused_window",
+                     "screenshot", "diff_screenshots", "session_status", "clipboard_get", "set_thought"] {
+            assert!(COMPUTER.is_readonly(&json!({"name": name})), "{name} should be readonly");
+        }
+        assert!(!COMPUTER.is_readonly(&json!({"name": "click_window"})));
+        assert!(!COMPUTER.is_readonly(&json!({"name": "type_text"})));
+        assert!(!COMPUTER.is_readonly(&json!({"name": "stress_test_app"})));
     }
 }

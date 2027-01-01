@@ -21,16 +21,20 @@ pub static DEFAULTS: LazyLock<Value> = LazyLock::new(|| json!({
     "loadTimeFactor": 10,
     "evictOnPressure": true,
     // What the assistant may do beyond its own tools: use the computer like
-    // the user (codex-computer-use-linux: read windows, click, type) and run
-    // shell commands. "ask" = an Allow/Deny card first, "allow", or "off".
+    // the user (ben-computer-use on Arbor, fallback codex-computer-use-linux:
+    // read windows, click, type) and run shell commands. "ask" = an Allow/Deny
+    // card first, "allow", or "off".
     "computerUse": "ask",
+    // Show the live Skydive HUD overlay while ben-computer-use drives the
+    // desktop.
+    "computerUseHud": true,
     // The Turbine editor's own tools (turbine mcp: its widget tree, menus,
     // typing), while a Turbine runs: the same "ask" | "allow" | "off".
     "turbine": "ask",
     // How hard reasoning models think before answering the assistant
     // ("low" | "medium" | "high" | ""): opening apps and clicking needs
     // little, and every second of thinking is a second of waiting.
-    "assistantReasoning": "minimal",
+    "assistantReasoning": "low",
     // A small model that answers first while the assistant's own model isn't
     // loaded: it loads in seconds and handles quick commands, and passes
     // anything harder to the assistant's model (hand_off).
@@ -102,6 +106,11 @@ pub fn gb(cfg: &Value, k: &str, default: bool) -> bool {
     match cfg.get(k) { Some(v) => truthy(v), None => default }
 }
 
+/// Whether the live Skydive HUD overlay is enabled for computer use.
+pub fn computer_use_hud(cfg: &Value) -> bool {
+    gb(cfg, "computerUseHud", true)
+}
+
 /// How long a server keeps a model hearth loaded (Ollama's keep_alive).
 /// With "Unload unused models" on, the memory manager decides (it may keep a
 /// slow-loading model longer than idleMinutes), so the server's own timer
@@ -127,5 +136,7 @@ mod tests {
         assert_eq!(m.as_object().unwrap().keys().next().unwrap(), "allowCloud");
         assert_eq!(keep_minutes(&m), 60);
         assert_eq!(keep_minutes(&json!({"autoUnload": false, "idleMinutes": 2.5})), 2);
+        assert!(computer_use_hud(&m));
+        assert!(!computer_use_hud(&json!({"computerUseHud": false})));
     }
 }
