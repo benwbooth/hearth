@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -82,9 +83,7 @@ def view2 -> ui.Entry
           value9 = if truthy (get (ui.lookup s "row") "appIcon") then (str "audio-x-generic") else (str "audio-volume-high")
           value9
         opacity:
-          mut value10 = (get (ui.lookup s "row") "appIcon")
-          if truthy value10
-            value10 = (get (ui.lookup s "row") "mute")
+          value10 = andThen (get (ui.lookup s "row") "appIcon") (fn () -> Value = (get (ui.lookup s "row") "mute"))
           value11 = if truthy value10 then (num 0.4) else (num 1.0)
           value11
         tooltip:
@@ -151,9 +150,7 @@ def view3 -> ui.Entry
       height: 14.0
       radius: 7.0
       color:
-        mut value18 = (get (ui.lookup s "ma") "pressed")
-        if not (truthy value18)
-          value18 = (get (ui.lookup s "ma") "containsMouse")
+        value18 = orElse (get (ui.lookup s "ma") "pressed") (fn () -> Value = (get (ui.lookup s "ma") "containsMouse"))
         value19 = if truthy value18 then (get (ui.lookup s "Theme") "fg") else (get (ui.lookup s "Theme") "fgDim")
         value19
     MouseArea
@@ -209,13 +206,11 @@ def view4 -> ui.Entry
       anchors.fill: ui.lookup s "parent"
       radius: get (ui.lookup s "Theme") "radius"
       color:
-        mut value20 = undefined
         if truthy (get (ui.lookup s "item") "pressed")
-          value20 = (get (ui.lookup s "Theme") "pressed")
+          (get (ui.lookup s "Theme") "pressed")
         else
           value21 = if truthy (get (ui.lookup s "item") "containsMouse") then (get (ui.lookup s "Theme") "hover") else (str "transparent")
-          value20 = value21
-        value20
+          value21
     Rectangle
       @id dot
       x: 12.0
@@ -288,22 +283,15 @@ pub def nodeName context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "n" (arg arguments 0)
   if truthy (lnot (lookup context scopeObject locals "n"))
     return (str "")
-  mut value26 = (get (lookup context scopeObject locals "n") "description")
-  if not (truthy value26)
-    value26 = (get (lookup context scopeObject locals "n") "nickname")
-  mut value25 = value26
-  if not (truthy value25)
-    value25 = (get (lookup context scopeObject locals "n") "name")
-  return value25
+  value26 = orElse (get (lookup context scopeObject locals "n") "description") (fn () -> Value = (get (lookup context scopeObject locals "n") "nickname"))
+  return (orElse (value26) (fn () -> Value = (get (lookup context scopeObject locals "n") "name")))
   undefined
 
 pub def volIcon context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "vol" (arg arguments 0)
   obj_put locals "mute" (arg arguments 1)
-  mut value27 = (lookup context scopeObject locals "mute")
-  if not (truthy value27)
-    value27 = (le (lookup context scopeObject locals "vol") (num 0.001))
+  value27 = orElse (lookup context scopeObject locals "mute") (fn () -> Value = (le (lookup context scopeObject locals "vol") (num 0.001)))
   if truthy value27
     return (str "audio-volume-muted")
   if truthy (lt (lookup context scopeObject locals "vol") (num 0.34))
@@ -317,9 +305,7 @@ pub def micIcon context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "vol" (arg arguments 0)
   obj_put locals "mute" (arg arguments 1)
-  mut value28 = (lookup context scopeObject locals "mute")
-  if not (truthy value28)
-    value28 = (le (lookup context scopeObject locals "vol") (num 0.001))
+  value28 = orElse (lookup context scopeObject locals "mute") (fn () -> Value = (le (lookup context scopeObject locals "vol") (num 0.001)))
   if truthy value28
     return (str "microphone-sensitivity-muted")
   if truthy (lt (lookup context scopeObject locals "vol") (num 0.34))
@@ -332,15 +318,11 @@ pub def micIcon context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def Volume_VolRow_labelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "p" (get (lookup context scopeObject locals "modelData") "properties")
-  mut value30 = (get_idx (lookup context scopeObject locals "p") (str "application.name"))
-  if not (truthy value30)
-    value30 = (call_method (lookup context scopeObject locals "root") "nodeName" [(lookup context scopeObject locals "modelData")])
+  value30 = orElse (get_idx (lookup context scopeObject locals "p") (str "application.name")) (fn () -> Value = (call_method (lookup context scopeObject locals "root") "nodeName" [(lookup context scopeObject locals "modelData")]))
   obj_put locals "app" value30
   value31 = orDefault (get_idx (lookup context scopeObject locals "p") (str "media.name")) (str "")
   obj_put locals "media" value31
-  mut value32 = (lookup context scopeObject locals "media")
-  if truthy value32
-    value32 = (sne (lookup context scopeObject locals "media") (lookup context scopeObject locals "app"))
+  value32 = andThen (lookup context scopeObject locals "media") (fn () -> Value = (sne (lookup context scopeObject locals "media") (lookup context scopeObject locals "app")))
   value33 = if truthy value32 then (add (add (lookup context scopeObject locals "app") (str " — ")) (lookup context scopeObject locals "media")) else (lookup context scopeObject locals "app")
   return value33
   undefined
@@ -371,10 +353,8 @@ def view6 -> ui.Entry
 pub def root_sinksCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "n" (arg arguments 0)
-  mut value39 = (lnot (get (lookup context scopeObject locals "n") "isStream"))
-  if truthy value39
-    value39 = (get (lookup context scopeObject locals "n") "isSink")
-  value39
+  value39 = andThen (lnot (get (lookup context scopeObject locals "n") "isStream")) (fn () -> Value = (get (lookup context scopeObject locals "n") "isSink"))
+  andThen (lnot (get (lookup context scopeObject locals "n") "isStream")) (fn () -> Value = (get (lookup context scopeObject locals "n") "isSink"))
 
 pub def root_scrolled context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope

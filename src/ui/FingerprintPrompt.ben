@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -26,28 +27,18 @@ pub def handle context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   while true
     if value3 or value2 == 0
       value3 = true
-      mut value5 = (seq (get (lookup context scopeObject locals "m") "who") (str "polkit"))
-      if not (truthy value5)
-        value5 = (seq (get (lookup context scopeObject locals "m") "who") (str "other"))
-      mut value4 = value5
-      if not (truthy value4)
-        value4 = (get (lookup context scopeObject locals "Lock") "locked")
+      value5 = orElse (seq (get (lookup context scopeObject locals "m") "who") (str "polkit")) (fn () -> Value = (seq (get (lookup context scopeObject locals "m") "who") (str "other")))
+      value4 = orElse (value5) (fn () -> Value = (get (lookup context scopeObject locals "Lock") "locked"))
       if truthy value4
         return undefined
-      mut value7 = (seq (get (lookup context scopeObject locals "m") "who") (str "sudo"))
-      if truthy value7
-        value7 = (lnot (get (lookup context scopeObject locals "m") "tty"))
-      mut value6 = value7
-      if truthy value6
-        value6 = (get (lookup context scopeObject locals "KeyringPrompter") "enabled")
+      value7 = andThen (seq (get (lookup context scopeObject locals "m") "who") (str "sudo")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "m") "tty")))
+      value6 = andThen (value7) (fn () -> Value = (get (lookup context scopeObject locals "KeyringPrompter") "enabled"))
       if truthy value6
         set (lookup context scopeObject locals "root") "dialogPid" (get (lookup context scopeObject locals "m") "pid")
         call_method (lookup context scopeObject locals "KeyringPrompter") "sudoWaiting" [(get (lookup context scopeObject locals "m") "pid"), (get (lookup context scopeObject locals "m") "command")]
         return undefined
       call_method (lookup context scopeObject locals "closeTimer") "stop" []
-      mut value8 = (lnot (get (lookup context scopeObject locals "root") "showing"))
-      if not (truthy value8)
-        value8 = (sne (get (lookup context scopeObject locals "root") "command") (get (lookup context scopeObject locals "m") "command"))
+      value8 = orElse (lnot (get (lookup context scopeObject locals "root") "showing")) (fn () -> Value = (sne (get (lookup context scopeObject locals "root") "command") (get (lookup context scopeObject locals "m") "command")))
       if truthy value8
         call_method (lookup context scopeObject locals "root") "begin" [(get (lookup context scopeObject locals "m") "command")]
       else
@@ -131,9 +122,7 @@ pub def handle context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       if truthy (get (lookup context scopeObject locals "root") "dialogPid")
         call_method (lookup context scopeObject locals "KeyringPrompter") "sudoDone" [(get (lookup context scopeObject locals "root") "dialogPid")]
         set (lookup context scopeObject locals "root") "dialogPid" (num 0.0)
-      mut value12 = (get (lookup context scopeObject locals "root") "showing")
-      if truthy value12
-        value12 = (lnot (get (lookup context scopeObject locals "root") "matched"))
+      value12 = andThen (get (lookup context scopeObject locals "root") "showing") (fn () -> Value = (lnot (get (lookup context scopeObject locals "root") "matched")))
       if truthy value12
         call_method (lookup context scopeObject locals "root") "finish" [(num 200.0)]
       break
@@ -331,10 +320,8 @@ def view1 -> ui.Entry
               property: "color"
           SequentialAnimation
             running:
-              mut value23 = (get (ui.lookup s "root") "showing")
-              if truthy value23
-                value23 = (lnot (get (ui.lookup s "root") "matched"))
-              value23
+              value23 = andThen (get (ui.lookup s "root") "showing") (fn () -> Value = (lnot (get (ui.lookup s "root") "matched")))
+              andThen (get (ui.lookup s "root") "showing") (fn () -> Value = (lnot (get (ui.lookup s "root") "matched")))
             loops: get (ui.lookup s "Animation") "Infinite"
             ui.action "stopped" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "badge") "opacity" (num 1.0)))
             ui.reference "target" 14
@@ -373,20 +360,14 @@ def view1 -> ui.Entry
           Label
             width: get (ui.lookup s "parent") "width"
             text:
-              mut value27 = (get (ui.lookup s "root") "message")
+              value27 = andThen (get (ui.lookup s "root") "message") (fn () -> Value = (lnot (get (ui.lookup s "root") "matched")))
               if truthy value27
-                value27 = (lnot (get (ui.lookup s "root") "matched"))
-              mut value28 = undefined
-              if truthy value27
-                value28 = (get (ui.lookup s "root") "message")
+                (get (ui.lookup s "root") "message")
               else
                 value29 = if truthy (get (ui.lookup s "root") "command") then (add (str "To run: ") (get (ui.lookup s "root") "command")) else (str "An administrator action is waiting")
-                value28 = value29
-              value28
+                value29
             color:
-              mut value30 = (get (ui.lookup s "root") "message")
-              if truthy value30
-                value30 = (lnot (get (ui.lookup s "root") "matched"))
+              value30 = andThen (get (ui.lookup s "root") "message") (fn () -> Value = (lnot (get (ui.lookup s "root") "matched")))
               value31 = if truthy value30 then (get (ui.lookup s "Theme") "warn") else (get (ui.lookup s "Theme") "fgSecondary")
               value31
             font.pointSize: get (ui.lookup s "Theme") "smallFontSize"

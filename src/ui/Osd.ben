@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -31,9 +32,7 @@ pub def setLevel context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   if truthy (seq (get (lookup context scopeObject locals "root") "title") (str "Display"))
     call_method (lookup context scopeObject locals "Brightness") "setAll" [(call_method (lookup context scopeObject locals "Math") "round" [(mul (lookup context scopeObject locals "v") (num 100.0))]), (bool true)]
   else
-    mut value1 = (get (lookup context scopeObject locals "root") "sink")
-    if truthy value1
-      value1 = (get (get (lookup context scopeObject locals "root") "sink") "audio")
+    value1 = andThen (get (lookup context scopeObject locals "root") "sink") (fn () -> Value = (get (get (lookup context scopeObject locals "root") "sink") "audio"))
     if truthy value1
       set (get (get (lookup context scopeObject locals "root") "sink") "audio") "muted" (bool false)
       set (get (get (lookup context scopeObject locals "root") "sink") "audio") "volume" (div (call_method (lookup context scopeObject locals "Math") "round" [(mul (lookup context scopeObject locals "v") (num 100.0))]) (num 100.0))
@@ -50,24 +49,17 @@ pub def stepLevel context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def showVolume context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value3 = (lnot (get (lookup context scopeObject locals "root") "armed"))
-  if not (truthy value3)
-    value3 = (lnot (get (lookup context scopeObject locals "root") "sink"))
-  mut value2 = value3
-  if not (truthy value2)
-    value2 = (lnot (get (get (lookup context scopeObject locals "root") "sink") "audio"))
+  value3 = orElse (lnot (get (lookup context scopeObject locals "root") "armed")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "root") "sink")))
+  value2 = orElse (value3) (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "root") "sink") "audio")))
   if truthy value2
     return undefined
   if truthy (lt (call_method (lookup context scopeObject locals "Date") "now" []) (get (lookup context scopeObject locals "ShellState") "osdQuietUntil"))
     return undefined
   obj_put locals "a" (get (get (lookup context scopeObject locals "root") "sink") "audio")
   obj_put locals "v" (get (lookup context scopeObject locals "a") "volume")
-  mut value4 = (get (lookup context scopeObject locals "a") "muted")
-  if not (truthy value4)
-    value4 = (le (lookup context scopeObject locals "v") (num 0.0))
-  mut value5 = undefined
-  if truthy value4
-    value5 = (str "audio-volume-muted")
+  value4 = orElse (get (lookup context scopeObject locals "a") "muted") (fn () -> Value = (le (lookup context scopeObject locals "v") (num 0.0)))
+  value5 = if truthy value4
+    (str "audio-volume-muted")
   else
     mut value6 = undefined
     if truthy (lt (lookup context scopeObject locals "v") (num 0.34))
@@ -75,7 +67,7 @@ pub def showVolume context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     else
       value7 = if truthy (lt (lookup context scopeObject locals "v") (num 0.67)) then (str "audio-volume-medium") else (str "audio-volume-high")
       value6 = value7
-    value5 = value6
+    value6
   obj_put locals "icon" value5
   call_method (lookup context scopeObject locals "root") "show" [(add (lookup context scopeObject locals "icon") (str "-symbolic")), (lookup context scopeObject locals "v"), (get (lookup context scopeObject locals "a") "muted"), (str "Sound")]
   undefined
@@ -186,17 +178,13 @@ pub def Label_value_text context:i64 scopeObject:i64 -> Value
 
 pub def MouseArea_containsMouseChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value20 = (lookup context scopeObject locals "containsMouse")
-  if not (truthy value20)
-    value20 = (lookup context scopeObject locals "pressed")
+  value20 = orElse (lookup context scopeObject locals "containsMouse") (fn () -> Value = (lookup context scopeObject locals "pressed"))
   set (lookup context scopeObject locals "root") "held" value20
   undefined
 
 pub def MouseArea_pressedChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value21 = (lookup context scopeObject locals "containsMouse")
-  if not (truthy value21)
-    value21 = (lookup context scopeObject locals "pressed")
+  value21 = orElse (lookup context scopeObject locals "containsMouse") (fn () -> Value = (lookup context scopeObject locals "pressed"))
   set (lookup context scopeObject locals "root") "held" value21
   undefined
 

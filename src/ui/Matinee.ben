@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -54,10 +55,9 @@ pub def on context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     callbackScope2 = childScope locals
     obj_put callbackScope2 "a" (arg inputs2.args 0)
     obj_put callbackScope2 "b" (arg inputs2.args 1)
-    mut value2 = undefined
     if truthy (sne (readField (lookup context scopeObject callbackScope2 "a") "all_day") (readField (lookup context scopeObject callbackScope2 "b") "all_day"))
       value3 = if truthy (readField (lookup context scopeObject callbackScope2 "a") "all_day") then (neg (num 1.0)) else (num 1.0)
-      value2 = value3
+      value3
     else
       mut value4 = undefined
       if truthy (lt (readField (lookup context scopeObject callbackScope2 "a") "start") (readField (lookup context scopeObject callbackScope2 "b") "start"))
@@ -65,8 +65,7 @@ pub def on context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       else
         value5 = if truthy (gt (readField (lookup context scopeObject callbackScope2 "a") "start") (readField (lookup context scopeObject callbackScope2 "b") "start")) then (num 1.0) else (num 0.0)
         value4 = value5
-      value2 = value4
-    value2
+      value4
   return (call_method (call_method (readField (lookup context scopeObject locals "root") "events") "filter" [(fun "" onResult1)]) "sort" [(fun "" onResult2)])
   undefined
 
@@ -79,15 +78,9 @@ pub def ensure context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "today" (invoke context scopeObject locals "day0" [(lookup context scopeObject locals "now")])
   obj_put locals "a" (construct (lookup context scopeObject locals "Date") [(call_method (lookup context scopeObject locals "Math") "min" [(call_method (invoke context scopeObject locals "addDays" [(lookup context scopeObject locals "today"), (neg (num 7.0))]) "getTime" []), (call_method (invoke context scopeObject locals "day0" [(lookup context scopeObject locals "first")]) "getTime" [])])])
   obj_put locals "b" (construct (lookup context scopeObject locals "Date") [(call_method (lookup context scopeObject locals "Math") "max" [(call_method (invoke context scopeObject locals "addDays" [(lookup context scopeObject locals "today"), (num 49.0)]) "getTime" []), (call_method (invoke context scopeObject locals "addDays" [(lookup context scopeObject locals "first"), (lookup context scopeObject locals "days")]) "getTime" [])])])
-  mut value8 = (readField (lookup context scopeObject locals "root") "from")
-  if truthy value8
-    value8 = (le (readField (lookup context scopeObject locals "root") "from") (invoke context scopeObject locals "iso" [(lookup context scopeObject locals "a")]))
-  mut value7 = value8
-  if truthy value7
-    value7 = (le (invoke context scopeObject locals "iso" [(lookup context scopeObject locals "b")]) (readField (lookup context scopeObject locals "root") "to"))
-  mut value6 = value7
-  if truthy value6
-    value6 = (lnot (readField (lookup context scopeObject locals "root") "error"))
+  value8 = andThen (readField (lookup context scopeObject locals "root") "from") (fn () -> Value = (le (readField (lookup context scopeObject locals "root") "from") (invoke context scopeObject locals "iso" [(lookup context scopeObject locals "a")])))
+  value7 = andThen (value8) (fn () -> Value = (le (invoke context scopeObject locals "iso" [(lookup context scopeObject locals "b")]) (readField (lookup context scopeObject locals "root") "to")))
+  value6 = andThen (value7) (fn () -> Value = (lnot (readField (lookup context scopeObject locals "root") "error")))
   if truthy value6
     return undefined
   invoke context scopeObject locals "fetch" [(lookup context scopeObject locals "a"), (lookup context scopeObject locals "b")]
@@ -120,18 +113,14 @@ pub def fetch context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "xhr" (construct (lookup context scopeObject locals "XMLHttpRequest") [])
   onResult3 = fn (inputs3:Call) -> Value
     callbackScope3 = childScope locals
-    mut value14 = (sne (readField (lookup context scopeObject callbackScope3 "xhr") "readyState") (readField (lookup context scopeObject callbackScope3 "XMLHttpRequest") "DONE"))
-    if not (truthy value14)
-      value14 = (sne (lookup context scopeObject callbackScope3 "mine") (readField (lookup context scopeObject callbackScope3 "root") "seq"))
+    value14 = orElse (sne (readField (lookup context scopeObject callbackScope3 "xhr") "readyState") (readField (lookup context scopeObject callbackScope3 "XMLHttpRequest") "DONE")) (fn () -> Value = (sne (lookup context scopeObject callbackScope3 "mine") (readField (lookup context scopeObject callbackScope3 "root") "seq")))
     if truthy value14
       return undefined
     set (lookup context scopeObject callbackScope3 "root") "loading" (bool false)
     if truthy (seq (readField (lookup context scopeObject callbackScope3 "xhr") "status") (num 200.0))
       obj_put callbackScope3 "@try_ft" (bool false)
       attemptStage11 = fn (activeScope:Arc[Object]) -> Value
-        mut value15 = (call_method (lookup context scopeObject activeScope "JSON") "parse" [(readField (lookup context scopeObject activeScope "xhr") "responseText")])
-        if not (truthy value15)
-          value15 = (arr [])
+        value15 = orElse (call_method (lookup context scopeObject activeScope "JSON") "parse" [(readField (lookup context scopeObject activeScope "xhr") "responseText")]) (fn () -> Value = (arr []))
         set (lookup context scopeObject activeScope "root") "events" value15
         set (lookup context scopeObject activeScope "root") "from" (invoke context scopeObject activeScope "iso" [(lookup context scopeObject activeScope "a")])
         set (lookup context scopeObject activeScope "root") "to" (invoke context scopeObject activeScope "iso" [(lookup context scopeObject activeScope "b")])
@@ -163,12 +152,11 @@ pub def fetch context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def get context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value20 = undefined
-  if truthy (lnot (readField (lookup context scopeObject locals "root") "connected"))
-    value20 = (str "not connected")
+  value20 = if truthy (lnot (readField (lookup context scopeObject locals "root") "connected"))
+    (str "not connected")
   else
     value21 = if truthy (readField (lookup context scopeObject locals "root") "error") then (readField (lookup context scopeObject locals "root") "error") else (add (add (add (add (add (add (readField (readField (lookup context scopeObject locals "root") "leftToday") "length") (str " left today; ")) (readField (readField (lookup context scopeObject locals "root") "events") "length")) (str " from ")) (readField (lookup context scopeObject locals "root") "from")) (str " to ")) (readField (lookup context scopeObject locals "root") "to"))
-    value20 = value21
+    value21
   return value20
   undefined
 
@@ -259,9 +247,7 @@ def view1 -> ui.Entry
       invoke context scopeObject locals "run" [(arr [(str "--show")])]
       undefined
     feedFile:
-      mut value22 = (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_CONFIG_HOME")])
-      if not (truthy value22)
-        value22 = (add (call_method (ui.lookup s "Quickshell") "env" [(str "HOME")]) (str "/.config"))
+      value22 = orElse (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_CONFIG_HOME")]) (fn () -> Value = (add (call_method (ui.lookup s "Quickshell") "env" [(str "HOME")]) (str "/.config")))
       (add value22 (str "/matinee-desktop/calendar-feed.json"))
     feedUrl: ""
     connected: sne (ui.lookup s "feedUrl") (str "")

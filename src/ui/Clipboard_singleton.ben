@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -17,9 +18,7 @@ pub def w_exited context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   value4 = if truthy (lt (sub (call_method (lookup context scopeObject locals "Date") "now" []) (get (lookup context scopeObject locals "w") "startedAt")) (num 3000.0)) then (add (get (lookup context scopeObject locals "w") "quickFails") (num 1.0)) else (num 0.0)
   set (lookup context scopeObject locals "w") "quickFails" value4
   if truthy (ge (get (lookup context scopeObject locals "w") "quickFails") (num 3.0))
-    mut value5 = (call_method (get (lookup context scopeObject locals "err") "text") "trim" [])
-    if not (truthy value5)
-      value5 = (add (add (str "the clipboard watcher stopped (exit ") (lookup context scopeObject locals "code")) (str ")"))
+    value5 = orElse (call_method (get (lookup context scopeObject locals "err") "text") "trim" []) (fn () -> Value = (add (add (str "the clipboard watcher stopped (exit ") (lookup context scopeObject locals "code")) (str ")")))
     call_method (lookup context scopeObject locals "w") "failing" [value5]
   value6 = if truthy (ge (get (lookup context scopeObject locals "w") "quickFails") (num 3.0)) then (num 30000.0) else (num 1000.0)
   set (lookup context scopeObject locals "restart") "interval" value6
@@ -83,9 +82,7 @@ def view1 -> ui.Entry
       interval: 300.0
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
-        mut value1 = (get (lookup context scopeObject locals "w") "wanted")
-        if truthy value1
-          value1 = (lnot (get (lookup context scopeObject locals "w") "running"))
+        value1 = andThen (get (lookup context scopeObject locals "w") "wanted") (fn () -> Value = (lnot (get (lookup context scopeObject locals "w") "running")))
         if truthy value1
           set (lookup context scopeObject locals "w") "running" (bool true)
         undefined
@@ -140,16 +137,12 @@ pub def parse context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     if truthy (lookup context scopeObject locals "m")
       set (lookup context scopeObject locals "it") "text" (add (add (add (add (add (add (str "Image ") (get (lookup context scopeObject locals "it") "dims")) (str " (")) (call_method (get (lookup context scopeObject locals "it") "fmt") "toUpperCase" [])) (str ", ")) (get (lookup context scopeObject locals "it") "size")) (str ")"))
     else
-      mut value15 = (call_method (new_regexp "^(https?|ftp):\\/\\/\\S+\$" "i") "test" [(lookup context scopeObject locals "prev")])
-      if not (truthy value15)
-        value15 = (call_method (new_regexp "^www\\.\\S+\\.\\S+\$" "i") "test" [(lookup context scopeObject locals "prev")])
+      value15 = orElse (call_method (new_regexp "^(https?|ftp):\\/\\/\\S+\$" "i") "test" [(lookup context scopeObject locals "prev")]) (fn () -> Value = (call_method (new_regexp "^www\\.\\S+\\.\\S+\$" "i") "test" [(lookup context scopeObject locals "prev")]))
       if truthy value15
         value16 = if truthy (call_method (new_regexp "^www\\." "i") "test" [(lookup context scopeObject locals "prev")]) then (add (str "https://") (lookup context scopeObject locals "prev")) else (lookup context scopeObject locals "prev")
         set (lookup context scopeObject locals "it") "url" value16
       else
-        mut value17 = (call_method (new_regexp "^(file:\\/\\/|~\\/|\\/)\\S+\$" "") "test" [(lookup context scopeObject locals "prev")])
-        if truthy value17
-          value17 = (lnot (call_method (new_regexp "…\$" "") "test" [(lookup context scopeObject locals "prev")]))
+        value17 = andThen (call_method (new_regexp "^(file:\\/\\/|~\\/|\\/)\\S+\$" "") "test" [(lookup context scopeObject locals "prev")]) (fn () -> Value = (lnot (call_method (new_regexp "…\$" "") "test" [(lookup context scopeObject locals "prev")])))
         if truthy value17
           set (lookup context scopeObject locals "it") "path" (call_method (lookup context scopeObject locals "prev") "replace" [(new_regexp "^~\\/" ""), (add (get (lookup context scopeObject locals "root") "home") (str "/"))])
     call_method (lookup context scopeObject locals "out") "push" [(lookup context scopeObject locals "it")]
@@ -264,13 +257,9 @@ def view2 -> ui.Entry
     ui.method "open" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
       obj_put locals "it" (arg arguments 0)
-      mut value21 = (get (lookup context scopeObject locals "it") "url")
-      if not (truthy value21)
-        value21 = (get (lookup context scopeObject locals "it") "path")
+      value21 = orElse (get (lookup context scopeObject locals "it") "url") (fn () -> Value = (get (lookup context scopeObject locals "it") "path"))
       if truthy value21
-        mut value22 = (get (lookup context scopeObject locals "it") "url")
-        if not (truthy value22)
-          value22 = (get (lookup context scopeObject locals "it") "path")
+        value22 = orElse (get (lookup context scopeObject locals "it") "url") (fn () -> Value = (get (lookup context scopeObject locals "it") "path"))
         call_method (lookup context scopeObject locals "Launch") "open" [value22]
       undefined
     cfg: get (ui.lookup s "Settings") "clipboard"
@@ -282,14 +271,10 @@ def view2 -> ui.Entry
       (call_method (lookup context scopeObject locals "Math") "max" [(num 5.0), (call_method (lookup context scopeObject locals "Math") "min" [(num 5000.0), value23])])
     home: call_method (ui.lookup s "Quickshell") "env" [(str "HOME")]
     cacheDir:
-      mut value24 = (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_CACHE_HOME")])
-      if not (truthy value24)
-        value24 = (add (ui.lookup s "home") (str "/.cache"))
+      value24 = orElse (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_CACHE_HOME")]) (fn () -> Value = (add (ui.lookup s "home") (str "/.cache")))
       (add value24 (str "/hearth"))
     stateDir:
-      mut value25 = (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_STATE_HOME")])
-      if not (truthy value25)
-        value25 = (add (ui.lookup s "home") (str "/.local/state"))
+      value25 = orElse (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_STATE_HOME")]) (fn () -> Value = (add (ui.lookup s "home") (str "/.local/state")))
       (add value25 (str "/hearth"))
     runtimeDir:
       value26 = orDefault (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_RUNTIME_DIR")]) (str "/tmp")
@@ -308,9 +293,7 @@ def view2 -> ui.Entry
       obj_put value28 "HEARTH_CLIP_MAX" (invoke context scopeObject locals "String" [(get (lookup context scopeObject locals "root") "historySize")])
       value29 = if truthy (seq (get (get (lookup context scopeObject locals "root") "cfg") "ignoreSecrets") (bool false)) then (str "0") else (str "1")
       obj_put value28 "HEARTH_CLIP_SECRETS" value29
-      mut value30 = (get (get (lookup context scopeObject locals "root") "cfg") "ignoreApps")
-      if not (truthy value30)
-        value30 = (arr [])
+      value30 = orElse (get (get (lookup context scopeObject locals "root") "cfg") "ignoreApps") (fn () -> Value = (arr []))
       obj_put value28 "HEARTH_CLIP_IGNORE" (call_method (call_method (arr []) "concat" [value30]) "join" [(str "\n")])
       (object value28)
     items: arr []
@@ -345,9 +328,7 @@ def view2 -> ui.Entry
         locals = rootScope
         set (lookup context scopeObject locals "root") "error" (str "")
         call_method (lookup context scopeObject locals "clipWatch") "apply" [(get (lookup context scopeObject locals "root") "enabled")]
-        mut value31 = (get (lookup context scopeObject locals "root") "enabled")
-        if truthy value31
-          value31 = (lnot (lnot (get (get (lookup context scopeObject locals "root") "cfg") "primary")))
+        value31 = andThen (get (lookup context scopeObject locals "root") "enabled") (fn () -> Value = (lnot (lnot (get (get (lookup context scopeObject locals "root") "cfg") "primary"))))
         call_method (lookup context scopeObject locals "primaryWatch") "apply" [value31]
         call_method (lookup context scopeObject locals "root") "refresh" []
         undefined
@@ -379,9 +360,7 @@ def view2 -> ui.Entry
         obj_put locals "code" (arg arguments 0)
         obj_put locals "status" (arg arguments 1)
         obj_put locals "j" (get (lookup context scopeObject locals "actor") "job")
-        mut value32 = (lookup context scopeObject locals "j")
-        if truthy value32
-          value32 = (get (lookup context scopeObject locals "j") "then")
+        value32 = andThen (lookup context scopeObject locals "j") (fn () -> Value = (get (lookup context scopeObject locals "j") "then"))
         if truthy value32
           value33 = if truthy (seq (lookup context scopeObject locals "code") (num 0.0)) then (get (lookup context scopeObject locals "actorOut") "text") else nullValue
           call_method (lookup context scopeObject locals "j") "then" [value33]

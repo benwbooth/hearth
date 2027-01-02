@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -14,26 +15,18 @@ pub def app context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "idHint" (arg arguments 1)
   if truthy (lnot (lookup context scopeObject locals "entry"))
     return undefined
-  mut value0 = (get (lookup context scopeObject locals "entry") "command")
-  if not (truthy value0)
-    value0 = (arr [])
+  value0 = orElse (get (lookup context scopeObject locals "entry") "command") (fn () -> Value = (arr []))
   onResult1 = fn (inputs1:Call) -> Value
     callbackScope1 = childScope locals
     obj_put callbackScope1 "a" (arg inputs1.args 0)
     (lnot (call_method (new_regexp "^%[a-zA-Z]\$" "") "test" [(lookup context scopeObject callbackScope1 "a")]))
   obj_put locals "cmd" (call_method value0 "filter" [(fun "" onResult1)])
-  mut value1 = (seq (get (lookup context scopeObject locals "cmd") "length") (num 0.0))
-  if not (truthy value1)
-    value1 = (get (lookup context scopeObject locals "entry") "runInTerminal")
+  value1 = orElse (seq (get (lookup context scopeObject locals "cmd") "length") (num 0.0)) (fn () -> Value = (get (lookup context scopeObject locals "entry") "runInTerminal"))
   if truthy value1
     call_method (lookup context scopeObject locals "entry") "execute" []
     return undefined
-  mut value3 = (get (lookup context scopeObject locals "entry") "id")
-  if not (truthy value3)
-    value3 = (lookup context scopeObject locals "idHint")
-  mut value2 = value3
-  if not (truthy value2)
-    value2 = (call_method (call_method (get_idx (lookup context scopeObject locals "cmd") (num 0.0)) "split" [(str "/")]) "pop" [])
+  value3 = orElse (get (lookup context scopeObject locals "entry") "id") (fn () -> Value = (lookup context scopeObject locals "idHint"))
+  value2 = orElse (value3) (fn () -> Value = (call_method (call_method (get_idx (lookup context scopeObject locals "cmd") (num 0.0)) "split" [(str "/")]) "pop" []))
   value4 = orDefault (get (lookup context scopeObject locals "entry") "workingDirectory") (str "")
   invoke context scopeObject locals "start" [(lookup context scopeObject locals "cmd"), value2, value4]
   undefined
@@ -42,14 +35,10 @@ pub def run context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "cmd" (arg arguments 0)
   obj_put locals "idHint" (arg arguments 1)
-  mut value5 = (lnot (lookup context scopeObject locals "cmd"))
-  if not (truthy value5)
-    value5 = (seq (get (lookup context scopeObject locals "cmd") "length") (num 0.0))
+  value5 = orElse (lnot (lookup context scopeObject locals "cmd")) (fn () -> Value = (seq (get (lookup context scopeObject locals "cmd") "length") (num 0.0)))
   if truthy value5
     return undefined
-  mut value6 = (lookup context scopeObject locals "idHint")
-  if not (truthy value6)
-    value6 = (call_method (call_method (get_idx (lookup context scopeObject locals "cmd") (num 0.0)) "split" [(str "/")]) "pop" [])
+  value6 = orElse (lookup context scopeObject locals "idHint") (fn () -> Value = (call_method (call_method (get_idx (lookup context scopeObject locals "cmd") (num 0.0)) "split" [(str "/")]) "pop" []))
   invoke context scopeObject locals "start" [(lookup context scopeObject locals "cmd"), value6, (str "")]
   undefined
 
@@ -68,12 +57,8 @@ pub def start context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       call_method (lookup context scopeObject locals "args") "push" [(add (add (add (str "--setenv=") (lookup context scopeObject locals "v")) (str "=")) (lookup context scopeObject locals "val"))]
   if truthy (lookup context scopeObject locals "workingDirectory")
     call_method (lookup context scopeObject locals "args") "push" [(add (str "--working-directory=") (lookup context scopeObject locals "workingDirectory"))]
-  mut value9 = (get (lookup context scopeObject locals "Compositor") "isArbor")
-  if truthy value9
-    value9 = (get (lookup context scopeObject locals "Compositor") "backend")
-  mut value8 = value9
-  if truthy value8
-    value8 = (get (get (lookup context scopeObject locals "Compositor") "backend") "socketPath")
+  value9 = andThen (get (lookup context scopeObject locals "Compositor") "isArbor") (fn () -> Value = (get (lookup context scopeObject locals "Compositor") "backend"))
+  value8 = andThen (value9) (fn () -> Value = (get (get (lookup context scopeObject locals "Compositor") "backend") "socketPath"))
   if truthy value8
     call_method (lookup context scopeObject locals "args") "push" [(str "--setenv=XDG_ACTIVATION_TOKEN"), (str "--setenv=DESKTOP_STARTUP_ID")]
     value10 = new_obj

@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -26,9 +27,7 @@ pub def get context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def root_volumeChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "v" (lookup context scopeObject locals "volume")
-  mut value4 = (lnot (lookup context scopeObject locals "armed"))
-  if not (truthy value4)
-    value4 = (lt (lookup context scopeObject locals "v") (num 0.0))
+  value4 = orElse (lnot (lookup context scopeObject locals "armed")) (fn () -> Value = (lt (lookup context scopeObject locals "v") (num 0.0)))
   if truthy value4
     assign context scopeObject locals "last" (lookup context scopeObject locals "v")
     return undefined
@@ -53,15 +52,11 @@ def view1 -> ui.Entry
     @property armed: bool = (bool false)
     ui.method "play" play
     enabled:
-      mut value1 = (sne (readField (readField (ui.lookup s "Settings") "sound") "volumeFeedback") (bool false))
-      if truthy value1
-        value1 = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_SESSION_DRYRUN")]) (str "1"))
-      value1
+      value1 = andThen (sne (readField (readField (ui.lookup s "Settings") "sound") "volumeFeedback") (bool false)) (fn () -> Value = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_SESSION_DRYRUN")]) (str "1")))
+      andThen (sne (readField (readField (ui.lookup s "Settings") "sound") "volumeFeedback") (bool false)) (fn () -> Value = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_SESSION_DRYRUN")]) (str "1")))
     sink: readField (ui.lookup s "Pipewire") "defaultAudioSink"
     volume:
-      mut value2 = (ui.lookup s "sink")
-      if truthy value2
-        value2 = (readField (ui.lookup s "sink") "audio")
+      value2 = andThen (ui.lookup s "sink") (fn () -> Value = (readField (ui.lookup s "sink") "audio"))
       value3 = if truthy value2 then (readField (readField (ui.lookup s "sink") "audio") "volume") else (neg (num 1.0))
       value3
     last: neg (num 1.0)

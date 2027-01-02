@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -31,13 +32,9 @@ pub def TextBox_input_onEditingFinished context:i64 scopeObject:i64 -> Value
 
 pub def Dropdown_optionsCallback3 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
-  mut value17 = (get (get (lookup context scopeObject locals "Voice") "voices") "available")
-  if not (truthy value17)
-    value17 = (arr [])
+  value17 = orElse (get (get (lookup context scopeObject locals "Voice") "voices") "available") (fn () -> Value = (arr []))
   obj_put locals "av" value17
-  mut value18 = (get (get (lookup context scopeObject locals "Voice") "voices") "installed")
-  if not (truthy value18)
-    value18 = (arr [])
+  value18 = orElse (get (get (lookup context scopeObject locals "Voice") "voices") "installed") (fn () -> Value = (arr []))
   onResult2 = fn (inputs2:Call) -> Value
     callbackScope2 = childScope locals
     obj_put callbackScope2 "v" (arg inputs2.args 0)
@@ -59,9 +56,7 @@ pub def Dropdown_optionsCallback3 context:i64 scopeObject:i64 parentEnv:Arc[Obje
     obj_put callbackScope3 "v" (arg inputs3.args 0)
     value20 = new_obj
     obj_put value20 "value" (get (lookup context scopeObject callbackScope3 "v") "id")
-    mut value21 = (get (get (lookup context scopeObject callbackScope3 "Voice") "voices") "installed")
-    if not (truthy value21)
-      value21 = (arr [])
+    value21 = orElse (get (get (lookup context scopeObject callbackScope3 "Voice") "voices") "installed") (fn () -> Value = (arr []))
     value22 = if truthy (ge (call_method value21 "indexOf" [(get (lookup context scopeObject callbackScope3 "v") "id")]) (num 0.0)) then (str " ✓") else (str "")
     obj_put value20 "label" (add (get (lookup context scopeObject callbackScope3 "v") "label") value22)
     (object value20)
@@ -144,9 +139,7 @@ def view1 -> ui.Entry
         note:
           value1 = orDefault (get (get (get (ui.lookup s "Ai") "cfg") "assistant") "model") (str "none")
           value3 = objectOrEmpty (call_method (ui.lookup s "Ai") "provider" [(get (get (get (ui.lookup s "Ai") "cfg") "assistant") "provider")])
-          mut value2 = (get value3 "label")
-          if not (truthy value2)
-            value2 = (get (get (get (ui.lookup s "Ai") "cfg") "assistant") "provider")
+          value2 = orElse (get value3 "label") (fn () -> Value = (get (get (get (ui.lookup s "Ai") "cfg") "assistant") "provider"))
           (add (add value1 (str " via ")) value2)
         PushButton
           text: "AI Settings…"
@@ -297,21 +290,17 @@ def view1 -> ui.Entry
           (seq (get (get (ui.lookup s "pane") "cfg") "ttsEngine") (str "piper"))
         label: "Voice"
         note:
-          mut value13 = undefined
           if truthy (ui.lookup s "have")
-            value13 = (str "Downloaded.")
+            (str "Downloaded.")
           else
-            mut value14 = (get (ui.lookup s "Voice") "download")
-            if truthy value14
-              value14 = (seq (get (get (ui.lookup s "Voice") "download") "voice") (get (get (ui.lookup s "pane") "cfg") "piperVoice"))
+            value14 = andThen (get (ui.lookup s "Voice") "download") (fn () -> Value = (seq (get (get (ui.lookup s "Voice") "download") "voice") (get (get (ui.lookup s "pane") "cfg") "piperVoice")))
             mut value15 = undefined
             if truthy value14
               value16 = if truthy (get (get (ui.lookup s "Voice") "download") "total") then (add (call_method (ui.lookup s "Math") "round" [(div (mul (num 100.0) (get (get (ui.lookup s "Voice") "download") "done")) (get (get (ui.lookup s "Voice") "download") "total"))]) (str "%")) else (str "")
               value15 = (add (str "Downloading… ") value16)
             else
               value15 = (str "Not downloaded yet (about 60 MB from Hugging Face's rhasspy/piper-voices).")
-            value13 = value15
-          value13
+            value15
         RowLayout
           spacing: 6.0
           Dropdown

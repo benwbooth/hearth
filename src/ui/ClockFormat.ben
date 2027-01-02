@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -19,17 +20,15 @@ pub def dateText context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "d" (arg arguments 0)
   obj_put locals "parts" (arr [])
   if truthy (get (lookup context scopeObject locals "mb") "showWeekday")
-    mut value0 = undefined
-    if truthy (seq (lookup context scopeObject locals "dateStyle") (str "long"))
+    value0 = if truthy (seq (lookup context scopeObject locals "dateStyle") (str "long"))
       value1 = if truthy (get (lookup context scopeObject locals "mb") "showDate") then (str "dddd,") else (str "dddd")
-      value0 = value1
+      value1
     else
-      value0 = (str "ddd")
+      (str "ddd")
     call_method (lookup context scopeObject locals "parts") "push" [(call_method (lookup context scopeObject locals "Qt") "formatDate" [(lookup context scopeObject locals "d"), value0])]
   if truthy (get (lookup context scopeObject locals "mb") "showDate")
-    mut value2 = undefined
-    if truthy (seq (lookup context scopeObject locals "dateStyle") (str "numeric"))
-      value2 = (call_method (lookup context scopeObject locals "Qt") "formatDate" [(lookup context scopeObject locals "d"), (call_method (call_method (lookup context scopeObject locals "Qt") "locale" []) "dateFormat" [(get (lookup context scopeObject locals "Locale") "ShortFormat")])])
+    value2 = if truthy (seq (lookup context scopeObject locals "dateStyle") (str "numeric"))
+      (call_method (lookup context scopeObject locals "Qt") "formatDate" [(lookup context scopeObject locals "d"), (call_method (call_method (lookup context scopeObject locals "Qt") "locale" []) "dateFormat" [(get (lookup context scopeObject locals "Locale") "ShortFormat")])])
     else
       mut value3 = undefined
       if truthy (seq (lookup context scopeObject locals "dateStyle") (str "iso"))
@@ -43,7 +42,7 @@ pub def dateText context:i64 scopeObject:i64 arguments:Array[Value] -> Value
           value6 = if truthy (lookup context scopeObject locals "dayFirst") then (str "d MMM") else (str "MMM d")
           value4 = value6
         value3 = (call_method (lookup context scopeObject locals "Qt") "formatDate" [(lookup context scopeObject locals "d"), value4])
-      value2 = value3
+      value3
     call_method (lookup context scopeObject locals "parts") "push" [value2]
   return (call_method (lookup context scopeObject locals "parts") "join" [(str " ")])
   undefined
@@ -52,14 +51,13 @@ pub def timeText context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "d" (arg arguments 0)
   obj_put locals "ampm" (arg arguments 1)
-  mut value7 = undefined
-  if truthy (lookup context scopeObject locals "h24")
+  value7 = if truthy (lookup context scopeObject locals "h24")
     value8 = if truthy (get (lookup context scopeObject locals "mb") "showSeconds") then (str "HH:mm:ss") else (str "HH:mm")
-    value7 = value8
+    value8
   else
     value9 = if truthy (get (lookup context scopeObject locals "mb") "showSeconds") then (str "h:mm:ss") else (str "h:mm")
     value10 = if truthy (seq (lookup context scopeObject locals "ampm") (bool false)) then (str "") else (str " AP")
-    value7 = (add value9 value10)
+    (add value9 value10)
   obj_put locals "f" value7
   value11 = if truthy (lookup context scopeObject locals "showZone") then (add (str " ") (invoke context scopeObject locals "zone" [(lookup context scopeObject locals "d")])) else (str "")
   return (add (call_method (lookup context scopeObject locals "Qt") "formatTime" [(lookup context scopeObject locals "d"), (lookup context scopeObject locals "f")]) value11)
@@ -85,9 +83,7 @@ pub def part context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "f" (arg arguments 0)
   obj_put locals "keep" (arg arguments 1)
-  mut value13 = (call_method (lookup context scopeObject locals "f") "match" [(new_regexp "'[^']*'|AP|ap|([A-Za-z])\\1*|[^A-Za-z']+" "g")])
-  if not (truthy value13)
-    value13 = (arr [])
+  value13 = orElse (call_method (lookup context scopeObject locals "f") "match" [(new_regexp "'[^']*'|AP|ap|([A-Za-z])\\1*|[^A-Za-z']+" "g")]) (fn () -> Value = (arr []))
   obj_put locals "toks" value13
   onResult1 = fn (inputs1:Call) -> Value
     callbackScope1 = childScope locals
@@ -97,10 +93,8 @@ pub def part context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   onResult2 = fn (inputs2:Call) -> Value
     callbackScope2 = childScope locals
     obj_put callbackScope2 "t" (arg inputs2.args 0)
-    mut value14 = (call_method (new_regexp "^([Hhmsz]|AP|ap|A|a|t)" "") "test" [(lookup context scopeObject callbackScope2 "t")])
-    if truthy value14
-      value14 = (sne (get_idx (lookup context scopeObject callbackScope2 "t") (num 0.0)) (str "'"))
-    value14
+    value14 = andThen (call_method (new_regexp "^([Hhmsz]|AP|ap|A|a|t)" "") "test" [(lookup context scopeObject callbackScope2 "t")]) (fn () -> Value = (sne (get_idx (lookup context scopeObject callbackScope2 "t") (num 0.0)) (str "'")))
+    andThen (call_method (new_regexp "^([Hhmsz]|AP|ap|A|a|t)" "") "test" [(lookup context scopeObject callbackScope2 "t")]) (fn () -> Value = (sne (get_idx (lookup context scopeObject callbackScope2 "t") (num 0.0)) (str "'")))
   obj_put locals "isTime" (fun "" onResult2)
   value15 = if truthy (seq (lookup context scopeObject locals "keep") (str "date")) then (lookup context scopeObject locals "isDate") else (lookup context scopeObject locals "isTime")
   obj_put locals "mine" value15
@@ -139,19 +133,15 @@ pub def lockTime context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "h24Override" (arg arguments 1)
   if truthy (lookup context scopeObject locals "custom")
     obj_put locals "f" (call_method (invoke context scopeObject locals "part" [(lookup context scopeObject locals "custom"), (str "time")]) "replace" [(new_regexp "\\s*(AP|ap|A|a)\\b" "g"), (str "")])
-    mut value19 = (lookup context scopeObject locals "f")
-    if not (truthy value19)
-      value20 = if truthy (lookup context scopeObject locals "h24") then (str "HH:mm") else (str "h:mm")
-      value19 = value20
+    value19 = orElse (lookup context scopeObject locals "f") (fn () -> Value = (if truthy (lookup context scopeObject locals "h24") then (str "HH:mm") else (str "h:mm")))
     return (call_method (lookup context scopeObject locals "Qt") "formatTime" [(lookup context scopeObject locals "d"), value19])
   value21 = if truthy (sne (lookup context scopeObject locals "h24Override") undefined) then (lookup context scopeObject locals "h24Override") else (lookup context scopeObject locals "h24")
-  mut value22 = undefined
-  if truthy value21
+  value22 = if truthy value21
     value23 = if truthy (get (lookup context scopeObject locals "mb") "showSeconds") then (str "HH:mm:ss") else (str "HH:mm")
-    value22 = value23
+    value23
   else
     value24 = if truthy (get (lookup context scopeObject locals "mb") "showSeconds") then (str "h:mm:ss") else (str "h:mm")
-    value22 = value24
+    value24
   obj_put locals "f" value22
   return (call_method (lookup context scopeObject locals "Qt") "formatTime" [(lookup context scopeObject locals "d"), (lookup context scopeObject locals "f")])
   undefined

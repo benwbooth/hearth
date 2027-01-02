@@ -1,3 +1,4 @@
+from ui_values import andThen
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -12,10 +13,7 @@ from ui_values import gt, get_idx, neg
 pub def needsReply context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "r" (arg arguments 0)
-  mut value0 = (sne (lookup context scopeObject locals "r") nullValue)
-  if truthy value0
-    value0 = (ge (call_method (lookup context scopeObject locals "replyTypes") "indexOf" [(get (lookup context scopeObject locals "r") "type")]) (num 0.0))
-  return value0
+  return (andThen (sne (lookup context scopeObject locals "r") nullValue) (fn () -> Value = (ge (call_method (lookup context scopeObject locals "replyTypes") "indexOf" [(get (lookup context scopeObject locals "r") "type")]) (num 0.0))))
   undefined
 
 pub def reply context:i64 scopeObject:i64 arguments:Array[Value] -> Value
@@ -25,17 +23,13 @@ pub def reply context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "r" (lookup context scopeObject locals "request")
   if truthy (lnot (lookup context scopeObject locals "r"))
     return undefined
-  mut value1 = (invoke context scopeObject locals "needsReply" [(lookup context scopeObject locals "r")])
-  if truthy value1
-    value1 = (lnot (get (lookup context scopeObject locals "r") "preview"))
+  value1 = andThen (invoke context scopeObject locals "needsReply" [(lookup context scopeObject locals "r")]) (fn () -> Value = (lnot (get (lookup context scopeObject locals "r") "preview")))
   if truthy value1
     value2 = new_obj
     obj_put value2 "id" (get (lookup context scopeObject locals "r") "id")
     obj_put value2 "accept" (lnot (lnot (lookup context scopeObject locals "accept")))
     obj_put locals "msg" (object value2)
-    mut value3 = (sne (lookup context scopeObject locals "value") undefined)
-    if truthy value3
-      value3 = (sne (lookup context scopeObject locals "value") nullValue)
+    value3 = andThen (sne (lookup context scopeObject locals "value") undefined) (fn () -> Value = (sne (lookup context scopeObject locals "value") nullValue))
     if truthy value3
       set (lookup context scopeObject locals "msg") "value" (invoke context scopeObject locals "String" [(lookup context scopeObject locals "value")])
     call_method (lookup context scopeObject locals "proc") "write" [(add (call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "msg")]) (str "\n"))]
@@ -76,9 +70,7 @@ pub def handle context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       onResult1 = fn (inputs1:Call) -> Value
         callbackScope1 = childScope locals
         obj_put callbackScope1 "q" (arg inputs1.args 0)
-        mut value7 = (seq (get (lookup context scopeObject callbackScope1 "q") "type") (get (lookup context scopeObject callbackScope1 "m") "type"))
-        if truthy value7
-          value7 = (seq (get (lookup context scopeObject callbackScope1 "q") "device") (get (lookup context scopeObject callbackScope1 "m") "device"))
+        value7 = andThen (seq (get (lookup context scopeObject callbackScope1 "q") "type") (get (lookup context scopeObject callbackScope1 "m") "type")) (fn () -> Value = (seq (get (lookup context scopeObject callbackScope1 "q") "device") (get (lookup context scopeObject callbackScope1 "m") "device")))
         (lnot value7)
       obj_put locals "rest" (call_method (lookup context scopeObject locals "queue") "filter" [(fun "" onResult1)])
       assign context scopeObject locals "queue" (call_method (lookup context scopeObject locals "rest") "concat" [(arr [(lookup context scopeObject locals "m")])])

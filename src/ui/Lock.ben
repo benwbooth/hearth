@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -14,9 +15,7 @@ pub def lock context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "why" (arg arguments 0)
   value0 = orDefault (lookup context scopeObject locals "why") (str "manual")
   assign context scopeObject locals "why" value0
-  mut value1 = (get (lookup context scopeObject locals "root") "locked")
-  if not (truthy value1)
-    value1 = (get (lookup context scopeObject locals "root") "retrying")
+  value1 = orElse (get (lookup context scopeObject locals "root") "locked") (fn () -> Value = (get (lookup context scopeObject locals "root") "retrying"))
   if truthy value1
     if truthy (sne (lookup context scopeObject locals "why") (str "idle"))
       set (lookup context scopeObject locals "root") "graceActive" (bool false)
@@ -34,17 +33,12 @@ pub def lock context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   set (lookup context scopeObject locals "root") "fpRestarts" (num 0.0)
   value2 = orDefault (invoke context scopeObject locals "Number" [(get (get (lookup context scopeObject locals "root") "cfg") "grace")]) (num 0.0)
   obj_put locals "g" value2
-  mut value3 = (seq (lookup context scopeObject locals "why") (str "idle"))
-  if truthy value3
-    value3 = (gt (lookup context scopeObject locals "g") (num 0.0))
+  value3 = andThen (seq (lookup context scopeObject locals "why") (str "idle")) (fn () -> Value = (gt (lookup context scopeObject locals "g") (num 0.0)))
   set (lookup context scopeObject locals "root") "graceActive" value3
   if truthy (get (lookup context scopeObject locals "root") "graceActive")
     set (lookup context scopeObject locals "graceTimer") "interval" (mul (lookup context scopeObject locals "g") (num 1000.0))
     call_method (lookup context scopeObject locals "graceTimer") "restart" []
-  mut value4 = (get (lookup context scopeObject locals "Compositor") "focusedOutput")
-  if not (truthy value4)
-    value5 = if truthy (get (get (lookup context scopeObject locals "Quickshell") "screens") "length") then (get (get_idx (get (lookup context scopeObject locals "Quickshell") "screens") (num 0.0)) "name") else (str "")
-    value4 = value5
+  value4 = orElse (get (lookup context scopeObject locals "Compositor") "focusedOutput") (fn () -> Value = (if truthy (get (get (lookup context scopeObject locals "Quickshell") "screens") "length") then (get (get_idx (get (lookup context scopeObject locals "Quickshell") "screens") (num 0.0)) "name") else (str "")))
   set (lookup context scopeObject locals "root") "mainOutput" value4
   set (lookup context scopeObject locals "root") "lockAttempt" (num 0.0)
   set (lookup context scopeObject locals "root") "retrying" (bool false)
@@ -60,17 +54,13 @@ pub def activity context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   set (lookup context scopeObject locals "root") "lastInput" (call_method (lookup context scopeObject locals "Date") "now" [])
   call_method (lookup context scopeObject locals "root") "userActivity" []
-  mut value6 = (lnot (get (lookup context scopeObject locals "root") "locked"))
-  if not (truthy value6)
-    value6 = (get (lookup context scopeObject locals "root") "unlocking")
+  value6 = orElse (lnot (get (lookup context scopeObject locals "root") "locked")) (fn () -> Value = (get (lookup context scopeObject locals "root") "unlocking"))
   if truthy value6
     return undefined
   if truthy (get (lookup context scopeObject locals "root") "graceActive")
     call_method (lookup context scopeObject locals "root") "success" [(str "grace")]
     return undefined
-  mut value7 = (seq (get (lookup context scopeObject locals "root") "fpState") (str "unavailable"))
-  if not (truthy value7)
-    value7 = (seq (get (lookup context scopeObject locals "root") "fpState") (str "failed"))
+  value7 = orElse (seq (get (lookup context scopeObject locals "root") "fpState") (str "unavailable")) (fn () -> Value = (seq (get (lookup context scopeObject locals "root") "fpState") (str "failed")))
   if truthy value7
     call_method (lookup context scopeObject locals "fpRetry") "restart" []
   if truthy (get (lookup context scopeObject locals "root") "fpWanted")
@@ -82,9 +72,7 @@ pub def activity context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def showField context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value8 = (lnot (get (lookup context scopeObject locals "root") "locked"))
-  if not (truthy value8)
-    value8 = (get (lookup context scopeObject locals "root") "unlocking")
+  value8 = orElse (lnot (get (lookup context scopeObject locals "root") "locked")) (fn () -> Value = (get (lookup context scopeObject locals "root") "unlocking"))
   if truthy value8
     return undefined
   set (lookup context scopeObject locals "root") "fieldShown" (bool true)
@@ -95,12 +83,8 @@ pub def typeText context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "t" (arg arguments 0)
   invoke context scopeObject locals "activity" []
-  mut value10 = (lnot (get (lookup context scopeObject locals "root") "locked"))
-  if not (truthy value10)
-    value10 = (get (lookup context scopeObject locals "root") "unlocking")
-  mut value9 = value10
-  if not (truthy value9)
-    value9 = (get (lookup context scopeObject locals "root") "graceActive")
+  value10 = orElse (lnot (get (lookup context scopeObject locals "root") "locked")) (fn () -> Value = (get (lookup context scopeObject locals "root") "unlocking"))
+  value9 = orElse (value10) (fn () -> Value = (get (lookup context scopeObject locals "root") "graceActive"))
   if truthy value9
     return undefined
   invoke context scopeObject locals "showField" []
@@ -127,12 +111,8 @@ pub def submit context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   invoke context scopeObject locals "activity" []
   invoke context scopeObject locals "showField" []
-  mut value15 = (get (lookup context scopeObject locals "root") "checking")
-  if not (truthy value15)
-    value15 = (get (lookup context scopeObject locals "root") "unlocking")
-  mut value14 = value15
-  if not (truthy value14)
-    value14 = (seq (get (lookup context scopeObject locals "root") "buffer") (str ""))
+  value15 = orElse (get (lookup context scopeObject locals "root") "checking") (fn () -> Value = (get (lookup context scopeObject locals "root") "unlocking"))
+  value14 = orElse (value15) (fn () -> Value = (seq (get (lookup context scopeObject locals "root") "buffer") (str "")))
   if truthy value14
     return undefined
   set (lookup context scopeObject locals "root") "checking" (bool true)
@@ -148,9 +128,7 @@ pub def submit context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def success context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "how" (arg arguments 0)
-  mut value16 = (lnot (get (lookup context scopeObject locals "root") "locked"))
-  if not (truthy value16)
-    value16 = (get (lookup context scopeObject locals "root") "unlocking")
+  value16 = orElse (lnot (get (lookup context scopeObject locals "root") "locked")) (fn () -> Value = (get (lookup context scopeObject locals "root") "unlocking"))
   if truthy value16
     return undefined
   call_method (lookup context scopeObject locals "console") "info" [(add (add (str "hearth lock: unlocked (") (lookup context scopeObject locals "how")) (str ")"))]
@@ -209,9 +187,7 @@ pub def compositorEnded context:i64 scopeObject:i64 arguments:Array[Value] -> Va
 
 pub def fallbackLocker context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value20 = (get (lookup context scopeObject locals "root") "testMode")
-  if not (truthy value20)
-    value20 = (seq (call_method (lookup context scopeObject locals "Quickshell") "env" [(str "HEARTH_SESSION_DRYRUN")]) (str "1"))
+  value20 = orElse (get (lookup context scopeObject locals "root") "testMode") (fn () -> Value = (seq (call_method (lookup context scopeObject locals "Quickshell") "env" [(str "HEARTH_SESSION_DRYRUN")]) (str "1")))
   if truthy value20
     call_method (lookup context scopeObject locals "console") "warn" [(str "hearth lock: lock failed (test session: no hyprlock fallback)")]
     return undefined
@@ -232,12 +208,8 @@ pub def wakeFingerprint context:i64 scopeObject:i64 arguments:Array[Value] -> Va
 
 pub def startFingerprint context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value22 = (lnot (get (lookup context scopeObject locals "root") "fpWanted"))
-  if not (truthy value22)
-    value22 = (get (lookup context scopeObject locals "root") "fpAsleep")
-  mut value21 = value22
-  if not (truthy value21)
-    value21 = (get (lookup context scopeObject locals "fp") "active")
+  value22 = orElse (lnot (get (lookup context scopeObject locals "root") "fpWanted")) (fn () -> Value = (get (lookup context scopeObject locals "root") "fpAsleep"))
+  value21 = orElse (value22) (fn () -> Value = (get (lookup context scopeObject locals "fp") "active"))
   if truthy value21
     return undefined
   set (lookup context scopeObject locals "fp") "config" (get (lookup context scopeObject locals "root") "fpService")
@@ -251,9 +223,7 @@ pub def startFingerprint context:i64 scopeObject:i64 arguments:Array[Value] -> V
 pub def fpFailed context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "hard" (arg arguments 0)
-  mut value23 = (lnot (get (lookup context scopeObject locals "root") "fpWanted"))
-  if not (truthy value23)
-    value23 = (get (lookup context scopeObject locals "root") "fpAsleep")
+  value23 = orElse (lnot (get (lookup context scopeObject locals "root") "fpWanted")) (fn () -> Value = (get (lookup context scopeObject locals "root") "fpAsleep"))
   if truthy value23
     return undefined
   value26 = (lookup context scopeObject locals "root")
@@ -275,18 +245,12 @@ pub def fpFailed context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def isLocked context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value31 = (get (lookup context scopeObject locals "root") "locked")
-  if not (truthy value31)
-    value31 = (get (lookup context scopeObject locals "root") "retrying")
-  return value31
+  return (orElse (get (lookup context scopeObject locals "root") "locked") (fn () -> Value = (get (lookup context scopeObject locals "root") "retrying")))
   undefined
 
 pub def isSecure context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value32 = (get (lookup context scopeObject locals "root") "locked")
-  if truthy value32
-    value32 = (get (lookup context scopeObject locals "root") "secure")
-  return value32
+  return (andThen (get (lookup context scopeObject locals "root") "locked") (fn () -> Value = (get (lookup context scopeObject locals "root") "secure")))
   undefined
 
 pub def state context:i64 scopeObject:i64 arguments:Array[Value] -> Value
@@ -335,12 +299,11 @@ pub def root_initialsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] 
     obj_put callbackScope1 "p" (arg inputs1.args 0)
     (lookup context scopeObject callbackScope1 "p")
   obj_put locals "parts" (call_method (call_method (lookup context scopeObject locals "displayName") "split" [(new_regexp "\\s+" "")]) "filter" [(fun "" onResult1)])
-  mut value40 = undefined
-  if truthy (gt (get (lookup context scopeObject locals "parts") "length") (num 1.0))
-    value40 = (call_method (add (get_idx (get_idx (lookup context scopeObject locals "parts") (num 0.0)) (num 0.0)) (get_idx (get_idx (lookup context scopeObject locals "parts") (sub (get (lookup context scopeObject locals "parts") "length") (num 1.0))) (num 0.0))) "toUpperCase" [])
+  value40 = if truthy (gt (get (lookup context scopeObject locals "parts") "length") (num 1.0))
+    (call_method (add (get_idx (get_idx (lookup context scopeObject locals "parts") (num 0.0)) (num 0.0)) (get_idx (get_idx (lookup context scopeObject locals "parts") (sub (get (lookup context scopeObject locals "parts") "length") (num 1.0))) (num 0.0))) "toUpperCase" [])
   else
     value41 = orDefault (get_idx (lookup context scopeObject locals "parts") (num 0.0)) (str "?")
-    value40 = (call_method (call_method value41 "slice" [(num 0.0), (num 2.0)]) "toUpperCase" [])
+    (call_method (call_method value41 "slice" [(num 0.0), (num 2.0)]) "toUpperCase" [])
   return value40
   undefined
 
@@ -549,10 +512,8 @@ def view1 -> ui.Entry
     realName: ""
     avatar: ""
     displayName:
-      mut value39 = (ui.lookup s "realName")
-      if not (truthy value39)
-        value39 = (ui.lookup s "user")
-      value39
+      value39 = orElse (ui.lookup s "realName") (fn () -> Value = (ui.lookup s "user"))
+      orElse (ui.lookup s "realName") (fn () -> Value = (ui.lookup s "user"))
     ui.bind "initials" fn (context:i64, scopeObject:i64) -> ui.Value
       locals = rootScope
       (root_initialsCallback context scopeObject locals [])
@@ -560,22 +521,12 @@ def view1 -> ui.Entry
     pwService: "hearth-lock"
     fpService: ""
     fpWanted:
-      mut value46 = (get (ui.lookup s "root") "locked")
-      if truthy value46
-        value46 = (get (ui.lookup s "root") "secure")
-      mut value45 = value46
-      if truthy value45
-        value45 = (lnot (get (ui.lookup s "root") "unlocking"))
-      mut value44 = value45
-      if truthy value44
-        value44 = (lnot (get (ui.lookup s "root") "graceActive"))
-      mut value43 = value44
-      if truthy value43
-        value43 = (lnot (lnot (get (get (ui.lookup s "root") "cfg") "fingerprint")))
-      mut value42 = value43
-      if truthy value42
-        value42 = (sne (get (ui.lookup s "root") "fpService") (str ""))
-      value42
+      value46 = andThen (get (ui.lookup s "root") "locked") (fn () -> Value = (get (ui.lookup s "root") "secure"))
+      value45 = andThen (value46) (fn () -> Value = (lnot (get (ui.lookup s "root") "unlocking")))
+      value44 = andThen (value45) (fn () -> Value = (lnot (get (ui.lookup s "root") "graceActive")))
+      value43 = andThen (value44) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "root") "cfg") "fingerprint"))))
+      value42 = andThen (value43) (fn () -> Value = (sne (get (ui.lookup s "root") "fpService") (str "")))
+      andThen (value43) (fn () -> Value = (sne (get (ui.lookup s "root") "fpService") (str "")))
     ui.on "secureChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
       if truthy (lookup context scopeObject locals "secure")
@@ -610,12 +561,8 @@ def view1 -> ui.Entry
       interval: 4000.0
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
-        mut value48 = (get (lookup context scopeObject locals "root") "locked")
-        if truthy value48
-          value48 = (lnot (get (lookup context scopeObject locals "root") "secure"))
-        mut value47 = value48
-        if truthy value47
-          value47 = (lnot (get (lookup context scopeObject locals "root") "unlocking"))
+        value48 = andThen (get (lookup context scopeObject locals "root") "locked") (fn () -> Value = (lnot (get (lookup context scopeObject locals "root") "secure")))
+        value47 = andThen (value48) (fn () -> Value = (lnot (get (lookup context scopeObject locals "root") "unlocking")))
         if truthy value47
           call_method (lookup context scopeObject locals "root") "compositorEnded" []
         undefined
@@ -634,9 +581,7 @@ def view1 -> ui.Entry
       interval: 60000.0
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
-        mut value49 = (lnot (get (lookup context scopeObject locals "root") "checking"))
-        if truthy value49
-          value49 = (seq (get (lookup context scopeObject locals "root") "buffer") (str ""))
+        value49 = andThen (lnot (get (lookup context scopeObject locals "root") "checking")) (fn () -> Value = (seq (get (lookup context scopeObject locals "root") "buffer") (str "")))
         if truthy value49
           set (lookup context scopeObject locals "root") "fieldShown" (bool false)
         undefined
@@ -651,9 +596,7 @@ def view1 -> ui.Entry
       ui.on "responseRequiredChanged" pw_responseRequiredChanged
       ui.on "pamMessage" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
-        mut value51 = (lookup context scopeObject locals "messageIsError")
-        if truthy value51
-          value51 = (lnot (lookup context scopeObject locals "responseRequired"))
+        value51 = andThen (lookup context scopeObject locals "messageIsError") (fn () -> Value = (lnot (lookup context scopeObject locals "responseRequired")))
         if truthy value51
           set (lookup context scopeObject locals "root") "message" (lookup context scopeObject locals "message")
         undefined
@@ -679,12 +622,8 @@ def view1 -> ui.Entry
       interval: 1500.0
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
-        mut value57 = (get (lookup context scopeObject locals "root") "fpWanted")
-        if truthy value57
-          value57 = (lnot (get (lookup context scopeObject locals "root") "fpAsleep"))
-        mut value56 = value57
-        if truthy value56
-          value56 = (lnot (get (lookup context scopeObject locals "fp") "active"))
+        value57 = andThen (get (lookup context scopeObject locals "root") "fpWanted") (fn () -> Value = (lnot (get (lookup context scopeObject locals "root") "fpAsleep")))
+        value56 = andThen (value57) (fn () -> Value = (lnot (get (lookup context scopeObject locals "fp") "active")))
         if truthy value56
           call_method (lookup context scopeObject locals "root") "startFingerprint" []
         undefined
@@ -746,10 +685,8 @@ def view1 -> ui.Entry
       interval: 400.0
       repeat: true
       running:
-        mut value63 = (get (ui.lookup s "root") "locked")
-        if truthy value63
-          value63 = (get (ui.lookup s "root") "fieldShown")
-        value63
+        value63 = andThen (get (ui.lookup s "root") "locked") (fn () -> Value = (get (ui.lookup s "root") "fieldShown"))
+        andThen (get (ui.lookup s "root") "locked") (fn () -> Value = (get (ui.lookup s "root") "fieldShown"))
       ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "caps") "running" (bool true)))
     Process
       @id caps
@@ -764,17 +701,13 @@ def view1 -> ui.Entry
       repeat: true
       ui.bind "running" fn (context:i64, scopeObject:i64) -> ui.Value
         locals = rootScope
-        mut value66 = (get (lookup context scopeObject locals "root") "locked")
-        if truthy value66
-          value66 = (lnot (get (lookup context scopeObject locals "root") "unlocking"))
+        value66 = andThen (get (lookup context scopeObject locals "root") "locked") (fn () -> Value = (lnot (get (lookup context scopeObject locals "root") "unlocking")))
         mut value65 = value66
         if truthy value65
           value67 = orDefault (invoke context scopeObject locals "Number" [(get (get (lookup context scopeObject locals "root") "cfg") "screenOff")]) (num 0.0)
           value65 = (gt value67 (num 0.0))
-        mut value64 = value65
-        if truthy value64
-          value64 = (get (lookup context scopeObject locals "Compositor") "isArbor")
-        value64
+        value64 = andThen (value65) (fn () -> Value = (get (lookup context scopeObject locals "Compositor") "isArbor"))
+        andThen (value65) (fn () -> Value = (get (lookup context scopeObject locals "Compositor") "isArbor"))
       ui.on "runningChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
         assign context scopeObject locals "off" (bool false)

@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -24,28 +25,20 @@ pub def plain context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   onResult2 = fn (inputs2:Call) -> Value
     callbackScope2 = childScope locals
     obj_put callbackScope2 "l" (arg inputs2.args 0)
-    mut value0 = (lookup context scopeObject callbackScope2 "l")
-    if truthy value0
-      value0 = (lnot (call_method (new_regexp "\\b(WARN|INFO|DEBUG|TRACE)\\b" "") "test" [(lookup context scopeObject callbackScope2 "l")]))
-    value0
+    value0 = andThen (lookup context scopeObject callbackScope2 "l") (fn () -> Value = (lnot (call_method (new_regexp "\\b(WARN|INFO|DEBUG|TRACE)\\b" "") "test" [(lookup context scopeObject callbackScope2 "l")])))
+    andThen (lookup context scopeObject callbackScope2 "l") (fn () -> Value = (lnot (call_method (new_regexp "\\b(WARN|INFO|DEBUG|TRACE)\\b" "") "test" [(lookup context scopeObject callbackScope2 "l")])))
   obj_put locals "lines" (call_method (call_method (call_method (lookup context scopeObject locals "out") "split" [(textValue "\n")]) "map" [(fun "" onResult1)]) "filter" [(fun "" onResult2)])
   obj_put locals "msgs" (arr [])
   for value1 in for_of_values (lookup context scopeObject locals "lines")
     obj_put locals "l" value1
     assign context scopeObject locals "l" (call_method (call_method (call_method (call_method (lookup context scopeObject locals "l") "replace" [(new_regexp "^(Error|error):\\s*" ""), (textValue "")]) "replace" [(new_regexp "^[│╭╰├─┬┴┼·:|>\\s\\d]*[─▶]+\\s*" ""), (textValue "")]) "replace" [(new_regexp "^×\\s*" ""), (textValue "")]) "trim" [])
-    mut value2 = (lnot (lookup context scopeObject locals "l"))
-    if not (truthy value2)
-      value2 = (call_method (new_regexp "^[│╭╰├─┬┴┼·|\\s\\d:]+\$" "") "test" [(lookup context scopeObject locals "l")])
+    value2 = orElse (lnot (lookup context scopeObject locals "l")) (fn () -> Value = (call_method (new_regexp "^[│╭╰├─┬┴┼·|\\s\\d:]+\$" "") "test" [(lookup context scopeObject locals "l")]))
     if truthy value2
       continue
-    mut value3 = (call_method (new_regexp "^error (loading config|parsing( KDL)?)\$|failed to parse included config" "i") "test" [(lookup context scopeObject locals "l")])
-    if not (truthy value3)
-      value3 = (call_method (new_regexp "^\\[.*\\]\$" "") "test" [(lookup context scopeObject locals "l")])
+    value3 = orElse (call_method (new_regexp "^error (loading config|parsing( KDL)?)\$|failed to parse included config" "i") "test" [(lookup context scopeObject locals "l")]) (fn () -> Value = (call_method (new_regexp "^\\[.*\\]\$" "") "test" [(lookup context scopeObject locals "l")]))
     if truthy value3
       continue
-    mut value4 = (call_method (new_regexp "^\\d+\\s*│" "") "test" [(lookup context scopeObject locals "l")])
-    if not (truthy value4)
-      value4 = (call_method (new_regexp "^│" "") "test" [(lookup context scopeObject locals "l")])
+    value4 = orElse (call_method (new_regexp "^\\d+\\s*│" "") "test" [(lookup context scopeObject locals "l")]) (fn () -> Value = (call_method (new_regexp "^│" "") "test" [(lookup context scopeObject locals "l")]))
     if truthy value4
       continue
     if truthy (lt (call_method (lookup context scopeObject locals "msgs") "indexOf" [(lookup context scopeObject locals "l")]) (num 0.0))
@@ -59,9 +52,7 @@ pub def mirror context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "name" (arg arguments 0)
   obj_put locals "removed" (arg arguments 1)
-  mut value11 = (lnot (get (lookup context scopeObject locals "root") "mirrorForGreeter"))
-  if not (truthy value11)
-    value11 = (lt (call_method (get (lookup context scopeObject locals "root") "greeterFiles") "indexOf" [(lookup context scopeObject locals "name")]) (num 0.0))
+  value11 = orElse (lnot (get (lookup context scopeObject locals "root") "mirrorForGreeter")) (fn () -> Value = (lt (call_method (get (lookup context scopeObject locals "root") "greeterFiles") "indexOf" [(lookup context scopeObject locals "name")]) (num 0.0)))
   if truthy value11
     return undefined
   obj_put locals "p" (call_method (lookup context scopeObject locals "mirrorComp") "createObject" [(lookup context scopeObject locals "root")])
@@ -192,18 +183,14 @@ def view3 -> ui.Entry
     ui.factoryId "writerComp" "writerComp" buildwriterComp_writerComp
     ui.factoryId "mirrorComp" "mirrorComp" buildmirrorComp_mirrorComp
     dir:
-      mut value14 = (call_method (ui.lookup s "Quickshell") "env" [(textValue "XDG_CONFIG_HOME")])
-      if not (truthy value14)
-        value14 = (add (call_method (ui.lookup s "Quickshell") "env" [(textValue "HOME")]) (textValue "/.config"))
+      value14 = orElse (call_method (ui.lookup s "Quickshell") "env" [(textValue "XDG_CONFIG_HOME")]) (fn () -> Value = (add (call_method (ui.lookup s "Quickshell") "env" [(textValue "HOME")]) (textValue "/.config")))
       (add value14 (textValue "/hearth"))
     errors:
       value15 = new_obj
       (object value15)
     configHome:
-      mut value16 = (call_method (ui.lookup s "Quickshell") "env" [(textValue "XDG_CONFIG_HOME")])
-      if not (truthy value16)
-        value16 = (add (call_method (ui.lookup s "Quickshell") "env" [(textValue "HOME")]) (textValue "/.config"))
-      value16
+      value16 = orElse (call_method (ui.lookup s "Quickshell") "env" [(textValue "XDG_CONFIG_HOME")]) (fn () -> Value = (add (call_method (ui.lookup s "Quickshell") "env" [(textValue "HOME")]) (textValue "/.config")))
+      orElse (call_method (ui.lookup s "Quickshell") "env" [(textValue "XDG_CONFIG_HOME")]) (fn () -> Value = (add (call_method (ui.lookup s "Quickshell") "env" [(textValue "HOME")]) (textValue "/.config")))
     liveCopy: true
     mainConfig:
       value17 = if truthy (ui.lookup s "liveCopy") then (textValue "/hearth/arbor/config.kdl") else (textValue "/arbor/config.kdl")
@@ -211,15 +198,11 @@ def view3 -> ui.Entry
     greeterFiles:
       (arr [(textValue "arbor-displays.kdl"), (textValue "arbor-keyboard.kdl")])
     greeterDir:
-      mut value18 = (call_method (ui.lookup s "Quickshell") "env" [(textValue "HEARTH_GREETER_DIR")])
-      if not (truthy value18)
-        value18 = (textValue "/var/lib/hearth/greeter")
-      value18
+      value18 = orElse (call_method (ui.lookup s "Quickshell") "env" [(textValue "HEARTH_GREETER_DIR")]) (fn () -> Value = (textValue "/var/lib/hearth/greeter"))
+      orElse (call_method (ui.lookup s "Quickshell") "env" [(textValue "HEARTH_GREETER_DIR")]) (fn () -> Value = (textValue "/var/lib/hearth/greeter"))
     mirrorForGreeter:
-      mut value19 = (sne (call_method (ui.lookup s "Quickshell") "env" [(textValue "HEARTH_SESSION_DRYRUN")]) (textValue "1"))
-      if truthy value19
-        value19 = (sne (call_method (ui.lookup s "Quickshell") "env" [(textValue "HEARTH_GREETER")]) (textValue "1"))
-      value19
+      value19 = andThen (sne (call_method (ui.lookup s "Quickshell") "env" [(textValue "HEARTH_SESSION_DRYRUN")]) (textValue "1")) (fn () -> Value = (sne (call_method (ui.lookup s "Quickshell") "env" [(textValue "HEARTH_GREETER")]) (textValue "1")))
+      andThen (sne (call_method (ui.lookup s "Quickshell") "env" [(textValue "HEARTH_SESSION_DRYRUN")]) (textValue "1")) (fn () -> Value = (sne (call_method (ui.lookup s "Quickshell") "env" [(textValue "HEARTH_GREETER")]) (textValue "1")))
     ui.on "written" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
       obj_put locals "name" (arg arguments 0)

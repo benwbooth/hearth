@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -54,9 +55,7 @@ pub def parse context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     value5 = true
   if value5
     return value4
-  mut value7 = (sne (get (lookup context scopeObject locals "props") "LoadState") undefined)
-  if truthy value7
-    value7 = (sne (get (lookup context scopeObject locals "props") "LoadState") (str "not-found"))
+  value7 = andThen (sne (get (lookup context scopeObject locals "props") "LoadState") undefined) (fn () -> Value = (sne (get (lookup context scopeObject locals "props") "LoadState") (str "not-found")))
   set (lookup context scopeObject locals "root") "installed" value7
   value8 = orDefault (get (lookup context scopeObject locals "props") "ActiveState") (str "inactive")
   set (lookup context scopeObject locals "root") "activeState" value8
@@ -69,18 +68,14 @@ pub def parse context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     value12 = orDefault (get (lookup context scopeObject locals "props") "WantedBy") (str "")
     value11 = (call_method value12 "includes" [(str "graphical-session.target")])
   set (lookup context scopeObject locals "root") "enabled" value11
-  mut value13 = (seq (lookup context scopeObject locals "ufs") (str "enabled"))
-  if not (truthy value13)
-    value13 = (seq (lookup context scopeObject locals "ufs") (str "disabled"))
+  value13 = orElse (seq (lookup context scopeObject locals "ufs") (str "enabled")) (fn () -> Value = (seq (lookup context scopeObject locals "ufs") (str "disabled")))
   set (lookup context scopeObject locals "root") "canSetEnabled" value13
   value15 = orDefault (get (lookup context scopeObject locals "props") "MainPID") (str "0")
   value14 = orDefault (invoke context scopeObject locals "parseInt" [value15]) (num 0.0)
   set (lookup context scopeObject locals "root") "mainPid" value14
   obj_put locals "listenAddr" (str "")
   obj_put locals "peers" (arr [])
-  mut value16 = (get (lookup context scopeObject locals "props") "sockets")
-  if not (truthy value16)
-    value16 = (arr [])
+  value16 = orElse (get (lookup context scopeObject locals "props") "sockets") (fn () -> Value = (arr []))
   obj_put locals "rows" value16
   onResult1 = fn (inputs1:Call) -> Value
     callbackScope1 = childScope locals
@@ -93,9 +88,7 @@ pub def parse context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "port" value17
   for value18 in for_of_values (lookup context scopeObject locals "rows")
     obj_put locals "r" value18
-    mut value19 = (seq (get (lookup context scopeObject locals "r") "state") (str "ESTAB"))
-    if truthy value19
-      value19 = (seq (invoke context scopeObject locals "portOf" [(get (lookup context scopeObject locals "r") "local")]) (lookup context scopeObject locals "port"))
+    value19 = andThen (seq (get (lookup context scopeObject locals "r") "state") (str "ESTAB")) (fn () -> Value = (seq (invoke context scopeObject locals "portOf" [(get (lookup context scopeObject locals "r") "local")]) (lookup context scopeObject locals "port")))
     if truthy value19
       call_method (lookup context scopeObject locals "peers") "push" [(invoke context scopeObject locals "cleanAddr" [(get (lookup context scopeObject locals "r") "peer")])]
   if truthy (lnot (lookup context scopeObject locals "listenAddr"))
@@ -103,22 +96,18 @@ pub def parse context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put locals "m" (call_method value20 "match" [(new_regexp "--bind[= ]([^\\s;]+)" "")])
     value21 = orDefault (get (lookup context scopeObject locals "props") "ExecStart") (str "")
     obj_put locals "c" (call_method value21 "match" [(new_regexp "--config[= ]([^\\s;]+)" "")])
-    mut value22 = undefined
-    if truthy (lookup context scopeObject locals "c")
-      value22 = (get_idx (lookup context scopeObject locals "c") (num 1.0))
+    value22 = if truthy (lookup context scopeObject locals "c")
+      (get_idx (lookup context scopeObject locals "c") (num 1.0))
     else
-      mut value23 = (call_method (lookup context scopeObject locals "Quickshell") "env" [(str "XDG_CONFIG_HOME")])
-      if not (truthy value23)
-        value23 = (add (call_method (lookup context scopeObject locals "Quickshell") "env" [(str "HOME")]) (str "/.config"))
-      value22 = (add value23 (str "/arbor-rdp/config.toml"))
+      value23 = orElse (call_method (lookup context scopeObject locals "Quickshell") "env" [(str "XDG_CONFIG_HOME")]) (fn () -> Value = (add (call_method (lookup context scopeObject locals "Quickshell") "env" [(str "HOME")]) (str "/.config")))
+      (add value23 (str "/arbor-rdp/config.toml"))
     set (lookup context scopeObject locals "root") "configPath" value22
     obj_put locals "cfg" (call_method (get (lookup context scopeObject locals "root") "configText") "match" [(new_regexp "^\\s*bind\\s*=\\s*[\"']([^\"']+)[\"']" "m")])
-    mut value24 = undefined
-    if truthy (lookup context scopeObject locals "m")
-      value24 = (get_idx (lookup context scopeObject locals "m") (num 1.0))
+    value24 = if truthy (lookup context scopeObject locals "m")
+      (get_idx (lookup context scopeObject locals "m") (num 1.0))
     else
       value25 = if truthy (lookup context scopeObject locals "cfg") then (get_idx (lookup context scopeObject locals "cfg") (num 1.0)) else (add (str "127.0.0.1:") (get (lookup context scopeObject locals "root") "defaultPort"))
-      value24 = value25
+      value25
     assign context scopeObject locals "listenAddr" value24
   set (lookup context scopeObject locals "root") "listen" (lookup context scopeObject locals "listenAddr")
   if truthy (sne (call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "peers")]) (call_method (lookup context scopeObject locals "JSON") "stringify" [(get (lookup context scopeObject locals "root") "clients")]))
@@ -205,10 +194,8 @@ def view1 -> ui.Entry
     running: seq (ui.lookup s "activeState") (str "active")
     failed: seq (ui.lookup s "activeState") (str "failed")
     connected:
-      mut value28 = (ui.lookup s "running")
-      if truthy value28
-        value28 = (gt (get (ui.lookup s "clients") "length") (num 0.0))
-      value28
+      value28 = andThen (ui.lookup s "running") (fn () -> Value = (gt (get (ui.lookup s "clients") "length") (num 0.0)))
+      andThen (ui.lookup s "running") (fn () -> Value = (gt (get (ui.lookup s "clients") "length") (num 0.0)))
     pollAgain: false
     configPath: ""
     configText: ""

@@ -1,3 +1,4 @@
+from ui_values import orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -35,13 +36,12 @@ pub def parse context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "s" (arg arguments 0)
   value1 = orDefault (lookup context scopeObject locals "s") (str "")
   obj_put locals "m" (call_method (new_regexp "^(\\d+)-(\\d+)-(\\d+)(?:T(\\d+):(\\d+))?" "") "exec" [value1])
-  mut value2 = undefined
-  if truthy (lookup context scopeObject locals "m")
+  value2 = if truthy (lookup context scopeObject locals "m")
     value3 = orDefault (get_idx (lookup context scopeObject locals "m") (num 4.0)) (num 0.0)
     value4 = orDefault (get_idx (lookup context scopeObject locals "m") (num 5.0)) (num 0.0)
-    value2 = (construct (lookup context scopeObject locals "Date") [(pos (get_idx (lookup context scopeObject locals "m") (num 1.0))), (sub (pos (get_idx (lookup context scopeObject locals "m") (num 2.0))) (num 1.0)), (pos (get_idx (lookup context scopeObject locals "m") (num 3.0))), (pos value3), (pos value4)])
+    (construct (lookup context scopeObject locals "Date") [(pos (get_idx (lookup context scopeObject locals "m") (num 1.0))), (sub (pos (get_idx (lookup context scopeObject locals "m") (num 2.0))) (num 1.0)), (pos (get_idx (lookup context scopeObject locals "m") (num 3.0))), (pos value3), (pos value4)])
   else
-    value2 = (construct (lookup context scopeObject locals "Date") [(lookup context scopeObject locals "NaN")])
+    (construct (lookup context scopeObject locals "Date") [(lookup context scopeObject locals "NaN")])
   return value2
   undefined
 
@@ -53,10 +53,7 @@ pub def dayEvents context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     catch_value
     value6 = undefined
   value7 = if truthy (seq (typeof value6) (str "string")) then (lookup context scopeObject locals "d") else (invoke context scopeObject locals "iso" [(lookup context scopeObject locals "d")])
-  mut value5 = (get_idx (get (lookup context scopeObject locals "root") "byDay") value7)
-  if not (truthy value5)
-    value5 = (arr [])
-  return value5
+  return (orElse (get_idx (get (lookup context scopeObject locals "root") "byDay") value7) (fn () -> Value = (arr [])))
   undefined
 
 pub def take context:i64 scopeObject:i64 arguments:Array[Value] -> Value
@@ -65,13 +62,9 @@ pub def take context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   set (lookup context scopeObject locals "root") "available" (lnot (lnot (get (lookup context scopeObject locals "d") "available")))
   value10 = orDefault (get (lookup context scopeObject locals "d") "reason") (str "")
   set (lookup context scopeObject locals "root") "reason" value10
-  mut value11 = (get (lookup context scopeObject locals "d") "calendars")
-  if not (truthy value11)
-    value11 = (arr [])
+  value11 = orElse (get (lookup context scopeObject locals "d") "calendars") (fn () -> Value = (arr []))
   set (lookup context scopeObject locals "root") "calendars" value11
-  mut value12 = (get (lookup context scopeObject locals "d") "events")
-  if not (truthy value12)
-    value12 = (arr [])
+  value12 = orElse (get (lookup context scopeObject locals "d") "events") (fn () -> Value = (arr []))
   obj_put locals "list" value12
   set (lookup context scopeObject locals "root") "events" (lookup context scopeObject locals "list")
   value13 = new_obj
@@ -95,9 +88,7 @@ pub def take context:i64 scopeObject:i64 arguments:Array[Value] -> Value
           break
       value15 = false
       obj_put locals "k" (invoke context scopeObject locals "iso" [(lookup context scopeObject locals "day")])
-      mut value19 = (get_idx (lookup context scopeObject locals "map") (lookup context scopeObject locals "k"))
-      if not (truthy value19)
-        value19 = (arr [])
+      value19 = orElse (get_idx (lookup context scopeObject locals "map") (lookup context scopeObject locals "k")) (fn () -> Value = (arr []))
       call_method (set_idx (lookup context scopeObject locals "map") (lookup context scopeObject locals "k") value19) "push" [(lookup context scopeObject locals "e")]
       assign context scopeObject locals "day" (invoke context scopeObject locals "addDays" [(lookup context scopeObject locals "day"), (num 1.0)])
   set (lookup context scopeObject locals "root") "byDay" (lookup context scopeObject locals "map")
@@ -126,14 +117,10 @@ pub def root_nextEventCallback context:i64 scopeObject:i64 parentEnv:Arc[Object]
     if truthy (get (lookup context scopeObject locals "e") "allDay")
       continue
     obj_put locals "s" (invoke context scopeObject locals "parse" [(get (lookup context scopeObject locals "e") "start")])
-    mut value25 = (le (lookup context scopeObject locals "s") (lookup context scopeObject locals "now"))
-    if not (truthy value25)
-      value25 = (gt (sub (lookup context scopeObject locals "s") (lookup context scopeObject locals "now")) (mul (mul (num 36.0) (num 3600.0)) (num 1000.0)))
+    value25 = orElse (le (lookup context scopeObject locals "s") (lookup context scopeObject locals "now")) (fn () -> Value = (gt (sub (lookup context scopeObject locals "s") (lookup context scopeObject locals "now")) (mul (mul (num 36.0) (num 3600.0)) (num 1000.0))))
     if truthy value25
       continue
-    mut value26 = (lnot (lookup context scopeObject locals "best"))
-    if not (truthy value26)
-      value26 = (lt (lookup context scopeObject locals "s") (invoke context scopeObject locals "parse" [(get (lookup context scopeObject locals "best") "start")]))
+    value26 = orElse (lnot (lookup context scopeObject locals "best")) (fn () -> Value = (lt (lookup context scopeObject locals "s") (invoke context scopeObject locals "parse" [(get (lookup context scopeObject locals "best") "start")])))
     if truthy value26
       assign context scopeObject locals "best" (lookup context scopeObject locals "e")
   return (lookup context scopeObject locals "best")
@@ -248,9 +235,7 @@ def view1 -> ui.Entry
       ui.method "newEvent" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
         obj_put locals "day" (arg arguments 0)
-        mut value20 = (lookup context scopeObject locals "day")
-        if not (truthy value20)
-          value20 = (get (lookup context scopeObject locals "root") "today")
+        value20 = orElse (lookup context scopeObject locals "day") (fn () -> Value = (get (lookup context scopeObject locals "root") "today"))
         call_method (lookup context scopeObject locals "root") "newEvent" [value20]
         undefined
       ui.method "openNext" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value

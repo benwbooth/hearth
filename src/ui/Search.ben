@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -23,18 +24,15 @@ pub def search context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   assign context scopeObject locals "web" (arr [])
   assign context scopeObject locals "filesError" (str "")
   obj_put locals "m" (invoke context scopeObject locals "modeOf" [(lookup context scopeObject locals "text")])
-  mut value2 = undefined
-  if truthy (lookup context scopeObject locals "m")
+  value2 = if truthy (lookup context scopeObject locals "m")
     value3 = if truthy (get (lookup context scopeObject locals "m") "quicklink") then (str "ql") else (get (get (lookup context scopeObject locals "m") "mode") "key")
-    value2 = value3
+    value3
   else
-    value2 = (str "")
+    (str "")
   assign context scopeObject locals "activeMode" value2
   if truthy (seq (lookup context scopeObject locals "activeMode") (str "emoji"))
     invoke context scopeObject locals "findEmoji" []
-  mut value4 = (lnot (call_method (lookup context scopeObject locals "text") "trim" []))
-  if not (truthy value4)
-    value4 = (lookup context scopeObject locals "m")
+  value4 = orElse (lnot (call_method (lookup context scopeObject locals "text") "trim" [])) (fn () -> Value = (lookup context scopeObject locals "m"))
   if truthy value4
     assign context scopeObject locals "filesDone" (bool true)
     return undefined
@@ -49,9 +47,7 @@ pub def search context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def requestPreview context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "item" (arg arguments 0)
-  mut value6 = (lnot (lookup context scopeObject locals "item"))
-  if not (truthy value6)
-    value6 = (lnot (get (lookup context scopeObject locals "item") "path"))
+  value6 = orElse (lnot (lookup context scopeObject locals "item")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "item") "path")))
   if truthy value6
     return undefined
   value7 = new_obj
@@ -72,9 +68,7 @@ pub def handle context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   if truthy (sne (get (lookup context scopeObject locals "m") "id") (get (lookup context scopeObject locals "root") "qid"))
     return undefined
   if truthy (seq (get (lookup context scopeObject locals "m") "type") (str "files"))
-    mut value11 = (get (lookup context scopeObject locals "m") "items")
-    if truthy value11
-      value11 = (get (get (lookup context scopeObject locals "m") "items") "length")
+    value11 = andThen (get (lookup context scopeObject locals "m") "items") (fn () -> Value = (get (get (lookup context scopeObject locals "m") "items") "length"))
     if truthy value11
       set (lookup context scopeObject locals "root") "files" (call_method (get (lookup context scopeObject locals "root") "files") "concat" [(get (lookup context scopeObject locals "m") "items")])
     if truthy (get (lookup context scopeObject locals "m") "done")
@@ -124,9 +118,7 @@ pub def score context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     value14 = orDefault (get_idx (lookup context scopeObject callbackScope2 "w") (num 0.0)) (str "")
     value14
   obj_put locals "initials" (call_method (call_method (lookup context scopeObject locals "words") "map" [(fun "" onResult2)]) "join" [(str "")])
-  mut value15 = (ge (get (lookup context scopeObject locals "q") "length") (num 2.0))
-  if truthy value15
-    value15 = (call_method (lookup context scopeObject locals "initials") "startsWith" [(lookup context scopeObject locals "q")])
+  value15 = andThen (ge (get (lookup context scopeObject locals "q") "length") (num 2.0)) (fn () -> Value = (call_method (lookup context scopeObject locals "initials") "startsWith" [(lookup context scopeObject locals "q")]))
   if truthy value15
     return (num 70.0)
   if truthy (call_method (lookup context scopeObject locals "t") "includes" [(lookup context scopeObject locals "q")])
@@ -169,9 +161,7 @@ pub def appMatches context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       obj_put value21 "kind" (str "app")
       obj_put value21 "entry" (get (lookup context scopeObject locals "a") "entry")
       obj_put value21 "title" (get (lookup context scopeObject locals "a") "name")
-      mut value22 = (get (lookup context scopeObject locals "a") "genericName")
-      if not (truthy value22)
-        value22 = (get (lookup context scopeObject locals "a") "comment")
+      value22 = orElse (get (lookup context scopeObject locals "a") "genericName") (fn () -> Value = (get (lookup context scopeObject locals "a") "comment"))
       obj_put value21 "subtitle" value22
       value23 = orDefault (get (lookup context scopeObject locals "a") "icon") (str "application-x-executable")
       obj_put value21 "icon" value23
@@ -231,13 +221,8 @@ pub def actionMatches context:i64 scopeObject:i64 arguments:Array[Value] -> Valu
   onResult7 = fn (inputs7:Call) -> Value
     callbackScope7 = childScope locals
     obj_put callbackScope7 "r" (arg inputs7.args 0)
-    mut value27 = (seq (get (lookup context scopeObject callbackScope7 "r") "kind") (str "action"))
-    if truthy value27
-      mut value28 = (get (get (lookup context scopeObject callbackScope7 "r") "item") "run")
-      if not (truthy value28)
-        value28 = (get (get (lookup context scopeObject callbackScope7 "r") "item") "guide")
-      value27 = value28
-    value27
+    value27 = andThen (seq (get (lookup context scopeObject callbackScope7 "r") "kind") (str "action")) (fn () -> Value = orElse (get (get (lookup context scopeObject callbackScope7 "r") "item") "run") (fn () -> Value = (get (get (lookup context scopeObject callbackScope7 "r") "item") "guide")))
+    andThen (seq (get (lookup context scopeObject callbackScope7 "r") "kind") (str "action")) (fn () -> Value = orElse (get (get (lookup context scopeObject callbackScope7 "r") "item") "run") (fn () -> Value = (get (get (lookup context scopeObject callbackScope7 "r") "item") "guide")))
   onResult8 = fn (inputs8:Call) -> Value
     callbackScope8 = childScope locals
     obj_put callbackScope8 "r" (arg inputs8.args 0)
@@ -274,13 +259,9 @@ pub def modeOf context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   onResult10 = fn (inputs10:Call) -> Value
     callbackScope10 = childScope locals
     obj_put callbackScope10 "x" (arg inputs10.args 0)
-    mut value34 = (get (lookup context scopeObject callbackScope10 "x") "keyword")
-    if truthy value34
-      value34 = (seq (call_method (get (lookup context scopeObject callbackScope10 "x") "keyword") "toLowerCase" []) (lookup context scopeObject callbackScope10 "k"))
-    mut value33 = value34
-    if truthy value33
-      value33 = (ge (call_method (get (lookup context scopeObject callbackScope10 "x") "url") "indexOf" [(str "{query}")]) (num 0.0))
-    value33
+    value34 = andThen (get (lookup context scopeObject callbackScope10 "x") "keyword") (fn () -> Value = (seq (call_method (get (lookup context scopeObject callbackScope10 "x") "keyword") "toLowerCase" []) (lookup context scopeObject callbackScope10 "k")))
+    value33 = andThen (value34) (fn () -> Value = (ge (call_method (get (lookup context scopeObject callbackScope10 "x") "url") "indexOf" [(str "{query}")]) (num 0.0)))
+    andThen (value34) (fn () -> Value = (ge (call_method (get (lookup context scopeObject callbackScope10 "x") "url") "indexOf" [(str "{query}")]) (num 0.0)))
   obj_put locals "ql" (call_method (lookup context scopeObject locals "quicklinks") "find" [(fun "" onResult10)])
   if truthy (lookup context scopeObject locals "ql")
     value35 = new_obj
@@ -387,9 +368,7 @@ pub def commandMatches context:i64 scopeObject:i64 arguments:Array[Value] -> Val
       call_method (lookup context scopeObject locals "out") "push" [(call_method (lookup context scopeObject locals "Object") "assign" [(invoke context scopeObject locals "modeResult" [(lookup context scopeObject locals "m")]), (object value46)])]
   for value47 in for_of_values (lookup context scopeObject locals "systemCmds")
     obj_put locals "c" value47
-    mut value48 = (get (lookup context scopeObject locals "c") "hibernate")
-    if truthy value48
-      value48 = (lnot (get (lookup context scopeObject locals "Session") "canHibernate"))
+    value48 = andThen (get (lookup context scopeObject locals "c") "hibernate") (fn () -> Value = (lnot (get (lookup context scopeObject locals "Session") "canHibernate")))
     if truthy value48
       continue
     obj_put locals "s" (call_method (lookup context scopeObject locals "Math") "max" [(invoke context scopeObject locals "score" [(get (lookup context scopeObject locals "c") "title"), (lookup context scopeObject locals "q")]), (invoke context scopeObject locals "words" [(get (lookup context scopeObject locals "c") "words")])])
@@ -413,9 +392,7 @@ pub def commandMatches context:i64 scopeObject:i64 arguments:Array[Value] -> Val
       call_method (lookup context scopeObject locals "out") "push" [(call_method (lookup context scopeObject locals "Object") "assign" [(invoke context scopeObject locals "scriptResult" [(lookup context scopeObject locals "sc")]), (object value53)])]
   for value54 in for_of_values (lookup context scopeObject locals "quicklinks")
     obj_put locals "ql" value54
-    mut value55 = (get (lookup context scopeObject locals "ql") "keyword")
-    if truthy value55
-      value55 = (call_method (call_method (get (lookup context scopeObject locals "ql") "keyword") "toLowerCase" []) "startsWith" [(lookup context scopeObject locals "q")])
+    value55 = andThen (get (lookup context scopeObject locals "ql") "keyword") (fn () -> Value = (call_method (call_method (get (lookup context scopeObject locals "ql") "keyword") "toLowerCase" []) "startsWith" [(lookup context scopeObject locals "q")]))
     value56 = if truthy value55 then (num 85.0) else (num 0.0)
     obj_put locals "s" (call_method (lookup context scopeObject locals "Math") "max" [value56, (invoke context scopeObject locals "score" [(get (lookup context scopeObject locals "ql") "name"), (lookup context scopeObject locals "q")])])
     if truthy (gt (lookup context scopeObject locals "s") (num 0.0))
@@ -437,9 +414,7 @@ pub def appResult context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put value58 "kind" (str "app")
   obj_put value58 "entry" (lookup context scopeObject locals "e")
   obj_put value58 "title" (get (lookup context scopeObject locals "e") "name")
-  mut value60 = (get (lookup context scopeObject locals "e") "genericName")
-  if not (truthy value60)
-    value60 = (get (lookup context scopeObject locals "e") "comment")
+  value60 = orElse (get (lookup context scopeObject locals "e") "genericName") (fn () -> Value = (get (lookup context scopeObject locals "e") "comment"))
   value59 = orDefault value60 (str "")
   obj_put value58 "subtitle" value59
   value61 = orDefault (get (lookup context scopeObject locals "e") "icon") (str "application-x-executable")
@@ -458,22 +433,14 @@ pub def entryFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def playerIcon context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "p" (arg arguments 0)
-  mut value64 = (get (lookup context scopeObject locals "p") "desktopEntry")
-  if truthy value64
-    value64 = (call_method (lookup context scopeObject locals "DesktopEntries") "byId" [(get (lookup context scopeObject locals "p") "desktopEntry")])
+  value64 = andThen (get (lookup context scopeObject locals "p") "desktopEntry") (fn () -> Value = (call_method (lookup context scopeObject locals "DesktopEntries") "byId" [(get (lookup context scopeObject locals "p") "desktopEntry")]))
   mut value63 = value64
   if not (truthy value63)
-    mut value65 = (get (lookup context scopeObject locals "p") "desktopEntry")
-    if not (truthy value65)
-      value65 = (get (lookup context scopeObject locals "p") "identity")
+    value65 = orElse (get (lookup context scopeObject locals "p") "desktopEntry") (fn () -> Value = (get (lookup context scopeObject locals "p") "identity"))
     value63 = (call_method (lookup context scopeObject locals "DesktopEntries") "heuristicLookup" [value65])
   obj_put locals "e" value63
-  mut value68 = (lookup context scopeObject locals "e")
-  if truthy value68
-    value68 = (get (lookup context scopeObject locals "e") "icon")
-  mut value67 = value68
-  if not (truthy value67)
-    value67 = (get (lookup context scopeObject locals "p") "desktopEntry")
+  value68 = andThen (lookup context scopeObject locals "e") (fn () -> Value = (get (lookup context scopeObject locals "e") "icon"))
+  value67 = orElse (value68) (fn () -> Value = (get (lookup context scopeObject locals "p") "desktopEntry"))
   value66 = orDefault value67 (str "multimedia-player")
   return value66
   undefined
@@ -501,10 +468,8 @@ pub def modeItems context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       onResult13 = fn (inputs13:Call) -> Value
         callbackScope13 = childScope replyScopeStage12
         obj_put callbackScope13 "x" (arg inputs13.args 0)
-        mut value70 = (lookup context scopeObject callbackScope13 "x")
-        if truthy value70
-          value70 = (ge (call_method (call_method (invoke context scopeObject callbackScope13 "String" [(lookup context scopeObject callbackScope13 "x")]) "toLowerCase" []) "indexOf" [(lookup context scopeObject callbackScope13 "q")]) (num 0.0))
-        value70
+        value70 = andThen (lookup context scopeObject callbackScope13 "x") (fn () -> Value = (ge (call_method (call_method (invoke context scopeObject callbackScope13 "String" [(lookup context scopeObject callbackScope13 "x")]) "toLowerCase" []) "indexOf" [(lookup context scopeObject callbackScope13 "q")]) (num 0.0)))
+        andThen (lookup context scopeObject callbackScope13 "x") (fn () -> Value = (ge (call_method (call_method (invoke context scopeObject callbackScope13 "String" [(lookup context scopeObject callbackScope13 "x")]) "toLowerCase" []) "indexOf" [(lookup context scopeObject callbackScope13 "q")]) (num 0.0)))
       value69 = (call_method (lookup context scopeObject replyScopeStage12 "xs") "some" [(fun "" onResult13)])
     value69
   obj_put locals "hit" (fun "" onResultStage12)
@@ -521,9 +486,8 @@ pub def modeItems context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       obj_put value71 "clip" (lookup context scopeObject callbackScope17 "it")
       value72 = orDefault (call_method (call_method (call_method (get (lookup context scopeObject callbackScope17 "it") "text") "replace" [(new_regexp "\\s+" "g"), (str " ")]) "trim" []) "slice" [(num 0.0), (num 300.0)]) (str " ")
       obj_put value71 "title" value72
-      mut value73 = undefined
-      if truthy (get (lookup context scopeObject callbackScope17 "it") "pinned")
-        value73 = (str "Pinned")
+      value73 = if truthy (get (lookup context scopeObject callbackScope17 "it") "pinned")
+        (str "Pinned")
       else
         mut value74 = undefined
         if truthy (get (lookup context scopeObject callbackScope17 "it") "url")
@@ -531,11 +495,10 @@ pub def modeItems context:i64 scopeObject:i64 arguments:Array[Value] -> Value
         else
           value75 = if truthy (get (lookup context scopeObject callbackScope17 "it") "path") then (str "File") else (str "")
           value74 = value75
-        value73 = value74
+        value74
       obj_put value71 "subtitle" value73
-      mut value76 = undefined
-      if truthy (get (lookup context scopeObject callbackScope17 "it") "image")
-        value76 = (str "image-x-generic")
+      value76 = if truthy (get (lookup context scopeObject callbackScope17 "it") "image")
+        (str "image-x-generic")
       else
         mut value77 = undefined
         if truthy (get (lookup context scopeObject callbackScope17 "it") "url")
@@ -543,11 +506,9 @@ pub def modeItems context:i64 scopeObject:i64 arguments:Array[Value] -> Value
         else
           value78 = if truthy (get (lookup context scopeObject callbackScope17 "it") "path") then (str "text-x-generic") else (str "edit-paste")
           value77 = value78
-        value76 = value77
+        value77
       obj_put value71 "icon" value76
-      mut value79 = (get (lookup context scopeObject callbackScope17 "it") "image")
-      if truthy value79
-        value79 = (get (lookup context scopeObject callbackScope17 "it") "thumb")
+      value79 = andThen (get (lookup context scopeObject callbackScope17 "it") "image") (fn () -> Value = (get (lookup context scopeObject callbackScope17 "it") "thumb"))
       value80 = if truthy value79 then (add (str "file://") (get (lookup context scopeObject callbackScope17 "it") "thumb")) else (str "")
       obj_put value71 "image" value80
       value81 = if truthy (get (lookup context scopeObject callbackScope17 "it") "image") then (str "") else (get (lookup context scopeObject callbackScope17 "it") "text")
@@ -565,9 +526,7 @@ pub def modeItems context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     onResult19 = fn (inputs19:Call) -> Value
       callbackScope19 = childScope locals
       obj_put callbackScope19 "x" (arg inputs19.args 0)
-      mut value83 = (get (lookup context scopeObject callbackScope19 "x") "e")
-      if truthy value83
-        value83 = (get (get (lookup context scopeObject callbackScope19 "x") "e") "name")
+      value83 = andThen (get (lookup context scopeObject callbackScope19 "x") "e") (fn () -> Value = (get (get (lookup context scopeObject callbackScope19 "x") "e") "name"))
       (invoke context scopeObject callbackScope19 "hit" [(get (get (lookup context scopeObject callbackScope19 "x") "w") "title"), (get (get (lookup context scopeObject callbackScope19 "x") "w") "appId"), value83])
     onResult20 = fn (inputs20:Call) -> Value
       callbackScope20 = childScope locals
@@ -575,22 +534,16 @@ pub def modeItems context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       value84 = new_obj
       obj_put value84 "kind" (str "window")
       obj_put value84 "win" (get (lookup context scopeObject callbackScope20 "x") "w")
-      mut value85 = (get (get (lookup context scopeObject callbackScope20 "x") "w") "title")
-      if not (truthy value85)
-        value86 = if truthy (get (lookup context scopeObject callbackScope20 "x") "e") then (get (get (lookup context scopeObject callbackScope20 "x") "e") "name") else (get (get (lookup context scopeObject callbackScope20 "x") "w") "appId")
-        value85 = value86
+      value85 = orElse (get (get (lookup context scopeObject callbackScope20 "x") "w") "title") (fn () -> Value = (if truthy (get (lookup context scopeObject callbackScope20 "x") "e") then (get (get (lookup context scopeObject callbackScope20 "x") "e") "name") else (get (get (lookup context scopeObject callbackScope20 "x") "w") "appId")))
       obj_put value84 "title" value85
       value87 = if truthy (get (lookup context scopeObject callbackScope20 "x") "e") then (get (get (lookup context scopeObject callbackScope20 "x") "e") "name") else (get (get (lookup context scopeObject callbackScope20 "x") "w") "appId")
       obj_put value84 "subtitle" value87
-      mut value88 = (get (lookup context scopeObject callbackScope20 "x") "e")
-      if truthy value88
-        value88 = (get (get (lookup context scopeObject callbackScope20 "x") "e") "icon")
-      mut value89 = undefined
-      if truthy value88
-        value89 = (get (get (lookup context scopeObject callbackScope20 "x") "e") "icon")
+      value88 = andThen (get (lookup context scopeObject callbackScope20 "x") "e") (fn () -> Value = (get (get (lookup context scopeObject callbackScope20 "x") "e") "icon"))
+      value89 = if truthy value88
+        (get (get (lookup context scopeObject callbackScope20 "x") "e") "icon")
       else
         value90 = orDefault (get (get (lookup context scopeObject callbackScope20 "x") "w") "appId") (str "application-x-executable")
-        value89 = value90
+        value90
       obj_put value84 "icon" value89
       (object value84)
     return (call_method (call_method (call_method (call_method (lookup context scopeObject locals "Compositor") "windowsByRecency" []) "map" [(fun "" onResult18)]) "filter" [(fun "" onResult19)]) "map" [(fun "" onResult20)])
@@ -605,9 +558,7 @@ pub def modeItems context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       value91 = new_obj
       obj_put value91 "kind" (str "media")
       obj_put value91 "player" (lookup context scopeObject replyScopeStage13 "p")
-      mut value92 = (get (lookup context scopeObject replyScopeStage13 "p") "trackTitle")
-      if not (truthy value92)
-        value92 = (get (lookup context scopeObject replyScopeStage13 "p") "identity")
+      value92 = orElse (get (lookup context scopeObject replyScopeStage13 "p") "trackTitle") (fn () -> Value = (get (lookup context scopeObject replyScopeStage13 "p") "identity"))
       obj_put value91 "title" value92
       value93 = if truthy (get (lookup context scopeObject replyScopeStage13 "p") "isPlaying") then (str " · playing") else (str "")
       onResult14 = fn (inputs14:Call) -> Value
@@ -707,9 +658,7 @@ pub def modeItems context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       value100 = new_obj
       obj_put value100 "kind" (str "bookmark")
       obj_put value100 "url" (get (lookup context scopeObject callbackScope31 "b") "url")
-      mut value101 = (get (lookup context scopeObject callbackScope31 "b") "name")
-      if not (truthy value101)
-        value101 = (get (lookup context scopeObject callbackScope31 "b") "url")
+      value101 = orElse (get (lookup context scopeObject callbackScope31 "b") "name") (fn () -> Value = (get (lookup context scopeObject callbackScope31 "b") "url"))
       obj_put value100 "title" value101
       obj_put value100 "subtitle" (add (add (call_method (call_method (get (lookup context scopeObject callbackScope31 "b") "url") "replace" [(new_regexp "^https?:\\/\\/(www\\.)?" ""), (str "")]) "replace" [(new_regexp "\\/.*\$" ""), (str "")]) (str " · ")) (get (lookup context scopeObject callbackScope31 "b") "browser"))
       obj_put value100 "icon" (get (lookup context scopeObject callbackScope31 "b") "icon")
@@ -738,9 +687,7 @@ pub def loadEmoji context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def feedEmoji context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value102 = (lnot (lookup context scopeObject locals "emojiTestText"))
-  if not (truthy value102)
-    value102 = (lnot (lookup context scopeObject locals "emojiNameText"))
+  value102 = orElse (lnot (lookup context scopeObject locals "emojiTestText")) (fn () -> Value = (lnot (lookup context scopeObject locals "emojiNameText")))
   if truthy value102
     return undefined
   value103 = new_obj
@@ -755,12 +702,8 @@ pub def feedEmoji context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def findEmoji context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "m" (invoke context scopeObject locals "modeOf" [(lookup context scopeObject locals "query")])
-  mut value105 = (lnot (lookup context scopeObject locals "emojiReady"))
-  if not (truthy value105)
-    value105 = (lnot (lookup context scopeObject locals "m"))
-  mut value104 = value105
-  if not (truthy value104)
-    value104 = (sne (get (get (lookup context scopeObject locals "m") "mode") "key") (str "emoji"))
+  value105 = orElse (lnot (lookup context scopeObject locals "emojiReady")) (fn () -> Value = (lnot (lookup context scopeObject locals "m")))
+  value104 = orElse (value105) (fn () -> Value = (sne (get (get (lookup context scopeObject locals "m") "mode") "key") (str "emoji")))
   if truthy value104
     return undefined
   value106 = new_obj
@@ -807,18 +750,13 @@ pub def snippetMatches context:i64 scopeObject:i64 arguments:Array[Value] -> Val
     obj_put callbackScope32 "s" (arg inputs32.args 0)
     value111 = new_obj
     obj_put value111 "s" (lookup context scopeObject callbackScope32 "s")
-    mut value112 = (get (lookup context scopeObject callbackScope32 "s") "keyword")
-    if truthy value112
-      value112 = (seq (call_method (get (lookup context scopeObject callbackScope32 "s") "keyword") "toLowerCase" []) (lookup context scopeObject callbackScope32 "q"))
-    mut value113 = undefined
-    if truthy value112
-      value113 = (num 110.0)
+    value112 = andThen (get (lookup context scopeObject callbackScope32 "s") "keyword") (fn () -> Value = (seq (call_method (get (lookup context scopeObject callbackScope32 "s") "keyword") "toLowerCase" []) (lookup context scopeObject callbackScope32 "q")))
+    value113 = if truthy value112
+      (num 110.0)
     else
-      mut value114 = (get (lookup context scopeObject callbackScope32 "s") "keyword")
-      if truthy value114
-        value114 = (call_method (call_method (get (lookup context scopeObject callbackScope32 "s") "keyword") "toLowerCase" []) "startsWith" [(lookup context scopeObject callbackScope32 "q")])
+      value114 = andThen (get (lookup context scopeObject callbackScope32 "s") "keyword") (fn () -> Value = (call_method (call_method (get (lookup context scopeObject callbackScope32 "s") "keyword") "toLowerCase" []) "startsWith" [(lookup context scopeObject callbackScope32 "q")]))
       value115 = if truthy value114 then (num 80.0) else (num 0.0)
-      value113 = (call_method (lookup context scopeObject callbackScope32 "Math") "max" [(invoke context scopeObject callbackScope32 "score" [(get (lookup context scopeObject callbackScope32 "s") "name"), (lookup context scopeObject callbackScope32 "q")]), value115])
+      (call_method (lookup context scopeObject callbackScope32 "Math") "max" [(invoke context scopeObject callbackScope32 "score" [(get (lookup context scopeObject callbackScope32 "s") "name"), (lookup context scopeObject callbackScope32 "q")]), value115])
     obj_put value111 "sc" value113
     (object value111)
   onResult33 = fn (inputs33:Call) -> Value
@@ -858,9 +796,7 @@ pub def qlResult context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put value118 "query" (lookup context scopeObject locals "q")
   value119 = if truthy (lookup context scopeObject locals "q") then (add (add (get (lookup context scopeObject locals "ql") "name") (str ": ")) (lookup context scopeObject locals "q")) else (get (lookup context scopeObject locals "ql") "name")
   obj_put value118 "title" value119
-  mut value120 = (lookup context scopeObject locals "q")
-  if not (truthy value120)
-    value120 = (lnot (lookup context scopeObject locals "needs"))
+  value120 = orElse (lookup context scopeObject locals "q") (fn () -> Value = (lnot (lookup context scopeObject locals "needs")))
   value121 = if truthy value120 then (call_method (call_method (get (lookup context scopeObject locals "ql") "url") "replace" [(new_regexp "^https?:\\/\\/(www\\.)?" ""), (str "")]) "replace" [(new_regexp "\\/.*\$" ""), (str "")]) else (add (add (str "Type “") (get (lookup context scopeObject locals "ql") "keyword")) (str " ” and what to look for"))
   obj_put value118 "subtitle" value121
   obj_put value118 "icon" (str "internet-web-browser")
@@ -877,10 +813,8 @@ pub def fallbackResults context:i64 scopeObject:i64 arguments:Array[Value] -> Va
   onResult36 = fn (inputs36:Call) -> Value
     callbackScope36 = childScope locals
     obj_put callbackScope36 "x" (arg inputs36.args 0)
-    mut value122 = (get (lookup context scopeObject callbackScope36 "x") "fallback")
-    if truthy value122
-      value122 = (ge (call_method (get (lookup context scopeObject callbackScope36 "x") "url") "indexOf" [(str "{query}")]) (num 0.0))
-    value122
+    value122 = andThen (get (lookup context scopeObject callbackScope36 "x") "fallback") (fn () -> Value = (ge (call_method (get (lookup context scopeObject callbackScope36 "x") "url") "indexOf" [(str "{query}")]) (num 0.0)))
+    andThen (get (lookup context scopeObject callbackScope36 "x") "fallback") (fn () -> Value = (ge (call_method (get (lookup context scopeObject callbackScope36 "x") "url") "indexOf" [(str "{query}")]) (num 0.0)))
   onResult37 = fn (inputs37:Call) -> Value
     callbackScope37 = childScope locals
     obj_put callbackScope37 "x" (arg inputs37.args 0)
@@ -914,9 +848,7 @@ pub def procIcon context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   if truthy (sne (get_idx (lookup context scopeObject locals "procIcons") (lookup context scopeObject locals "name")) undefined)
     return (get_idx (lookup context scopeObject locals "procIcons") (lookup context scopeObject locals "name"))
   obj_put locals "e" (call_method (lookup context scopeObject locals "DesktopEntries") "heuristicLookup" [(lookup context scopeObject locals "name")])
-  mut value126 = (lookup context scopeObject locals "e")
-  if truthy value126
-    value126 = (get (lookup context scopeObject locals "e") "icon")
+  value126 = andThen (lookup context scopeObject locals "e") (fn () -> Value = (get (lookup context scopeObject locals "e") "icon"))
   value125 = orDefault value126 (str "application-x-executable")
   obj_put locals "i" value125
   set_idx (lookup context scopeObject locals "procIcons") (lookup context scopeObject locals "name") (lookup context scopeObject locals "i")
@@ -944,9 +876,7 @@ pub def paste context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     call_method (lookup context scopeObject locals "Clipboard") "copy" [(lookup context scopeObject locals "clipItem")]
   else
     call_method (lookup context scopeObject locals "Quickshell") "execDetached" [(arr [(str "hearth-clipboard"), (str "copy-text"), (invoke context scopeObject locals "String" [(lookup context scopeObject locals "text")])])]
-  mut value128 = (get (lookup context scopeObject locals "Compositor") "focusedWindow")
-  if not (truthy value128)
-    value128 = (get_idx (call_method (lookup context scopeObject locals "Compositor") "windowsByRecency" []) (num 0.0))
+  value128 = orElse (get (lookup context scopeObject locals "Compositor") "focusedWindow") (fn () -> Value = (get_idx (call_method (lookup context scopeObject locals "Compositor") "windowsByRecency" []) (num 0.0)))
   obj_put locals "w" value128
   mut value129 = (lookup context scopeObject locals "w")
   if truthy value129
@@ -975,12 +905,11 @@ pub def aliasOf context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def savedEntry context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "r" (arg arguments 0)
-  mut value134 = undefined
-  if truthy (seq (get (lookup context scopeObject locals "r") "kind") (str "file"))
+  value134 = if truthy (seq (get (lookup context scopeObject locals "r") "kind") (str "file"))
     value135 = new_obj
     obj_put value135 "key" (get (lookup context scopeObject locals "r") "key")
     obj_put value135 "file" (get (lookup context scopeObject locals "r") "file")
-    value134 = (object value135)
+    (object value135)
   else
     mut value136 = undefined
     if truthy (seq (get (lookup context scopeObject locals "r") "kind") (str "action"))
@@ -992,17 +921,15 @@ pub def savedEntry context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       value138 = new_obj
       obj_put value138 "key" (get (lookup context scopeObject locals "r") "key")
       value136 = (object value138)
-    value134 = value136
+    value136
   return value134
   undefined
 
 pub def root_setAliasCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "x" (arg arguments 0)
-  mut value140 = (sne (get (lookup context scopeObject locals "x") "key") (get (lookup context scopeObject locals "r") "key"))
-  if truthy value140
-    value140 = (sne (call_method (get (lookup context scopeObject locals "x") "alias") "toLowerCase" []) (call_method (lookup context scopeObject locals "alias") "toLowerCase" []))
-  value140
+  value140 = andThen (sne (get (lookup context scopeObject locals "x") "key") (get (lookup context scopeObject locals "r") "key")) (fn () -> Value = (sne (call_method (get (lookup context scopeObject locals "x") "alias") "toLowerCase" []) (call_method (lookup context scopeObject locals "alias") "toLowerCase" [])))
+  andThen (sne (get (lookup context scopeObject locals "x") "key") (get (lookup context scopeObject locals "r") "key")) (fn () -> Value = (sne (call_method (get (lookup context scopeObject locals "x") "alias") "toLowerCase" []) (call_method (lookup context scopeObject locals "alias") "toLowerCase" [])))
 
 pub def aliasMatches context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
@@ -1014,12 +941,11 @@ pub def aliasMatches context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   for value143 in for_of_values (lookup context scopeObject locals "aliases")
     obj_put locals "a" value143
     obj_put locals "al" (call_method (get (lookup context scopeObject locals "a") "alias") "toLowerCase" [])
-    mut value144 = undefined
-    if truthy (seq (lookup context scopeObject locals "al") (lookup context scopeObject locals "q"))
-      value144 = (num 130.0)
+    value144 = if truthy (seq (lookup context scopeObject locals "al") (lookup context scopeObject locals "q"))
+      (num 130.0)
     else
       value145 = if truthy (call_method (lookup context scopeObject locals "al") "startsWith" [(lookup context scopeObject locals "q")]) then (num 100.0) else (num 0.0)
-      value144 = value145
+      value145
     obj_put locals "s" value144
     if truthy (lnot (lookup context scopeObject locals "s"))
       continue
@@ -1054,13 +980,8 @@ pub def isFavorite context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def canFavorite context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "r" (arg arguments 0)
-  mut value150 = (lnot (lnot (lookup context scopeObject locals "r")))
-  if truthy value150
-    value150 = (lnot (lnot (get (lookup context scopeObject locals "r") "key")))
-  mut value149 = value150
-  if truthy value149
-    value149 = (ge (call_method (arr [(str "app"), (str "settings"), (str "file"), (str "mode"), (str "system"), (str "action"), (str "cmd"), (str "script"), (str "snippet"), (str "quicklink")]) "indexOf" [(get (lookup context scopeObject locals "r") "kind")]) (num 0.0))
-  return value149
+  value150 = andThen (lnot (lnot (lookup context scopeObject locals "r"))) (fn () -> Value = (lnot (lnot (get (lookup context scopeObject locals "r") "key"))))
+  return (andThen (value150) (fn () -> Value = (ge (call_method (arr [(str "app"), (str "settings"), (str "file"), (str "mode"), (str "system"), (str "action"), (str "cmd"), (str "script"), (str "snippet"), (str "quicklink")]) "indexOf" [(get (lookup context scopeObject locals "r") "kind")]) (num 0.0))))
   undefined
 
 pub def moveFavorite context:i64 scopeObject:i64 arguments:Array[Value] -> Value
@@ -1074,12 +995,8 @@ pub def moveFavorite context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     (seq (get (lookup context scopeObject callbackScope42 "x") "key") (get (lookup context scopeObject callbackScope42 "r") "key"))
   obj_put locals "i" (call_method (lookup context scopeObject locals "f") "findIndex" [(fun "" onResult42)])
   obj_put locals "j" (add (lookup context scopeObject locals "i") (lookup context scopeObject locals "d"))
-  mut value153 = (lt (lookup context scopeObject locals "i") (num 0.0))
-  if not (truthy value153)
-    value153 = (lt (lookup context scopeObject locals "j") (num 0.0))
-  mut value152 = value153
-  if not (truthy value152)
-    value152 = (ge (lookup context scopeObject locals "j") (get (lookup context scopeObject locals "f") "length"))
+  value153 = orElse (lt (lookup context scopeObject locals "i") (num 0.0)) (fn () -> Value = (lt (lookup context scopeObject locals "j") (num 0.0)))
+  value152 = orElse (value153) (fn () -> Value = (ge (lookup context scopeObject locals "j") (get (lookup context scopeObject locals "f") "length")))
   if truthy value152
     return undefined
   obj_put locals "t" (get_idx (lookup context scopeObject locals "f") (lookup context scopeObject locals "i"))
@@ -1105,8 +1022,7 @@ pub def resultFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       obj_put callbackScope43 "x" (arg inputs43.args 0)
       (seq (get (lookup context scopeObject callbackScope43 "x") "id") (lookup context scopeObject callbackScope43 "id"))
     obj_put locals "p" (call_method (lookup context scopeObject locals "panes") "find" [(fun "" onResult43)])
-    mut value155 = undefined
-    if truthy (lookup context scopeObject locals "p")
+    value155 = if truthy (lookup context scopeObject locals "p")
       value156 = new_obj
       obj_put value156 "kind" (str "settings")
       obj_put value156 "pane" (get (lookup context scopeObject locals "p") "id")
@@ -1114,9 +1030,9 @@ pub def resultFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       obj_put value156 "subtitle" (str "Settings")
       obj_put value156 "icon" (get (lookup context scopeObject locals "p") "icon")
       obj_put value156 "key" (get (lookup context scopeObject locals "f") "key")
-      value155 = (object value156)
+      (object value156)
     else
-      value155 = nullValue
+      nullValue
     return value155
   if truthy (seq (lookup context scopeObject locals "kind") (str "mode"))
     onResult44 = fn (inputs44:Call) -> Value
@@ -1166,9 +1082,7 @@ pub def resultFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put locals "q" (call_method (lookup context scopeObject locals "quicklinks") "find" [(fun "" onResult49)])
     value162 = if truthy (lookup context scopeObject locals "q") then (invoke context scopeObject locals "qlResult" [(lookup context scopeObject locals "q"), (str "")]) else nullValue
     return value162
-  mut value163 = (seq (lookup context scopeObject locals "kind") (str "file"))
-  if truthy value163
-    value163 = (get (lookup context scopeObject locals "f") "file")
+  value163 = andThen (seq (lookup context scopeObject locals "kind") (str "file")) (fn () -> Value = (get (lookup context scopeObject locals "f") "file"))
   if truthy value163
     value164 = new_obj
     obj_put value164 "kind" (str "file")
@@ -1176,30 +1090,24 @@ pub def resultFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value164 "title" (get (get (lookup context scopeObject locals "f") "file") "name")
     obj_put value164 "subtitle" (get (get (lookup context scopeObject locals "f") "file") "dir")
     obj_put value164 "key" (get (lookup context scopeObject locals "f") "key")
-    mut value165 = undefined
-    if truthy (seq (get (get (lookup context scopeObject locals "f") "file") "kind") (str "folder"))
-      value165 = (str "folder")
+    value165 = if truthy (seq (get (get (lookup context scopeObject locals "f") "file") "kind") (str "folder"))
+      (str "folder")
     else
       value166 = orDefault (get (get (lookup context scopeObject locals "f") "file") "mime") (str "text/plain")
-      value165 = (call_method value166 "replace" [(str "/"), (str "-")])
+      (call_method value166 "replace" [(str "/"), (str "-")])
     obj_put value164 "icon" value165
     value167 = if truthy (seq (get (get (lookup context scopeObject locals "f") "file") "kind") (str "image")) then (add (str "file://") (get (get (lookup context scopeObject locals "f") "file") "path")) else (str "")
     obj_put value164 "image" value167
     return (object value164)
   if truthy (seq (lookup context scopeObject locals "kind") (str "action"))
-    mut value168 = (get (lookup context scopeObject locals "f") "title")
-    if not (truthy value168)
-      value168 = (lookup context scopeObject locals "id")
+    value168 = orElse (get (lookup context scopeObject locals "f") "title") (fn () -> Value = (lookup context scopeObject locals "id"))
     onResult50 = fn (inputs50:Call) -> Value
       callbackScope50 = childScope locals
       obj_put callbackScope50 "x" (arg inputs50.args 0)
-      mut value169 = (get (lookup context scopeObject callbackScope50 "f") "title")
-      if not (truthy value169)
-        value169 = (lookup context scopeObject callbackScope50 "id")
+      value169 = orElse (get (lookup context scopeObject callbackScope50 "f") "title") (fn () -> Value = (lookup context scopeObject callbackScope50 "id"))
       (seq (get (lookup context scopeObject callbackScope50 "x") "title") value169)
     obj_put locals "h" (call_method (call_method (lookup context scopeObject locals "Help") "search" [value168]) "find" [(fun "" onResult50)])
-    mut value170 = undefined
-    if truthy (lookup context scopeObject locals "h")
+    value170 = if truthy (lookup context scopeObject locals "h")
       value171 = new_obj
       obj_put value171 "kind" (str "action")
       obj_put value171 "item" (lookup context scopeObject locals "h")
@@ -1208,9 +1116,9 @@ pub def resultFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       obj_put value171 "subtitle" value172
       obj_put value171 "icon" (str "system-run")
       obj_put value171 "key" (get (lookup context scopeObject locals "f") "key")
-      value170 = (object value171)
+      (object value171)
     else
-      value170 = nullValue
+      nullValue
     return value170
   return nullValue
   undefined
@@ -1337,9 +1245,7 @@ pub def actionsFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
         callbackScope57 = childScope locals
         (call_method (lookup context scopeObject callbackScope57 "Launch") "app" [(get (lookup context scopeObject callbackScope57 "r") "entry")])
       invoke context scopeObject locals "add" [(str "Open"), (str "document-open"), (fun "" onResult57)]
-      mut value182 = (get (get (lookup context scopeObject locals "r") "entry") "actions")
-      if not (truthy value182)
-        value182 = (arr [])
+      value182 = orElse (get (get (lookup context scopeObject locals "r") "entry") "actions") (fn () -> Value = (arr []))
       for value183 in for_of_values value182
         obj_put locals "da" value183
         value184 = orDefault (get (lookup context scopeObject locals "da") "icon") (str "system-run")
@@ -1465,9 +1371,7 @@ pub def actionsFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       value181 = true
       obj_put locals "it" (get (lookup context scopeObject locals "r") "clip")
       invoke context scopeObject locals "insert" [(fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Clipboard") "copy" [(lookup context scopeObject locals "it")]))), (fun "" (fn (invocation:Call) -> Value = (invoke context scopeObject locals "paste" [(str ""), (lookup context scopeObject locals "it")])))]
-      mut value197 = (get (lookup context scopeObject locals "it") "url")
-      if not (truthy value197)
-        value197 = (get (lookup context scopeObject locals "it") "path")
+      value197 = orElse (get (lookup context scopeObject locals "it") "url") (fn () -> Value = (get (lookup context scopeObject locals "it") "path"))
       if truthy value197
         value198 = if truthy (get (lookup context scopeObject locals "it") "url") then (str "Open Link") else (str "Open File")
         invoke context scopeObject locals "add" [value198, (str "document-open"), (fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "Clipboard") "open" [(lookup context scopeObject locals "it")])))]
@@ -1566,9 +1470,7 @@ pub def actionsFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     if value181 or value180 == 14
       value181 = true
       obj_put locals "ql" (get (lookup context scopeObject locals "r") "ql")
-      mut value213 = (lnot (get (lookup context scopeObject locals "r") "query"))
-      if truthy value213
-        value213 = (ge (call_method (get (lookup context scopeObject locals "ql") "url") "indexOf" [(str "{query}")]) (num 0.0))
+      value213 = andThen (lnot (get (lookup context scopeObject locals "r") "query")) (fn () -> Value = (ge (call_method (get (lookup context scopeObject locals "ql") "url") "indexOf" [(str "{query}")]) (num 0.0)))
       if truthy value213
         value214 = new_obj
         obj_put value214 "keep" (bool true)
@@ -1682,9 +1584,7 @@ pub def runAction context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "r" (arg arguments 0)
   obj_put locals "act" (arg arguments 1)
-  mut value229 = (lnot (lookup context scopeObject locals "r"))
-  if not (truthy value229)
-    value229 = (lnot (lookup context scopeObject locals "act"))
+  value229 = orElse (lnot (lookup context scopeObject locals "r")) (fn () -> Value = (lnot (lookup context scopeObject locals "act")))
   if truthy value229
     return undefined
   if truthy (get (lookup context scopeObject locals "r") "key")
@@ -1698,18 +1598,12 @@ pub def reveal context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "r" (arg arguments 0)
   obj_put locals "path" (str "")
-  mut value230 = (lookup context scopeObject locals "r")
-  if truthy value230
-    value230 = (seq (get (lookup context scopeObject locals "r") "kind") (str "file"))
+  value230 = andThen (lookup context scopeObject locals "r") (fn () -> Value = (seq (get (lookup context scopeObject locals "r") "kind") (str "file")))
   if truthy value230
     assign context scopeObject locals "path" (get (get (lookup context scopeObject locals "r") "file") "path")
   else
-    mut value232 = (lookup context scopeObject locals "r")
-    if truthy value232
-      value232 = (seq (get (lookup context scopeObject locals "r") "kind") (str "app"))
-    mut value231 = value232
-    if truthy value231
-      value231 = (get (lookup context scopeObject locals "r") "entry")
+    value232 = andThen (lookup context scopeObject locals "r") (fn () -> Value = (seq (get (lookup context scopeObject locals "r") "kind") (str "app")))
+    value231 = andThen (value232) (fn () -> Value = (get (lookup context scopeObject locals "r") "entry"))
     if truthy value231
       assign context scopeObject locals "path" (str "")
   if truthy (lnot (lookup context scopeObject locals "path"))
@@ -1794,10 +1688,8 @@ pub def root_shortcutTextCallback context:i64 scopeObject:i64 parentEnv:Arc[Obje
   onResult84 = fn (inputs84:Call) -> Value
     callbackScope84 = childScope locals
     obj_put callbackScope84 "b" (arg inputs84.args 0)
-    mut value245 = (lnot (get (lookup context scopeObject callbackScope84 "b") "off"))
-    if truthy value245
-      value245 = (call_method (new_regexp "\"search\" \"toggle\"" "") "test" [(get (lookup context scopeObject callbackScope84 "b") "action")])
-    value245
+    value245 = andThen (lnot (get (lookup context scopeObject callbackScope84 "b") "off")) (fn () -> Value = (call_method (new_regexp "\"search\" \"toggle\"" "") "test" [(get (lookup context scopeObject callbackScope84 "b") "action")]))
+    andThen (lnot (get (lookup context scopeObject callbackScope84 "b") "off")) (fn () -> Value = (call_method (new_regexp "\"search\" \"toggle\"" "") "test" [(get (lookup context scopeObject callbackScope84 "b") "action")]))
   obj_put locals "e" (call_method (get (lookup context scopeObject locals "Binds") "effective") "find" [(fun "" onResult84)])
   value246 = if truthy (lookup context scopeObject locals "e") then (call_method (lookup context scopeObject locals "Binds") "pretty" [(get (lookup context scopeObject locals "e") "key")]) else (str "Super+Space")
   return value246
@@ -1810,9 +1702,7 @@ pub def root_allAppsCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] 
   obj_put value258 "kind" (str "app")
   obj_put value258 "entry" (get (lookup context scopeObject locals "a") "entry")
   obj_put value258 "title" (get (lookup context scopeObject locals "a") "name")
-  mut value259 = (get (lookup context scopeObject locals "a") "genericName")
-  if not (truthy value259)
-    value259 = (get (lookup context scopeObject locals "a") "comment")
+  value259 = orElse (get (lookup context scopeObject locals "a") "genericName") (fn () -> Value = (get (lookup context scopeObject locals "a") "comment"))
   obj_put value258 "subtitle" value259
   value260 = orDefault (get (lookup context scopeObject locals "a") "icon") (str "application-x-executable")
   obj_put value258 "icon" value260
@@ -2081,9 +1971,7 @@ pub def root_value_defaultQuicklinks context:i64 scopeObject:i64 -> Value
 
 pub def root_bookmarkFilesCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
-  mut value313 = (call_method (lookup context scopeObject locals "Quickshell") "env" [(str "XDG_CONFIG_HOME")])
-  if not (truthy value313)
-    value313 = (add (call_method (lookup context scopeObject locals "Quickshell") "env" [(str "HOME")]) (str "/.config"))
+  value313 = orElse (call_method (lookup context scopeObject locals "Quickshell") "env" [(str "XDG_CONFIG_HOME")]) (fn () -> Value = (add (call_method (lookup context scopeObject locals "Quickshell") "env" [(str "HOME")]) (str "/.config")))
   obj_put locals "c" value313
   return (arr [(arr [(str "Brave"), (add (lookup context scopeObject locals "c") (str "/BraveSoftware/Brave-Browser/Default/Bookmarks")), (str "brave-browser")]), (arr [(str "Chrome"), (add (lookup context scopeObject locals "c") (str "/google-chrome/Default/Bookmarks")), (str "google-chrome")]), (arr [(str "Chromium"), (add (lookup context scopeObject locals "c") (str "/chromium/Default/Bookmarks")), (str "chromium")]), (arr [(str "Vivaldi"), (add (lookup context scopeObject locals "c") (str "/vivaldi/Default/Bookmarks")), (str "vivaldi")]), (arr [(str "Edge"), (add (lookup context scopeObject locals "c") (str "/microsoft-edge/Default/Bookmarks")), (str "microsoft-edge")])])
   undefined
@@ -2261,9 +2149,7 @@ pub def StdioCollector_streamFinished3 context:i64 scopeObject:i64 arguments:Arr
     value344 = new_obj
     obj_put value344 "path" (get (lookup context scopeObject callbackScope85 "r") "path")
     value346 = orDefault (get (lookup context scopeObject callbackScope85 "r") "title") (str "")
-    mut value345 = (call_method value346 "trim" [])
-    if not (truthy value345)
-      value345 = (call_method (call_method (call_method (call_method (get (lookup context scopeObject callbackScope85 "r") "path") "split" [(str "/")]) "pop" []) "replace" [(new_regexp "\\.[a-z]+\$" ""), (str "")]) "replace" [(new_regexp "[-_]" "g"), (str " ")])
+    value345 = orElse (call_method value346 "trim" []) (fn () -> Value = (call_method (call_method (call_method (call_method (get (lookup context scopeObject callbackScope85 "r") "path") "split" [(str "/")]) "pop" []) "replace" [(new_regexp "\\.[a-z]+\$" ""), (str "")]) "replace" [(new_regexp "[-_]" "g"), (str " ")]))
     obj_put value344 "title" value345
     (object value344)
   set (lookup context scopeObject locals "root") "scripts" (call_method local_rows_arr "map" [(fun "" onResult85)])
@@ -2396,15 +2282,11 @@ def view1 -> ui.Entry
       if truthy (seq (lookup context scopeObject locals "k") (str "emoji"))
         invoke context scopeObject locals "loadEmoji" []
       else
-        mut value37 = (seq (lookup context scopeObject locals "k") (str "font"))
-        if truthy value37
-          value37 = (lnot (get (lookup context scopeObject locals "fontFamilies") "length"))
+        value37 = andThen (seq (lookup context scopeObject locals "k") (str "font")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "fontFamilies") "length")))
         if truthy value37
           invoke context scopeObject locals "loadFonts" []
         else
-          mut value38 = (seq (lookup context scopeObject locals "k") (str "bm"))
-          if truthy value38
-            value38 = (lnot (get (lookup context scopeObject locals "bmProc") "running"))
+          value38 = andThen (seq (lookup context scopeObject locals "k") (str "bm")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "bmProc") "running")))
           if truthy value38
             set (lookup context scopeObject locals "bmProc") "running" (bool true)
       undefined
@@ -2473,13 +2355,12 @@ def view1 -> ui.Entry
       value139 = orDefault (lookup context scopeObject locals "alias") (str "")
       assign context scopeObject locals "alias" (call_method value139 "trim" [])
       obj_put locals "rest" (call_method (lookup context scopeObject locals "aliases") "filter" [(fun "" (fn (invocation:Call) -> Value = root_setAliasCallback context scopeObject locals invocation.args))])
-      mut value141 = undefined
-      if truthy (lookup context scopeObject locals "alias")
+      value141 = if truthy (lookup context scopeObject locals "alias")
         value142 = new_obj
         obj_put value142 "alias" (lookup context scopeObject locals "alias")
-        value141 = (call_method (lookup context scopeObject locals "rest") "concat" [(arr [(call_method (lookup context scopeObject locals "Object") "assign" [(object value142), (invoke context scopeObject locals "savedEntry" [(lookup context scopeObject locals "r")])])])])
+        (call_method (lookup context scopeObject locals "rest") "concat" [(arr [(call_method (lookup context scopeObject locals "Object") "assign" [(object value142), (invoke context scopeObject locals "savedEntry" [(lookup context scopeObject locals "r")])])])])
       else
-        value141 = (lookup context scopeObject locals "rest")
+        (lookup context scopeObject locals "rest")
       call_method (lookup context scopeObject locals "Settings") "set" [(str "search.aliases"), value141]
       undefined
     ui.method "aliasMatches" aliasMatches
@@ -2531,41 +2412,30 @@ def view1 -> ui.Entry
     indexAllowed:
       mut value247 = (ui.lookup s "forceIndex")
       if not (truthy value247)
-        mut value248 = undefined
-        if truthy (seq (get (ui.lookup s "cfg") "onlyWhenIdle") (bool false))
-          mut value249 = (ui.lookup s "onBattery")
-          if truthy value249
-            value249 = (lnot (get (ui.lookup s "cfg") "indexOnBattery"))
-          value248 = (lnot value249)
+        value248 = if truthy (seq (get (ui.lookup s "cfg") "onlyWhenIdle") (bool false))
+          value249 = andThen (ui.lookup s "onBattery") (fn () -> Value = (lnot (get (ui.lookup s "cfg") "indexOnBattery")))
+          (lnot value249)
         else
-          mut value251 = (get (ui.lookup s "idleMon") "isIdle")
-          if truthy value251
-            value251 = (lnot (get (ui.lookup s "Wallpaper") "fullscreenAny"))
+          value251 = andThen (get (ui.lookup s "idleMon") "isIdle") (fn () -> Value = (lnot (get (ui.lookup s "Wallpaper") "fullscreenAny")))
           mut value250 = value251
           if truthy value250
-            mut value252 = (ui.lookup s "onBattery")
-            if truthy value252
-              value252 = (lnot (get (ui.lookup s "cfg") "indexOnBattery"))
+            value252 = andThen (ui.lookup s "onBattery") (fn () -> Value = (lnot (get (ui.lookup s "cfg") "indexOnBattery")))
             value250 = (lnot value252)
-          value248 = value250
+          value250
         value247 = value248
       value247
     indexPausedWhy:
-      mut value253 = undefined
       if truthy (ui.lookup s "indexAllowed")
-        value253 = (str "")
+        (str "")
       else
-        mut value254 = (ui.lookup s "onBattery")
-        if truthy value254
-          value254 = (lnot (get (ui.lookup s "cfg") "indexOnBattery"))
+        value254 = andThen (ui.lookup s "onBattery") (fn () -> Value = (lnot (get (ui.lookup s "cfg") "indexOnBattery")))
         mut value255 = undefined
         if truthy value254
           value255 = (str "on battery")
         else
           value256 = if truthy (get (ui.lookup s "Wallpaper") "fullscreenAny") then (str "something is full screen") else (str "you're using the computer")
           value255 = value256
-        value253 = value255
-      value253
+        value255
     usage:
       value257 = new_obj
       (object value257)
@@ -2580,9 +2450,7 @@ def view1 -> ui.Entry
     activeMode: ""
     ui.bind "systemCmds" root_value_systemCmds
     scriptsDir:
-      mut value300 = (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_CONFIG_HOME")])
-      if not (truthy value300)
-        value300 = (add (call_method (ui.lookup s "Quickshell") "env" [(str "HOME")]) (str "/.config"))
+      value300 = orElse (call_method (ui.lookup s "Quickshell") "env" [(str "XDG_CONFIG_HOME")]) (fn () -> Value = (add (call_method (ui.lookup s "Quickshell") "env" [(str "HOME")]) (str "/.config")))
       (add value300 (str "/hearth/scripts"))
     ui.bind "extraCmds" fn (context:i64, scopeObject:i64) -> ui.Value
       locals = rootScope
@@ -2648,9 +2516,7 @@ def view1 -> ui.Entry
       undefined
     ui.on "openChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
-      mut value315 = (lookup context scopeObject locals "open")
-      if truthy value315
-        value315 = (lnot (get (lookup context scopeObject locals "scriptScan") "running"))
+      value315 = andThen (lookup context scopeObject locals "open") (fn () -> Value = (lnot (get (lookup context scopeObject locals "scriptScan") "running")))
       if truthy value315
         set (lookup context scopeObject locals "scriptScan") "running" (bool true)
       undefined
@@ -2744,9 +2610,7 @@ def view1 -> ui.Entry
           set (lookup context scopeObject locals "root") "emojiReady" (bool true)
           call_method (lookup context scopeObject locals "root") "findEmoji" []
         else
-          mut value330 = (seq (get (lookup context scopeObject locals "m") "type") (str "found"))
-          if truthy value330
-            value330 = (seq (get (lookup context scopeObject locals "m") "id") (get (lookup context scopeObject locals "root") "emojiQid"))
+          value330 = andThen (seq (get (lookup context scopeObject locals "m") "type") (str "found")) (fn () -> Value = (seq (get (lookup context scopeObject locals "m") "id") (get (lookup context scopeObject locals "root") "emojiQid")))
           if truthy value330
             set (lookup context scopeObject locals "root") "emojiFound" (get (lookup context scopeObject locals "m") "items")
         undefined
@@ -2767,10 +2631,8 @@ def view1 -> ui.Entry
       repeat: true
       triggeredOnStart: true
       running:
-        mut value337 = (get (ui.lookup s "root") "open")
-        if truthy value337
-          value337 = (seq (get (ui.lookup s "root") "activeMode") (str "kill"))
-        value337
+        value337 = andThen (get (ui.lookup s "root") "open") (fn () -> Value = (seq (get (ui.lookup s "root") "activeMode") (str "kill")))
+        andThen (get (ui.lookup s "root") "open") (fn () -> Value = (seq (get (ui.lookup s "root") "activeMode") (str "kill")))
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
         if truthy (lnot (get (lookup context scopeObject locals "psProc") "running"))
@@ -2800,9 +2662,7 @@ def view1 -> ui.Entry
       interval: 300.0
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
-        mut value347 = (get (lookup context scopeObject locals "Compositor") "isArbor")
-        if truthy value347
-          value347 = (sne (lookup context scopeObject locals "wid") (neg (num 1.0)))
+        value347 = andThen (get (lookup context scopeObject locals "Compositor") "isArbor") (fn () -> Value = (sne (lookup context scopeObject locals "wid") (neg (num 1.0))))
         if truthy value347
           value348 = new_obj
           obj_put value348 "id" (invoke context scopeObject locals "Number" [(lookup context scopeObject locals "wid")])

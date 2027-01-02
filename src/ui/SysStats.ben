@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -40,9 +41,7 @@ pub def sample context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "stat" (call_method (lookup context scopeObject locals "statFile") "read" [])
   if truthy (lnot (lookup context scopeObject locals "cpuCount"))
-    mut value2 = (call_method (lookup context scopeObject locals "stat") "match" [(new_regexp "^cpu\\d+ " "gm")])
-    if not (truthy value2)
-      value2 = (arr [])
+    value2 = orElse (call_method (lookup context scopeObject locals "stat") "match" [(new_regexp "^cpu\\d+ " "gm")]) (fn () -> Value = (arr []))
     assign context scopeObject locals "cpuCount" (get value2 "length")
   obj_put locals "cl" (call_method (call_method (call_method (call_method (get_idx (call_method (lookup context scopeObject locals "stat") "split" [(str "\n"), (num 1.0)]) (num 0.0)) "trim" []) "split" [(new_regexp "\\s+" "")]) "slice" [(num 1.0)]) "map" [(lookup context scopeObject locals "Number")])
   if truthy (ge (get (lookup context scopeObject locals "cl") "length") (num 4.0))
@@ -56,9 +55,7 @@ pub def sample context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       value4 = if truthy (lt (lookup context scopeObject callbackScope1 "i") (num 8.0)) then (add (lookup context scopeObject callbackScope1 "s") (lookup context scopeObject callbackScope1 "x")) else (lookup context scopeObject callbackScope1 "s")
       value4
     obj_put locals "total" (call_method (lookup context scopeObject locals "cl") "reduce" [(fun "" onResult1), (num 0.0)])
-    mut value5 = (lookup context scopeObject locals "lastCpu")
-    if truthy value5
-      value5 = (gt (lookup context scopeObject locals "total") (get (lookup context scopeObject locals "lastCpu") "total"))
+    value5 = andThen (lookup context scopeObject locals "lastCpu") (fn () -> Value = (gt (lookup context scopeObject locals "total") (get (lookup context scopeObject locals "lastCpu") "total")))
     if truthy value5
       assign context scopeObject locals "cpuUsage" (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (call_method (lookup context scopeObject locals "Math") "min" [(num 100.0), (mul (num 100.0) (sub (num 1.0) (div (sub (lookup context scopeObject locals "idle") (get (lookup context scopeObject locals "lastCpu") "idle")) (sub (lookup context scopeObject locals "total") (get (lookup context scopeObject locals "lastCpu") "total")))))])])
     value6 = new_obj
@@ -82,9 +79,7 @@ pub def sample context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   for value10 in for_of_values (call_method (call_method (lookup context scopeObject locals "netFile") "read" []) "split" [(str "\n")])
     obj_put locals "line" value10
     obj_put locals "m" (call_method (lookup context scopeObject locals "line") "match" [(new_regexp "^\\s*([^:\\s]+):\\s*(.*)\$" "")])
-    mut value11 = (lnot (lookup context scopeObject locals "m"))
-    if not (truthy value11)
-      value11 = (lt (call_method (lookup context scopeObject locals "netIfaces") "indexOf" [(get_idx (lookup context scopeObject locals "m") (num 1.0))]) (num 0.0))
+    value11 = orElse (lnot (lookup context scopeObject locals "m")) (fn () -> Value = (lt (call_method (lookup context scopeObject locals "netIfaces") "indexOf" [(get_idx (lookup context scopeObject locals "m") (num 1.0))]) (num 0.0)))
     if truthy value11
       continue
     obj_put locals "f" (call_method (call_method (call_method (get_idx (lookup context scopeObject locals "m") (num 2.0)) "trim" []) "split" [(new_regexp "\\s+" "")]) "map" [(lookup context scopeObject locals "Number")])
@@ -94,15 +89,9 @@ pub def sample context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     value13 = assign context scopeObject locals "tx" (add value13 (get_idx (lookup context scopeObject locals "f") (num 8.0)))
     value13
   obj_put locals "now" (call_method (lookup context scopeObject locals "Date") "now" [])
-  mut value16 = (lookup context scopeObject locals "lastNet")
-  if truthy value16
-    value16 = (gt (lookup context scopeObject locals "now") (get (lookup context scopeObject locals "lastNet") "t"))
-  mut value15 = value16
-  if truthy value15
-    value15 = (ge (lookup context scopeObject locals "rx") (get (lookup context scopeObject locals "lastNet") "rx"))
-  mut value14 = value15
-  if truthy value14
-    value14 = (ge (lookup context scopeObject locals "tx") (get (lookup context scopeObject locals "lastNet") "tx"))
+  value16 = andThen (lookup context scopeObject locals "lastNet") (fn () -> Value = (gt (lookup context scopeObject locals "now") (get (lookup context scopeObject locals "lastNet") "t")))
+  value15 = andThen (value16) (fn () -> Value = (ge (lookup context scopeObject locals "rx") (get (lookup context scopeObject locals "lastNet") "rx")))
+  value14 = andThen (value15) (fn () -> Value = (ge (lookup context scopeObject locals "tx") (get (lookup context scopeObject locals "lastNet") "tx")))
   if truthy value14
     obj_put locals "dt" (div (sub (lookup context scopeObject locals "now") (get (lookup context scopeObject locals "lastNet") "t")) (num 1000.0))
     assign context scopeObject locals "netDown" (div (sub (lookup context scopeObject locals "rx") (get (lookup context scopeObject locals "lastNet") "rx")) (lookup context scopeObject locals "dt"))
@@ -112,12 +101,11 @@ pub def sample context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put value17 "rx" (lookup context scopeObject locals "rx")
   obj_put value17 "tx" (lookup context scopeObject locals "tx")
   assign context scopeObject locals "lastNet" (object value17)
-  mut value18 = undefined
-  if truthy (lookup context scopeObject locals "cpuTempPath")
+  value18 = if truthy (lookup context scopeObject locals "cpuTempPath")
     value19 = orDefault (invoke context scopeObject locals "Number" [(call_method (lookup context scopeObject locals "cpuTempFile") "read" [])]) (num 0.0)
-    value18 = (div value19 (num 1000.0))
+    (div value19 (num 1000.0))
   else
-    value18 = (num 0.0)
+    (num 0.0)
   assign context scopeObject locals "cpuTempC" value18
   assign context scopeObject locals "hCpu" (invoke context scopeObject locals "push" [(lookup context scopeObject locals "hCpu"), (div (lookup context scopeObject locals "cpuUsage") (num 100.0))])
   assign context scopeObject locals "hMem" (invoke context scopeObject locals "push" [(lookup context scopeObject locals "hMem"), (div (lookup context scopeObject locals "memPercent") (num 100.0))])
@@ -218,22 +206,16 @@ pub def restore context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     value34 = true
   if value34
     return value33
-  mut value36 = (lnot (lookup context scopeObject locals "c"))
-  if not (truthy value36)
-    value36 = (lnot (lt (sub (call_method (lookup context scopeObject locals "Date") "now" []) (get (lookup context scopeObject locals "c") "t")) (num 600000.0)))
+  value36 = orElse (lnot (lookup context scopeObject locals "c")) (fn () -> Value = (lnot (lt (sub (call_method (lookup context scopeObject locals "Date") "now" []) (get (lookup context scopeObject locals "c") "t")) (num 600000.0))))
   if truthy value36
     return undefined
-  mut value37 = (lnot (get (lookup context scopeObject locals "gpus") "length"))
-  if truthy value37
-    value37 = (get (lookup context scopeObject locals "c") "gpus")
+  value37 = andThen (lnot (get (lookup context scopeObject locals "gpus") "length")) (fn () -> Value = (get (lookup context scopeObject locals "c") "gpus"))
   if truthy value37
     assign context scopeObject locals "gpus" (get (lookup context scopeObject locals "c") "gpus")
   if truthy (lnot (lookup context scopeObject locals "cpuTempPath"))
     value38 = orDefault (get (lookup context scopeObject locals "c") "cpuTempPath") (str "")
     assign context scopeObject locals "cpuTempPath" value38
-  mut value39 = (lnot (get (lookup context scopeObject locals "netIfaces") "length"))
-  if truthy value39
-    value39 = (get (lookup context scopeObject locals "c") "netIfaces")
+  value39 = andThen (lnot (get (lookup context scopeObject locals "netIfaces") "length")) (fn () -> Value = (get (lookup context scopeObject locals "c") "netIfaces"))
   if truthy value39
     assign context scopeObject locals "netIfaces" (get (lookup context scopeObject locals "c") "netIfaces")
   if truthy (lnot (lookup context scopeObject locals "cpuCount"))
@@ -255,13 +237,9 @@ pub def restore context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   assign context scopeObject locals "netUp" value47
   value48 = orDefault (get (lookup context scopeObject locals "c") "peakNet") (num 1.0)
   assign context scopeObject locals "peakNet" value48
-  mut value49 = (get (lookup context scopeObject locals "c") "hCpu")
-  if not (truthy value49)
-    value49 = (arr [])
+  value49 = orElse (get (lookup context scopeObject locals "c") "hCpu") (fn () -> Value = (arr []))
   assign context scopeObject locals "hCpu" value49
-  mut value50 = (get (lookup context scopeObject locals "c") "hMem")
-  if not (truthy value50)
-    value50 = (arr [])
+  value50 = orElse (get (lookup context scopeObject locals "c") "hMem") (fn () -> Value = (arr []))
   assign context scopeObject locals "hMem" value50
   if truthy (lnot (lookup context scopeObject locals "diskSize"))
     value51 = orDefault (get (lookup context scopeObject locals "c") "diskPercent") (num 0.0)
@@ -270,17 +248,11 @@ pub def restore context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     assign context scopeObject locals "diskUsed" value52
     value53 = orDefault (get (lookup context scopeObject locals "c") "diskSize") (num 0.0)
     assign context scopeObject locals "diskSize" value53
-    mut value54 = (get (lookup context scopeObject locals "c") "diskVolumes")
-    if not (truthy value54)
-      value54 = (arr [])
+    value54 = orElse (get (lookup context scopeObject locals "c") "diskVolumes") (fn () -> Value = (arr []))
     assign context scopeObject locals "diskVolumes" value54
-    mut value55 = (get (lookup context scopeObject locals "c") "hDisk")
-    if not (truthy value55)
-      value55 = (arr [])
+    value55 = orElse (get (lookup context scopeObject locals "c") "hDisk") (fn () -> Value = (arr []))
     assign context scopeObject locals "hDisk" value55
-  mut value56 = (get (lookup context scopeObject locals "c") "gpu")
-  if not (truthy value56)
-    value56 = (arr [])
+  value56 = orElse (get (lookup context scopeObject locals "c") "gpu") (fn () -> Value = (arr []))
   assign context scopeObject locals "cachedGpu" value56
   obj_put locals "i" (num 0.0)
   mut value57 = true
@@ -304,12 +276,8 @@ pub def restoreGpu context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "i" (arg arguments 0)
   obj_put locals "o" (arg arguments 1)
   obj_put locals "v" (get_idx (lookup context scopeObject locals "cachedGpu") (lookup context scopeObject locals "i"))
-  mut value63 = (lnot (lookup context scopeObject locals "o"))
-  if not (truthy value63)
-    value63 = (lnot (lookup context scopeObject locals "v"))
-  mut value62 = value63
-  if not (truthy value62)
-    value62 = (get (get (lookup context scopeObject locals "o") "hist") "length")
+  value63 = orElse (lnot (lookup context scopeObject locals "o")) (fn () -> Value = (lnot (lookup context scopeObject locals "v")))
+  value62 = orElse (value63) (fn () -> Value = (get (get (lookup context scopeObject locals "o") "hist") "length"))
   if truthy value62
     return undefined
   value64 = orDefault (get (lookup context scopeObject locals "v") "usage") (num 0.0)
@@ -318,13 +286,9 @@ pub def restoreGpu context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   set (lookup context scopeObject locals "o") "vramUsed" value65
   value66 = orDefault (get (lookup context scopeObject locals "v") "tempC") (num 0.0)
   set (lookup context scopeObject locals "o") "tempC" value66
-  mut value67 = (get (lookup context scopeObject locals "v") "hist")
-  if not (truthy value67)
-    value67 = (arr [])
+  value67 = orElse (get (lookup context scopeObject locals "v") "hist") (fn () -> Value = (arr []))
   set (lookup context scopeObject locals "o") "hist" value67
-  mut value68 = (get (lookup context scopeObject locals "v") "vhist")
-  if not (truthy value68)
-    value68 = (arr [])
+  value68 = orElse (get (lookup context scopeObject locals "v") "vhist") (fn () -> Value = (arr []))
   set (lookup context scopeObject locals "o") "vhist" value68
   value69 = num (to_num (lookup context scopeObject locals "tick"))
   value70 = add value69 (num 1.0)
@@ -335,22 +299,15 @@ pub def gpuIdle context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "k" (arg arguments 0)
   obj_put locals "g" (call_method (lookup context scopeObject locals "gpuFiles") "objectAt" [(lookup context scopeObject locals "k")])
-  mut value72 = (lnot (lookup context scopeObject locals "hideIdleGpus"))
-  if not (truthy value72)
-    value72 = (lnot (lookup context scopeObject locals "g"))
-  mut value71 = value72
-  if not (truthy value71)
-    value71 = (get (get (lookup context scopeObject locals "g") "modelData") "display")
+  value72 = orElse (lnot (lookup context scopeObject locals "hideIdleGpus")) (fn () -> Value = (lnot (lookup context scopeObject locals "g")))
+  value71 = orElse (value72) (fn () -> Value = (get (get (lookup context scopeObject locals "g") "modelData") "display"))
   if truthy value71
     return (bool false)
   if truthy (lt (get (get (lookup context scopeObject locals "g") "hist") "length") (num 20.0))
     return (bool false)
   mut value74: Array[Value] = []
   spread_into value74 (get (lookup context scopeObject locals "g") "hist")
-  mut value73 = (lt (call_method (lookup context scopeObject locals "Math") "max" value74) (num 0.03))
-  if truthy value73
-    value73 = (lt (div (get (lookup context scopeObject locals "g") "vramUsed") (call_method (lookup context scopeObject locals "Math") "max" [(num 1.0), (get (get (lookup context scopeObject locals "g") "modelData") "vramTotal")])) (num 0.1))
-  return value73
+  return (andThen (lt (call_method (lookup context scopeObject locals "Math") "max" value74) (num 0.03)) (fn () -> Value = (lt (div (get (lookup context scopeObject locals "g") "vramUsed") (call_method (lookup context scopeObject locals "Math") "max" [(num 1.0), (get (get (lookup context scopeObject locals "g") "modelData") "vramTotal")])) (num 0.1))))
   undefined
 
 pub def buildQtObject_delegate buildRequest:ui_core.BuildReq -> i64
@@ -399,9 +356,7 @@ pub def root_gpuIndexesCallback context:i64 scopeObject:i64 parentEnv:Arc[Object
     value76 = false
     if not (truthy (lt (lookup context scopeObject locals "k") (get (lookup context scopeObject locals "gpus") "length")))
       break
-    mut value79 = (lt (call_method (lookup context scopeObject locals "hiddenGpus") "indexOf" [(invoke context scopeObject locals "String" [(lookup context scopeObject locals "k")])]) (num 0.0))
-    if truthy value79
-      value79 = (lnot (invoke context scopeObject locals "gpuIdle" [(lookup context scopeObject locals "k")]))
+    value79 = andThen (lt (call_method (lookup context scopeObject locals "hiddenGpus") "indexOf" [(invoke context scopeObject locals "String" [(lookup context scopeObject locals "k")])]) (num 0.0)) (fn () -> Value = (lnot (invoke context scopeObject locals "gpuIdle" [(lookup context scopeObject locals "k")])))
     if truthy value79
       call_method (lookup context scopeObject locals "out") "push" [(lookup context scopeObject locals "k")]
   return (lookup context scopeObject locals "out")
@@ -410,12 +365,11 @@ pub def root_gpuIndexesCallback context:i64 scopeObject:i64 parentEnv:Arc[Object
 pub def root_gpuTempCCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   lookup context scopeObject locals "tick"
-  mut value80 = undefined
-  if truthy (get (lookup context scopeObject locals "gpuIndexes") "length")
-    value80 = (get_idx (lookup context scopeObject locals "gpuIndexes") (num 0.0))
+  value80 = if truthy (get (lookup context scopeObject locals "gpuIndexes") "length")
+    (get_idx (lookup context scopeObject locals "gpuIndexes") (num 0.0))
   else
     value81 = if truthy (get (lookup context scopeObject locals "gpus") "length") then (num 0.0) else (neg (num 1.0))
-    value80 = value81
+    value81
   obj_put locals "k" value80
   value82 = if truthy (ge (lookup context scopeObject locals "k") (num 0.0)) then (call_method (lookup context scopeObject locals "gpuFiles") "objectAt" [(lookup context scopeObject locals "k")]) else nullValue
   obj_put locals "g" value82
@@ -443,13 +397,9 @@ pub def StdioCollector_streamFinished context:i64 scopeObject:i64 arguments:Arra
     value87 = true
   if value87
     return value86
-  mut value89 = (get (lookup context scopeObject locals "h") "gpus")
-  if not (truthy value89)
-    value89 = (arr [])
+  value89 = orElse (get (lookup context scopeObject locals "h") "gpus") (fn () -> Value = (arr []))
   obj_put locals "gpus" value89
-  mut value90 = (get (lookup context scopeObject locals "h") "net")
-  if not (truthy value90)
-    value90 = (arr [])
+  value90 = orElse (get (lookup context scopeObject locals "h") "net") (fn () -> Value = (arr []))
   obj_put locals "ifaces" value90
   value91 = orDefault (get (lookup context scopeObject locals "h") "cpuTemp") (str "")
   obj_put locals "cpu" value91
@@ -457,10 +407,8 @@ pub def StdioCollector_streamFinished context:i64 scopeObject:i64 arguments:Arra
     callbackScope2 = childScope locals
     obj_put callbackScope2 "a" (arg inputs2.args 0)
     obj_put callbackScope2 "b" (arg inputs2.args 1)
-    mut value92 = (sub (get (lookup context scopeObject callbackScope2 "b") "display") (get (lookup context scopeObject callbackScope2 "a") "display"))
-    if not (truthy value92)
-      value92 = (sub (get (lookup context scopeObject callbackScope2 "b") "vramTotal") (get (lookup context scopeObject callbackScope2 "a") "vramTotal"))
-    value92
+    value92 = orElse (sub (get (lookup context scopeObject callbackScope2 "b") "display") (get (lookup context scopeObject callbackScope2 "a") "display")) (fn () -> Value = (sub (get (lookup context scopeObject callbackScope2 "b") "vramTotal") (get (lookup context scopeObject callbackScope2 "a") "vramTotal")))
+    orElse (sub (get (lookup context scopeObject callbackScope2 "b") "display") (get (lookup context scopeObject callbackScope2 "a") "display")) (fn () -> Value = (sub (get (lookup context scopeObject callbackScope2 "b") "vramTotal") (get (lookup context scopeObject callbackScope2 "a") "vramTotal")))
   call_method (lookup context scopeObject locals "gpus") "sort" [(fun "" onResult2)]
   if truthy (sne (call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "gpus")]) (call_method (lookup context scopeObject locals "JSON") "stringify" [(get (lookup context scopeObject locals "root") "gpus")]))
     set (lookup context scopeObject locals "root") "gpus" (lookup context scopeObject locals "gpus")
@@ -503,9 +451,7 @@ pub def StdioCollector_streamFinished2 context:i64 scopeObject:i64 arguments:Arr
       set (lookup context scopeObject locals "root") "diskSize" (lookup context scopeObject locals "size")
       set (lookup context scopeObject locals "root") "diskPercent" (div (mul (num 100.0) (lookup context scopeObject locals "used")) (lookup context scopeObject locals "size"))
     obj_put locals "prev" (get_idx (lookup context scopeObject locals "seen") (get_idx (lookup context scopeObject locals "f") (num 0.0)))
-    mut value98 = (lookup context scopeObject locals "prev")
-    if truthy value98
-      value98 = (le (get (get (lookup context scopeObject locals "prev") "mount") "length") (get (lookup context scopeObject locals "mount") "length"))
+    value98 = andThen (lookup context scopeObject locals "prev") (fn () -> Value = (le (get (get (lookup context scopeObject locals "prev") "mount") "length") (get (lookup context scopeObject locals "mount") "length")))
     if truthy value98
       continue
     if truthy (lookup context scopeObject locals "prev")
@@ -521,10 +467,8 @@ pub def StdioCollector_streamFinished2 context:i64 scopeObject:i64 arguments:Arr
     callbackScope3 = childScope locals
     obj_put callbackScope3 "a" (arg inputs3.args 0)
     obj_put callbackScope3 "b" (arg inputs3.args 1)
-    mut value100 = (sub (seq (get (lookup context scopeObject callbackScope3 "b") "mount") (str "/")) (seq (get (lookup context scopeObject callbackScope3 "a") "mount") (str "/")))
-    if not (truthy value100)
-      value100 = (call_method (get (lookup context scopeObject callbackScope3 "a") "mount") "localeCompare" [(get (lookup context scopeObject callbackScope3 "b") "mount")])
-    value100
+    value100 = orElse (sub (seq (get (lookup context scopeObject callbackScope3 "b") "mount") (str "/")) (seq (get (lookup context scopeObject callbackScope3 "a") "mount") (str "/"))) (fn () -> Value = (call_method (get (lookup context scopeObject callbackScope3 "a") "mount") "localeCompare" [(get (lookup context scopeObject callbackScope3 "b") "mount")]))
+    orElse (sub (seq (get (lookup context scopeObject callbackScope3 "b") "mount") (str "/")) (seq (get (lookup context scopeObject callbackScope3 "a") "mount") (str "/"))) (fn () -> Value = (call_method (get (lookup context scopeObject callbackScope3 "a") "mount") "localeCompare" [(get (lookup context scopeObject callbackScope3 "b") "mount")]))
   call_method (lookup context scopeObject locals "vols") "sort" [(fun "" onResult3)]
   set (lookup context scopeObject locals "root") "diskVolumes" (lookup context scopeObject locals "vols")
   undefined
@@ -612,9 +556,7 @@ def view3 -> ui.Entry
       (root_gpuTempCCallback context scopeObject locals [])
     ui.on "tickChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
-      mut value84 = (gt (lookup context scopeObject locals "tick") (num 2.0))
-      if truthy value84
-        value84 = (seq (mod (lookup context scopeObject locals "tick") (num 5.0)) (num 0.0))
+      value84 = andThen (gt (lookup context scopeObject locals "tick") (num 2.0)) (fn () -> Value = (seq (mod (lookup context scopeObject locals "tick") (num 5.0)) (num 0.0)))
       if truthy value84
         invoke context scopeObject locals "save" []
       undefined

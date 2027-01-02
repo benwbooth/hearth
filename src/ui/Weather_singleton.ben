@@ -1,3 +1,4 @@
+from ui_values import andThen
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -12,8 +13,7 @@ from ui_values import fun, to_str, to_num, assign, lt, construct, typeof, mul
 pub def setLocation context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "loc" (arg arguments 0)
-  mut value0 = undefined
-  if truthy (lookup context scopeObject locals "loc")
+  value0 = if truthy (lookup context scopeObject locals "loc")
     value1 = new_obj
     obj_put value1 "name" (readField (lookup context scopeObject locals "loc") "name")
     value2 = orDefault (readField (lookup context scopeObject locals "loc") "admin1") (str "")
@@ -22,9 +22,9 @@ pub def setLocation context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value1 "country" value3
     obj_put value1 "latitude" (readField (lookup context scopeObject locals "loc") "latitude")
     obj_put value1 "longitude" (readField (lookup context scopeObject locals "loc") "longitude")
-    value0 = (object value1)
+    (object value1)
   else
-    value0 = nullValue
+    nullValue
   set (lookup context scopeObject locals "root") "location" value0
   set (lookup context scopeObject locals "root") "current" nullValue
   set (lookup context scopeObject locals "root") "hourly" (arr [])
@@ -356,11 +356,8 @@ pub def search context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     replyScopeStage12 = childScope locals
     obj_put replyScopeStage12 "d" (arg replyStage12.args 0)
     obj_put replyScopeStage12 "err" (arg replyStage12.args 1)
-    mut value45 = (lookup context scopeObject replyScopeStage12 "d")
-    if truthy value45
-      value45 = (readField (lookup context scopeObject replyScopeStage12 "d") "results")
-    mut value46 = undefined
-    if truthy value45
+    value45 = andThen (lookup context scopeObject replyScopeStage12 "d") (fn () -> Value = (readField (lookup context scopeObject replyScopeStage12 "d") "results"))
+    value46 = if truthy value45
       onResult1 = fn (inputs1:Call) -> Value
         callbackScope1 = childScope replyScopeStage12
         obj_put callbackScope1 "r" (arg inputs1.args 0)
@@ -373,9 +370,9 @@ pub def search context:i64 scopeObject:i64 arguments:Array[Value] -> Value
         obj_put value47 "latitude" (readField (lookup context scopeObject callbackScope1 "r") "latitude")
         obj_put value47 "longitude" (readField (lookup context scopeObject callbackScope1 "r") "longitude")
         (object value47)
-      value46 = (call_method (readField (lookup context scopeObject replyScopeStage12 "d") "results") "map" [(fun "" onResult1)])
+      (call_method (readField (lookup context scopeObject replyScopeStage12 "d") "results") "map" [(fun "" onResult1)])
     else
-      value46 = (arr [])
+      (arr [])
     (invoke context scopeObject replyScopeStage12 "cb" [value46, (lookup context scopeObject replyScopeStage12 "err")])
   invoke context scopeObject locals "get" [(str ("https://geocoding-api.open-meteo.com/v1/search?name=" + (to_str (lookup context scopeObject locals "q")) + "&count=8&language=" + (to_str (lookup context scopeObject locals "lang")) + "&format=json")), (fun "" onResultStage12)]
   undefined
@@ -430,9 +427,7 @@ pub def refresh context:i64 scopeObject:i64 arguments:Array[Value] -> Value
         assign context scopeObject callbackScope2 "i" value54
         value53
       value52 = false
-      mut value55 = (lt (lookup context scopeObject callbackScope2 "i") (readField (readField (lookup context scopeObject callbackScope2 "h") "time") "length"))
-      if truthy value55
-        value55 = (lt (readField (lookup context scopeObject callbackScope2 "hs") "length") (num 24.0))
+      value55 = andThen (lt (lookup context scopeObject callbackScope2 "i") (readField (readField (lookup context scopeObject callbackScope2 "h") "time") "length")) (fn () -> Value = (lt (readField (lookup context scopeObject callbackScope2 "hs") "length") (num 24.0)))
       if not (truthy value55)
         break
       if truthy (lt (call_method (get_idx (readField (lookup context scopeObject callbackScope2 "h") "time") (lookup context scopeObject callbackScope2 "i")) "substring" [(num 0.0), (num 13.0)]) (lookup context scopeObject callbackScope2 "now"))
@@ -591,13 +586,11 @@ def view1 -> ui.Entry
       value64 = if truthy (ui.lookup s "imperial") then (str "mph") else (str "km/h")
       value64
     icon:
-      mut value65 = undefined
       if truthy (lnot (ui.lookup s "hasLocation"))
-        value65 = (str "weather-none-available")
+        (str "weather-none-available")
       else
         value66 = if truthy (ui.lookup s "current") then (readField (ui.lookup s "current") "icon") else (str "weather-none-available")
-        value65 = value66
-      value65
+        value66
     locationName:
       value67 = if truthy (ui.lookup s "location") then (readField (ui.lookup s "location") "name") else (str "")
       value67
@@ -640,13 +633,9 @@ def view1 -> ui.Entry
       interval:
         (mul (mul (num 2.0) (num 60.0)) (num 1000.0))
       running:
-        mut value69 = (readField (ui.lookup s "root") "hasLocation")
-        if truthy value69
-          value69 = (sne (readField (ui.lookup s "root") "error") (str ""))
-        mut value68 = value69
-        if truthy value68
-          value68 = (lnot (readField (ui.lookup s "root") "loading"))
-        value68
+        value69 = andThen (readField (ui.lookup s "root") "hasLocation") (fn () -> Value = (sne (readField (ui.lookup s "root") "error") (str "")))
+        value68 = andThen (value69) (fn () -> Value = (lnot (readField (ui.lookup s "root") "loading")))
+        andThen (value69) (fn () -> Value = (lnot (readField (ui.lookup s "root") "loading")))
       ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "refresh" []))
     FileView
       @id file

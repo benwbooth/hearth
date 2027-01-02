@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -17,10 +18,7 @@ pub def pct context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def label context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "d" (arg arguments 0)
-  mut value0 = (get (lookup context scopeObject locals "d") "model")
-  if not (truthy value0)
-    value0 = (call_method (lookup context scopeObject locals "UPowerDeviceType") "toString" [(get (lookup context scopeObject locals "d") "type")])
-  return value0
+  return (orElse (get (lookup context scopeObject locals "d") "model") (fn () -> Value = (call_method (lookup context scopeObject locals "UPowerDeviceType") "toString" [(get (lookup context scopeObject locals "d") "type")])))
   undefined
 
 pub def typeIcon context:i64 scopeObject:i64 arguments:Array[Value] -> Value
@@ -221,13 +219,11 @@ def view1 -> ui.Entry
       text:
         (call_method (ui.lookup s "root") "pct" [(get (ui.lookup s "row") "modelData")])
       color:
-        mut value17 = undefined
         if truthy (le (get (get (ui.lookup s "row") "modelData") "percentage") (num 0.15))
-          value17 = (get (ui.lookup s "Theme") "bad")
+          (get (ui.lookup s "Theme") "bad")
         else
           value18 = if truthy (le (get (get (ui.lookup s "row") "modelData") "percentage") (num 0.3)) then (get (ui.lookup s "Theme") "warn") else (get (ui.lookup s "Theme") "fg")
-          value17 = value18
-        value17
+          value18
 
 pub def buildBarButton_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view2
@@ -240,13 +236,11 @@ def view2 -> ui.Entry
     implicitHeight: 34.0
     iconSize: 16.0
     icon:
-      mut value20 = undefined
       if truthy (seq (ui.lookup s "modelData") (get (ui.lookup s "PowerProfile") "PowerSaver"))
-        value20 = (str "battery-profile-powersave")
+        (str "battery-profile-powersave")
       else
         value21 = if truthy (seq (ui.lookup s "modelData") (get (ui.lookup s "PowerProfile") "Performance")) then (str "battery-profile-performance") else (str "battery-profile-balanced")
-        value20 = value21
-      value20
+        value21
     iconFallback: "speedometer"
     text:
       (call_method (ui.lookup s "root") "profileName" [(ui.lookup s "modelData")])
@@ -257,19 +251,10 @@ def view2 -> ui.Entry
 pub def root_devicesCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "d" (arg arguments 0)
-  mut value24 = (sne (get (lookup context scopeObject locals "d") "ready") (bool false))
-  if truthy value24
-    value24 = (sne (get (lookup context scopeObject locals "d") "type") (get (lookup context scopeObject locals "UPowerDeviceType") "LinePower"))
-  mut value23 = value24
-  if truthy value23
-    value23 = (sne (get (lookup context scopeObject locals "d") "type") (get (lookup context scopeObject locals "UPowerDeviceType") "Unknown"))
-  mut value22 = value23
-  if truthy value22
-    mut value25 = (get (lookup context scopeObject locals "d") "isPresent")
-    if not (truthy value25)
-      value25 = (gt (get (lookup context scopeObject locals "d") "percentage") (num 0.0))
-    value22 = value25
-  value22
+  value24 = andThen (sne (get (lookup context scopeObject locals "d") "ready") (bool false)) (fn () -> Value = (sne (get (lookup context scopeObject locals "d") "type") (get (lookup context scopeObject locals "UPowerDeviceType") "LinePower")))
+  value23 = andThen (value24) (fn () -> Value = (sne (get (lookup context scopeObject locals "d") "type") (get (lookup context scopeObject locals "UPowerDeviceType") "Unknown")))
+  value22 = andThen (value23) (fn () -> Value = orElse (get (lookup context scopeObject locals "d") "isPresent") (fn () -> Value = (gt (get (lookup context scopeObject locals "d") "percentage") (num 0.0))))
+  andThen (value23) (fn () -> Value = orElse (get (lookup context scopeObject locals "d") "isPresent") (fn () -> Value = (gt (get (lookup context scopeObject locals "d") "percentage") (num 0.0))))
 
 pub def root_devicesCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
@@ -305,38 +290,30 @@ def view3 -> ui.Entry
     shown:
       (gt (get (ui.lookup s "devices") "length") (num 0.0))
     icon:
-      mut value27 = (ui.lookup s "menuBarItem")
+      value27 = andThen (ui.lookup s "menuBarItem") (fn () -> Value = (ui.lookup s "lowest"))
       if truthy value27
-        value27 = (ui.lookup s "lowest")
-      mut value28 = undefined
-      if truthy value27
-        value28 = (call_method (ui.lookup s "Symbols") "battery" [(get (ui.lookup s "lowest") "percentage"), (seq (get (ui.lookup s "lowest") "state") (get (ui.lookup s "UPowerDeviceState") "Charging"))])
+        (call_method (ui.lookup s "Symbols") "battery" [(get (ui.lookup s "lowest") "percentage"), (seq (get (ui.lookup s "lowest") "state") (get (ui.lookup s "UPowerDeviceState") "Charging"))])
       else
         value29 = orDefault (opt_get (ui.lookup s "lowest") "iconName") (str "battery")
-        value28 = value29
-      value28
+        value29
     iconFallback: "battery"
     ui.bind "tooltip" fn (context:i64, scopeObject:i64) -> ui.Value
       locals = rootScope
-      mut value30 = undefined
       if truthy (lookup context scopeObject locals "lowest")
         mut value31 = undefined
         if truthy (seq (get (lookup context scopeObject locals "devices") "length") (num 1.0))
           value31 = (add (add (invoke context scopeObject locals "label" [(lookup context scopeObject locals "lowest")]) (str ": ")) (invoke context scopeObject locals "pct" [(lookup context scopeObject locals "lowest")]))
         else
           value31 = (add (add (add (str "Lowest battery: ") (invoke context scopeObject locals "label" [(lookup context scopeObject locals "lowest")])) (str " ")) (invoke context scopeObject locals "pct" [(lookup context scopeObject locals "lowest")]))
-        value30 = value31
+        value31
       else
-        value30 = (str "")
-      value30
+        (str "")
     ui.bind "tooltipSub" fn (context:i64, scopeObject:i64) -> ui.Value
       locals = rootScope
-      mut value32 = undefined
       if truthy (gt (get (lookup context scopeObject locals "devices") "length") (num 1.0))
-        value32 = (call_method (call_method (lookup context scopeObject locals "devices") "map" [(fun "" (fn (invocation:Call) -> Value = root_tooltipSubCallback context scopeObject locals invocation.args))]) "join" [(str "\n")])
+        (call_method (call_method (lookup context scopeObject locals "devices") "map" [(fun "" (fn (invocation:Call) -> Value = root_tooltipSubCallback context scopeObject locals invocation.args))]) "join" [(str "\n")])
       else
-        value32 = (str "")
-      value32
+        (str "")
     ui.reference "popupContent" 1
     ColumnLayout
       spacing: 4.0
@@ -363,12 +340,10 @@ def view3 -> ui.Entry
         spacing: 4.0
         Repeater
           model:
-            mut value37 = undefined
             if truthy (get (ui.lookup s "PowerProfiles") "hasPerformanceProfile")
-              value37 = (arr [(get (ui.lookup s "PowerProfile") "PowerSaver"), (get (ui.lookup s "PowerProfile") "Balanced"), (get (ui.lookup s "PowerProfile") "Performance")])
+              (arr [(get (ui.lookup s "PowerProfile") "PowerSaver"), (get (ui.lookup s "PowerProfile") "Balanced"), (get (ui.lookup s "PowerProfile") "Performance")])
             else
-              value37 = (arr [(get (ui.lookup s "PowerProfile") "PowerSaver"), (get (ui.lookup s "PowerProfile") "Balanced")])
-            value37
+              (arr [(get (ui.lookup s "PowerProfile") "PowerSaver"), (get (ui.lookup s "PowerProfile") "Balanced")])
           ui.delegate "delegate" "BarButton" buildBarButton_delegate
       Label
         @attached Layout

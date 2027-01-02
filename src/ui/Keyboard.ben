@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -52,9 +53,7 @@ pub def moveLayout context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "d" (arg arguments 1)
   obj_put locals "l" (call_method (get (lookup context scopeObject locals "root") "layouts") "slice" [])
   obj_put locals "j" (add (lookup context scopeObject locals "i") (lookup context scopeObject locals "d"))
-  mut value6 = (lt (lookup context scopeObject locals "j") (num 0.0))
-  if not (truthy value6)
-    value6 = (ge (lookup context scopeObject locals "j") (get (lookup context scopeObject locals "l") "length"))
+  value6 = orElse (lt (lookup context scopeObject locals "j") (num 0.0)) (fn () -> Value = (ge (lookup context scopeObject locals "j") (get (lookup context scopeObject locals "l") "length")))
   if truthy value6
     return undefined
   obj_put locals "t" (get_idx (lookup context scopeObject locals "l") (lookup context scopeObject locals "i"))
@@ -69,23 +68,16 @@ pub def describe context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   value7 = if truthy (get (lookup context scopeObject locals "l") "variant") then (str ((to_str (get (lookup context scopeObject locals "l") "layout")) + "(" + (to_str (get (lookup context scopeObject locals "l") "variant")) + ")")) else (get (lookup context scopeObject locals "l") "layout")
   obj_put locals "code" value7
   value9 = if truthy (get (lookup context scopeObject locals "l") "variant") then (get_idx (lookup context scopeObject locals "variantNames") (lookup context scopeObject locals "code")) else (get_idx (lookup context scopeObject locals "layoutNames") (lookup context scopeObject locals "code"))
-  mut value8 = value9
-  if not (truthy value8)
-    value8 = (lookup context scopeObject locals "code")
-  return value8
+  return (orElse (value9) (fn () -> Value = (lookup context scopeObject locals "code")))
   undefined
 
 pub def root_refreshLiveCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "r" (arg arguments 0)
-  mut value10 = (lnot (get (lookup context scopeObject locals "r") "Ok"))
-  if not (truthy value10)
-    value10 = (lnot (get (get (lookup context scopeObject locals "r") "Ok") "KeyboardLayouts"))
+  value10 = orElse (lnot (get (lookup context scopeObject locals "r") "Ok")) (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "r") "Ok") "KeyboardLayouts")))
   if truthy value10
     return undefined
-  mut value11 = (get (get (get (lookup context scopeObject locals "r") "Ok") "KeyboardLayouts") "names")
-  if not (truthy value11)
-    value11 = (arr [])
+  value11 = orElse (get (get (get (lookup context scopeObject locals "r") "Ok") "KeyboardLayouts") "names") (fn () -> Value = (arr []))
   set (lookup context scopeObject locals "root") "liveNames" value11
   value12 = orDefault (get (get (get (lookup context scopeObject locals "r") "Ok") "KeyboardLayouts") "current_idx") (num 0.0)
   set (lookup context scopeObject locals "root") "currentIndex" value12
@@ -118,14 +110,13 @@ pub def matchLive context:i64 scopeObject:i64 arguments:Array[Value] -> Value
           break
     if truthy (lookup context scopeObject locals "hit")
       call_method (lookup context scopeObject locals "out") "push" [(lookup context scopeObject locals "hit")]
-  mut value18 = undefined
-  if truthy (get (lookup context scopeObject locals "out") "length")
-    value18 = (lookup context scopeObject locals "out")
+  value18 = if truthy (get (lookup context scopeObject locals "out") "length")
+    (lookup context scopeObject locals "out")
   else
     value19 = new_obj
     obj_put value19 "layout" (str "us")
     obj_put value19 "variant" (str "")
-    value18 = (arr [(object value19)])
+    (arr [(object value19)])
   set (lookup context scopeObject locals "root") "liveLayouts" value18
   undefined
 
@@ -189,9 +180,7 @@ pub def root_kdlCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] argum
       value31 = orDefault (get (lookup context scopeObject callbackScope5 "x") "variant") (str "")
       value31
     call_method (lookup context scopeObject locals "lines") "push" [(add (str "            variant ") (call_method (lookup context scopeObject locals "ArborConfig") "str" [(call_method (call_method (lookup context scopeObject locals "l") "map" [(fun "" onResult5)]) "join" [(str ",")])]))]
-  mut value32 = (get (lookup context scopeObject locals "c") "switchKey")
-  if truthy value32
-    value32 = (gt (get (lookup context scopeObject locals "l") "length") (num 1.0))
+  value32 = andThen (get (lookup context scopeObject locals "c") "switchKey") (fn () -> Value = (gt (get (lookup context scopeObject locals "l") "length") (num 1.0)))
   if truthy value32
     call_method (lookup context scopeObject locals "lines") "push" [(add (str "            options ") (call_method (lookup context scopeObject locals "ArborConfig") "str" [(get (lookup context scopeObject locals "c") "switchKey")]))]
   value33 = if truthy (get (lookup context scopeObject locals "c") "numlock") then (str "        numlock") else (str "        numlock false")
@@ -318,12 +307,8 @@ def view1 -> ui.Entry
       undefined
     ui.on "kdlChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
-      mut value35 = (get (lookup context scopeObject locals "Compositor") "isArbor")
-      if truthy value35
-        value35 = (get (lookup context scopeObject locals "root") "customized")
-      mut value34 = value35
-      if truthy value34
-        value34 = (get (lookup context scopeObject locals "Settings") "loaded")
+      value35 = andThen (get (lookup context scopeObject locals "Compositor") "isArbor") (fn () -> Value = (get (lookup context scopeObject locals "root") "customized"))
+      value34 = andThen (value35) (fn () -> Value = (get (lookup context scopeObject locals "Settings") "loaded"))
       if truthy value34
         call_method (lookup context scopeObject locals "writeSoon") "restart" []
       undefined

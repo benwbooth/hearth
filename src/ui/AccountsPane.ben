@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -45,10 +46,8 @@ def view1 -> ui.Entry
       height: 30.0
       radius: 15.0
       color:
-        mut value2 = (get_idx (get (ui.lookup s "pane") "kindColors") (get (ui.lookup s "ch") "kind"))
-        if not (truthy value2)
-          value2 = (get (ui.lookup s "Theme") "accent")
-        value2
+        value2 = orElse (get_idx (get (ui.lookup s "pane") "kindColors") (get (ui.lookup s "ch") "kind")) (fn () -> Value = (get (ui.lookup s "Theme") "accent"))
+        orElse (get_idx (get (ui.lookup s "pane") "kindColors") (get (ui.lookup s "ch") "kind")) (fn () -> Value = (get (ui.lookup s "Theme") "accent"))
       Label
         x:
           (div (sub (get (ui.lookup s "parent") "width") (ui.lookup s "implicitWidth")) (num 2.0))
@@ -168,9 +167,7 @@ pub def pane_signInCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] ar
   locals = childScope parentEnv
   obj_put locals "r" (arg arguments 0)
   set (lookup context scopeObject locals "pane") "busy" (bool false)
-  mut value21 = (get (lookup context scopeObject locals "r") "ok")
-  if truthy value21
-    value21 = (get (lookup context scopeObject locals "r") "id")
+  value21 = andThen (get (lookup context scopeObject locals "r") "ok") (fn () -> Value = (get (lookup context scopeObject locals "r") "id"))
   if truthy value21
     set (lookup context scopeObject locals "pane") "page" (str "list")
     value22 = if truthy (get (lookup context scopeObject locals "pane") "againId") then (str "Signed in again") else (str "Added")
@@ -206,12 +203,11 @@ pub def pane_removeCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] ar
 pub def pane_testCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "r" (arg arguments 0)
-  mut value26 = undefined
-  if truthy (get (lookup context scopeObject locals "r") "ok")
+  value26 = if truthy (get (lookup context scopeObject locals "r") "ok")
     value27 = orDefault (get (lookup context scopeObject locals "r") "detail") (str "It works.")
-    value26 = value27
+    value27
   else
-    value26 = (get (lookup context scopeObject locals "r") "error")
+    (get (lookup context scopeObject locals "r") "error")
   (call_method (lookup context scopeObject locals "pane") "say" [value26, (lnot (get (lookup context scopeObject locals "r") "ok"))])
 
 pub def pane_saveRecordCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
@@ -246,9 +242,7 @@ pub def newMail context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   set (lookup context scopeObject locals "mCaldav") "text" value31
   value32 = orDefault (get (lookup context scopeObject locals "p") "carddav") (str "")
   set (lookup context scopeObject locals "mCarddav") "text" value32
-  mut value33 = (seq (get (lookup context scopeObject locals "p") "id") (str "other"))
-  if not (truthy value33)
-    value33 = (seq (get (lookup context scopeObject locals "p") "id") (str "exchange"))
+  value33 = orElse (seq (get (lookup context scopeObject locals "p") "id") (str "other")) (fn () -> Value = (seq (get (lookup context scopeObject locals "p") "id") (str "exchange")))
   set (lookup context scopeObject locals "mAdvanced") "shown" value33
   invoke context scopeObject locals "say" [(str ""), (bool false)]
   assign context scopeObject locals "page" (str "mail")
@@ -310,12 +304,7 @@ pub def edit context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def discover context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value54 = (lt (call_method (get (lookup context scopeObject locals "mEmail") "text") "indexOf" [(str "@")]) (num 1.0))
-  if not (truthy value54)
-    mut value55 = (lookup context scopeObject locals "preset")
-    if truthy value55
-      value55 = (get (lookup context scopeObject locals "preset") "imap")
-    value54 = value55
+  value54 = orElse (lt (call_method (get (lookup context scopeObject locals "mEmail") "text") "indexOf" [(str "@")]) (num 1.0)) (fn () -> Value = andThen (lookup context scopeObject locals "preset") (fn () -> Value = (get (lookup context scopeObject locals "preset") "imap")))
   if truthy value54
     return undefined
   invoke context scopeObject locals "say" [(add (add (str "Looking up ") (get_idx (call_method (get (lookup context scopeObject locals "mEmail") "text") "split" [(str "@")]) (num 1.0))) (str "'s servers…")), (bool false)]
@@ -329,20 +318,14 @@ pub def discover context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     if truthy (lnot (get (lookup context scopeObject callbackScope2 "mImapHost") "text"))
       set (lookup context scopeObject callbackScope2 "mImapHost") "text" (get_idx (get (lookup context scopeObject callbackScope2 "r") "imap") (num 0.0))
       set (lookup context scopeObject callbackScope2 "mImapPort") "text" (invoke context scopeObject callbackScope2 "String" [(get_idx (get (lookup context scopeObject callbackScope2 "r") "imap") (num 1.0))])
-    mut value56 = (lnot (get (lookup context scopeObject callbackScope2 "mSmtpHost") "text"))
-    if truthy value56
-      value56 = (get (lookup context scopeObject callbackScope2 "r") "smtp")
+    value56 = andThen (lnot (get (lookup context scopeObject callbackScope2 "mSmtpHost") "text")) (fn () -> Value = (get (lookup context scopeObject callbackScope2 "r") "smtp"))
     if truthy value56
       set (lookup context scopeObject callbackScope2 "mSmtpHost") "text" (get_idx (get (lookup context scopeObject callbackScope2 "r") "smtp") (num 0.0))
       set (lookup context scopeObject callbackScope2 "mSmtpPort") "text" (invoke context scopeObject callbackScope2 "String" [(get_idx (get (lookup context scopeObject callbackScope2 "r") "smtp") (num 1.0))])
-    mut value57 = (sne (get (lookup context scopeObject callbackScope2 "r") "incoming") undefined)
-    if truthy value57
-      value57 = (seq (get (lookup context scopeObject callbackScope2 "mIncoming") "value") (str ""))
+    value57 = andThen (sne (get (lookup context scopeObject callbackScope2 "r") "incoming") undefined) (fn () -> Value = (seq (get (lookup context scopeObject callbackScope2 "mIncoming") "value") (str "")))
     if truthy value57
       set (lookup context scopeObject callbackScope2 "mIncoming") "value" (get (lookup context scopeObject callbackScope2 "r") "incoming")
-    mut value58 = (seq (get (lookup context scopeObject callbackScope2 "r") "username") (str "local"))
-    if truthy value58
-      value58 = (lnot (get (lookup context scopeObject callbackScope2 "mUser") "text"))
+    value58 = andThen (seq (get (lookup context scopeObject callbackScope2 "r") "username") (str "local")) (fn () -> Value = (lnot (get (lookup context scopeObject callbackScope2 "mUser") "text")))
     if truthy value58
       set (lookup context scopeObject callbackScope2 "mUser") "text" (get_idx (call_method (get (lookup context scopeObject callbackScope2 "mEmail") "text") "split" [(str "@")]) (num 0.0))
     call_method (lookup context scopeObject callbackScope2 "pane") "say" [(add (add (str "Found ") (get_idx (get (lookup context scopeObject callbackScope2 "r") "imap") (num 0.0))) (str ".")), (bool false)]
@@ -399,33 +382,25 @@ def view3 -> ui.Entry
 pub def bind_note_57Callback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "u" (arg arguments 0)
-  mut value73 = (get_idx (get (lookup context scopeObject locals "pane") "useNames") (lookup context scopeObject locals "u"))
-  if not (truthy value73)
-    value73 = (lookup context scopeObject locals "u")
-  value73
+  value73 = orElse (get_idx (get (lookup context scopeObject locals "pane") "useNames") (lookup context scopeObject locals "u")) (fn () -> Value = (lookup context scopeObject locals "u"))
+  orElse (get_idx (get (lookup context scopeObject locals "pane") "useNames") (lookup context scopeObject locals "u")) (fn () -> Value = (lookup context scopeObject locals "u"))
 
 pub def arow_value_note context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value66 = undefined
   if truthy (get (lookup context scopeObject locals "modelData") "signed_out")
     value67 = orDefault (get_idx (get (lookup context scopeObject locals "pane") "kindNames") (get (lookup context scopeObject locals "modelData") "kind")) (str "")
-    value66 = (add (add (str "Signed out — ") value67) (str " ended the sign-in. Sign in again; nothing is lost."))
+    (add (add (str "Signed out — ") value67) (str " ended the sign-in. Sign in again; nothing is lost."))
   else
-    mut value68 = (get_idx (get (lookup context scopeObject locals "pane") "kindNames") (get (lookup context scopeObject locals "modelData") "kind"))
-    if not (truthy value68)
-      value68 = (get (lookup context scopeObject locals "modelData") "kind")
+    value68 = orElse (get_idx (get (lookup context scopeObject locals "pane") "kindNames") (get (lookup context scopeObject locals "modelData") "kind")) (fn () -> Value = (get (lookup context scopeObject locals "modelData") "kind"))
     mut value69 = undefined
     if truthy (seq (get (lookup context scopeObject locals "modelData") "kind") (str "server"))
       value70 = orDefault (get (lookup context scopeObject locals "modelData") "protocol") (str "")
       value69 = (add (add (add (add (str " (") (call_method value70 "toUpperCase" [])) (str ", ")) (get (lookup context scopeObject locals "modelData") "host")) (str ")"))
     else
       value69 = (str "")
-    mut value71 = (get (lookup context scopeObject locals "modelData") "uses")
-    if not (truthy value71)
-      value71 = (arr [])
+    value71 = orElse (get (lookup context scopeObject locals "modelData") "uses") (fn () -> Value = (arr []))
     value72 = if truthy (get value71 "length") then (add (str " · ") (call_method (call_method (get (lookup context scopeObject locals "modelData") "uses") "map" [(fun "" (fn (invocation:Call) -> Value = bind_note_57Callback context scopeObject locals invocation.args))]) "join" [(str ", ")])) else (str "")
-    value66 = (add (add value68 value69) value72)
-  value66
+    (add (add value68 value69) value72)
 
 pub def buildSettingsRow_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view4
@@ -435,9 +410,7 @@ def view4 -> ui.Entry
     @id arow
     @property modelData: var = (undefined)
     label:
-      mut value64 = (get (ui.lookup s "modelData") "email")
-      if truthy value64
-        value64 = (sne (get (ui.lookup s "modelData") "email") (get (ui.lookup s "modelData") "name"))
+      value64 = andThen (get (ui.lookup s "modelData") "email") (fn () -> Value = (sne (get (ui.lookup s "modelData") "email") (get (ui.lookup s "modelData") "name")))
       value65 = if truthy value64 then (add (str "  ·  ") (get (ui.lookup s "modelData") "email")) else (str "")
       (add (get (ui.lookup s "modelData") "name") value65)
     ui.bind "note" arow_value_note
@@ -460,10 +433,8 @@ def view4 -> ui.Entry
           undefined
       PushButton
         visible:
-          mut value76 = (seq (get (get (ui.lookup s "arow") "modelData") "kind") (str "mail"))
-          if not (truthy value76)
-            value76 = (seq (get (get (ui.lookup s "arow") "modelData") "kind") (str "server"))
-          value76
+          value76 = orElse (seq (get (get (ui.lookup s "arow") "modelData") "kind") (str "mail")) (fn () -> Value = (seq (get (get (ui.lookup s "arow") "modelData") "kind") (str "server")))
+          orElse (seq (get (get (ui.lookup s "arow") "modelData") "kind") (str "mail")) (fn () -> Value = (seq (get (get (ui.lookup s "arow") "modelData") "kind") (str "server")))
         text: "Edit…"
         ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "edit" [(get (ui.lookup s "arow") "modelData")]))
       PushButton
@@ -483,9 +454,7 @@ def view5 -> ui.Entry
     @property modelData: var = (undefined)
     title: get (ui.lookup s "modelData") "name"
     detail:
-      mut value77 = (seq (get (ui.lookup s "modelData") "how") (str "oauth"))
-      if truthy value77
-        value77 = (lnot (get (call_method (ui.lookup s "pane") "reg" [(get (ui.lookup s "modelData") "id")]) "ready"))
+      value77 = andThen (seq (get (ui.lookup s "modelData") "how") (str "oauth")) (fn () -> Value = (lnot (get (call_method (ui.lookup s "pane") "reg" [(get (ui.lookup s "modelData") "id")]) "ready")))
       value78 = if truthy value77 then (str " (one-time setup first)") else (str "")
       (add (get (ui.lookup s "modelData") "detail") value78)
     kind:
@@ -574,17 +543,12 @@ pub def PushButton_clicked context:i64 scopeObject:i64 arguments:Array[Value] ->
   obj_put value193 "email" (call_method (get (lookup context scopeObject locals "mEmail") "text") "trim" [])
   obj_put value193 "name" (call_method (get (lookup context scopeObject locals "mEmail") "text") "trim" [])
   obj_put value193 "full_name" (call_method (get (lookup context scopeObject locals "mName") "text") "trim" [])
-  mut value194 = (call_method (get (lookup context scopeObject locals "mUser") "text") "trim" [])
-  if not (truthy value194)
-    value194 = (call_method (get (lookup context scopeObject locals "mEmail") "text") "trim" [])
+  value194 = orElse (call_method (get (lookup context scopeObject locals "mUser") "text") "trim" []) (fn () -> Value = (call_method (get (lookup context scopeObject locals "mEmail") "text") "trim" []))
   obj_put value193 "username" value194
   value195 = new_obj
   obj_put value195 "incoming" (get (lookup context scopeObject locals "mIncoming") "value")
   obj_put value195 "imap_host" (call_method (get (lookup context scopeObject locals "mImapHost") "text") "trim" [])
-  mut value196 = (invoke context scopeObject locals "parseInt" [(get (lookup context scopeObject locals "mImapPort") "text")])
-  if not (truthy value196)
-    value197 = if truthy (seq (get (lookup context scopeObject locals "mIncoming") "value") (str "pop")) then (num 995.0) else (num 993.0)
-    value196 = value197
+  value196 = orElse (invoke context scopeObject locals "parseInt" [(get (lookup context scopeObject locals "mImapPort") "text")]) (fn () -> Value = (if truthy (seq (get (lookup context scopeObject locals "mIncoming") "value") (str "pop")) then (num 995.0) else (num 993.0)))
   obj_put value195 "imap_port" value196
   obj_put value195 "smtp_host" (call_method (get (lookup context scopeObject locals "mSmtpHost") "text") "trim" [])
   value198 = orDefault (invoke context scopeObject locals "parseInt" [(get (lookup context scopeObject locals "mSmtpPort") "text")]) (num 465.0)
@@ -624,9 +588,7 @@ pub def PushButton_clicked2 context:i64 scopeObject:i64 arguments:Array[Value] -
   obj_put value224 "port" value225
   obj_put value224 "user" (call_method (get (lookup context scopeObject locals "sUser") "text") "trim" [])
   obj_put value224 "path" (call_method (get (lookup context scopeObject locals "sPath") "text") "trim" [])
-  mut value226 = (call_method (get (lookup context scopeObject locals "sName") "text") "trim" [])
-  if not (truthy value226)
-    value226 = (call_method (get (lookup context scopeObject locals "sHost") "text") "trim" [])
+  value226 = orElse (call_method (get (lookup context scopeObject locals "sName") "text") "trim" []) (fn () -> Value = (call_method (get (lookup context scopeObject locals "sHost") "text") "trim" []))
   obj_put value224 "name" value226
   obj_put locals "rec" (object value224)
   if truthy (get (lookup context scopeObject locals "pane") "editId")
@@ -730,12 +692,8 @@ def view7 -> ui.Entry
       locals = rootScope
       obj_put locals "s" (get_idx (call_method (lookup context scopeObject locals "Setups") "steps" [(lookup context scopeObject locals "provider"), (get (invoke context scopeObject locals "reg" [(lookup context scopeObject locals "provider")]) "project")]) (lookup context scopeObject locals "step"))
       obj_put locals "key" (add (add (lookup context scopeObject locals "provider") (str ":")) (lookup context scopeObject locals "step"))
-      mut value18 = (lookup context scopeObject locals "s")
-      if truthy value18
-        value18 = (get (lookup context scopeObject locals "s") "url")
-      mut value17 = value18
-      if truthy value17
-        value17 = (lnot (get_idx (lookup context scopeObject locals "opened") (lookup context scopeObject locals "key")))
+      value18 = andThen (lookup context scopeObject locals "s") (fn () -> Value = (get (lookup context scopeObject locals "s") "url"))
+      value17 = andThen (value18) (fn () -> Value = (lnot (get_idx (lookup context scopeObject locals "opened") (lookup context scopeObject locals "key"))))
       if truthy value17
         obj_put locals "o" (lookup context scopeObject locals "opened")
         set_idx (lookup context scopeObject locals "o") (lookup context scopeObject locals "key") (bool true)
@@ -878,10 +836,8 @@ def view7 -> ui.Entry
       text: get (ui.lookup s "pane") "loadError"
     SettingsGroup
       visible:
-        mut value94 = (seq (get (ui.lookup s "pane") "page") (str "list"))
-        if truthy value94
-          value94 = (gt (get (get (ui.lookup s "pane") "accounts") "length") (num 0.0))
-        value94
+        value94 = andThen (seq (get (ui.lookup s "pane") "page") (str "list")) (fn () -> Value = (gt (get (get (ui.lookup s "pane") "accounts") "length") (num 0.0)))
+        andThen (seq (get (ui.lookup s "pane") "page") (str "list")) (fn () -> Value = (gt (get (get (ui.lookup s "pane") "accounts") "length") (num 0.0)))
       Repeater
         model: get (ui.lookup s "pane") "accounts"
         ui.delegate "delegate" "SettingsRow" buildSettingsRow_delegate
@@ -895,10 +851,8 @@ def view7 -> ui.Entry
         undefined
       ui.value "acct" (nullValue)
       visible:
-        mut value95 = (seq (get (ui.lookup s "pane") "page") (str "list"))
-        if truthy value95
-          value95 = (sne (ui.lookup s "acct") nullValue)
-        value95
+        value95 = andThen (seq (get (ui.lookup s "pane") "page") (str "list")) (fn () -> Value = (sne (ui.lookup s "acct") nullValue))
+        andThen (seq (get (ui.lookup s "pane") "page") (str "list")) (fn () -> Value = (sne (ui.lookup s "acct") nullValue))
       SettingsRow
         label:
           value96 = if truthy (get (ui.lookup s "confirm") "acct") then (add (add (str "Remove ") (get (get (ui.lookup s "confirm") "acct") "name")) (str "?")) else (str "")
@@ -919,16 +873,10 @@ def view7 -> ui.Entry
               undefined
     Label
       visible:
-        mut value99 = (seq (get (ui.lookup s "pane") "page") (str "list"))
-        if truthy value99
-          value99 = (get (ui.lookup s "pane") "loaded")
-        mut value98 = value99
-        if truthy value98
-          value98 = (seq (get (get (ui.lookup s "pane") "accounts") "length") (num 0.0))
-        mut value97 = value98
-        if truthy value97
-          value97 = (seq (get (ui.lookup s "pane") "loadError") (str ""))
-        value97
+        value99 = andThen (seq (get (ui.lookup s "pane") "page") (str "list")) (fn () -> Value = (get (ui.lookup s "pane") "loaded"))
+        value98 = andThen (value99) (fn () -> Value = (seq (get (get (ui.lookup s "pane") "accounts") "length") (num 0.0)))
+        value97 = andThen (value98) (fn () -> Value = (seq (get (ui.lookup s "pane") "loadError") (str "")))
+        andThen (value98) (fn () -> Value = (seq (get (ui.lookup s "pane") "loadError") (str "")))
       color: get (ui.lookup s "Theme") "fgDim"
       text: "No accounts yet."
     RowLayout
@@ -948,10 +896,8 @@ def view7 -> ui.Entry
           fillWidth: true
     Label
       visible:
-        mut value101 = (sne (get (ui.lookup s "pane") "status") (str ""))
-        if truthy value101
-          value101 = (sne (get (ui.lookup s "pane") "page") (str "signin"))
-        value101
+        value101 = andThen (sne (get (ui.lookup s "pane") "status") (str "")) (fn () -> Value = (sne (get (ui.lookup s "pane") "page") (str "signin")))
+        andThen (sne (get (ui.lookup s "pane") "status") (str "")) (fn () -> Value = (sne (get (ui.lookup s "pane") "page") (str "signin")))
       @attached Layout
         fillWidth: true
       wrapMode: get (ui.lookup s "Text") "Wrap"
@@ -967,10 +913,8 @@ def view7 -> ui.Entry
       @attached Layout
         topMargin: 10.0
       visible:
-        mut value106 = (seq (get (ui.lookup s "pane") "page") (str "list"))
-        if truthy value106
-          value106 = (seq (ui.lookup s "status") (get (ui.lookup s "Loader") "Ready"))
-        value106
+        value106 = andThen (seq (get (ui.lookup s "pane") "page") (str "list")) (fn () -> Value = (seq (ui.lookup s "status") (get (ui.lookup s "Loader") "Ready")))
+        andThen (seq (get (ui.lookup s "pane") "page") (str "list")) (fn () -> Value = (seq (ui.lookup s "status") (get (ui.lookup s "Loader") "Ready")))
       source: "CloudDrivesPane.qml"
       ui.on "loaded" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
@@ -1160,9 +1104,7 @@ def view7 -> ui.Entry
             undefined
         PushButton
           visible:
-            mut value135 = (get (ui.lookup s "guide") "cur")
-            if truthy value135
-              value135 = (get (get (ui.lookup s "guide") "cur") "url")
+            value135 = andThen (get (ui.lookup s "guide") "cur") (fn () -> Value = (get (get (ui.lookup s "guide") "cur") "url"))
             (lnot (lnot value135))
           text: "Open This Page Again"
           tooltip:
@@ -1171,10 +1113,8 @@ def view7 -> ui.Entry
           ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "openUrl" [(get (get (ui.lookup s "guide") "cur") "url")]))
         PushButton
           visible:
-            mut value137 = (get (ui.lookup s "guide") "last")
-            if truthy value137
-              value137 = (seq (get (ui.lookup s "pane") "provider") (str "google"))
-            value137
+            value137 = andThen (get (ui.lookup s "guide") "last") (fn () -> Value = (seq (get (ui.lookup s "pane") "provider") (str "google")))
+            andThen (get (ui.lookup s "guide") "last") (fn () -> Value = (seq (get (ui.lookup s "pane") "provider") (str "google")))
           text: "Load File…"
           tooltip: "The client_secret_….json file from Download JSON"
           ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "clientFile") "open" []))
@@ -1242,43 +1182,32 @@ def view7 -> ui.Entry
           elide: get (ui.lookup s "Text") "ElideNone"
           font.weight: get (ui.lookup s "Font") "DemiBold"
           text:
-            mut value147 = undefined
             if truthy (get (ui.lookup s "pane") "busy")
               value148 = orDefault (get_idx (get (ui.lookup s "pane") "kindNames") (get (ui.lookup s "pane") "provider")) (str "the")
-              value147 = (add (add (str "Sign in on ") value148) (str "'s page in your browser…"))
+              (add (add (str "Sign in on ") value148) (str "'s page in your browser…"))
             else
-              value147 = (str "Sign-in didn't finish")
-            value147
+              (str "Sign-in didn't finish")
         Label
           width: get (ui.lookup s "parent") "width"
           wrapMode: get (ui.lookup s "Text") "Wrap"
           elide: get (ui.lookup s "Text") "ElideNone"
           color: get (ui.lookup s "Theme") "fgDim"
           text:
-            mut value149 = undefined
             if truthy (seq (get (ui.lookup s "pane") "provider") (str "google"))
-              value149 = (str "Choose the account you added as a test user. Google says “Google hasn't verified this app”: it's your own, so click Continue. Allow everything on the next page, so every app can use it.")
+              (str "Choose the account you added as a test user. Google says “Google hasn't verified this app”: it's your own, so click Continue. Allow everything on the next page, so every app can use it.")
             else
-              mut value150 = (seq (get (ui.lookup s "pane") "provider") (str "yahoo"))
-              if not (truthy value150)
-                value150 = (seq (get (ui.lookup s "pane") "provider") (str "aol"))
+              value150 = orElse (seq (get (ui.lookup s "pane") "provider") (str "yahoo")) (fn () -> Value = (seq (get (ui.lookup s "pane") "provider") (str "aol")))
               mut value151 = undefined
               if truthy value150
                 value151 = (str "Sign in and press Agree. The page then shows a short code: copy it into the box below.")
               else
                 value152 = if truthy (seq (get (ui.lookup s "pane") "provider") (str "nextcloud")) then (str "Log in on your Nextcloud's page and grant access. Settings carries on by itself.") else (str "Sign in and allow access. Settings carries on by itself when you're done.")
                 value151 = value152
-              value149 = value151
-            value149
+              value151
         Row
           visible:
-            mut value153 = (get (ui.lookup s "pane") "busy")
-            if truthy value153
-              mut value154 = (seq (get (ui.lookup s "pane") "provider") (str "yahoo"))
-              if not (truthy value154)
-                value154 = (seq (get (ui.lookup s "pane") "provider") (str "aol"))
-              value153 = value154
-            value153
+            value153 = andThen (get (ui.lookup s "pane") "busy") (fn () -> Value = orElse (seq (get (ui.lookup s "pane") "provider") (str "yahoo")) (fn () -> Value = (seq (get (ui.lookup s "pane") "provider") (str "aol"))))
+            andThen (get (ui.lookup s "pane") "busy") (fn () -> Value = orElse (seq (get (ui.lookup s "pane") "provider") (str "yahoo")) (fn () -> Value = (seq (get (ui.lookup s "pane") "provider") (str "aol"))))
           spacing: 6.0
           TextBox
             @id codeBox
@@ -1320,10 +1249,8 @@ def view7 -> ui.Entry
             ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "signIn" []))
           PushButton
             visible:
-              mut value156 = (lnot (get (ui.lookup s "pane") "busy"))
-              if truthy value156
-                value156 = (sne (get (ui.lookup s "pane") "provider") (str "nextcloud"))
-              value156
+              value156 = andThen (lnot (get (ui.lookup s "pane") "busy")) (fn () -> Value = (sne (get (ui.lookup s "pane") "provider") (str "nextcloud")))
+              andThen (lnot (get (ui.lookup s "pane") "busy")) (fn () -> Value = (sne (get (ui.lookup s "pane") "provider") (str "nextcloud")))
             text: "Set Up Again…"
             tooltip: "Go through the developer site steps again (wrong ID, or a new registration)"
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
@@ -1343,20 +1270,16 @@ def view7 -> ui.Entry
       spacing: 8.0
       Label
         text:
-          mut value158 = undefined
           if truthy (get (ui.lookup s "pane") "editId")
-            value158 = (add (str "Change ") (get (ui.lookup s "mEmail") "text"))
+            (add (str "Change ") (get (ui.lookup s "mEmail") "text"))
           else
             value159 = if truthy (get (ui.lookup s "pane") "preset") then (get (get (ui.lookup s "pane") "preset") "name") else (str "Mail")
-            value158 = (add (str "Add ") value159)
-          value158
+            (add (str "Add ") value159)
         ui.bind "pointSize" Label_font_pointSize2 "font"
         font.weight: get (ui.lookup s "Font") "Bold"
       Label
         visible:
-          mut value160 = (get (ui.lookup s "pane") "preset")
-          if truthy value160
-            value160 = (get (get (ui.lookup s "pane") "preset") "detail")
+          value160 = andThen (get (ui.lookup s "pane") "preset") (fn () -> Value = (get (get (ui.lookup s "pane") "preset") "detail"))
           (lnot (lnot value160))
         @attached Layout
           fillWidth: true
@@ -1368,9 +1291,7 @@ def view7 -> ui.Entry
           value162
       PushButton
         visible:
-          mut value163 = (get (ui.lookup s "pane") "preset")
-          if truthy value163
-            value163 = (get (get (ui.lookup s "pane") "preset") "help")
+          value163 = andThen (get (ui.lookup s "pane") "preset") (fn () -> Value = (get (get (ui.lookup s "pane") "preset") "help"))
           (lnot (lnot value163))
         text: "Open the Page for an App Password"
         ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pane") "openUrl" [(get (get (ui.lookup s "pane") "preset") "help")]))
@@ -1397,16 +1318,12 @@ def view7 -> ui.Entry
             fillWidth: true
           input.echoMode: get (ui.lookup s "TextInput") "Password"
           placeholder:
-            mut value167 = undefined
             if truthy (get (ui.lookup s "pane") "editId")
-              value167 = (str "leave empty to keep it")
+              (str "leave empty to keep it")
             else
-              mut value168 = (get (ui.lookup s "pane") "preset")
-              if truthy value168
-                value168 = (get (get (ui.lookup s "pane") "preset") "help")
+              value168 = andThen (get (ui.lookup s "pane") "preset") (fn () -> Value = (get (get (ui.lookup s "pane") "preset") "help"))
               value169 = if truthy value168 then (str "the app password") else (str "")
-              value167 = value169
-            value167
+              value169
       PushButton
         text:
           value170 = if truthy (get (ui.lookup s "mAdvanced") "shown") then (str "Hide Servers") else (str "Servers…")
@@ -1524,22 +1441,10 @@ def view7 -> ui.Entry
             value187
           primary: true
           enabled:
-            mut value190 = (lnot (get (ui.lookup s "pane") "busy"))
-            if truthy value190
-              value190 = (gt (call_method (get (ui.lookup s "mEmail") "text") "indexOf" [(str "@")]) (num 0.0))
-            mut value189 = value190
-            if truthy value189
-              mut value191 = (sne (get (ui.lookup s "pane") "editId") (str ""))
-              if not (truthy value191)
-                value191 = (sne (get (ui.lookup s "mPassword") "text") (str ""))
-              value189 = value191
-            mut value188 = value189
-            if truthy value188
-              mut value192 = (seq (get (ui.lookup s "mIncoming") "value") (str "ews"))
-              if not (truthy value192)
-                value192 = (sne (call_method (get (ui.lookup s "mImapHost") "text") "trim" []) (str ""))
-              value188 = value192
-            value188
+            value190 = andThen (lnot (get (ui.lookup s "pane") "busy")) (fn () -> Value = (gt (call_method (get (ui.lookup s "mEmail") "text") "indexOf" [(str "@")]) (num 0.0)))
+            value189 = andThen (value190) (fn () -> Value = orElse (sne (get (ui.lookup s "pane") "editId") (str "")) (fn () -> Value = (sne (get (ui.lookup s "mPassword") "text") (str ""))))
+            value188 = andThen (value189) (fn () -> Value = orElse (seq (get (ui.lookup s "mIncoming") "value") (str "ews")) (fn () -> Value = (sne (call_method (get (ui.lookup s "mImapHost") "text") "trim" []) (str ""))))
+            andThen (value189) (fn () -> Value = orElse (seq (get (ui.lookup s "mIncoming") "value") (str "ews")) (fn () -> Value = (sne (call_method (get (ui.lookup s "mImapHost") "text") "trim" []) (str ""))))
           ui.on "clicked" PushButton_clicked
     ColumnLayout
       visible:
@@ -1613,13 +1518,11 @@ def view7 -> ui.Entry
             fillWidth: true
           input.echoMode: get (ui.lookup s "TextInput") "Password"
           placeholder:
-            mut value212 = undefined
             if truthy (get (ui.lookup s "pane") "editId")
-              value212 = (str "leave empty to keep it")
+              (str "leave empty to keep it")
             else
               value213 = if truthy (seq (get (ui.lookup s "sProto") "value") (str "sftp")) then (str "empty: use your SSH key") else (str "")
-              value212 = value213
-            value212
+              value213
       AccountsPane.FormRow
         label:
           value214 = if truthy (seq (get (ui.lookup s "sProto") "value") (str "smb")) then (str "Share and folder") else (str "Folder")
@@ -1665,10 +1568,8 @@ def view7 -> ui.Entry
             value222
           primary: true
           enabled:
-            mut value223 = (lnot (get (ui.lookup s "pane") "busy"))
-            if truthy value223
-              value223 = (sne (call_method (get (ui.lookup s "sHost") "text") "trim" []) (str ""))
-            value223
+            value223 = andThen (lnot (get (ui.lookup s "pane") "busy")) (fn () -> Value = (sne (call_method (get (ui.lookup s "sHost") "text") "trim" []) (str "")))
+            andThen (lnot (get (ui.lookup s "pane") "busy")) (fn () -> Value = (sne (call_method (get (ui.lookup s "sHost") "text") "trim" []) (str "")))
           ui.on "clicked" PushButton_clicked2
     ColumnLayout
       visible:

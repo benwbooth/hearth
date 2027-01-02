@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -20,24 +21,15 @@ pub def sudoWaiting context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "pid" (arg arguments 0)
   obj_put locals "command" (arg arguments 1)
   obj_put locals "preview" (arg arguments 2)
-  mut value1 = (lnot (lookup context scopeObject locals "enabled"))
-  if truthy value1
-    value1 = (lnot (lookup context scopeObject locals "preview"))
-  mut value0 = value1
-  if not (truthy value0)
-    value0 = (lnot (lookup context scopeObject locals "pid"))
+  value1 = andThen (lnot (lookup context scopeObject locals "enabled")) (fn () -> Value = (lnot (lookup context scopeObject locals "preview")))
+  value0 = orElse (value1) (fn () -> Value = (lnot (lookup context scopeObject locals "pid")))
   if truthy value0
     return undefined
   onResult1 = fn (inputs1:Call) -> Value
     callbackScope1 = childScope locals
     obj_put callbackScope1 "q" (arg inputs1.args 0)
-    mut value2 = (seq (get (lookup context scopeObject callbackScope1 "q") "id") (invoke context scopeObject callbackScope1 "earlyId" [(lookup context scopeObject callbackScope1 "pid")]))
-    if not (truthy value2)
-      mut value3 = (seq (get (lookup context scopeObject callbackScope1 "q") "kind") (str "sudo"))
-      if truthy value3
-        value3 = (seq (get (lookup context scopeObject callbackScope1 "q") "sudoPid") (lookup context scopeObject callbackScope1 "pid"))
-      value2 = value3
-    value2
+    value2 = orElse (seq (get (lookup context scopeObject callbackScope1 "q") "id") (invoke context scopeObject callbackScope1 "earlyId" [(lookup context scopeObject callbackScope1 "pid")])) (fn () -> Value = andThen (seq (get (lookup context scopeObject callbackScope1 "q") "kind") (str "sudo")) (fn () -> Value = (seq (get (lookup context scopeObject callbackScope1 "q") "sudoPid") (lookup context scopeObject callbackScope1 "pid"))))
+    orElse (seq (get (lookup context scopeObject callbackScope1 "q") "id") (invoke context scopeObject callbackScope1 "earlyId" [(lookup context scopeObject callbackScope1 "pid")])) (fn () -> Value = andThen (seq (get (lookup context scopeObject callbackScope1 "q") "kind") (str "sudo")) (fn () -> Value = (seq (get (lookup context scopeObject callbackScope1 "q") "sudoPid") (lookup context scopeObject callbackScope1 "pid"))))
   if truthy (call_method (lookup context scopeObject locals "queue") "some" [(fun "" onResult1)])
     return undefined
   assign context scopeObject locals "fingerMessage" (str "")
@@ -150,9 +142,7 @@ pub def reply context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "password" (arg arguments 1)
   obj_put locals "choice" (arg arguments 2)
   obj_put locals "r" (lookup context scopeObject locals "request")
-  mut value10 = (lnot (lookup context scopeObject locals "r"))
-  if not (truthy value10)
-    value10 = (lookup context scopeObject locals "busy")
+  value10 = orElse (lnot (lookup context scopeObject locals "r")) (fn () -> Value = (lookup context scopeObject locals "busy"))
   if truthy value10
     return undefined
   if truthy (get (lookup context scopeObject locals "r") "preview")
@@ -163,14 +153,13 @@ pub def reply context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put locals "h" (call_method (lookup context scopeObject locals "Object") "assign" [(object value11), (lookup context scopeObject locals "held")])
     value12 = new_obj
     obj_put value12 "accept" (lnot (lnot (lookup context scopeObject locals "accept")))
-    mut value13 = undefined
-    if truthy (lookup context scopeObject locals "accept")
+    value13 = if truthy (lookup context scopeObject locals "accept")
       mut value14 = (lookup context scopeObject locals "password")
       if is_nullish value14
         value14 = (str "")
-      value13 = (invoke context scopeObject locals "String" [value14])
+      (invoke context scopeObject locals "String" [value14])
     else
-      value13 = (str "")
+      (str "")
     obj_put value12 "password" value13
     set_idx (lookup context scopeObject locals "h") (get (lookup context scopeObject locals "r") "sudoPid") (object value12)
     assign context scopeObject locals "held" (lookup context scopeObject locals "h")
@@ -184,9 +173,7 @@ pub def reply context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put value15 "id" (get (lookup context scopeObject locals "r") "id")
   obj_put value15 "accept" (lnot (lnot (lookup context scopeObject locals "accept")))
   obj_put locals "msg" (object value15)
-  mut value16 = (lookup context scopeObject locals "accept")
-  if truthy value16
-    value16 = (seq (get (lookup context scopeObject locals "r") "type") (str "password"))
+  value16 = andThen (lookup context scopeObject locals "accept") (fn () -> Value = (seq (get (lookup context scopeObject locals "r") "type") (str "password")))
   if truthy value16
     mut value17 = (lookup context scopeObject locals "password")
     if is_nullish value17
@@ -205,9 +192,7 @@ pub def handle context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "m" (arg arguments 0)
   if truthy (seq (get (lookup context scopeObject locals "m") "type") (str "close"))
-    mut value18 = (lookup context scopeObject locals "request")
-    if truthy value18
-      value18 = (seq (get (lookup context scopeObject locals "request") "id") (get (lookup context scopeObject locals "m") "id"))
+    value18 = andThen (lookup context scopeObject locals "request") (fn () -> Value = (seq (get (lookup context scopeObject locals "request") "id") (get (lookup context scopeObject locals "m") "id")))
     if truthy value18
       assign context scopeObject locals "busy" (bool false)
     onResult4 = fn (inputs4:Call) -> Value
@@ -221,12 +206,8 @@ pub def handle context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put callbackScope5 "q" (arg inputs5.args 0)
     (seq (get (lookup context scopeObject callbackScope5 "q") "id") (get (lookup context scopeObject callbackScope5 "m") "id"))
   obj_put locals "i" (call_method (lookup context scopeObject locals "queue") "findIndex" [(fun "" onResult5)])
-  mut value20 = (lt (lookup context scopeObject locals "i") (num 0.0))
-  if truthy value20
-    value20 = (seq (get (lookup context scopeObject locals "m") "kind") (str "sudo"))
-  mut value19 = value20
-  if truthy value19
-    value19 = (get (lookup context scopeObject locals "m") "sudoPid")
+  value20 = andThen (lt (lookup context scopeObject locals "i") (num 0.0)) (fn () -> Value = (seq (get (lookup context scopeObject locals "m") "kind") (str "sudo")))
+  value19 = andThen (value20) (fn () -> Value = (get (lookup context scopeObject locals "m") "sudoPid"))
   if truthy value19
     onResult6 = fn (inputs6:Call) -> Value
       callbackScope6 = childScope locals
@@ -255,9 +236,7 @@ pub def handle context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       obj_put locals "q" (call_method (lookup context scopeObject locals "queue") "slice" [])
       set_idx (lookup context scopeObject locals "q") (lookup context scopeObject locals "e") (lookup context scopeObject locals "m")
       assign context scopeObject locals "queue" (lookup context scopeObject locals "q")
-      mut value23 = (seq (lookup context scopeObject locals "e") (num 0.0))
-      if truthy value23
-        value23 = (lnot (get (lookup context scopeObject locals "m") "answered"))
+      value23 = andThen (seq (lookup context scopeObject locals "e") (num 0.0)) (fn () -> Value = (lnot (get (lookup context scopeObject locals "m") "answered")))
       if truthy value23
         assign context scopeObject locals "busy" (bool false)
       return undefined
@@ -355,9 +334,7 @@ def view1 -> ui.Entry
       locals = rootScope
       obj_put locals "pid" (arg arguments 0)
       obj_put locals "id" (invoke context scopeObject locals "earlyId" [(lookup context scopeObject locals "pid")])
-      mut value9 = (lookup context scopeObject locals "request")
-      if truthy value9
-        value9 = (seq (get (lookup context scopeObject locals "request") "id") (lookup context scopeObject locals "id"))
+      value9 = andThen (lookup context scopeObject locals "request") (fn () -> Value = (seq (get (lookup context scopeObject locals "request") "id") (lookup context scopeObject locals "id")))
       if truthy value9
         assign context scopeObject locals "busy" (bool false)
       assign context scopeObject locals "queue" (call_method (lookup context scopeObject locals "queue") "filter" [(fun "" (fn (invocation:Call) -> Value = (sne (get (arg invocation.args 0) "id") (lookup context scopeObject locals "id"))))])
@@ -365,10 +342,8 @@ def view1 -> ui.Entry
     ui.method "reply" reply
     ui.method "handle" handle
     enabled:
-      mut value32 = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_KEYRING_PROMPTER")]) (str "0"))
-      if truthy value32
-        value32 = (lnot (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_GREETER")]))
-      value32
+      value32 = andThen (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_KEYRING_PROMPTER")]) (str "0")) (fn () -> Value = (lnot (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_GREETER")])))
+      andThen (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_KEYRING_PROMPTER")]) (str "0")) (fn () -> Value = (lnot (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_GREETER")])))
     running: get (ui.lookup s "proc") "running"
     queue: arr []
     request:

@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -24,12 +25,8 @@ pub def read context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def flush context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value2 = (readField (lookup context scopeObject locals "writer") "running")
-  if not (truthy value2)
-    value2 = (lt (readField (lookup context scopeObject locals "dev") "wanted") (num 0.0))
-  mut value1 = value2
-  if not (truthy value1)
-    value1 = (seq (readField (lookup context scopeObject locals "dev") "wanted") (readField (lookup context scopeObject locals "dev") "written"))
+  value2 = orElse (readField (lookup context scopeObject locals "writer") "running") (fn () -> Value = (lt (readField (lookup context scopeObject locals "dev") "wanted") (num 0.0)))
+  value1 = orElse (value2) (fn () -> Value = (seq (readField (lookup context scopeObject locals "dev") "wanted") (readField (lookup context scopeObject locals "dev") "written")))
   if truthy value1
     return undefined
   obj_put locals "raw" (readField (lookup context scopeObject locals "dev") "wanted")
@@ -204,17 +201,12 @@ pub def scheduledNight context:i64 scopeObject:i64 arguments:Array[Value] -> Val
   if truthy (lnot (readField (lookup context scopeObject locals "root") "scheduleOn"))
     return (bool false)
   obj_put locals "h" (call_method (construct (lookup context scopeObject locals "Date") []) "getHours" [])
-  mut value18 = undefined
-  if truthy (le (readField (lookup context scopeObject locals "root") "nightStartHour") (readField (lookup context scopeObject locals "root") "nightEndHour"))
-    mut value19 = (ge (lookup context scopeObject locals "h") (readField (lookup context scopeObject locals "root") "nightStartHour"))
-    if truthy value19
-      value19 = (lt (lookup context scopeObject locals "h") (readField (lookup context scopeObject locals "root") "nightEndHour"))
-    value18 = value19
+  value18 = if truthy (le (readField (lookup context scopeObject locals "root") "nightStartHour") (readField (lookup context scopeObject locals "root") "nightEndHour"))
+    value19 = andThen (ge (lookup context scopeObject locals "h") (readField (lookup context scopeObject locals "root") "nightStartHour")) (fn () -> Value = (lt (lookup context scopeObject locals "h") (readField (lookup context scopeObject locals "root") "nightEndHour")))
+    value19
   else
-    mut value20 = (ge (lookup context scopeObject locals "h") (readField (lookup context scopeObject locals "root") "nightStartHour"))
-    if not (truthy value20)
-      value20 = (lt (lookup context scopeObject locals "h") (readField (lookup context scopeObject locals "root") "nightEndHour"))
-    value18 = value20
+    value20 = orElse (ge (lookup context scopeObject locals "h") (readField (lookup context scopeObject locals "root") "nightStartHour")) (fn () -> Value = (lt (lookup context scopeObject locals "h") (readField (lookup context scopeObject locals "root") "nightEndHour")))
+    value20
   return value18
   undefined
 
@@ -227,9 +219,7 @@ pub def nextScheduleChange context:i64 scopeObject:i64 arguments:Array[Value] ->
     if not value21
       mut value22 = (sne (call_method (lookup context scopeObject locals "d") "getHours" []) (readField (lookup context scopeObject locals "root") "nightEndHour"))
       if truthy value22
-        mut value23 = (readField (lookup context scopeObject locals "root") "scheduleOn")
-        if truthy value23
-          value23 = (seq (call_method (lookup context scopeObject locals "d") "getHours" []) (readField (lookup context scopeObject locals "root") "nightStartHour"))
+        value23 = andThen (readField (lookup context scopeObject locals "root") "scheduleOn") (fn () -> Value = (seq (call_method (lookup context scopeObject locals "d") "getHours" []) (readField (lookup context scopeObject locals "root") "nightStartHour")))
         value22 = (lnot value23)
       if not (truthy value22)
         break
@@ -286,10 +276,8 @@ def view2 -> ui.Entry
     kind: "ddc"
     bus: readField (ui.lookup s "modelData") "bus"
     name:
-      mut value26 = (readField (ui.lookup s "modelData") "connector")
-      if not (truthy value26)
-        value26 = (add (str "i2c-") (readField (ui.lookup s "modelData") "bus"))
-      value26
+      value26 = orElse (readField (ui.lookup s "modelData") "connector") (fn () -> Value = (add (str "i2c-") (readField (ui.lookup s "modelData") "bus")))
+      orElse (readField (ui.lookup s "modelData") "connector") (fn () -> Value = (add (str "i2c-") (readField (ui.lookup s "modelData") "bus")))
     model: readField (ui.lookup s "modelData") "model"
 
 pub def buildBrightnessDevice_delegate2 buildRequest:ui_core.BuildReq -> i64
@@ -337,9 +325,7 @@ pub def StdioCollector_streamFinishedCallback2 context:i64 scopeObject:i64 paren
 
 pub def Timer_triggered context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value39 = (gt (readField (lookup context scopeObject locals "root") "overrideUntil") (num 0.0))
-  if truthy value39
-    value39 = (ge (call_method (lookup context scopeObject locals "Date") "now" []) (readField (lookup context scopeObject locals "root") "overrideUntil"))
+  value39 = andThen (gt (readField (lookup context scopeObject locals "root") "overrideUntil") (num 0.0)) (fn () -> Value = (ge (call_method (lookup context scopeObject locals "Date") "now" []) (readField (lookup context scopeObject locals "root") "overrideUntil")))
   if truthy value39
     writeField (lookup context scopeObject locals "root") "overrideUntil" (num 0.0)
     obj_put locals "s" (call_method (lookup context scopeObject locals "root") "scheduledNight" [])
@@ -362,9 +348,7 @@ pub def handle_loaded_82Attempt context:i64 scopeObject:i64 locals:Arc[Object] -
   obj_put locals "s" (call_method (lookup context scopeObject locals "JSON") "parse" [(invoke context scopeObject locals "text" [])])
   if truthy (readField (lookup context scopeObject locals "s") "temperature")
     writeField (lookup context scopeObject locals "root") "temperature" (readField (lookup context scopeObject locals "s") "temperature")
-  mut value40 = (readField (lookup context scopeObject locals "s") "override")
-  if truthy value40
-    value40 = (gt (readField (readField (lookup context scopeObject locals "s") "override") "until") (call_method (lookup context scopeObject locals "Date") "now" []))
+  value40 = andThen (readField (lookup context scopeObject locals "s") "override") (fn () -> Value = (gt (readField (readField (lookup context scopeObject locals "s") "override") "until") (call_method (lookup context scopeObject locals "Date") "now" [])))
   if truthy value40
     writeField (lookup context scopeObject locals "root") "overrideUntil" (readField (readField (lookup context scopeObject locals "s") "override") "until")
     writeField (lookup context scopeObject locals "root") "nightLight" (lnot (lnot (readField (readField (lookup context scopeObject locals "s") "override") "on")))
@@ -420,9 +404,7 @@ def view4 -> ui.Entry
       for value6 in for_of_values (readField (lookup context scopeObject locals "root") "displays")
         obj_put locals "d" value6
         call_method (lookup context scopeObject locals "d") "set" [(lookup context scopeObject locals "pct")]
-      mut value7 = (lookup context scopeObject locals "showOsd")
-      if truthy value7
-        value7 = (readField (lookup context scopeObject locals "root") "available")
+      value7 = andThen (lookup context scopeObject locals "showOsd") (fn () -> Value = (readField (lookup context scopeObject locals "root") "available"))
       if truthy value7
         call_method (lookup context scopeObject locals "root") "osd" [(readField (get_idx (readField (lookup context scopeObject locals "root") "displays") (num 0.0)) "value")]
       undefined
@@ -433,9 +415,7 @@ def view4 -> ui.Entry
       for value8 in for_of_values (readField (lookup context scopeObject locals "root") "displays")
         obj_put locals "d" value8
         call_method (lookup context scopeObject locals "d") "set" [(add (readField (lookup context scopeObject locals "d") "value") (lookup context scopeObject locals "delta"))]
-      mut value9 = (lookup context scopeObject locals "showOsd")
-      if truthy value9
-        value9 = (readField (lookup context scopeObject locals "root") "available")
+      value9 = andThen (lookup context scopeObject locals "showOsd") (fn () -> Value = (readField (lookup context scopeObject locals "root") "available"))
       if truthy value9
         call_method (lookup context scopeObject locals "root") "osd" [(readField (get_idx (readField (lookup context scopeObject locals "root") "displays") (num 0.0)) "value")]
       undefined
@@ -486,10 +466,8 @@ def view4 -> ui.Entry
       value27 = if truthy (ui.lookup s "available") then (readField (get_idx (ui.lookup s "displays") (num 0.0)) "value") else (num 0.0)
       value27
     known:
-      mut value28 = (ui.lookup s "available")
-      if truthy value28
-        value28 = (lnot (lnot (readField (get_idx (ui.lookup s "displays") (num 0.0)) "ready")))
-      value28
+      value28 = andThen (ui.lookup s "available") (fn () -> Value = (lnot (lnot (readField (get_idx (ui.lookup s "displays") (num 0.0)) "ready"))))
+      andThen (ui.lookup s "available") (fn () -> Value = (lnot (lnot (readField (get_idx (ui.lookup s "displays") (num 0.0)) "ready"))))
     dryRun:
       (seq (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_BRIGHTNESS_DRYRUN")]) (str "1"))
     ui.bind "nightLight" fn (context:i64, scopeObject:i64) -> ui.Value
@@ -501,13 +479,9 @@ def view4 -> ui.Entry
     ddcInfo: arr []
     backlightInfo: arr []
     ddcEnabled:
-      mut value30 = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_NO_DDC")]) (str "1"))
-      if truthy value30
-        value30 = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "ARBOR_BACKEND")]) (str "headless"))
-      mut value29 = value30
-      if truthy value29
-        value29 = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_SESSION_DRYRUN")]) (str "1"))
-      value29
+      value30 = andThen (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_NO_DDC")]) (str "1")) (fn () -> Value = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "ARBOR_BACKEND")]) (str "headless")))
+      value29 = andThen (value30) (fn () -> Value = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_SESSION_DRYRUN")]) (str "1")))
+      andThen (value30) (fn () -> Value = (sne (call_method (ui.lookup s "Quickshell") "env" [(str "HEARTH_SESSION_DRYRUN")]) (str "1")))
     cfg:
       value31 = objectOrEmpty (readField (ui.lookup s "Settings") "nightShift")
       value31

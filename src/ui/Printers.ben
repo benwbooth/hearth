@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -19,9 +20,7 @@ pub def fmtSize context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "u" (arr [(str "B"), (str "KiB"), (str "MiB"), (str "GiB")])
   obj_put locals "i" (num 0.0)
   while true
-    mut value1 = (ge (lookup context scopeObject locals "b") (num 1024.0))
-    if truthy value1
-      value1 = (lt (lookup context scopeObject locals "i") (sub (get (lookup context scopeObject locals "u") "length") (num 1.0)))
+    value1 = andThen (ge (lookup context scopeObject locals "b") (num 1024.0)) (fn () -> Value = (lt (lookup context scopeObject locals "i") (sub (get (lookup context scopeObject locals "u") "length") (num 1.0))))
     if not (truthy value1)
       break
     mut value2 = lookup context scopeObject locals "b"
@@ -30,9 +29,7 @@ pub def fmtSize context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     value4 = add value3 (num 1.0)
     assign context scopeObject locals "i" value4
     value3
-  mut value5 = (seq (lookup context scopeObject locals "i") (num 0.0))
-  if not (truthy value5)
-    value5 = (ge (lookup context scopeObject locals "b") (num 100.0))
+  value5 = orElse (seq (lookup context scopeObject locals "i") (num 0.0)) (fn () -> Value = (ge (lookup context scopeObject locals "b") (num 100.0)))
   value6 = if truthy value5 then (call_method (lookup context scopeObject locals "Math") "round" [(lookup context scopeObject locals "b")]) else (call_method (lookup context scopeObject locals "b") "toFixed" [(num 1.0)])
   return (add (add value6 (str " ")) (get_idx (lookup context scopeObject locals "u") (lookup context scopeObject locals "i")))
   undefined
@@ -59,23 +56,17 @@ pub def parse context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     value10 = true
   if value10
     return value9
-  mut value12 = (get (lookup context scopeObject locals "data") "printers")
-  if not (truthy value12)
-    value12 = (arr [])
+  value12 = orElse (get (lookup context scopeObject locals "data") "printers") (fn () -> Value = (arr []))
   onResultStage11 = fn (replyStage11:Call) -> Value
     replyScopeStage11 = childScope locals
     obj_put replyScopeStage11 "p" (arg replyStage11.args 0)
     value13 = new_obj
     obj_put value13 "name" (get (lookup context scopeObject replyScopeStage11 "p") "name")
-    mut value14 = (get (lookup context scopeObject replyScopeStage11 "p") "message")
-    if not (truthy value14)
-      value14 = (get (lookup context scopeObject replyScopeStage11 "p") "state")
+    value14 = orElse (get (lookup context scopeObject replyScopeStage11 "p") "message") (fn () -> Value = (get (lookup context scopeObject replyScopeStage11 "p") "state"))
     obj_put value13 "state" value14
     obj_put value13 "stopped" (seq (get (lookup context scopeObject replyScopeStage11 "p") "state") (str "paused"))
     obj_put value13 "isDefault" (lnot (lnot (get (lookup context scopeObject replyScopeStage11 "p") "isDefault")))
-    mut value15 = (get (lookup context scopeObject replyScopeStage11 "p") "jobs")
-    if not (truthy value15)
-      value15 = (arr [])
+    value15 = orElse (get (lookup context scopeObject replyScopeStage11 "p") "jobs") (fn () -> Value = (arr []))
     onResult1 = fn (inputs1:Call) -> Value
       callbackScope1 = childScope replyScopeStage11
       obj_put callbackScope1 "j" (arg inputs1.args 0)
@@ -194,9 +185,8 @@ def view2 -> ui.Entry
           @attached Layout
             fillWidth: true
           text:
-            mut value38 = undefined
             if truthy (get (get (ui.lookup s "pr") "modelData") "stopped")
-              value38 = (str "Stopped")
+              (str "Stopped")
             else
               mut value39 = undefined
               if truthy (gt (get (get (get (ui.lookup s "pr") "modelData") "jobs") "length") (num 0.0))
@@ -204,8 +194,7 @@ def view2 -> ui.Entry
                 value39 = value40
               else
                 value39 = (str "Idle")
-              value38 = value39
-            value38
+              value39
           color:
             value41 = if truthy (get (get (ui.lookup s "pr") "modelData") "stopped") then (get (ui.lookup s "Theme") "warn") else (get (ui.lookup s "Theme") "fgDim")
             value41
@@ -302,28 +291,22 @@ def view3 -> ui.Entry
       (object value42)
     error: ""
     icon:
-      mut value43 = undefined
       if truthy (gt (get (ui.lookup s "stopped") "length") (num 0.0))
-        value43 = (str "printer-error")
+        (str "printer-error")
       else
         value44 = if truthy (gt (get (ui.lookup s "jobs") "length") (num 0.0)) then (str "printer-printing") else (str "printer")
-        value43 = value44
-      value43
+        value44
     iconFallback: "printer"
     shown:
-      mut value45 = (gt (get (ui.lookup s "jobs") "length") (num 0.0))
-      if not (truthy value45)
-        value45 = (gt (get (ui.lookup s "stopped") "length") (num 0.0))
-      value45
+      value45 = orElse (gt (get (ui.lookup s "jobs") "length") (num 0.0)) (fn () -> Value = (gt (get (ui.lookup s "stopped") "length") (num 0.0)))
+      orElse (gt (get (ui.lookup s "jobs") "length") (num 0.0)) (fn () -> Value = (gt (get (ui.lookup s "stopped") "length") (num 0.0)))
     tooltip:
-      mut value46 = undefined
       if truthy (gt (get (ui.lookup s "jobs") "length") (num 0.0))
         value47 = if truthy (seq (get (ui.lookup s "jobs") "length") (num 1.0)) then (str "1 print job") else (add (get (ui.lookup s "jobs") "length") (str " print jobs"))
-        value46 = value47
+        value47
       else
         value48 = if truthy (gt (get (ui.lookup s "stopped") "length") (num 0.0)) then (add (get (get_idx (ui.lookup s "stopped") (num 0.0)) "name") (str " is stopped")) else (str "Printers")
-        value46 = value48
-      value46
+        value48
     ui.bind "tooltipSub" fn (context:i64, scopeObject:i64) -> ui.Value
       locals = rootScope
       (call_method (call_method (lookup context scopeObject locals "jobs") "map" [(fun "" (fn (invocation:Call) -> Value = root_tooltipSubCallback context scopeObject locals invocation.args))]) "join" [(str "\n")])
@@ -366,9 +349,7 @@ def view3 -> ui.Entry
         ui.action "streamFinished" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "parse" [(ui.lookup s "text")]))
     Timer
       interval:
-        mut value54 = (gt (get (get (ui.lookup s "root") "jobs") "length") (num 0.0))
-        if not (truthy value54)
-          value54 = (get (get (ui.lookup s "root") "popup") "open")
+        value54 = orElse (gt (get (get (ui.lookup s "root") "jobs") "length") (num 0.0)) (fn () -> Value = (get (get (ui.lookup s "root") "popup") "open"))
         value55 = if truthy value54 then (num 2000.0) else (num 15000.0)
         value55
       running: true
@@ -392,14 +373,11 @@ def view3 -> ui.Entry
       ui.on "exited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
         obj_put locals "code" (arg arguments 0)
-        mut value57 = undefined
-        if truthy (seq (lookup context scopeObject locals "code") (num 0.0))
-          value57 = (str "")
+        value57 = if truthy (seq (lookup context scopeObject locals "code") (num 0.0))
+          (str "")
         else
-          mut value58 = (call_method (get (lookup context scopeObject locals "actionErr") "text") "trim" [])
-          if not (truthy value58)
-            value58 = (add (add (str "Failed (exit ") (lookup context scopeObject locals "code")) (str ")"))
-          value57 = value58
+          value58 = orElse (call_method (get (lookup context scopeObject locals "actionErr") "text") "trim" []) (fn () -> Value = (add (add (str "Failed (exit ") (lookup context scopeObject locals "code")) (str ")")))
+          value58
         set (lookup context scopeObject locals "root") "error" value57
         if truthy (lnot (get (lookup context scopeObject locals "poll") "running"))
           set (lookup context scopeObject locals "poll") "running" (bool true)

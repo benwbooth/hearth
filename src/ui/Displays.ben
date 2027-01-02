@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -21,9 +22,7 @@ pub def stateFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "n" (arg arguments 0)
   obj_put locals "o" (get_idx (get (lookup context scopeObject locals "root") "live") (lookup context scopeObject locals "n"))
-  mut value0 = (get (lookup context scopeObject locals "root") "saved")
-  if truthy value0
-    value0 = (get_idx (get (lookup context scopeObject locals "root") "saved") (lookup context scopeObject locals "n"))
+  value0 = andThen (get (lookup context scopeObject locals "root") "saved") (fn () -> Value = (get_idx (get (lookup context scopeObject locals "root") "saved") (lookup context scopeObject locals "n")))
   obj_put locals "s" value0
   if truthy (lookup context scopeObject locals "s")
     value1 = new_obj
@@ -31,21 +30,16 @@ pub def stateFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   value2 = objectOrEmpty (get_idx (get (lookup context scopeObject locals "root") "parsed") (lookup context scopeObject locals "n"))
   obj_put locals "p" value2
   obj_put locals "l" (get (lookup context scopeObject locals "o") "logical")
-  mut value4 = (sne (get (lookup context scopeObject locals "o") "current_mode") nullValue)
-  if truthy value4
-    value4 = (sne (get (lookup context scopeObject locals "o") "current_mode") undefined)
-  mut value5 = undefined
-  if truthy value4
-    value5 = (get_idx (get (lookup context scopeObject locals "o") "modes") (get (lookup context scopeObject locals "o") "current_mode"))
+  value4 = andThen (sne (get (lookup context scopeObject locals "o") "current_mode") nullValue) (fn () -> Value = (sne (get (lookup context scopeObject locals "o") "current_mode") undefined))
+  value5 = if truthy value4
+    (get_idx (get (lookup context scopeObject locals "o") "modes") (get (lookup context scopeObject locals "o") "current_mode"))
   else
     onResult1 = fn (inputs1:Call) -> Value
       callbackScope1 = childScope locals
       obj_put callbackScope1 "x" (arg inputs1.args 0)
       (get (lookup context scopeObject callbackScope1 "x") "is_preferred")
-    mut value6 = (call_method (get (lookup context scopeObject locals "o") "modes") "find" [(fun "" onResult1)])
-    if not (truthy value6)
-      value6 = (get_idx (get (lookup context scopeObject locals "o") "modes") (num 0.0))
-    value5 = value6
+    value6 = orElse (call_method (get (lookup context scopeObject locals "o") "modes") "find" [(fun "" onResult1)]) (fn () -> Value = (get_idx (get (lookup context scopeObject locals "o") "modes") (num 0.0)))
+    value6
   obj_put locals "m" value5
   value7 = new_obj
   obj_put value7 "on" (lnot (lnot (lookup context scopeObject locals "l")))
@@ -57,25 +51,23 @@ pub def stateFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put value7 "x" value10
   value11 = if truthy (lookup context scopeObject locals "l") then (get (lookup context scopeObject locals "l") "y") else (num 0.0)
   obj_put value7 "y" value11
-  mut value12 = undefined
-  if truthy (lookup context scopeObject locals "l")
+  value12 = if truthy (lookup context scopeObject locals "l")
     value14 = new_obj
     obj_put value14 "Normal" (str "normal")
     obj_put value14 "90" (str "90")
     obj_put value14 "180" (str "180")
     obj_put value14 "270" (str "270")
     value13 = orDefault (get_idx (object value14) (get (lookup context scopeObject locals "l") "transform")) (str "normal")
-    value12 = value13
+    value13
   else
-    value12 = (str "normal")
+    (str "normal")
   obj_put value7 "transform" value12
-  mut value15 = undefined
-  if truthy (get (lookup context scopeObject locals "o") "vrr_enabled")
+  value15 = if truthy (get (lookup context scopeObject locals "o") "vrr_enabled")
     value16 = if truthy (seq (get (lookup context scopeObject locals "p") "vrr") (str "always")) then (str "always") else (str "on-demand")
-    value15 = value16
+    value16
   else
     value17 = orDefault (get (lookup context scopeObject locals "p") "vrr") (str "off")
-    value15 = value17
+    value17
   obj_put value7 "vrr" value15
   obj_put value7 "hdr" (lnot (lnot (get (lookup context scopeObject locals "p") "hdr")))
   value18 = orDefault (get (lookup context scopeObject locals "p") "sdrBrightness") (num 400.0)
@@ -96,10 +88,8 @@ pub def describe context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   onResult2 = fn (inputs2:Call) -> Value
     callbackScope2 = childScope locals
     obj_put callbackScope2 "x" (arg inputs2.args 0)
-    mut value21 = (lookup context scopeObject callbackScope2 "x")
-    if truthy value21
-      value21 = (sne (lookup context scopeObject callbackScope2 "x") (str "Unknown"))
-    value21
+    value21 = andThen (lookup context scopeObject callbackScope2 "x") (fn () -> Value = (sne (lookup context scopeObject callbackScope2 "x") (str "Unknown")))
+    andThen (lookup context scopeObject callbackScope2 "x") (fn () -> Value = (sne (lookup context scopeObject callbackScope2 "x") (str "Unknown")))
   obj_put locals "mk" (call_method (call_method (arr [(get (lookup context scopeObject locals "o") "make"), (get (lookup context scopeObject locals "o") "model")]) "filter" [(fun "" onResult2)]) "join" [(str " ")])
   value22 = if truthy (lookup context scopeObject locals "mk") then (str ((to_str (lookup context scopeObject locals "mk")) + " (" + (to_str (lookup context scopeObject locals "n")) + ")")) else (lookup context scopeObject locals "n")
   return value22
@@ -114,9 +104,7 @@ pub def logicalSize context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "w" value24
   value25 = if truthy (lookup context scopeObject locals "m") then (pos (get_idx (lookup context scopeObject locals "m") (num 2.0))) else (num 1080.0)
   obj_put locals "h" value25
-  mut value26 = (seq (get (lookup context scopeObject locals "st") "transform") (str "90"))
-  if not (truthy value26)
-    value26 = (seq (get (lookup context scopeObject locals "st") "transform") (str "270"))
+  value26 = orElse (seq (get (lookup context scopeObject locals "st") "transform") (str "90")) (fn () -> Value = (seq (get (lookup context scopeObject locals "st") "transform") (str "270")))
   if truthy value26
     obj_put locals "t" (lookup context scopeObject locals "w")
     assign context scopeObject locals "w" (lookup context scopeObject locals "h")
@@ -132,9 +120,7 @@ pub def logicalSize context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def root_refreshCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "r" (arg arguments 0)
-  mut value29 = (get (lookup context scopeObject locals "r") "Ok")
-  if truthy value29
-    value29 = (get (get (lookup context scopeObject locals "r") "Ok") "Outputs")
+  value29 = andThen (get (lookup context scopeObject locals "r") "Ok") (fn () -> Value = (get (get (lookup context scopeObject locals "r") "Ok") "Outputs"))
   if truthy value29
     set (lookup context scopeObject locals "root") "live" (get (get (lookup context scopeObject locals "r") "Ok") "Outputs")
   undefined
@@ -161,9 +147,7 @@ pub def parseOutputs context:i64 scopeObject:i64 arguments:Array[Value] -> Value
         assign context scopeObject locals "i" value33
         value32
       value31 = false
-      mut value34 = (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "t") "length"))
-      if truthy value34
-        value34 = (gt (lookup context scopeObject locals "depth") (num 0.0))
+      value34 = andThen (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "t") "length")) (fn () -> Value = (gt (lookup context scopeObject locals "depth") (num 0.0)))
       if not (truthy value34)
         break
       if truthy (seq (get_idx (lookup context scopeObject locals "t") (lookup context scopeObject locals "i")) (str "{"))
@@ -183,9 +167,7 @@ pub def parseOutputs context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     value39 = new_obj
     obj_put locals "p" (object value39)
     obj_put locals "hdr" (call_method (lookup context scopeObject locals "body") "match" [(new_regexp "hdr\\s*\\{([^}]*)\\}" "")])
-    mut value40 = (lookup context scopeObject locals "hdr")
-    if truthy value40
-      value40 = (lnot (call_method (new_regexp "\\boff\\b" "") "test" [(get_idx (lookup context scopeObject locals "hdr") (num 1.0))]))
+    value40 = andThen (lookup context scopeObject locals "hdr") (fn () -> Value = (lnot (call_method (new_regexp "\\boff\\b" "") "test" [(get_idx (lookup context scopeObject locals "hdr") (num 1.0))])))
     if truthy value40
       set (lookup context scopeObject locals "p") "hdr" (bool true)
       obj_put locals "sb" (call_method (get_idx (lookup context scopeObject locals "hdr") (num 1.0)) "match" [(new_regexp "sdr-brightness\\s+([\\d.]+)" "")])
@@ -226,9 +208,7 @@ pub def kdlFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     else
       if truthy (seq (get (lookup context scopeObject locals "s") "vrr") (str "always"))
         call_method (lookup context scopeObject locals "lines") "push" [(str "    variable-refresh-rate")]
-    mut value44 = (get (lookup context scopeObject locals "s") "colorProfile")
-    if truthy value44
-      value44 = (sne (get (lookup context scopeObject locals "s") "colorProfile") (str "srgb"))
+    value44 = andThen (get (lookup context scopeObject locals "s") "colorProfile") (fn () -> Value = (sne (get (lookup context scopeObject locals "s") "colorProfile") (str "srgb")))
     if truthy value44
       call_method (lookup context scopeObject locals "lines") "push" [(str ("    color-profile " + (to_str (call_method (lookup context scopeObject locals "ArborConfig") "str" [(get (lookup context scopeObject locals "s") "colorProfile")]))))]
     if truthy (get (lookup context scopeObject locals "s") "hdr")
@@ -253,25 +233,16 @@ pub def sendState context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "s" (arg arguments 1)
   obj_put locals "old" (arg arguments 2)
   if truthy (lnot (get (lookup context scopeObject locals "s") "on"))
-    mut value47 = (lnot (lookup context scopeObject locals "old"))
-    if not (truthy value47)
-      value47 = (get (lookup context scopeObject locals "old") "on")
+    value47 = orElse (lnot (lookup context scopeObject locals "old")) (fn () -> Value = (get (lookup context scopeObject locals "old") "on"))
     if truthy value47
       invoke context scopeObject locals "send" [(lookup context scopeObject locals "name"), (str "Off")]
     return undefined
-  mut value48 = (lookup context scopeObject locals "old")
-  if truthy value48
-    value48 = (lnot (get (lookup context scopeObject locals "old") "on"))
+  value48 = andThen (lookup context scopeObject locals "old") (fn () -> Value = (lnot (get (lookup context scopeObject locals "old") "on")))
   if truthy value48
     invoke context scopeObject locals "send" [(lookup context scopeObject locals "name"), (str "On")]
   value49 = orDefault (get (lookup context scopeObject locals "s") "mode") (str "")
   obj_put locals "m" (call_method value49 "match" [(new_regexp "^(\\d+)x(\\d+)(?:@([\\d.]+))?\$" "")])
-  mut value50 = (lookup context scopeObject locals "m")
-  if truthy value50
-    mut value51 = (lnot (lookup context scopeObject locals "old"))
-    if not (truthy value51)
-      value51 = (sne (get (lookup context scopeObject locals "old") "mode") (get (lookup context scopeObject locals "s") "mode"))
-    value50 = value51
+  value50 = andThen (lookup context scopeObject locals "m") (fn () -> Value = orElse (lnot (lookup context scopeObject locals "old")) (fn () -> Value = (sne (get (lookup context scopeObject locals "old") "mode") (get (lookup context scopeObject locals "s") "mode"))))
   if truthy value50
     value52 = new_obj
     value53 = new_obj
@@ -285,9 +256,7 @@ pub def sendState context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value53 "mode" (object value54)
     obj_put value52 "Mode" (object value53)
     invoke context scopeObject locals "send" [(lookup context scopeObject locals "name"), (object value52)]
-  mut value57 = (lnot (lookup context scopeObject locals "old"))
-  if not (truthy value57)
-    value57 = (sne (get (lookup context scopeObject locals "old") "scale") (get (lookup context scopeObject locals "s") "scale"))
+  value57 = orElse (lnot (lookup context scopeObject locals "old")) (fn () -> Value = (sne (get (lookup context scopeObject locals "old") "scale") (get (lookup context scopeObject locals "s") "scale")))
   if truthy value57
     value58 = new_obj
     value59 = new_obj
@@ -296,9 +265,7 @@ pub def sendState context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value59 "scale" (object value60)
     obj_put value58 "Scale" (object value59)
     invoke context scopeObject locals "send" [(lookup context scopeObject locals "name"), (object value58)]
-  mut value61 = (lnot (lookup context scopeObject locals "old"))
-  if not (truthy value61)
-    value61 = (sne (get (lookup context scopeObject locals "old") "transform") (get (lookup context scopeObject locals "s") "transform"))
+  value61 = orElse (lnot (lookup context scopeObject locals "old")) (fn () -> Value = (sne (get (lookup context scopeObject locals "old") "transform") (get (lookup context scopeObject locals "s") "transform")))
   if truthy value61
     value62 = new_obj
     value63 = new_obj
@@ -306,12 +273,8 @@ pub def sendState context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value63 "transform" value64
     obj_put value62 "Transform" (object value63)
     invoke context scopeObject locals "send" [(lookup context scopeObject locals "name"), (object value62)]
-  mut value66 = (lnot (lookup context scopeObject locals "old"))
-  if not (truthy value66)
-    value66 = (sne (get (lookup context scopeObject locals "old") "x") (get (lookup context scopeObject locals "s") "x"))
-  mut value65 = value66
-  if not (truthy value65)
-    value65 = (sne (get (lookup context scopeObject locals "old") "y") (get (lookup context scopeObject locals "s") "y"))
+  value66 = orElse (lnot (lookup context scopeObject locals "old")) (fn () -> Value = (sne (get (lookup context scopeObject locals "old") "x") (get (lookup context scopeObject locals "s") "x")))
+  value65 = orElse (value66) (fn () -> Value = (sne (get (lookup context scopeObject locals "old") "y") (get (lookup context scopeObject locals "s") "y")))
   if truthy value65
     value67 = new_obj
     value68 = new_obj
@@ -323,9 +286,7 @@ pub def sendState context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value68 "position" (object value69)
     obj_put value67 "Position" (object value68)
     invoke context scopeObject locals "send" [(lookup context scopeObject locals "name"), (object value67)]
-  mut value71 = (lnot (lookup context scopeObject locals "old"))
-  if not (truthy value71)
-    value71 = (sne (get (lookup context scopeObject locals "old") "vrr") (get (lookup context scopeObject locals "s") "vrr"))
+  value71 = orElse (lnot (lookup context scopeObject locals "old")) (fn () -> Value = (sne (get (lookup context scopeObject locals "old") "vrr") (get (lookup context scopeObject locals "s") "vrr")))
   if truthy value71
     value72 = new_obj
     value73 = new_obj
@@ -508,10 +469,8 @@ def view1 -> ui.Entry
       interval: 5000.0
       repeat: true
       running:
-        mut value89 = (get (ui.lookup s "Compositor") "isArbor")
-        if truthy value89
-          value89 = (lnot (get (ui.lookup s "root") "pending"))
-        value89
+        value89 = andThen (get (ui.lookup s "Compositor") "isArbor") (fn () -> Value = (lnot (get (ui.lookup s "root") "pending")))
+        andThen (get (ui.lookup s "Compositor") "isArbor") (fn () -> Value = (lnot (get (ui.lookup s "root") "pending")))
       ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "root") "refresh" []))
     FileView
       path:

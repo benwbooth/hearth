@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -13,12 +14,7 @@ from ui_values import ge, Object, assign, throwing, catch_value, obj_get
 pub def initials context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "u" (arg arguments 0)
-  mut value1 = (lookup context scopeObject locals "u")
-  if truthy value1
-    mut value2 = (get (lookup context scopeObject locals "u") "realName")
-    if not (truthy value2)
-      value2 = (get (lookup context scopeObject locals "u") "name")
-    value1 = value2
+  value1 = andThen (lookup context scopeObject locals "u") (fn () -> Value = orElse (get (lookup context scopeObject locals "u") "realName") (fn () -> Value = (get (lookup context scopeObject locals "u") "name")))
   value0 = orDefault value1 (str "?")
   obj_put locals "n" value0
   obj_put locals "parts" (call_method (call_method (lookup context scopeObject locals "n") "trim" []) "split" [(new_regexp "\\s+" "")])
@@ -30,14 +26,11 @@ pub def initials context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def displayName context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "u" (arg arguments 0)
-  mut value5 = undefined
-  if truthy (lookup context scopeObject locals "u")
-    mut value6 = (get (lookup context scopeObject locals "u") "realName")
-    if not (truthy value6)
-      value6 = (get (lookup context scopeObject locals "u") "name")
-    value5 = value6
+  value5 = if truthy (lookup context scopeObject locals "u")
+    value6 = orElse (get (lookup context scopeObject locals "u") "realName") (fn () -> Value = (get (lookup context scopeObject locals "u") "name"))
+    value6
   else
-    value5 = (str "")
+    (str "")
   return value5
   undefined
 
@@ -59,12 +52,8 @@ pub def pickSession context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   value9 = objectOrEmpty (get (get (lookup context scopeObject locals "root") "saved") "sessions")
   obj_put locals "per" value9
-  mut value12 = (get (lookup context scopeObject locals "root") "user")
-  if truthy value12
-    value12 = (get_idx (lookup context scopeObject locals "per") (get (get (lookup context scopeObject locals "root") "user") "name"))
-  mut value11 = value12
-  if not (truthy value11)
-    value11 = (get (lookup context scopeObject locals "root") "defaultSession")
+  value12 = andThen (get (lookup context scopeObject locals "root") "user") (fn () -> Value = (get_idx (lookup context scopeObject locals "per") (get (get (lookup context scopeObject locals "root") "user") "name")))
+  value11 = orElse (value12) (fn () -> Value = (get (lookup context scopeObject locals "root") "defaultSession"))
   obj_put locals "want" value11
   onResult2 = fn (inputs2:Call) -> Value
     callbackScope2 = childScope locals
@@ -77,9 +66,7 @@ pub def pickSession context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       obj_put callbackScope3 "x" (arg inputs3.args 0)
       (seq (get (lookup context scopeObject callbackScope3 "x") "id") (get (lookup context scopeObject callbackScope3 "root") "defaultSession"))
     value14 = (call_method (get (lookup context scopeObject locals "root") "sessions") "find" [(fun "" onResult3)])
-  mut value13 = value14
-  if not (truthy value13)
-    value13 = (get_idx (get (lookup context scopeObject locals "root") "sessions") (num 0.0))
+  value13 = orElse (value14) (fn () -> Value = (get_idx (get (lookup context scopeObject locals "root") "sessions") (num 0.0)))
   obj_put locals "s" value13
   value15 = if truthy (lookup context scopeObject locals "s") then (get (lookup context scopeObject locals "s") "id") else (str "")
   set (lookup context scopeObject locals "root") "sessionId" value15
@@ -88,9 +75,7 @@ pub def pickSession context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def selectUser context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "i" (arg arguments 0)
-  mut value16 = (get (lookup context scopeObject locals "root") "checking")
-  if not (truthy value16)
-    value16 = (get (lookup context scopeObject locals "root") "launching")
+  value16 = orElse (get (lookup context scopeObject locals "root") "checking") (fn () -> Value = (get (lookup context scopeObject locals "root") "launching"))
   if truthy value16
     return undefined
   call_method (lookup context scopeObject locals "root") "cancel" []
@@ -101,9 +86,7 @@ pub def selectUser context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def backToUsers context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value17 = (lt (get (get (lookup context scopeObject locals "root") "users") "length") (num 2.0))
-  if not (truthy value17)
-    value17 = (get (lookup context scopeObject locals "root") "launching")
+  value17 = orElse (lt (get (get (lookup context scopeObject locals "root") "users") "length") (num 2.0)) (fn () -> Value = (get (lookup context scopeObject locals "root") "launching"))
   if truthy value17
     return undefined
   call_method (lookup context scopeObject locals "root") "cancel" []
@@ -129,12 +112,8 @@ pub def save context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def submit context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "password" (arg arguments 0)
-  mut value23 = (lnot (get (lookup context scopeObject locals "root") "user"))
-  if not (truthy value23)
-    value23 = (get (lookup context scopeObject locals "root") "checking")
-  mut value22 = value23
-  if not (truthy value22)
-    value22 = (get (lookup context scopeObject locals "root") "launching")
+  value23 = orElse (lnot (get (lookup context scopeObject locals "root") "user")) (fn () -> Value = (get (lookup context scopeObject locals "root") "checking"))
+  value22 = orElse (value23) (fn () -> Value = (get (lookup context scopeObject locals "root") "launching"))
   if truthy value22
     return undefined
   if truthy (lnot (get (lookup context scopeObject locals "root") "session"))
@@ -156,15 +135,9 @@ pub def cancel context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   set (lookup context scopeObject locals "root") "pending" (str "")
   set (lookup context scopeObject locals "root") "checking" (bool false)
-  mut value26 = (get (lookup context scopeObject locals "Greetd") "available")
-  if truthy value26
-    value26 = (sne (get (lookup context scopeObject locals "Greetd") "state") (get (lookup context scopeObject locals "GreetdState") "Inactive"))
-  mut value25 = value26
-  if truthy value25
-    value25 = (sne (get (lookup context scopeObject locals "Greetd") "state") (get (lookup context scopeObject locals "GreetdState") "Launching"))
-  mut value24 = value25
-  if truthy value24
-    value24 = (sne (get (lookup context scopeObject locals "Greetd") "state") (get (lookup context scopeObject locals "GreetdState") "Launched"))
+  value26 = andThen (get (lookup context scopeObject locals "Greetd") "available") (fn () -> Value = (sne (get (lookup context scopeObject locals "Greetd") "state") (get (lookup context scopeObject locals "GreetdState") "Inactive")))
+  value25 = andThen (value26) (fn () -> Value = (sne (get (lookup context scopeObject locals "Greetd") "state") (get (lookup context scopeObject locals "GreetdState") "Launching")))
+  value24 = andThen (value25) (fn () -> Value = (sne (get (lookup context scopeObject locals "Greetd") "state") (get (lookup context scopeObject locals "GreetdState") "Launched")))
   if truthy value24
     call_method (lookup context scopeObject locals "Greetd") "cancelSession" []
   undefined
@@ -199,9 +172,7 @@ pub def command context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def environment context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "s" (arg arguments 0)
-  mut value28 = (get (lookup context scopeObject locals "s") "desktopNames")
-  if truthy value28
-    value28 = (get (get (lookup context scopeObject locals "s") "desktopNames") "length")
+  value28 = andThen (get (lookup context scopeObject locals "s") "desktopNames") (fn () -> Value = (get (get (lookup context scopeObject locals "s") "desktopNames") "length"))
   value29 = if truthy value28 then (call_method (get (lookup context scopeObject locals "s") "desktopNames") "join" [(str ":")]) else (get (lookup context scopeObject locals "s") "id")
   obj_put locals "names" value29
   return (arr [(str "XDG_SESSION_TYPE=wayland"), (add (str "XDG_CURRENT_DESKTOP=") (lookup context scopeObject locals "names")), (add (str "XDG_SESSION_DESKTOP=") (get (lookup context scopeObject locals "s") "id")), (add (str "DESKTOP_SESSION=") (get (lookup context scopeObject locals "s") "id"))])
@@ -246,9 +217,7 @@ pub def shot context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def root_value_user context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value33 = (ge (lookup context scopeObject locals "userIndex") (num 0.0))
-  if truthy value33
-    value33 = (lt (lookup context scopeObject locals "userIndex") (get (lookup context scopeObject locals "users") "length"))
+  value33 = andThen (ge (lookup context scopeObject locals "userIndex") (num 0.0)) (fn () -> Value = (lt (lookup context scopeObject locals "userIndex") (get (lookup context scopeObject locals "users") "length")))
   value34 = if truthy value33 then (get_idx (lookup context scopeObject locals "users") (lookup context scopeObject locals "userIndex")) else nullValue
   value34
 
@@ -305,13 +274,9 @@ pub def StdioCollector_streamFinished context:i64 scopeObject:i64 arguments:Arra
     return value41
   if not (truthy (lookup context scopeObject locals "j"))
     obj_put locals "j" (object (new_obj))
-  mut value44 = (get (lookup context scopeObject locals "j") "users")
-  if not (truthy value44)
-    value44 = (arr [])
+  value44 = orElse (get (lookup context scopeObject locals "j") "users") (fn () -> Value = (arr []))
   set (lookup context scopeObject locals "root") "users" value44
-  mut value45 = (get (lookup context scopeObject locals "j") "sessions")
-  if not (truthy value45)
-    value45 = (arr [])
+  value45 = orElse (get (lookup context scopeObject locals "j") "sessions") (fn () -> Value = (arr []))
   set (lookup context scopeObject locals "root") "sessions" value45
   set (lookup context scopeObject locals "root") "loaded" (bool true)
   call_method (lookup context scopeObject locals "root") "pickDefaults" []
@@ -357,12 +322,11 @@ pub def powerProc_exited context:i64 scopeObject:i64 arguments:Array[Value] -> V
   obj_put locals "code" (arg arguments 0)
   if truthy (seq (lookup context scopeObject locals "code") (num 0.0))
     return undefined
-  mut value58 = undefined
-  if truthy (seq (get (lookup context scopeObject locals "powerProc") "what") (str "suspend"))
-    value58 = (str "go to sleep")
+  value58 = if truthy (seq (get (lookup context scopeObject locals "powerProc") "what") (str "suspend"))
+    (str "go to sleep")
   else
     value59 = if truthy (seq (get (lookup context scopeObject locals "powerProc") "what") (str "reboot")) then (str "restart") else (str "shut down")
-    value58 = value59
+    value59
   obj_put locals "verb" value58
   value60 = if truthy (call_method (new_regexp "interactive authentication|Access denied|logged in" "i") "test" [(get (lookup context scopeObject locals "powerErr") "text")]) then (add (add (str "The computer can't ") (lookup context scopeObject locals "verb")) (str " from here while someone else is still logged in.")) else (add (add (add (str "The computer couldn't ") (lookup context scopeObject locals "verb")) (str ": ")) (call_method (get (lookup context scopeObject locals "powerErr") "text") "trim" []))
   set (lookup context scopeObject locals "root") "message" value60
@@ -370,10 +334,8 @@ pub def powerProc_exited context:i64 scopeObject:i64 arguments:Array[Value] -> V
 
 pub def Timer_value_running context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value61 = (sne (get (lookup context scopeObject locals "root") "user") nullValue)
-  if truthy value61
-    value61 = (lnot (get (lookup context scopeObject locals "root") "launching"))
-  value61
+  value61 = andThen (sne (get (lookup context scopeObject locals "root") "user") nullValue) (fn () -> Value = (lnot (get (lookup context scopeObject locals "root") "launching")))
+  andThen (sne (get (lookup context scopeObject locals "root") "user") nullValue) (fn () -> Value = (lnot (get (lookup context scopeObject locals "root") "launching")))
 
 pub def build_Greeter buildRequest:ui_core.BuildReq -> i64
   ui.mount "Greeter" buildRequest view1
@@ -458,12 +420,8 @@ def view1 -> ui.Entry
         obj_put locals "echoResponse" (arg arguments 3)
         if truthy (lnot (get (lookup context scopeObject locals "root") "checking"))
           return undefined
-        mut value53 = (lookup context scopeObject locals "responseRequired")
-        if truthy value53
-          value53 = (lnot (lookup context scopeObject locals "echoResponse"))
-        mut value52 = value53
-        if truthy value52
-          value52 = (lnot (get (lookup context scopeObject locals "root") "answered"))
+        value53 = andThen (lookup context scopeObject locals "responseRequired") (fn () -> Value = (lnot (lookup context scopeObject locals "echoResponse")))
+        value52 = andThen (value53) (fn () -> Value = (lnot (get (lookup context scopeObject locals "root") "answered")))
         if truthy value52
           set (lookup context scopeObject locals "root") "answered" (bool true)
           obj_put locals "p" (get (lookup context scopeObject locals "root") "pending")
@@ -472,14 +430,10 @@ def view1 -> ui.Entry
         else
           if truthy (lookup context scopeObject locals "responseRequired")
             call_method (lookup context scopeObject locals "Greetd") "cancelSession" []
-            mut value54 = (call_method (lookup context scopeObject locals "root") "plain" [(lookup context scopeObject locals "message")])
-            if not (truthy value54)
-              value54 = (str "The login needs more than a password, which this screen can't ask for. Use a text console (Ctrl+Alt+F2).")
+            value54 = orElse (call_method (lookup context scopeObject locals "root") "plain" [(lookup context scopeObject locals "message")]) (fn () -> Value = (str "The login needs more than a password, which this screen can't ask for. Use a text console (Ctrl+Alt+F2)."))
             call_method (lookup context scopeObject locals "root") "failed" [value54]
           else
-            mut value55 = (lookup context scopeObject locals "error")
-            if truthy value55
-              value55 = (lookup context scopeObject locals "message")
+            value55 = andThen (lookup context scopeObject locals "error") (fn () -> Value = (lookup context scopeObject locals "message"))
             if truthy value55
               set (lookup context scopeObject locals "root") "message" (call_method (lookup context scopeObject locals "root") "plain" [(lookup context scopeObject locals "message")])
         undefined
@@ -500,9 +454,7 @@ def view1 -> ui.Entry
       ui.connection "error" fn (context:i64, scopeObject:i64, arguments:Array[Value]) -> ui.Value
         locals = rootScope
         obj_put locals "error" (arg arguments 0)
-        mut value57 = (lnot (get (lookup context scopeObject locals "root") "checking"))
-        if truthy value57
-          value57 = (lnot (get (lookup context scopeObject locals "root") "launching"))
+        value57 = andThen (lnot (get (lookup context scopeObject locals "root") "checking")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "root") "launching")))
         if truthy value57
           call_method (lookup context scopeObject locals "console") "log" [(str "greeter: greetd:"), (lookup context scopeObject locals "error")]
           return undefined

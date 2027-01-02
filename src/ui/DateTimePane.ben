@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -19,9 +20,7 @@ pub def nice context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def choose context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "z" (arg arguments 0)
-  mut value1 = (lookup context scopeObject locals "changing")
-  if not (truthy value1)
-    value1 = (lnot (lookup context scopeObject locals "z"))
+  value1 = orElse (lookup context scopeObject locals "changing") (fn () -> Value = (lnot (lookup context scopeObject locals "z")))
   if truthy value1
     return undefined
   assign context scopeObject locals "changing" (bool true)
@@ -88,12 +87,11 @@ pub def setZone_exited context:i64 scopeObject:i64 arguments:Array[Value] -> Val
     set (lookup context scopeObject locals "search") "text" (str "")
   else
     obj_put locals "e" (call_method (get (lookup context scopeObject locals "setErr") "text") "trim" [])
-    mut value4 = undefined
-    if truthy (call_method (new_regexp "not supported|NixOS|read-only" "i") "test" [(lookup context scopeObject locals "e")])
-      value4 = (str "The system configuration fixes the time zone (time.timeZone). Turn on hearth.dateTime instead (hearth's nixosModules.datetime), rebuild, and it can change here.")
+    value4 = if truthy (call_method (new_regexp "not supported|NixOS|read-only" "i") "test" [(lookup context scopeObject locals "e")])
+      (str "The system configuration fixes the time zone (time.timeZone). Turn on hearth.dateTime instead (hearth's nixosModules.datetime), rebuild, and it can change here.")
     else
       value5 = orDefault (lookup context scopeObject locals "e") (str "The time zone didn't change.")
-      value4 = value5
+      value5
     set (lookup context scopeObject locals "pane") "zoneError" value4
   set (lookup context scopeObject locals "readZone") "running" (bool true)
   undefined
@@ -203,13 +201,9 @@ def view2 -> ui.Entry
             ui.delegate "delegate" "MouseArea" buildMouseArea_delegate
           Label
             visible:
-              mut value11 = (sne (call_method (get (ui.lookup s "pane") "filter") "trim" []) (str ""))
-              if truthy value11
-                value11 = (seq (get (get (ui.lookup s "pane") "matches") "length") (num 0.0))
-              mut value10 = value11
-              if truthy value10
-                value10 = (gt (get (get (ui.lookup s "pane") "zones") "length") (num 0.0))
-              value10
+              value11 = andThen (sne (call_method (get (ui.lookup s "pane") "filter") "trim" []) (str "")) (fn () -> Value = (seq (get (get (ui.lookup s "pane") "matches") "length") (num 0.0)))
+              value10 = andThen (value11) (fn () -> Value = (gt (get (get (ui.lookup s "pane") "zones") "length") (num 0.0)))
+              andThen (value11) (fn () -> Value = (gt (get (get (ui.lookup s "pane") "zones") "length") (num 0.0)))
             text: "No time zone matches."
             color: get (ui.lookup s "Theme") "fgDim"
           Label

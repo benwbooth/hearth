@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -28,9 +29,7 @@ pub def handle_add context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   value0 = new_obj
   value1 = new_obj
   obj_put value1 "appId" (lookup context scopeObject locals "appId")
-  mut value2 = (lookup context scopeObject locals "name")
-  if not (truthy value2)
-    value2 = (lookup context scopeObject locals "appId")
+  value2 = orElse (lookup context scopeObject locals "name") (fn () -> Value = (lookup context scopeObject locals "appId"))
   obj_put value1 "name" value2
   value3 = orDefault (lookup context scopeObject locals "icon") (str "")
   obj_put value1 "icon" value3
@@ -56,9 +55,7 @@ pub def update context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def root_rulesCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   get (lookup context scopeObject locals "Settings") "data"
-  mut value5 = (get (get (lookup context scopeObject locals "Settings") "data") "windowRules")
-  if not (truthy value5)
-    value5 = (arr [])
+  value5 = orElse (get (get (lookup context scopeObject locals "Settings") "data") "windowRules") (fn () -> Value = (arr []))
   obj_put locals "r" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "JSON") "stringify" [value5])])
   value6 = if truthy (call_method (lookup context scopeObject locals "Array") "isArray" [(lookup context scopeObject locals "r")]) then (lookup context scopeObject locals "r") else (arr [])
   return value6
@@ -77,23 +74,14 @@ pub def root_appChoicesCallback context:i64 scopeObject:i64 parentEnv:Arc[Object
     onResult3 = fn (inputs3:Call) -> Value
       callbackScope3 = childScope replyScopeStage11
       obj_put callbackScope3 "e" (arg inputs3.args 0)
-      mut value9 = (seq (get (lookup context scopeObject callbackScope3 "e") "id") (lookup context scopeObject callbackScope3 "id"))
-      if not (truthy value9)
-        mut value10 = (get (lookup context scopeObject callbackScope3 "e") "startupClass")
-        if truthy value10
-          value10 = (seq (get (lookup context scopeObject callbackScope3 "e") "startupClass") (lookup context scopeObject callbackScope3 "id"))
-        value9 = value10
-      mut value8 = value9
-      if not (truthy value8)
-        value8 = (seq (call_method (get (lookup context scopeObject callbackScope3 "e") "id") "toLowerCase" []) (call_method (lookup context scopeObject callbackScope3 "id") "toLowerCase" []))
-      value8
+      value9 = orElse (seq (get (lookup context scopeObject callbackScope3 "e") "id") (lookup context scopeObject callbackScope3 "id")) (fn () -> Value = andThen (get (lookup context scopeObject callbackScope3 "e") "startupClass") (fn () -> Value = (seq (get (lookup context scopeObject callbackScope3 "e") "startupClass") (lookup context scopeObject callbackScope3 "id"))))
+      value8 = orElse (value9) (fn () -> Value = (seq (call_method (get (lookup context scopeObject callbackScope3 "e") "id") "toLowerCase" []) (call_method (lookup context scopeObject callbackScope3 "id") "toLowerCase" [])))
+      orElse (value9) (fn () -> Value = (seq (call_method (get (lookup context scopeObject callbackScope3 "e") "id") "toLowerCase" []) (call_method (lookup context scopeObject callbackScope3 "id") "toLowerCase" [])))
     (call_method (lookup context scopeObject replyScopeStage11 "entries") "find" [(fun "" onResult3)])
   obj_put locals "byId" (fun "" onResultStage11)
   for value11 in for_of_values (get (lookup context scopeObject locals "Compositor") "windows")
     obj_put locals "w" value11
-    mut value12 = (lnot (get (lookup context scopeObject locals "w") "appId"))
-    if not (truthy value12)
-      value12 = (call_method (lookup context scopeObject locals "seen") "has" [(get (lookup context scopeObject locals "w") "appId")])
+    value12 = orElse (lnot (get (lookup context scopeObject locals "w") "appId")) (fn () -> Value = (call_method (lookup context scopeObject locals "seen") "has" [(get (lookup context scopeObject locals "w") "appId")]))
     if truthy value12
       continue
     call_method (lookup context scopeObject locals "seen") "add" [(get (lookup context scopeObject locals "w") "appId")]
@@ -111,9 +99,7 @@ pub def root_appChoicesCallback context:i64 scopeObject:i64 parentEnv:Arc[Object
     obj_put locals "e" value16
     if truthy (get (lookup context scopeObject locals "e") "noDisplay")
       continue
-    mut value17 = (get (lookup context scopeObject locals "e") "startupClass")
-    if not (truthy value17)
-      value17 = (get (lookup context scopeObject locals "e") "id")
+    value17 = orElse (get (lookup context scopeObject locals "e") "startupClass") (fn () -> Value = (get (lookup context scopeObject locals "e") "id"))
     obj_put locals "id" value17
     if truthy (call_method (lookup context scopeObject locals "seen") "has" [(lookup context scopeObject locals "id")])
       continue
@@ -139,9 +125,7 @@ pub def root_kdlCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] argum
   obj_put locals "named" (arr [])
   for value19 in for_of_values (get (lookup context scopeObject locals "root") "rules")
     obj_put locals "r" value19
-    mut value20 = (get (lookup context scopeObject locals "r") "workspace")
-    if truthy value20
-      value20 = (lt (call_method (lookup context scopeObject locals "named") "indexOf" [(get (lookup context scopeObject locals "r") "workspace")]) (num 0.0))
+    value20 = andThen (get (lookup context scopeObject locals "r") "workspace") (fn () -> Value = (lt (call_method (lookup context scopeObject locals "named") "indexOf" [(get (lookup context scopeObject locals "r") "workspace")]) (num 0.0)))
     if truthy value20
       call_method (lookup context scopeObject locals "named") "push" [(get (lookup context scopeObject locals "r") "workspace")]
   for value21 in for_of_values (lookup context scopeObject locals "named")
@@ -173,9 +157,7 @@ pub def root_kdlCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] argum
       call_method (lookup context scopeObject locals "body") "push" [(str ("variable-refresh-rate " + (to_str (seq (get (lookup context scopeObject locals "r") "vrr") (str "on")))))]
     if truthy (lnot (get (lookup context scopeObject locals "body") "length"))
       continue
-    mut value24 = (get (lookup context scopeObject locals "r") "name")
-    if not (truthy value24)
-      value24 = (get (lookup context scopeObject locals "r") "appId")
+    value24 = orElse (get (lookup context scopeObject locals "r") "name") (fn () -> Value = (get (lookup context scopeObject locals "r") "appId"))
     call_method (lookup context scopeObject locals "lines") "push" [(str ("// " + (to_str value24)))]
     call_method (lookup context scopeObject locals "lines") "push" [(str "window-rule {")]
     call_method (lookup context scopeObject locals "lines") "push" [(str ("    match app-id=" + (to_str (call_method (lookup context scopeObject locals "ArborConfig") "raw" [(add (add (str "^") (call_method (lookup context scopeObject locals "ArborConfig") "escapeRegex" [(get (lookup context scopeObject locals "r") "appId")])) (str "\$"))]))))]
@@ -239,12 +221,8 @@ def view1 -> ui.Entry
     error: ""
     ui.on "kdlChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
-      mut value27 = (get (lookup context scopeObject locals "Compositor") "isArbor")
-      if truthy value27
-        value27 = (get (lookup context scopeObject locals "Settings") "loaded")
-      mut value26 = value27
-      if truthy value26
-        value26 = (sne (get (get (lookup context scopeObject locals "Settings") "data") "windowRules") undefined)
+      value27 = andThen (get (lookup context scopeObject locals "Compositor") "isArbor") (fn () -> Value = (get (lookup context scopeObject locals "Settings") "loaded"))
+      value26 = andThen (value27) (fn () -> Value = (sne (get (get (lookup context scopeObject locals "Settings") "data") "windowRules") undefined))
       if truthy value26
         call_method (lookup context scopeObject locals "writeSoon") "restart" []
       undefined
